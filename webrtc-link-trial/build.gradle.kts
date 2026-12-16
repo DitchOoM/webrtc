@@ -20,6 +20,7 @@ kotlin {
     sourceSets {
         jvmMain.dependencies {
             api(project(":webrtc-stun"))
+            api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
             api("com.ditchoom:io-jvm:5.0.0-dgram-SNAPSHOT")
             api("com.ditchoom:sans-io-jvm:5.0.0-dgram-SNAPSHOT")
             api("com.ditchoom:buffer-jvm:7.0.0-alpha06")

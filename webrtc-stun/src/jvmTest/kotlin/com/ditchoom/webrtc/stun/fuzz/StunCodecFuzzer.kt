@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.stun.fuzz
 
+import com.ditchoom.webrtc.stun.allocate
+import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
@@ -37,7 +39,7 @@ object StunCodecFuzzer {
     // A fixed key so MESSAGE-INTEGRITY verification exercises the HMAC path deterministically.
     private val key: ReadBuffer =
         factory.allocate(16, ByteOrder.BIG_ENDIAN).apply {
-            writeString("fuzz-integrity-k")
+            writeText("fuzz-integrity-k")
             resetForRead()
         }
 

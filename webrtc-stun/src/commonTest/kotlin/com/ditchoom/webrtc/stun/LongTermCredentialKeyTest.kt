@@ -89,7 +89,7 @@ class LongTermCredentialKeyTest {
 
     private fun md5Hex(message: String): String {
         val md5 = Md5Core()
-        md5.update(message.toReadBuffer(Charset.UTF8))
+        md5.update(message.toReadBuffer())
         md5.finish()
         return buildString {
             for (i in 0 until Md5Core.MD5_DIGEST_BYTES) append(byteHex(md5.digestByte(i)))

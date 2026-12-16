@@ -165,7 +165,7 @@ kotlin {
             .configure { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     }
     jvm {
-        compilerOptions.jvmTarget.set(JvmTarget.JVM_1_8)
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
         // Benchmark compilation associated with main so benchmarks see the module's classes.
         compilations.create("benchmark") {
             associateWith(this@jvm.compilations.getByName("main"))
@@ -187,16 +187,12 @@ kotlin {
     // buffer-crypto omits it. The x64 tiers stay (deprecation suppressed file-wide) for consumer
     // compatibility, matching buffer/socket (ARCHITECTURE §8: same target matrix as socket).
     if (HostManager.hostIsMac) {
-        macosX64()
         macosArm64()
         iosArm64()
         iosSimulatorArm64()
-        iosX64()
         watchosSimulatorArm64()
-        watchosX64()
         tvosArm64()
         tvosSimulatorArm64()
-        tvosX64()
     }
     linuxX64 {
         compilations.create("benchmark") {

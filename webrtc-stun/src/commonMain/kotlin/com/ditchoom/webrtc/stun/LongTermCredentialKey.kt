@@ -42,11 +42,11 @@ public fun longTermCredentialKey(
     factory: BufferFactory = BufferFactory.managed(),
 ): ReadBuffer {
     val md5 = Md5Core()
-    md5.update(username.toReadBuffer(Charset.UTF8))
+    md5.update(username.toReadBuffer())
     md5.absorbByte(FIELD_SEPARATOR)
-    md5.update(realm.toReadBuffer(Charset.UTF8))
+    md5.update(realm.toReadBuffer())
     md5.absorbByte(FIELD_SEPARATOR)
-    md5.update(password.toReadBuffer(Charset.UTF8))
+    md5.update(password.toReadBuffer())
     md5.finish()
 
     val key = factory.allocate(Md5Core.MD5_DIGEST_BYTES)

@@ -1,5 +1,10 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.getUnsignedInt
+import com.ditchoom.buffer.getUnsignedShort
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeUShort
+import com.ditchoom.buffer.writeUByte
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default

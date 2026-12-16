@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Charset
@@ -62,7 +63,7 @@ class StunWrapperTransparencyTest {
 
     private fun ascii(text: String): ReadBuffer {
         val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        b.writeString(text, Charset.UTF8)
+        b.writeText(text)
         b.resetForRead()
         return b
     }

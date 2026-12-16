@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
@@ -119,7 +120,7 @@ class StunTurnAndExtrasTest {
 
     private fun keyOf(text: String = "the-secret-key-x"): ReadBuffer {
         val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        b.writeString(text)
+        b.writeText(text)
         b.resetForRead()
         return b
     }

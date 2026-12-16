@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Charset
@@ -161,7 +162,7 @@ class Rfc5769VectorsTest {
 
     private fun ascii(text: String): ReadBuffer {
         val buf = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        buf.writeString(text, Charset.UTF8)
+        buf.writeText(text)
         buf.resetForRead()
         return buf
     }

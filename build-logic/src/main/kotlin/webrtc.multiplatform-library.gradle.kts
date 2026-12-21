@@ -101,6 +101,8 @@ val benchmarkRuntime = sharedCatalog.findLibrary("kotlinx-benchmark-runtime").ge
 val androidTestRunner = sharedCatalog.findLibrary("androidx-test-runner").get()
 
 repositories {
+    // The socket 5 snapshot for this branch is published to mavenLocal (socket origin/a11/assemble 358d404f6).
+    mavenLocal()
     google()
     mavenCentral()
 }

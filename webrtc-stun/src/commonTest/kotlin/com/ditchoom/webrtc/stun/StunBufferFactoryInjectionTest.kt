@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
@@ -34,7 +35,7 @@ private fun keyBuffer(text: String): ReadBuffer {
     val bytes = text.encodeToByteArray()
 
     @Suppress("NoByteArrayInProd") // test-only: building a fixture key for the HMAC seam
-    val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     for (b in bytes) buf.writeByte(b)
     buf.resetForRead()
     buf.setLimit(bytes.size)

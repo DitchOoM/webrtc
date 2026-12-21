@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -965,7 +966,7 @@ internal class Dtls13Handshake(
         context: String,
         transcriptHash: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(64 + context.length + 1 + transcriptHash.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((64 + context.length + 1 + transcriptHash.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         repeat(64) { out.writeByte(0x20) }
         for (ch in context) out.writeByte(ch.code.toByte())
         out.writeByte(0) // NUL separator
@@ -989,7 +990,7 @@ internal class Dtls13Handshake(
     ): FlightItem {
         val message = HandshakeMessage(msgType, sendMsgSeq++, body)
         transcript.append(message)
-        val wire = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
         body.freeIfNeeded()
@@ -1152,7 +1153,7 @@ internal class Dtls13Handshake(
         }
 
     private fun signatureAlgorithmsExtension(): Extension {
-        val body = factory.allocate(4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2)
         body.writeShort(SignatureSchemeId.EcdsaSecp256r1Sha256.value.toShort())
         body.resetForRead()
@@ -1162,14 +1163,14 @@ internal class Dtls13Handshake(
     // ── small buffer helpers ───────────────────────────────────────────────────────────────────────
 
     private inline fun buildBody(block: (WriteBuffer) -> Unit): ReadBuffer {
-        val b = factory.allocate(MAX_MESSAGE_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(MAX_MESSAGE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         block(b)
         b.resetForRead()
         return b
     }
 
     private fun randomBytes(n: Int): ReadBuffer {
-        val b = factory.allocate(n, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < n) {
             val r = random.nextInt()
@@ -1185,7 +1186,7 @@ internal class Dtls13Handshake(
     }
 
     private fun empty(): ReadBuffer {
-        val b = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.resetForRead()
         b.setLimit(0)
         return b
@@ -1193,7 +1194,7 @@ internal class Dtls13Handshake(
 
     private fun copyOf(src: ReadBuffer): ReadBuffer {
         val p = src.position()
-        val out = factory.allocate(maxOf(src.remaining(), 1), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((maxOf(src.remaining(), 1)).bytes, ByteOrder.BIG_ENDIAN)
         out.write(src)
         src.position(p)
         out.resetForRead()
@@ -1201,7 +1202,7 @@ internal class Dtls13Handshake(
     }
 
     private fun encode(record: DtlsRecord): ReadBuffer {
-        val b = factory.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(b)
         b.resetForRead()
         return b

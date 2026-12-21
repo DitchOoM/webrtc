@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -245,32 +246,32 @@ class Dtls13HelloRetryRejectTest {
         body: ReadBuffer,
     ): ReadBuffer {
         val msg = HandshakeMessage(msgType, messageSeq, body)
-        val wire = craft.allocate(msg.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = craft.allocate(msg.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         msg.encodeInto(wire)
         wire.resetForRead()
         val record = DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, 0, craftRecordSeq++, wire)
-        val out = craft.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val out = craft.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(out)
         out.resetForRead()
         return out
     }
 
     private fun buildBody(block: (WriteBuffer) -> Unit): ReadBuffer {
-        val b = craft.allocate(512, ByteOrder.BIG_ENDIAN)
+        val b = craft.allocate(512.bytes, ByteOrder.BIG_ENDIAN)
         block(b)
         b.resetForRead()
         return b
     }
 
     private fun emptyBuf(): ReadBuffer {
-        val b = craft.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = craft.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.resetForRead()
         b.setLimit(0)
         return b
     }
 
     private fun random32(): ReadBuffer {
-        val b = craft.allocate(32, ByteOrder.BIG_ENDIAN)
+        val b = craft.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         repeat(32) { b.writeByte(it.toByte()) }
         b.resetForRead()
         return b
@@ -278,7 +279,7 @@ class Dtls13HelloRetryRejectTest {
 
     /** A syntactically-well-formed but never-inspected ephemeral point (rejects fire before it is used). */
     private fun placeholderPoint(): ReadBuffer {
-        val b = craft.allocate(32, ByteOrder.BIG_ENDIAN)
+        val b = craft.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         repeat(32) { b.writeByte(0) }
         b.resetForRead()
         return b

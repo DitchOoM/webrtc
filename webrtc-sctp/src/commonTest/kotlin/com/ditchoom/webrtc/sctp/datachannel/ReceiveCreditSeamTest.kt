@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -34,7 +35,7 @@ private const val WINDOW_BYTES = 8_000
 private const val MESSAGE_BYTES = 1_000
 
 private fun payload(size: Int): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
     repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
     buf.resetForRead()
     buf.setLimit(size)
@@ -173,7 +174,7 @@ class ReceiveCreditSeamTest {
             val incoming = server.acceptBidirectional()
 
             channel.send(DataChannelPayload.Text(""))
-            channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN)))
+            channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN)))
             settle()
             // Nothing has been collected yet, and yet nothing is charged: both markers were spent at decode.
             assertEquals(0L, server.outstandingReceiveBytes, "an empty message owes nothing once decoded")
@@ -202,7 +203,7 @@ class ReceiveCreditSeamTest {
 
             // A lone 0x80 continuation byte: a `WebRTC String` PPID over bytes that are not UTF-8, which is
             // unconstructible through the public API and is why `sendUnencoded` exists.
-            val bad = BufferFactory.managed().allocate(1, ByteOrder.BIG_ENDIAN)
+            val bad = BufferFactory.managed().allocate(1.bytes, ByteOrder.BIG_ENDIAN)
             bad.writeByte(0x80.toByte())
             bad.resetForRead()
             bad.setLimit(1)

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -42,7 +43,7 @@ public object Crc32c {
      * `IntArray` (directive #1). Mirrors buffer's `CRC32_TABLE`, only the polynomial differs.
      */
     private val table: ReadBuffer =
-        BufferFactory.managed().allocate(TABLE_ENTRIES * ENTRY_BYTES, ByteOrder.BIG_ENDIAN).apply {
+        BufferFactory.managed().allocate((TABLE_ENTRIES * ENTRY_BYTES).bytes, ByteOrder.BIG_ENDIAN).apply {
             for (n in 0 until TABLE_ENTRIES) {
                 var c = n
                 repeat(TABLE_BITS) {

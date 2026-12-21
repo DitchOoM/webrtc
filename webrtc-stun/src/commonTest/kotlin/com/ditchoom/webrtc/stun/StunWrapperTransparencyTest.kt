@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
@@ -27,7 +28,7 @@ class StunWrapperTransparencyTest {
     fun decodesAndVerifiesFromAPooledBuffer() {
         val n = request.length / 2
         val pool = BufferPool(factory = BufferFactory.Default)
-        val buf = pool.allocate(n, ByteOrder.BIG_ENDIAN)
+        val buf = pool.allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         writeHex(buf, request)
         buf.resetForRead()
         buf.setLimit(n)
@@ -38,7 +39,7 @@ class StunWrapperTransparencyTest {
     fun decodesAndVerifiesFromASliceAtNonZeroOffset() {
         val n = request.length / 2
         val prefix = 8 // pretend the datagram sits after an 8-byte demux/header region
-        val backing = BufferFactory.Default.allocate(prefix + n, ByteOrder.BIG_ENDIAN)
+        val backing = BufferFactory.Default.allocate((prefix + n).bytes, ByteOrder.BIG_ENDIAN)
         repeat(prefix) { backing.writeByte(0x55) }
         writeHex(backing, request)
         backing.resetForRead()
@@ -62,7 +63,7 @@ class StunWrapperTransparencyTest {
     }
 
     private fun ascii(text: String): ReadBuffer {
-        val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.Default.allocate(text.length.bytes, ByteOrder.BIG_ENDIAN)
         b.writeText(text)
         b.resetForRead()
         return b

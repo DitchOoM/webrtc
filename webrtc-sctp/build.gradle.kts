@@ -16,6 +16,7 @@ kotlin {
             // (Crc32c.kt) — a managed-ReadBuffer table (no primitive array, directive #1), so no
             // buffer-crypto dependency.
             api(libs.buffer)
+            api(libs.buffer.pool)
             api(libs.buffer.codec)
             // The W5 association layer above the codec floor: the sans-io SctpAssociation FSM is pure
             // (no coroutines/clock/RNG inside), but the DataChannel it drives IS a buffer-flow
@@ -25,7 +26,6 @@ kotlin {
             // coroutines-core (the seamed driver loop, exactly as webrtc-ice's gathering drivers) enter
             // commonMain here. The transport seam is DatagramChannel-shaped so real DTLS (W4) slots in as
             // a swap, not a rewrite.
-            api(libs.buffer.flow)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
@@ -146,3 +146,8 @@ tasks.register<JavaExec>("sctpCodecFuzz") {
         )
     }
 }
+
+// KSP 2.3.13 checks that the per-target ksp tasks name the metadata run whose output they read.
+tasks
+    .matching { it.name.startsWith("ksp") && it.name != "kspCommonMainKotlinMetadata" }
+    .configureEach { dependsOn("kspCommonMainKotlinMetadata") }

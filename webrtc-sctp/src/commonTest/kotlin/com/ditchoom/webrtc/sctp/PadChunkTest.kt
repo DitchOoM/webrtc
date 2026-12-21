@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.writeUInt
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.managed
 import kotlin.test.Test
@@ -66,7 +69,7 @@ class PadChunkTest {
     /** The probe's real shape, decoded as a peer would: the HEARTBEAT survives the padding beside it. */
     @Test
     fun a_probe_decodes_as_a_heartbeat_followed_by_skippable_padding() {
-        val nonce = factory.allocate(4, com.ditchoom.buffer.ByteOrder.BIG_ENDIAN)
+        val nonce = factory.allocate(4.bytes, com.ditchoom.buffer.ByteOrder.BIG_ENDIAN)
         nonce.writeUInt(0xDEADBEEFu)
         nonce.resetForRead()
         nonce.setLimit(4)

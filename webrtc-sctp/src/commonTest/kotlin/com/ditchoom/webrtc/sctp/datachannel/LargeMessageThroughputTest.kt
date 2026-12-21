@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -41,7 +42,7 @@ class LargeMessageThroughputTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
     private fun payload(size: Int): ReadBuffer {
-        val buffer = BufferFactory.managed().allocate(size, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.managed().allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until size) buffer.writeByte((i and 0xFF).toByte())
         buffer.resetForRead()
         buffer.setLimit(size)

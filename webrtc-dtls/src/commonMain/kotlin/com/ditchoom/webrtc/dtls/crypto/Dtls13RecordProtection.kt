@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -71,7 +72,7 @@ internal class Dtls13RecordProtection private constructor(
         seq: Long,
     ): ReadBuffer {
         // TLSInnerPlaintext = content ‖ type (no padding).
-        val inner = factory.allocate(content.remaining() + 1, ByteOrder.BIG_ENDIAN)
+        val inner = factory.allocate((content.remaining() + 1).bytes, ByteOrder.BIG_ENDIAN)
         writeView(inner, content)
         inner.writeByte((realContentType and 0xFF).toByte())
         inner.resetForRead()
@@ -84,7 +85,7 @@ internal class Dtls13RecordProtection private constructor(
         val ctTag = aead.sealWithNonceBlocking(sealKey, nonce, inner, Aad.Of(aad), factory)
 
         val mask = recordNumberMask(sealSn, ctTag)
-        val out = factory.allocate(HEADER_BYTES + ctTag.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((HEADER_BYTES + ctTag.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         out.writeByte((FIRST_BYTE_BASE or (epoch and 0x3)).toByte())
         out.writeByte((((wireSeq ushr 8) and 0xFF) xor mask.first).toByte())
         out.writeByte(((wireSeq and 0xFF) xor mask.second).toByte())
@@ -172,7 +173,7 @@ internal class Dtls13RecordProtection private constructor(
         wireSeq: Int,
         ciphertextLen: Int,
     ): ReadBuffer {
-        val b = factory.allocate(HEADER_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(HEADER_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte((FIRST_BYTE_BASE or (epoch and 0x3)).toByte())
         b.writeByte(((wireSeq ushr 8) and 0xFF).toByte())
         b.writeByte((wireSeq and 0xFF).toByte())
@@ -187,7 +188,7 @@ internal class Dtls13RecordProtection private constructor(
         iv: ReadBuffer,
         seq: Long,
     ): ReadBuffer {
-        val n = factory.allocate(Tls13KeySchedule.IV_LEN, ByteOrder.BIG_ENDIAN)
+        val n = factory.allocate(Tls13KeySchedule.IV_LEN.bytes, ByteOrder.BIG_ENDIAN)
         val base = iv.position()
         for (i in 0 until Tls13KeySchedule.IV_LEN) {
             val ivByte = iv.get(base + i).toInt() and 0xFF
@@ -205,7 +206,7 @@ internal class Dtls13RecordProtection private constructor(
         sample: ReadBuffer,
     ): Pair<Int, Int> {
         val block = sliceOf(sample, sample.position(), sample.position() + AES_BLOCK)
-        val out = factory.allocate(AES_BLOCK, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(AES_BLOCK.bytes, ByteOrder.BIG_ENDIAN)
         ecb.encryptBlock(snKey, block, out)
         out.resetForRead()
         val m0 = out.get(0).toInt() and 0xFF

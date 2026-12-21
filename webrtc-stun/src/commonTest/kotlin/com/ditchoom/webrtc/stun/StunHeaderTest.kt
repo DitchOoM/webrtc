@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
@@ -37,7 +38,7 @@ class StunHeaderTest {
                 magicCookie = Stun.MAGIC_COOKIE,
                 transactionId = TransactionId(0x11223344u, 0x55667788u, 0x99AABBCCu),
             )
-        val buf = BufferFactory.Default.allocate(StunHeader.SIZE_BYTES, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.Default.allocate(StunHeader.SIZE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         StunHeaderCodec.encode(buf, header, EncodeContext.Empty)
         buf.resetForRead()
         assertEquals(StunHeader.SIZE_BYTES, buf.remaining())

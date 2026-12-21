@@ -2,14 +2,15 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.writeText
+
+import com.ditchoom.buffer.readText
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.DecodedText
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.flow.Connection
-import com.ditchoom.buffer.flow.Receiver
-import com.ditchoom.buffer.flow.Sender
-import com.ditchoom.buffer.flow.StreamMux
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
@@ -1059,7 +1060,7 @@ public class SctpDataChannelStack(
         sizeBytes: Long,
     ): ReadBuffer {
         if (text.isEmpty()) return ReadBuffer.EMPTY_BUFFER
-        val scratch = bufferFactory.allocate(sizeBytes.toInt(), ByteOrder.BIG_ENDIAN)
+        val scratch = bufferFactory.allocate(sizeBytes.toInt().bytes, ByteOrder.BIG_ENDIAN)
         scratch.writeText(text, Utf8.Lenient)
         // `resetForRead` is flip — limit becomes the position the write left — so the exact agreement
         // above is what makes the buffer's window the encoded text and nothing else. No trailing
@@ -1234,7 +1235,7 @@ public class SctpDataChannelStack(
     private fun now(): Instant = clock()
 
     private fun singleZeroByte(): ReadBuffer {
-        val buf = bufferFactory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val buf = bufferFactory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         buf.writeByte(0)
         buf.resetForRead()
         buf.setLimit(1)

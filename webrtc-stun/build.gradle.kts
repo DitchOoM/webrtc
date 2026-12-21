@@ -13,6 +13,7 @@ kotlin {
             // browsers. STUN/TURN schemas are buffer-codec KSP-generated, decoded as views over the
             // datagram buffer (ARCHITECTURE §6), never extracted to arrays.
             api(libs.buffer)
+            api(libs.buffer.pool)
             api(libs.buffer.codec)
             // MESSAGE-INTEGRITY (HMAC-SHA1) + FINGERPRINT (CRC-32) are verified in place over slices
             // (ARCHITECTURE §6). CRC-32 is ReadBuffer.crc32 in buffer core; HMAC-SHA1 is buffer-crypto.
@@ -129,3 +130,8 @@ tasks.register<JavaExec>("stunCodecFuzz") {
         )
     }
 }
+
+// KSP 2.3.13 checks that the per-target ksp tasks name the metadata run whose output they read.
+tasks
+    .matching { it.name.startsWith("ksp") && it.name != "kspCommonMainKotlinMetadata" }
+    .configureEach { dependsOn("kspCommonMainKotlinMetadata") }

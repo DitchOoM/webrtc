@@ -18,7 +18,6 @@ kotlin {
             // being true when the engine moved to commonMain, and BoringSSL survives only as a linuxTest
             // differential oracle.)
             api(project(":webrtc-dtls"))
-            api(libs.buffer.flow)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

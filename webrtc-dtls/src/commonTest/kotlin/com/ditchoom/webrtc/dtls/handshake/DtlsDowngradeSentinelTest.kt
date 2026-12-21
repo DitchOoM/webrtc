@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -138,7 +139,7 @@ class DtlsDowngradeSentinelTest {
 
     private fun craftDtls12ServerHello(withSentinel: Boolean): ReadBuffer {
         val factory = BufferFactory.managed()
-        val random = factory.allocate(32, ByteOrder.BIG_ENDIAN)
+        val random = factory.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         repeat(24) { random.writeByte(0x5A) }
         if (withSentinel) {
             for (v in listOf(0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)) random.writeByte(v.toByte())
@@ -148,11 +149,11 @@ class DtlsDowngradeSentinelTest {
         random.resetForRead()
 
         val emptyVec =
-            factory.allocate(1, ByteOrder.BIG_ENDIAN).also {
+            factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN).also {
                 it.resetForRead()
                 it.setLimit(0)
             }
-        val body = factory.allocate(256, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(256.bytes, ByteOrder.BIG_ENDIAN)
         ServerHello(
             ProtocolVersion.Dtls12,
             random,
@@ -163,12 +164,12 @@ class DtlsDowngradeSentinelTest {
         body.resetForRead()
 
         val message = HandshakeMessage(HandshakeType.ServerHello, 0, body)
-        val wire = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
 
         val record = DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, 0, 0L, wire)
-        val datagram = factory.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val datagram = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(datagram)
         datagram.resetForRead()
         return datagram

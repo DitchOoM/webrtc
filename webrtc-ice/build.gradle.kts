@@ -13,7 +13,6 @@ kotlin {
             // core targets it, NOT socket-udp — socket-udp is real-socket only (no wasm/browser, ARCHITECTURE §1.1)
             // and is consumed at the platform-edge gathering driver, keeping the core all-platform.
             api(project(":webrtc-stun"))
-            api(libs.buffer.flow)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

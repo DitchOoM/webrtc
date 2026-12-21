@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.managed
@@ -46,7 +47,7 @@ class RetransmissionQueueRttTest {
         ssn = StreamSequenceNumber(0u),
         flags = DataChunkFlags(0x03u), // B|E — one complete message
         bytes = 100,
-        packet = BufferFactory.managed().allocate(16, ByteOrder.BIG_ENDIAN),
+        packet = BufferFactory.managed().allocate(16.bytes, ByteOrder.BIG_ENDIAN),
         reliability = reliability,
         enqueuedAt = enqueuedAt,
         origin = SendOrigin.Application,

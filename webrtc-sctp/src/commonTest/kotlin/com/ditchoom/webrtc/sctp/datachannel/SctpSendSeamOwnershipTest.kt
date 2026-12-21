@@ -2,10 +2,10 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.LeakTrackingFactory
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
@@ -250,7 +250,7 @@ class SctpSendSeamOwnershipTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

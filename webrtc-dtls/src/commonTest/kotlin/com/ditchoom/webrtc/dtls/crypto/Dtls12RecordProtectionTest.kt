@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -21,14 +22,14 @@ class Dtls12RecordProtectionTest {
 
     private fun keyBlock(): ReadBuffer {
         // 40 distinct bytes: client key / server key / client IV / server IV.
-        val b = factory.allocate(Dtls12RecordProtection.KEY_BLOCK_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(Dtls12RecordProtection.KEY_BLOCK_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until Dtls12RecordProtection.KEY_BLOCK_BYTES) b.writeByte((i + 1).toByte())
         b.resetForRead()
         return b
     }
 
     private fun bytes(vararg v: Int): ReadBuffer {
-        val b = factory.allocate(v.size, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(v.size.bytes, ByteOrder.BIG_ENDIAN)
         v.forEach { b.writeByte(it.toByte()) }
         b.resetForRead()
         return b
@@ -81,7 +82,7 @@ class Dtls12RecordProtectionTest {
             // Flip a ciphertext byte → dropped.
             val bytesList = fragment.toList().toMutableList()
             bytesList[Dtls12RecordProtection.EXPLICIT_NONCE_BYTES] = bytesList[Dtls12RecordProtection.EXPLICIT_NONCE_BYTES] xor 0x01
-            val tampered = factory.allocate(bytesList.size, ByteOrder.BIG_ENDIAN)
+            val tampered = factory.allocate(bytesList.size.bytes, ByteOrder.BIG_ENDIAN)
             bytesList.forEach { tampered.writeByte(it.toByte()) }
             tampered.resetForRead()
             assertNull(server.open(tampered, epoch = 1, sequenceNumber = 7, contentType = 23, version = 0xFEFD))

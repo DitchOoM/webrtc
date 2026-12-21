@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -31,7 +32,7 @@ internal class TranscriptHash(
     /** Appends [message] in its normalized transcript form (12-byte DTLS 1.2 or 4-byte DTLS 1.3 header). */
     fun append(message: HandshakeMessage) {
         val size = if (dtls13) message.transcript13Size else HandshakeMessage.HEADER_BYTES + message.length
-        val buf = factory.allocate(size, ByteOrder.BIG_ENDIAN)
+        val buf = factory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         if (dtls13) message.transcript13Into(buf) else message.transcriptInto(buf)
         buf.resetForRead()
         messages += buf
@@ -76,7 +77,7 @@ internal class TranscriptHash(
         val hash = currentSha256()
         releaseAll()
         messages.clear()
-        val synthetic = factory.allocate(HandshakeMessage.TLS13_HEADER_BYTES + 32, ByteOrder.BIG_ENDIAN)
+        val synthetic = factory.allocate((HandshakeMessage.TLS13_HEADER_BYTES + 32).bytes, ByteOrder.BIG_ENDIAN)
         synthetic.writeByte(MESSAGE_HASH_TYPE.toByte()) // synthetic handshake type 254
         synthetic.writeByte(0) // uint24 length, high byte
         synthetic.writeByte(0)
@@ -96,7 +97,7 @@ internal class TranscriptHash(
      */
     fun currentBytes(): ReadBuffer {
         val total = messages.sumOf { it.remaining() }
-        val out = factory.allocate(maxOf(total, 1), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(maxOf(total, 1).bytes, ByteOrder.BIG_ENDIAN)
         for (m in messages) {
             val p = m.position()
             out.write(m)
@@ -114,7 +115,7 @@ internal class TranscriptHash(
             digest.update(m)
             m.position(p)
         }
-        val out = factory.allocate(32, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         digest.digestInto(out)
         digest.close()
         out.resetForRead()

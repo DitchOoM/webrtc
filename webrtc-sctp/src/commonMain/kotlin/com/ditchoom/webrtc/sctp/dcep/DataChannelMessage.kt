@@ -1,5 +1,14 @@
 package com.ditchoom.webrtc.sctp.dcep
 
+import com.ditchoom.buffer.writeText
+
+import com.ditchoom.buffer.readText
+
+import com.ditchoom.buffer.writeUShort
+
+import com.ditchoom.buffer.writeUInt
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.DecodedText
@@ -52,7 +61,7 @@ public sealed interface DataChannelMessage {
             try {
                 val labelBytes = labelBuf.remaining()
                 val protocolBytes = protocolBuf.remaining()
-                val dest = factory.allocate(OPEN_FIXED_BYTES + labelBytes + protocolBytes, ByteOrder.BIG_ENDIAN)
+                val dest = factory.allocate((OPEN_FIXED_BYTES + labelBytes + protocolBytes).bytes, ByteOrder.BIG_ENDIAN)
                 dest.writeByte(OPEN_TYPE.toByte())
                 dest.writeByte(channelType.raw.toByte())
                 dest.writeUShort(priority)
@@ -81,7 +90,7 @@ public sealed interface DataChannelMessage {
 
         /** Serializes this ACK (the single message-type byte) into a fresh read-ready buffer. */
         override fun encode(factory: BufferFactory): PlatformBuffer {
-            val dest = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+            val dest = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
             dest.writeByte(ACK_TYPE.toByte())
             dest.resetForRead()
             return dest
@@ -182,7 +191,7 @@ public sealed interface DataChannelMessage {
             factory: BufferFactory,
         ): ReadBuffer {
             if (text.isEmpty()) return ReadBuffer.EMPTY_BUFFER
-            val scratch = factory.allocate(text.utf8Size(), ByteOrder.BIG_ENDIAN)
+            val scratch = factory.allocate(text.utf8Size().bytes, ByteOrder.BIG_ENDIAN)
             scratch.writeText(text, Utf8.Lenient)
             scratch.resetForRead()
             return scratch

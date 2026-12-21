@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
@@ -807,7 +808,7 @@ internal class ReassemblyQueue(
     private fun assemble(run: List<Fragment>): ReadBuffer {
         if (run.size == 1) return run.first().payload
         val total = run.sumOf { it.payload.remaining() }
-        val dest = config.bufferFactory.allocate(maxOf(1, total), ByteOrder.BIG_ENDIAN)
+        val dest = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
         for (frag in run) {
             val p = frag.payload.position()
             dest.write(frag.payload)
@@ -827,7 +828,7 @@ internal class ReassemblyQueue(
         val slice = view.slice()
         return try {
             val len = slice.remaining()
-            val copy = config.bufferFactory.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+            val copy = config.bufferFactory.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
             copy.write(slice)
             copy.resetForRead()
             copy.setLimit(len)

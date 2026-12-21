@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.getUnsignedInt
 import com.ditchoom.buffer.getUnsignedShort
 import com.ditchoom.buffer.writeUInt
@@ -39,7 +40,7 @@ public fun RawAttribute.Companion.ofRequestedAddressFamily(
     family: UByte,
     factory: BufferFactory = BufferFactory.Default,
 ): RawAttribute {
-    val v = factory.allocate(REQUESTED_ADDRESS_FAMILY_BYTES, ByteOrder.BIG_ENDIAN)
+    val v = factory.allocate(REQUESTED_ADDRESS_FAMILY_BYTES.bytes, ByteOrder.BIG_ENDIAN)
     v.writeUByte(family)
     v.writeByte(0)
     v.writeShort(0)
@@ -55,7 +56,7 @@ public fun RawAttribute.Companion.ofLifetime(
     seconds: UInt,
     factory: BufferFactory = BufferFactory.Default,
 ): RawAttribute {
-    val v = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+    val v = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
     v.writeUInt(seconds)
     v.resetForRead()
     return ofScratch(StunAttributeType.Lifetime, v, factory)
@@ -69,7 +70,7 @@ public fun RawAttribute.Companion.ofRequestedTransport(
     protocol: UByte = TURN_TRANSPORT_UDP,
     factory: BufferFactory = BufferFactory.Default,
 ): RawAttribute {
-    val v = factory.allocate(REQUESTED_TRANSPORT_BYTES, ByteOrder.BIG_ENDIAN)
+    val v = factory.allocate(REQUESTED_TRANSPORT_BYTES.bytes, ByteOrder.BIG_ENDIAN)
     v.writeUByte(protocol)
     v.writeByte(0)
     v.writeShort(0)
@@ -85,7 +86,7 @@ public fun RawAttribute.Companion.ofChannelNumber(
     channel: UShort,
     factory: BufferFactory = BufferFactory.Default,
 ): RawAttribute {
-    val v = factory.allocate(CHANNEL_NUMBER_BYTES, ByteOrder.BIG_ENDIAN)
+    val v = factory.allocate(CHANNEL_NUMBER_BYTES.bytes, ByteOrder.BIG_ENDIAN)
     v.writeUShort(channel)
     v.writeShort(0)
     v.resetForRead()
@@ -103,7 +104,7 @@ public fun RawAttribute.Companion.ofUnknownAttributes(
     types: List<StunAttributeType>,
     factory: BufferFactory = BufferFactory.Default,
 ): RawAttribute {
-    val v = factory.allocate((types.size * U16_BYTES).coerceAtLeast(1), ByteOrder.BIG_ENDIAN)
+    val v = factory.allocate((types.size * U16_BYTES).coerceAtLeast(1).bytes, ByteOrder.BIG_ENDIAN)
     for (t in types) v.writeUShort(t.value)
     v.resetForRead()
     v.setLimit(types.size * U16_BYTES)

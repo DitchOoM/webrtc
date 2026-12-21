@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.readString
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Charset
@@ -11,7 +14,7 @@ import com.ditchoom.buffer.managed
 
 /** A read-ready big-endian buffer holding the given unsigned byte values. */
 internal fun bufferOf(vararg bytes: Int): PlatformBuffer {
-    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     for (b in bytes) buf.writeByte(b.toByte())
     buf.resetForRead()
     buf.setLimit(bytes.size)
@@ -22,7 +25,7 @@ internal fun bufferOf(vararg bytes: Int): PlatformBuffer {
 internal fun bufferOfHex(hex: String): PlatformBuffer {
     val clean = hex.filterNot { it == ' ' || it == '\n' }
     val n = clean.length / 2
-    val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
     for (i in 0 until n) buf.writeByte(clean.substring(i * 2, i * 2 + 2).toInt(16).toByte())
     buf.resetForRead()
     buf.setLimit(n)
@@ -34,7 +37,7 @@ internal fun sliceWithOffset(
     bytes: List<Int>,
     leadingPad: Int,
 ): ReadBuffer {
-    val backing = BufferFactory.managed().allocate(leadingPad + bytes.size, ByteOrder.BIG_ENDIAN)
+    val backing = BufferFactory.managed().allocate((leadingPad + bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     repeat(leadingPad) { backing.writeByte(0x7F) }
     for (b in bytes) backing.writeByte(b.toByte())
     backing.resetForRead()
@@ -66,7 +69,7 @@ internal fun ReadBuffer.toIntList(): List<Int> {
 internal fun ReadBuffer.toHex(): String {
     val n = remaining()
     if (n == 0) return ""
-    val hex = BufferFactory.managed().allocate(n * 2, ByteOrder.BIG_ENDIAN)
+    val hex = BufferFactory.managed().allocate((n * 2).bytes, ByteOrder.BIG_ENDIAN)
     encodeHexInto(hex, position(), n)
     hex.resetForRead()
     hex.setLimit(n * 2)

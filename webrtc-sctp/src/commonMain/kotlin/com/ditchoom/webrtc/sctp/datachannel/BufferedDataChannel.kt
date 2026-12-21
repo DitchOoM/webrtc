@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.flow.Connection
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlin.jvm.JvmInline

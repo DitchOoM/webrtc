@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -232,7 +233,7 @@ class DtlsDowngradeE2ETest {
         }
         if (!changed) return datagram
         val total = rebuilt.sumOf { it.remaining() }
-        val out = factory.allocate(total, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(total.bytes, ByteOrder.BIG_ENDIAN)
         for (r in rebuilt) out.writeView(r)
         out.resetForRead()
         return out
@@ -267,17 +268,17 @@ class DtlsDowngradeE2ETest {
         val downgradedSuites = listOf(CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256)
         val newCh = ClientHello(ch.version, ch.random, ch.sessionId, ch.cookie, downgradedSuites, filtered)
 
-        val body = factory.allocate(2048, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(2048.bytes, ByteOrder.BIG_ENDIAN)
         newCh.bodyInto(body)
         body.resetForRead()
 
         val message = HandshakeMessage(HandshakeType.ClientHello, f.messageSeq, body)
-        val fragment = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val fragment = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(fragment)
         fragment.resetForRead()
 
         val newRec = DtlsRecord(rec.contentType, rec.version, rec.epoch, rec.sequenceNumber, fragment)
-        val out = factory.allocate(newRec.wireSize, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(newRec.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         newRec.encodeInto(out)
         out.resetForRead()
         return out
@@ -288,7 +289,7 @@ class DtlsDowngradeE2ETest {
         rec: DtlsRecord,
         factory: BufferFactory,
     ): ReadBuffer {
-        val out = factory.allocate(rec.wireSize, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(rec.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         rec.encodeInto(out)
         out.resetForRead()
         return out

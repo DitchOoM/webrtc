@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -803,7 +804,7 @@ internal class Dtls12Handshake(
     /** `client_random ‖ server_random ‖ ServerECDHParams` — the bytes the ServerKeyExchange signs (RFC 8422 §5.4). */
     private fun signedParamsBytes(ske: ServerKeyExchange): ReadBuffer {
         val params = buildBody { ske.serverEcdhParamsInto(it) }
-        val out = factory.allocate(RANDOM_BYTES * 2 + params.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((RANDOM_BYTES * 2 + params.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, clientRandom!!)
         writeView(out, serverRandom!!)
         writeView(out, params)
@@ -867,7 +868,7 @@ internal class Dtls12Handshake(
     ): FlightItem {
         val message = HandshakeMessage(msgType, sendMsgSeq++, body)
         transcript.append(message)
-        val wire = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
         // A consuming combinator, exactly like the 1.3 twin: every caller passes a freshly built body as an
@@ -941,7 +942,7 @@ internal class Dtls12Handshake(
     // ── extension builders ───────────────────────────────────────────────────────────────────────
 
     private fun supportedGroupsExtension(): Extension {
-        val body = factory.allocate(4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // list length
         body.writeShort(NamedGroup.Secp256r1.value.toShort())
         body.resetForRead()
@@ -949,7 +950,7 @@ internal class Dtls12Handshake(
     }
 
     private fun ecPointFormatsExtension(): Extension {
-        val body = factory.allocate(2, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(2.bytes, ByteOrder.BIG_ENDIAN)
         body.writeByte(1) // list length
         body.writeByte(0) // uncompressed
         body.resetForRead()
@@ -957,7 +958,7 @@ internal class Dtls12Handshake(
     }
 
     private fun signatureAlgorithmsExtension(): Extension {
-        val body = factory.allocate(4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // list length
         body.writeShort(SignatureSchemeId.EcdsaSecp256r1Sha256.value.toShort())
         body.resetForRead()
@@ -966,7 +967,7 @@ internal class Dtls12Handshake(
 
     /** RFC 5746 renegotiation_info for an initial handshake: a single zero byte (empty renegotiated_connection). */
     private fun renegotiationInfoExtension(): Extension {
-        val body = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         body.writeByte(0) // renegotiated_connection length = 0
         body.resetForRead()
         return Extension(ExtensionType.RenegotiationInfo, body)
@@ -974,7 +975,7 @@ internal class Dtls12Handshake(
 
     /** ClientHello `use_srtp` (RFC 5764 §4.1.2): our supported profiles, most-preferred first, empty MKI. */
     private fun useSrtpClientExtension(): Extension {
-        val body = factory.allocate(2 + SUPPORTED_SRTP_PROFILES.size * 2 + 1, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + SUPPORTED_SRTP_PROFILES.size * 2 + 1).bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort((SUPPORTED_SRTP_PROFILES.size * 2).toShort()) // SRTPProtectionProfiles length
         for (p in SUPPORTED_SRTP_PROFILES) body.writeShort(p.toShort())
         body.writeByte(0) // srtp_mki<0..255> = empty
@@ -984,7 +985,7 @@ internal class Dtls12Handshake(
 
     /** ServerHello `use_srtp` (RFC 5764 §4.1.2): the single selected [profile], empty MKI. */
     private fun useSrtpServerExtension(profile: SrtpProtectionProfile): Extension {
-        val body = factory.allocate(2 + 2 + 1, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + 2 + 1).bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // one SRTPProtectionProfile (2 bytes)
         body.writeShort(profile.value.toShort())
         body.writeByte(0) // srtp_mki<0..255> = empty
@@ -1014,14 +1015,14 @@ internal class Dtls12Handshake(
     // ── small buffer helpers ─────────────────────────────────────────────────────────────────────
 
     private inline fun buildBody(block: (WriteBuffer) -> Unit): ReadBuffer {
-        val b = factory.allocate(MAX_MESSAGE_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(MAX_MESSAGE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         block(b)
         b.resetForRead()
         return b
     }
 
     private fun randomBytes(n: Int): ReadBuffer {
-        val b = factory.allocate(n, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < n) {
             val r = random.nextInt()
@@ -1042,7 +1043,7 @@ internal class Dtls12Handshake(
      * negotiates DTLS 1.2. The high 24 bytes stay random. Read-ready.
      */
     private fun stampDowngradeSentinel(random: ReadBuffer): ReadBuffer {
-        val b = factory.allocate(RANDOM_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(RANDOM_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val p = random.position()
         for (i in 0 until RANDOM_BYTES - DOWNGRADE_SENTINEL.size) b.writeByte(random.get(p + i))
         for (v in DOWNGRADE_SENTINEL) b.writeByte(v.toByte())
@@ -1052,14 +1053,14 @@ internal class Dtls12Handshake(
     }
 
     private fun singleByte(v: Int): ReadBuffer {
-        val b = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(v.toByte())
         b.resetForRead()
         return b
     }
 
     private fun empty(): ReadBuffer {
-        val b = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.resetForRead()
         b.setLimit(0)
         return b
@@ -1067,7 +1068,7 @@ internal class Dtls12Handshake(
 
     private fun copyOf(src: ReadBuffer): ReadBuffer {
         val p = src.position()
-        val out = factory.allocate(maxOf(src.remaining(), 1), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((maxOf(src.remaining(), 1)).bytes, ByteOrder.BIG_ENDIAN)
         out.write(src)
         src.position(p)
         out.resetForRead()
@@ -1075,7 +1076,7 @@ internal class Dtls12Handshake(
     }
 
     private fun encode(record: DtlsRecord): ReadBuffer {
-        val b = factory.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(b)
         b.resetForRead()
         return b

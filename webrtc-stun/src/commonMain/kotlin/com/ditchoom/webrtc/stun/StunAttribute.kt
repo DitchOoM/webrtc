@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeULong
 import com.ditchoom.buffer.writeUInt
 import com.ditchoom.buffer.writeUShort
@@ -120,7 +121,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
             val len = declared.remaining()
-            val padded = factory.allocate(StunMessage.paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(StunMessage.paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)
@@ -167,7 +168,7 @@ public class RawAttribute internal constructor(
             text: String,
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
-            val bytes = factory.allocate(text.utf8Size(), ByteOrder.BIG_ENDIAN)
+            val bytes = factory.allocate(text.utf8Size().bytes, ByteOrder.BIG_ENDIAN)
             bytes.writeText(text, Utf8.Lenient)
             bytes.resetForRead()
             return ofScratch(type, bytes, factory)
@@ -200,7 +201,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
             val reason = error.reason
-            val body = factory.allocate(ADDR_HEADER_BYTES + reason.utf8Size(), ByteOrder.BIG_ENDIAN)
+            val body = factory.allocate((ADDR_HEADER_BYTES + reason.utf8Size()).bytes, ByteOrder.BIG_ENDIAN)
             body.writeShort(0) // 2 reserved bytes
             body.writeByte((error.code / ERROR_CLASS_DIVISOR).toByte()) // class (3..6)
             body.writeByte((error.code % ERROR_CLASS_DIVISOR).toByte()) // number (0..99)
@@ -222,7 +223,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): ReadBuffer {
             val ip = address.ip
-            val buf = factory.allocate(ADDR_HEADER_BYTES + ipSize(ip), ByteOrder.BIG_ENDIAN)
+            val buf = factory.allocate((ADDR_HEADER_BYTES + ipSize(ip)).bytes, ByteOrder.BIG_ENDIAN)
             buf.writeByte(0) // reserved
             buf.writeUByte(ip.family)
             val portMask = if (xorWith != null) PORT_XOR else 0

@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
@@ -21,7 +22,7 @@ internal fun payload(
     n: Int,
     seed: Int = 0,
 ): PlatformBuffer {
-    val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
     for (i in 0 until n) buf.writeByte(((i + seed) and 0xFF).toByte())
     buf.resetForRead()
     buf.setLimit(n)

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.wire
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
@@ -17,7 +18,7 @@ import kotlin.test.assertTrue
  * every parser must reject a truncated/overrunning input with a typed null (T0 totality), never a throw.
  */
 class DtlsWireTest {
-    private fun buf(size: Int): PlatformBuffer = BufferFactory.managed().allocate(size, ByteOrder.BIG_ENDIAN)
+    private fun buf(size: Int): PlatformBuffer = BufferFactory.managed().allocate(size.bytes, ByteOrder.BIG_ENDIAN)
 
     private fun bytes(vararg v: Int): ReadBuffer {
         val b = buf(v.size)

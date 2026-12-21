@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -83,11 +84,11 @@ class Dtls12SrtpNegotiationTest {
     private fun pionClientHelloRecord(): ReadBuffer {
         val body = hexToBuffer(pionClientHelloBody)
         val msg = HandshakeMessage(HandshakeType.ClientHello, messageSeq = 0, body = body)
-        val hsWire = BufferFactory.managed().allocate(msg.wireSize, ByteOrder.BIG_ENDIAN)
+        val hsWire = BufferFactory.managed().allocate(msg.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         msg.encodeInto(hsWire)
         hsWire.resetForRead()
         val record = DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, epoch = 0, sequenceNumber = 0, fragment = hsWire)
-        val wire = BufferFactory.managed().allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = BufferFactory.managed().allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(wire)
         wire.resetForRead()
         return wire
@@ -106,7 +107,7 @@ class Dtls12SrtpNegotiationTest {
     }
 
     private fun hexToBuffer(hex: String): ReadBuffer {
-        val b = BufferFactory.managed().allocate(hex.length / 2, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate((hex.length / 2).bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < hex.length) {
             b.writeByte(hex.substring(i, i + 2).toInt(16).toByte())

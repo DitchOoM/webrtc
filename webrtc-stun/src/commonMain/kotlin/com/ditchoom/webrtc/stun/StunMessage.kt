@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeUShort
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
@@ -136,7 +137,7 @@ public class StunMessage internal constructor(
         // A conforming MESSAGE-INTEGRITY value is exactly 20 bytes (HMAC-SHA1); a malformed short
         // length would make the 20-byte compare below run off the datagram (Jazzer regression).
         if (src.u16be(miAt + TYPE_FIELD_BYTES) != HMAC_SHA1_BYTES) return false
-        val out = factory.allocate(HMAC_SHA1_BYTES, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HMAC_SHA1_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha1Mac(key)
         feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + HMAC_SHA1_BYTES, factory) { mac.update(it) }
         mac.doFinalInto(out)
@@ -170,7 +171,7 @@ public class StunMessage internal constructor(
         if (declaredLen < MIN_SHA256_MI_BYTES || declaredLen > HMAC_SHA256_BYTES || declaredLen % ALIGNMENT != 0) {
             return false
         }
-        val out = factory.allocate(HMAC_SHA256_BYTES, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HMAC_SHA256_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha256Mac(key)
         feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + declaredLen, factory) { mac.update(it) }
         mac.doFinalInto(out)
@@ -199,7 +200,7 @@ public class StunMessage internal constructor(
         update: (ReadBuffer) -> Unit,
     ) {
         val patchedLength = (attrAt - (sourceStart + StunHeader.SIZE_BYTES)) + attrWireSize
-        val patched = factory.allocate(LENGTH_FIELD_BYTES, ByteOrder.BIG_ENDIAN)
+        val patched = factory.allocate(LENGTH_FIELD_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         patched.writeUShort(patchedLength.toUShort())
         patched.resetForRead()
         // Each of the three is consumed synchronously by [update] (an HMAC absorb), so each is released
@@ -222,7 +223,7 @@ public class StunMessage internal constructor(
      */
     public fun encode(factory: BufferFactory = BufferFactory.Default): PlatformBuffer {
         val attrBytes = attributes.sumOf { TLV_HEADER_BYTES + paddedLength(it.length) }
-        val dest = factory.allocate(StunHeader.SIZE_BYTES + attrBytes, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate((StunHeader.SIZE_BYTES + attrBytes).bytes, ByteOrder.BIG_ENDIAN)
         writeInto(dest, header.copy(messageLength = attrBytes.toUShort()), attributes)
         dest.resetForRead()
         return dest

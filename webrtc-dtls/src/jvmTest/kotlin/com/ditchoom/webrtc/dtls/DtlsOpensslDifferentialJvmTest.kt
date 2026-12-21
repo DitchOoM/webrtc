@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.dtls
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -202,7 +203,7 @@ class DtlsOpensslDifferentialJvmTest {
         bytes: ByteArray,
         len: Int = bytes.size,
     ): ReadBuffer {
-        val b = factory.allocate(len, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until len) b.writeByte(bytes[i])
         b.resetForRead()
         return b

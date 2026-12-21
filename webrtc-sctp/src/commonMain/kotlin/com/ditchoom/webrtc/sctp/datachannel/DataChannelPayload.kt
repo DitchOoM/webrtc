@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
 import com.ditchoom.buffer.freeIfNeeded
 
 /**

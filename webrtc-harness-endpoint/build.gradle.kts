@@ -92,7 +92,6 @@ kotlin {
             implementation(project(":webrtc-sdp"))
             implementation(libs.socket.udp)
             implementation(libs.buffer)
-            implementation(libs.buffer.flow)
             // buffer-codec: the signaling rendezvous wire schema (SignalingWire.kt) is KSP-generated.
             implementation(libs.buffer.codec)
             implementation(libs.kotlinx.coroutines.core)

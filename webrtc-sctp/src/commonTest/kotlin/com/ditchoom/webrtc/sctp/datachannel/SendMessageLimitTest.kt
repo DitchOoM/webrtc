@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -63,7 +64,7 @@ class SendMessageLimitTest {
     }
 
     private fun bytes(size: Int): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
         buf.resetForRead()
         buf.setLimit(size)

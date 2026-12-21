@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
@@ -35,7 +36,7 @@ internal class Md5Core {
 
     // The 64-byte message block. Little-endian: MD5 reads its 16 schedule words as LE (RFC 1321 §2)
     // and appends the message length as a 64-bit LE bit count, so the buffer's byte order does both.
-    private val work: PlatformBuffer = BufferFactory.managed().allocate(BLOCK_BYTES, ByteOrder.LITTLE_ENDIAN)
+    private val work: PlatformBuffer = BufferFactory.managed().allocate(BLOCK_BYTES.bytes, ByteOrder.LITTLE_ENDIAN)
     private var blockLen = 0
     private var totalBytes = 0L
 
@@ -181,7 +182,7 @@ internal class Md5Core {
             byteCount: Int,
             order: ByteOrder,
         ): PlatformBuffer =
-            BufferFactory.managed().allocate(byteCount, order).apply {
+            BufferFactory.managed().allocate(byteCount.bytes, order).apply {
                 for (i in 0 until byteCount) set(i, hex.substring(i * 2, i * 2 + 2).toInt(HEX_RADIX).toByte())
             }
     }

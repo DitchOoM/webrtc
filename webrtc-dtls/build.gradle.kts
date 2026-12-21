@@ -31,6 +31,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.buffer)
+            api(libs.buffer.pool)
             // buffer-crypto supplies the PRODUCTION pure-Kotlin DTLS engine's crypto primitives (AES,
             // ECDHE, HMAC, …) on every target. On K/N Linux it vendors a canonical (unprefixed)
             // libcrypto for those primitives; the oracle below no longer depends on that libcrypto — it

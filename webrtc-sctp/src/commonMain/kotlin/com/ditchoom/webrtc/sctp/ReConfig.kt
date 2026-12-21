@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -264,7 +265,7 @@ public sealed interface ReConfigParameter {
             message: T,
             encoder: (com.ditchoom.buffer.WriteBuffer, T, EncodeContext) -> Unit,
         ): SctpParameter {
-            val buf = BufferFactory.managed().allocate(MAX_PARAMETER_VALUE_BYTES, ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.managed().allocate(MAX_PARAMETER_VALUE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             encoder(buf, message, EncodeContext.Empty)
             val written = buf.position()
             buf.resetForRead()

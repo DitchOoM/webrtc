@@ -4,6 +4,9 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.writeText
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Utf8
@@ -62,7 +65,7 @@ class Utf8ByteCountTest {
     // The encoder's own answer. Sized generously: what is under test is what the send path WRITES, and
     // constraining the buffer to the count being verified would make the assertion circular.
     private fun encodedLength(text: String): Long {
-        val scratch = BufferFactory.managed().allocate(text.length * BYTES_PER_CHAR_MAX + 1, ByteOrder.BIG_ENDIAN)
+        val scratch = BufferFactory.managed().allocate((text.length * BYTES_PER_CHAR_MAX + 1).bytes, ByteOrder.BIG_ENDIAN)
         return try {
             scratch.writeText(text, Utf8.Lenient)
             scratch.position().toLong()
@@ -136,7 +139,7 @@ class Utf8ByteCountTest {
 
     @Test
     fun a_binary_payload_reports_its_remaining_bytes() {
-        val buf = BufferFactory.managed().allocate(4, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         repeat(4) { buf.writeByte(it.toByte()) }
         buf.resetForRead()
         buf.setLimit(4)

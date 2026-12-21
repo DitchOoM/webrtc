@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
@@ -34,7 +35,7 @@ internal class CountingBackingFactory(
     override fun allocate(
         size: Int,
         byteOrder: ByteOrder,
-    ): PlatformBuffer = delegate.allocate(size, byteOrder).also { created++ }
+    ): PlatformBuffer = delegate.allocate(size.bytes, byteOrder).also { created++ }
 
     override fun wrap(
         array: ByteArray,
@@ -80,7 +81,7 @@ internal class LeakTrackingFactory(
     private val pool: BufferPool =
         BufferPool(
             maxPoolSize = MAX_TRACKED_POOL,
-            defaultBufferSize = TRACKED_BUFFER_SIZE,
+            defaultBufferSize = TRACKED_BUFFER_SIZE.bytes,
             factory = backing,
         ),
 ) : BufferFactory {
@@ -89,7 +90,7 @@ internal class LeakTrackingFactory(
     override fun allocate(
         size: Int,
         byteOrder: ByteOrder,
-    ): PlatformBuffer = pool.allocate(size, byteOrder).also { handedOut += it }
+    ): PlatformBuffer = pool.allocate(size.bytes, byteOrder).also { handedOut += it }
 
     override fun wrap(
         array: ByteArray,

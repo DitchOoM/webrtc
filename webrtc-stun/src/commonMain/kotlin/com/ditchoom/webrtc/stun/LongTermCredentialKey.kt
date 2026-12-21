@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.ReadBuffer
@@ -49,7 +50,7 @@ public fun longTermCredentialKey(
     md5.update(password.toReadBuffer())
     md5.finish()
 
-    val key = factory.allocate(Md5Core.MD5_DIGEST_BYTES)
+    val key = factory.allocate(Md5Core.MD5_DIGEST_BYTES.bytes)
     for (i in 0 until Md5Core.MD5_DIGEST_BYTES) key.writeByte(md5.digestByte(i))
     key.resetForRead()
     return key

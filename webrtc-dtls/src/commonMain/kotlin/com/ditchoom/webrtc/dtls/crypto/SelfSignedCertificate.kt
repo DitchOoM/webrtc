@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -136,7 +137,7 @@ internal class SelfSignedCertificate private constructor(
             factory: BufferFactory,
         ): CertificateFingerprint {
             val p = certificateDer.position()
-            val digest = factory.allocate(32, ByteOrder.BIG_ENDIAN)
+            val digest = factory.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
             Sha256Digest().use { it.update(certificateDer).digestInto(digest) }
             certificateDer.position(p)
             digest.resetForRead()
@@ -155,7 +156,7 @@ internal class SelfSignedCertificate private constructor(
             factory: BufferFactory,
             random: Random,
         ): ReadBuffer {
-            val mag = factory.allocate(SERIAL_BYTES, ByteOrder.BIG_ENDIAN)
+            val mag = factory.allocate(SERIAL_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             // First octet in [1, 0x7F]: positive (high bit clear) and non-zero (no leading-zero DER issue).
             mag.writeByte(((random.nextInt() and 0x7F) or 0x01).toByte())
             var i = 1

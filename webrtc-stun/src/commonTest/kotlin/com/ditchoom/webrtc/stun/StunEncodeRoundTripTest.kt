@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
@@ -180,7 +181,7 @@ class StunEncodeRoundTripTest {
     }
 
     private fun ascii(text: String): ReadBuffer {
-        val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.Default.allocate(text.length.bytes, ByteOrder.BIG_ENDIAN)
         b.writeText(text)
         b.resetForRead()
         return b

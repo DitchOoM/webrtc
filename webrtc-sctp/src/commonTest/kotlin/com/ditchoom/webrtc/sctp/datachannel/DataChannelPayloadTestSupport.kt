@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.readString
+
 import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.ReadBuffer
 import kotlin.test.fail

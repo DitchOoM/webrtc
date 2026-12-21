@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
@@ -94,7 +95,7 @@ internal class MemoryTransportPair(
         val slice = packet.slice()
         return try {
             val len = slice.remaining()
-            val copy = BufferFactory.Default.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+            val copy = BufferFactory.Default.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
             copy.write(slice)
             copy.resetForRead()
             copy.setLimit(len)

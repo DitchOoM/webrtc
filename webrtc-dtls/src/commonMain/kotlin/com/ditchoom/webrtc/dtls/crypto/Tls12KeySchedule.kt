@@ -1,11 +1,12 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.crypto.HmacSha256Mac
-import com.ditchoom.buffer.crypto.secure
+import com.ditchoom.buffer.secure
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -38,7 +39,7 @@ internal class Tls12KeySchedule(
         seed: ReadBuffer,
         outLen: Int,
     ): ReadBuffer {
-        val labelSeed = factory.allocate(label.length + seed.remaining(), ByteOrder.BIG_ENDIAN)
+        val labelSeed = factory.allocate((label.length + seed.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         for (ch in label) labelSeed.writeByte(ch.code.toByte())
         writeView(labelSeed, seed)
         labelSeed.resetForRead()
@@ -112,7 +113,7 @@ internal class Tls12KeySchedule(
             } else {
                 val out =
                     factory.allocate(
-                        clientRandom.remaining() + serverRandom.remaining() + 2 + context.remaining(),
+                        (clientRandom.remaining() + serverRandom.remaining() + 2 + context.remaining()).bytes,
                         ByteOrder.BIG_ENDIAN,
                     )
                 writeView(out, clientRandom)
@@ -149,7 +150,7 @@ internal class Tls12KeySchedule(
         seed: ReadBuffer,
         outLen: Int,
     ): ReadBuffer {
-        val out = factory.allocate(outLen, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(outLen.bytes, ByteOrder.BIG_ENDIAN)
         var a = hmac(secret, seed) // A(1)
         var written = 0
         while (written < outLen) {
@@ -191,7 +192,7 @@ internal class Tls12KeySchedule(
             mac.update(m2)
             m2.position(p2)
         }
-        val dest = factory.allocate(HMAC_BYTES, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate(HMAC_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         mac.doFinalInto(dest)
         mac.close()
         dest.resetForRead()
@@ -202,7 +203,7 @@ internal class Tls12KeySchedule(
         a: ReadBuffer,
         b: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(a.remaining() + b.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((a.remaining() + b.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, a)
         writeView(out, b)
         out.resetForRead()

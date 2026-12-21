@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -51,7 +52,7 @@ internal class Dtls12RecordProtection private constructor(
         val nonce = concat(sealIv, explicit)
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintext.remaining())
         val ctTag = ops.sealWithNonceBlocking(sealKey, nonce, plaintext, Aad.Of(aad), factory)
-        val fragment = factory.allocate(EXPLICIT_NONCE_BYTES + ctTag.remaining(), ByteOrder.BIG_ENDIAN)
+        val fragment = factory.allocate((EXPLICIT_NONCE_BYTES + ctTag.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(fragment, explicit)
         ctTag.position(0)
         fragment.write(ctTag)
@@ -113,7 +114,7 @@ internal class Dtls12RecordProtection private constructor(
         epoch: Int,
         sequenceNumber: Long,
     ): ReadBuffer {
-        val b = factory.allocate(EXPLICIT_NONCE_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(EXPLICIT_NONCE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(((epoch ushr 8) and 0xFF).toByte())
         b.writeByte((epoch and 0xFF).toByte())
         writeU48(b, sequenceNumber)
@@ -128,7 +129,7 @@ internal class Dtls12RecordProtection private constructor(
         version: Int,
         plaintextLen: Int,
     ): ReadBuffer {
-        val b = factory.allocate(AAD_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(AAD_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(((epoch ushr 8) and 0xFF).toByte())
         b.writeByte((epoch and 0xFF).toByte())
         writeU48(b, sequenceNumber)
@@ -157,7 +158,7 @@ internal class Dtls12RecordProtection private constructor(
         a: ReadBuffer,
         b: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(a.remaining() + b.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((a.remaining() + b.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, a)
         writeView(out, b)
         out.resetForRead()
@@ -224,7 +225,7 @@ internal class Dtls12RecordProtection private constructor(
                 off: Int,
                 len: Int,
             ): ReadBuffer {
-                val out = factory.allocate(len, ByteOrder.BIG_ENDIAN)
+                val out = factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
                 for (i in 0 until len) out.writeByte(keyBlock.get(base + off + i))
                 out.resetForRead()
                 return out

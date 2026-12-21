@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sdp
 
+import com.ditchoom.buffer.readString
+
 import com.ditchoom.buffer.Charset
 import kotlin.test.Test
 import kotlin.test.assertEquals

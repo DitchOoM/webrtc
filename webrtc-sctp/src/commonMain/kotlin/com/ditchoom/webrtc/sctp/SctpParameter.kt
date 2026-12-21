@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.writeUInt
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -138,7 +141,7 @@ public class SctpParameter internal constructor(
             value: UInt,
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpParameter {
-            val padded = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             padded.writeUInt(value)
             padded.resetForRead()
             return SctpParameter(type, U32_BYTES, padded)
@@ -151,7 +154,7 @@ public class SctpParameter internal constructor(
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpParameter {
             val len = declared.remaining()
-            val padded = factory.allocate(paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)
@@ -186,7 +189,7 @@ public class SctpParameter internal constructor(
         ): SctpParameter {
             // Written straight into the padded buffer: the value is already its own wire form, so the
             // scratch-then-copy `ofValue` round trip bought nothing but an allocation nobody released.
-            val padded = factory.allocate(maxOf(1, paddedLength(types.size)), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate((maxOf(1, paddedLength(types.size))).bytes, ByteOrder.BIG_ENDIAN)
             for (t in types) padded.writeByte(t.value.toByte())
             repeat(paddedLength(types.size) - types.size) { padded.writeByte(0) }
             padded.resetForRead()

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.stun
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeUInt
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
@@ -91,7 +92,7 @@ public class StunMessageBuilder(
         val prefix = serializePrefix(lengthAddend = FINGERPRINT_TLV_BYTES)
         val crc = prefix.crc32() xor StunMessage.FINGERPRINT_XOR
         prefix.freeNativeMemory() // scratch, hashed and done with — see [addMessageIntegrity]
-        val value = factory.allocate(UINT_BYTES, ByteOrder.BIG_ENDIAN)
+        val value = factory.allocate(UINT_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         value.writeUInt(crc)
         value.resetForRead()
         attributes += RawAttribute.ofValue(StunAttributeType.Fingerprint, value, factory)
@@ -129,7 +130,7 @@ public class StunMessageBuilder(
     private fun serializePrefix(lengthAddend: Int): PlatformBuffer {
         val attrBytes = attributes.sumOf { StunMessage.TLV_HEADER_BYTES + StunMessage.paddedLength(it.length) }
         val header = StunHeader(messageType, (attrBytes + lengthAddend).toUShort(), Stun.MAGIC_COOKIE, transactionId)
-        val scratch = factory.allocate(StunHeader.SIZE_BYTES + attrBytes, ByteOrder.BIG_ENDIAN)
+        val scratch = factory.allocate((StunHeader.SIZE_BYTES + attrBytes).bytes, ByteOrder.BIG_ENDIAN)
         StunMessage.writeInto(scratch, header, attributes)
         scratch.resetForRead()
         return scratch

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.crypto
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -47,7 +48,7 @@ class Tls12KeyScheduleTest {
     }
 
     private fun hex(s: String): ReadBuffer {
-        val b = BufferFactory.managed().allocate(s.length / 2, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate((s.length / 2).bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < s.length) {
             b.writeByte(s.substring(i, i + 2).toInt(16).toByte())

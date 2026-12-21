@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc.sctp
 
+import com.ditchoom.buffer.writeUInt
+
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -82,7 +85,7 @@ public class SctpErrorCause internal constructor(
             value: UInt,
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpErrorCause {
-            val padded = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             padded.writeUInt(value)
             padded.resetForRead()
             return SctpErrorCause(code, U32_BYTES, padded)
@@ -95,7 +98,7 @@ public class SctpErrorCause internal constructor(
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpErrorCause {
             val len = declared.remaining()
-            val padded = factory.allocate(paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)

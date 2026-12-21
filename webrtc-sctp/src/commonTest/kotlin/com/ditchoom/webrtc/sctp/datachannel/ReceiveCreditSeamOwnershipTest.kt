@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -61,7 +62,7 @@ class ReceiveCreditSeamOwnershipTest {
     ) = withTimeout(timeout) { while (!condition()) delay(1.milliseconds) }
 
     private fun bytes(size: Int): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
         buf.resetForRead()
         buf.setLimit(size)
@@ -114,7 +115,7 @@ class ReceiveCreditSeamOwnershipTest {
                 channel.send(DataChannelPayload.Binary(sent))
                 channel.send(DataChannelPayload.Text("a string message"))
                 channel.send(DataChannelPayload.Text(""))
-                channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN)))
+                channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN)))
             } finally {
                 sent.freeIfNeeded()
             }
@@ -124,7 +125,7 @@ class ReceiveCreditSeamOwnershipTest {
 
             // (4) A `WebRTC String` whose bytes are not UTF-8: discarded, never delivered, no application
             // to notice — this repo's documented shape for a missing release.
-            val malformed = BufferFactory.managed().allocate(1, ByteOrder.BIG_ENDIAN)
+            val malformed = BufferFactory.managed().allocate(1.bytes, ByteOrder.BIG_ENDIAN)
             malformed.writeByte(0x80.toByte())
             malformed.resetForRead()
             malformed.setLimit(1)

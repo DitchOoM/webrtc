@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
@@ -2537,7 +2538,7 @@ public class SctpAssociation(
         val slice = view.slice()
         return try {
             val len = slice.remaining()
-            val copy = config.bufferFactory.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+            val copy = config.bufferFactory.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
             copy.write(slice)
             copy.resetForRead()
             copy.setLimit(len)
@@ -2610,7 +2611,7 @@ public class SctpAssociation(
     // already authenticates the peer, so the cookie carries a fixed magic rather than an HMAC; a cookie
     // without our magic is one we did not mint and is silently dropped (RFC 4960 §5.1.5). ──
     private fun encodeCookie(cookie: StateCookie): ReadBuffer {
-        val buf = config.bufferFactory.allocate(StateCookie.SIZE_BYTES, ByteOrder.BIG_ENDIAN)
+        val buf = config.bufferFactory.allocate(StateCookie.SIZE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         StateCookieCodec.encode(buf, cookie, EncodeContext.Empty)
         buf.resetForRead()
         buf.setLimit(StateCookie.SIZE_BYTES)

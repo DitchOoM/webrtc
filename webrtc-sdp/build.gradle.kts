@@ -12,6 +12,7 @@ kotlin {
             // buffer-codec KSP schema; the only dependency is buffer core (ReadBuffer/WriteBuffer,
             // the single UTF-8 decode of the datagram, and the size-class allocator for encode).
             api(libs.buffer)
+            api(libs.buffer.pool)
         }
     }
 }

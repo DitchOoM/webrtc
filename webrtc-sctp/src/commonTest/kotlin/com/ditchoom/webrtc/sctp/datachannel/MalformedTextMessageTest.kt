@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -26,7 +27,7 @@ private val EPOCH = Instant.fromEpochSeconds(0)
  * `0xFF` is not a legal lead byte at all. No decoder on any target accepts this.
  */
 private fun invalidUtf8(): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(4, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(4.bytes, ByteOrder.BIG_ENDIAN)
     buf.writeByte(0xC3.toByte())
     buf.writeByte(0x28.toByte())
     buf.writeByte(0xFF.toByte())
@@ -38,7 +39,7 @@ private fun invalidUtf8(): ReadBuffer {
 
 /** `héllo` in UTF-8 — the same shape as [invalidUtf8], multi-byte, but legal. */
 private fun validUtf8(): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(6, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(6.bytes, ByteOrder.BIG_ENDIAN)
     for (b in listOf(0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F)) buf.writeByte(b.toByte())
     buf.resetForRead()
     buf.setLimit(6)
@@ -136,7 +137,7 @@ class MalformedTextMessageTest {
 
     /** ASCII bytes as a buffer, for the binary sentinel — deliberately not a `DataChannelPayload.Text`. */
     private fun textBytes(s: String): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(s.length, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(s.length.bytes, ByteOrder.BIG_ENDIAN)
         for (c in s) buf.writeByte(c.code.toByte())
         buf.resetForRead()
         buf.setLimit(s.length)

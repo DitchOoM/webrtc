@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -27,7 +28,7 @@ private val EPOCH = Instant.fromEpochSeconds(0)
 
 private fun textBuffer(s: String): ReadBuffer {
     val bytes = s.encodeToByteArray()
-    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     for (b in bytes) buf.writeByte(b)
     buf.resetForRead()
     buf.setLimit(bytes.size)
@@ -198,7 +199,7 @@ class DataChannelStackTest {
 
             val channel = client.open(DataChannelConfig(label = "empty"))
             val incoming = server.acceptBidirectional()
-            channel.send(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN))
+            channel.send(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN))
             channel.send(textBuffer("after"))
 
             val received = incoming.receive().take(2).toList()

@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
@@ -35,7 +36,7 @@ private const val MESSAGE_BYTES = 4 * 1024
 private const val ATTEMPTS = 64
 
 private fun payload(size: Int): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(size, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(size.bytes, ByteOrder.BIG_ENDIAN)
     repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
     buf.resetForRead()
     buf.setLimit(size)

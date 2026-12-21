@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.dtls.wire
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
@@ -104,7 +105,7 @@ internal class HandshakeReassembler(
                     Assembly(
                         length = fragment.length,
                         msgType = fragment.msgType,
-                        buffer = bufferFactory.allocate(maxOf(fragment.length, 1), ByteOrder.BIG_ENDIAN),
+                        buffer = bufferFactory.allocate(maxOf(fragment.length, 1).bytes, ByteOrder.BIG_ENDIAN),
                     ).also { pending[fragment.messageSeq] = it }
             }
         assembly.add(fragment.fragmentOffset, fragment.fragmentBody)

@@ -182,10 +182,10 @@ class SessionHelpersTest {
                         { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
                         { pc.createDataChannel() },
                     )
-                for (call in calls) assertEquals(WebRtcErrorKind.ClosedHere, kindOf { call() })
+                for (call in calls) assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { call() })
                 pc.restartIce() // the W3C lets it be called, and it does nothing
                 assertEquals(SignalingState.Closed, pc.negotiation.value.state)
-                assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
+                assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
                 pc.close()
             }
         }

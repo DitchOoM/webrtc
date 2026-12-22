@@ -2,8 +2,8 @@ package com.ditchoom.webrtc.samples
 
 import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.Description
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcErrorKind
 import com.ditchoom.webrtc.WebRtcException
@@ -30,7 +30,7 @@ class EchoServer(
     }
 
     private suspend fun hear(
-        pc: RtcPeerConnection,
+        pc: PeerConnection,
         signaling: Signaling,
         signal: Signal,
     ) {

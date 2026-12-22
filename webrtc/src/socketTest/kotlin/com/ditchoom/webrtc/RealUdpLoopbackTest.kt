@@ -87,7 +87,7 @@ class RealUdpLoopbackTest {
             assertEquals("pong", channel.nextText())
 
             offerer.close()
-            assertEquals(PeerConnectionState.Closed.ByPeer, answerer.connectionState.first { it is PeerConnectionState.Closed })
+            assertEquals(PeerConnectionState.Closed(Side.Peer), answerer.connectionState.first { it is PeerConnectionState.Closed })
             answerer.close()
         }
 

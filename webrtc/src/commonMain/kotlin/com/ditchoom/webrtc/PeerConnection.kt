@@ -19,13 +19,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * When a connection asks for an ICE restart by itself (RFC 8445 section 9). It asks through [RtcPeerConnection.negotiationNeeded] and no more:
+ * When a connection asks for an ICE restart by itself (RFC 8445 section 9). It asks through [PeerConnection.negotiationNeeded] and no more:
  * a restart takes an exchange of descriptions, and only the application can carry one. So one that does not follow `negotiationNeeded` gets
  * nothing from any case but [Manual].
  */
 public sealed interface IceRestartPolicy {
     /**
-     * Only [RtcPeerConnection.restartIce] asks. The default. It is what a server wants: the client is the one whose network changes, and a client
+     * Only [PeerConnection.restartIce] asks. The default. It is what a server wants: the client is the one whose network changes, and a client
      * that has gone would be asked in vain.
      */
     public data object Manual : IceRestartPolicy
@@ -89,7 +89,7 @@ public class PeerConnectionConfig private constructor(
      */
     public val mdnsResolver: MdnsResolver,
     /**
-     * How long [RtcPeerConnection.close] lets an ESTABLISHED SCTP association finish its graceful shutdown
+     * How long [PeerConnection.close] lets an ESTABLISHED SCTP association finish its graceful shutdown
      * (RFC 4960 §9.2 SHUTDOWN → SHUTDOWN-ACK → SHUTDOWN-COMPLETE) before the ICE transport underneath it is
      * torn down. Without the wait the SHUTDOWN chunk is merely *queued* on the drive loop while `close()`
      * shuts the socket, so the peer sees the association simply vanish — indistinguishable from a crash —
@@ -256,7 +256,7 @@ public sealed interface MdnsAdvertisePolicy {
 public sealed interface TrickleGenerationPolicy {
     /**
      * Stamp the local ICE generation's ufrag on every candidate we trickle, and honour the one a peer
-     * sends (on the line, or beside it via [RtcPeerConnection.addIceCandidate]). The default: it is what
+     * sends (on the line, or beside it via [PeerConnection.addIceCandidate]). The default: it is what
      * libwebrtc has done for years, the extension attribute is ignorable by grammar (RFC 8839 §5.1), and
      * it is the only thing that makes a candidate crossing an ICE restart placeable rather than guessable.
      */
@@ -274,23 +274,23 @@ public sealed interface TrickleGenerationPolicy {
 }
 
 /**
- * Opt-in marker for IMPLEMENTING [RtcPeerConnection] outside this library.
+ * Opt-in marker for IMPLEMENTING [PeerConnection] outside this library.
  *
  * Sealing would be the natural expression of "we own every implementation", and every implementation
  * really is ours — but Kotlin treats each multiplatform source set as its own module, so a `commonMain`
  * sealed interface cannot be implemented by `BrowserPeerConnection` in `jsMain`. This marker is the
  * equivalent that does work across source sets: nobody implements the interface by accident, and anyone
  * who opts in has accepted that Phase 2 adds members to it (media: `addTrack`, incoming tracks,
- * transceivers). USING an RtcPeerConnection needs no opt-in — only implementing one does.
+ * transceivers). USING an PeerConnection needs no opt-in — only implementing one does.
  */
 @RequiresOptIn(
     level = RequiresOptIn.Level.ERROR,
     message =
-        "Implementing RtcPeerConnection outside com.ditchoom:webrtc is not a stable contract: Phase 2 " +
+        "Implementing PeerConnection outside com.ditchoom:webrtc is not a stable contract: Phase 2 " +
             "(media) adds members to it, which will break external implementations. Prefer wrapping an " +
             "existing implementation, or the harnesses in webrtc-testsuite.",
 )
-public annotation class ExternalRtcPeerConnectionImplementation
+public annotation class ExternalPeerConnectionImplementation
 
 /**
  * The consumer session API (ARCHITECTURE §3.1) — a **Layer-2 session** (`establish` is signaling-shaped, not
@@ -303,8 +303,8 @@ public annotation class ExternalRtcPeerConnectionImplementation
  * failure surfaces as [PeerConnectionState.Failed] with a typed [PeerConnectionFailureReason] and, where
  * thrown, as a [WebRtcException].
  */
-@SubclassOptInRequired(ExternalRtcPeerConnectionImplementation::class)
-public interface RtcPeerConnection {
+@SubclassOptInRequired(ExternalPeerConnectionImplementation::class)
+public interface PeerConnection {
     /** The connection lifecycle (W3C `connectionState`). */
     public val connectionState: StateFlow<PeerConnectionState>
 
@@ -413,9 +413,8 @@ public interface RtcPeerConnection {
      * session. An offer that meets our own unanswered one rolls ours back first (W3C "perfect negotiation": the impolite side simply does
      * not apply it), which [diagnostics] reports.
      *
-     * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly]: [WrongState][WebRtcErrorKind.UsedWrongly.WrongState] when this state
-     *   takes no such description, [UnusableDescription][WebRtcErrorKind.UsedWrongly.UnusableDescription] for a text that is not SDP, that no
-     *   session can come of, or that does not answer our offer. Then nothing has changed, and a session that is up goes on.
+     * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableDescription] for a text that is not SDP, that no session can come of, that
+     *   does not answer our offer, or that this state does not take. Then nothing has changed, and a session that is up goes on.
      */
     public suspend fun setRemoteDescription(description: Description)
 
@@ -468,7 +467,7 @@ public interface RtcPeerConnection {
 }
 
 /**
- * Opens a data channel called [label] ([RtcPeerConnection.createDataChannel]).
+ * Opens a data channel called [label] ([PeerConnection.createDataChannel]).
  *
  * ```
  * val chat = pc.createDataChannel("chat")
@@ -478,7 +477,7 @@ public interface RtcPeerConnection {
  * }
  * ```
  */
-public suspend fun RtcPeerConnection.createDataChannel(
+public suspend fun PeerConnection.createDataChannel(
     label: String = "",
     configure: DataChannelConfig.Builder.() -> Unit = {},
 ): DataChannel = createDataChannel(DataChannelConfig.Builder().apply(configure).build(label))
@@ -491,7 +490,7 @@ public suspend fun RtcPeerConnection.createDataChannel(
  *
  * @throws WebRtcException when it fails or ends instead, with the reason.
  */
-public suspend fun RtcPeerConnection.awaitConnected(): PeerConnectionState.Connected =
+public suspend fun PeerConnection.awaitConnected(): PeerConnectionState.Connected =
     when (
         val state =
             connectionState.first {

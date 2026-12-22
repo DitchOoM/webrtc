@@ -184,8 +184,8 @@ internal class SessionMachine(
             refused is Refusal.Closing -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
-            farewell != Farewell.NotYet -> ConnectionEnd.ClosedHere
-            else -> ConnectionEnd.ClosedByPeer
+            farewell != Farewell.NotYet -> ConnectionEnd.Closed(Side.Here)
+            else -> ConnectionEnd.Closed(Side.Peer)
         }
     }
 
@@ -552,7 +552,7 @@ internal class SessionMachine(
 
     override fun isOver(): Boolean = (farewell as? Farewell.Transport)?.flushed == true && gatherer.isOver
 
-    private var last: PeerConnectionState = PeerConnectionState.Closed.Here
+    private var last: PeerConnectionState = PeerConnectionState.Closed(Side.Here)
 
     override fun failed(cause: Throwable) {
         last = PeerConnectionState.Failed(PeerConnectionFailureReason.Internal(cause))

@@ -54,12 +54,16 @@ public sealed interface MediaSection {
         override fun toString(): String = "ByMid(mid=$mid)"
     }
 
-    /** By its place, counted from 0 (W3C `sdpMLineIndex`). */
+    /**
+     * By its place, counted from 0 (W3C `sdpMLineIndex`).
+     *
+     * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableCandidate] for a place before that.
+     */
     public class ByIndex(
         public val index: Int,
     ) : MediaSection {
         init {
-            require(index >= 0) { "sections are counted from 0, not $index" }
+            if (index < 0) throw noSection()
         }
 
         override fun equals(other: Any?): Boolean = other is ByIndex && other.index == index
@@ -78,6 +82,9 @@ public sealed interface MediaSection {
  * signaling.send(candidate.toInit())
  * pc.addIceCandidate(IceCandidateInit(candidate, sdpMid, sdpMLineIndex, usernameFragment).toTrickle())
  * ```
+ *
+ * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableCandidate] for a line that names no section, where a browser throws
+ *   `TypeError`.
  */
 public class IceCandidateInit(
     /** The `candidate:` line. Empty for the end of the candidates. */
@@ -86,11 +93,12 @@ public class IceCandidateInit(
     public val sdpMLineIndex: Int?,
     public val usernameFragment: String?,
 ) {
-    /** @throws IllegalArgumentException for a line without [sdpMid] and [sdpMLineIndex], for which a browser throws `TypeError`. */
-    public fun toTrickle(): IceTrickle {
-        require(candidate.isEmpty() || sdpMid != null || sdpMLineIndex != null) { "a candidate needs its sdpMid or its sdpMLineIndex" }
-        return iceTrickleOf(candidate, sdpMid.orEmpty(), sdpMLineIndex ?: 0, usernameFragment.orEmpty())
+    init {
+        if (candidate.isNotEmpty() && sdpMid.isNullOrBlank() && (sdpMLineIndex ?: -1) < 0) throw noSection()
     }
+
+    public fun toTrickle(): IceTrickle =
+        iceTrickleOf(candidate, sdpMid.orEmpty().ifBlank { "" }, sdpMLineIndex ?: 0, usernameFragment.orEmpty())
 
     override fun equals(other: Any?): Boolean =
         other is IceCandidateInit &&
@@ -133,3 +141,5 @@ internal fun iceTrickleOf(
     if (line.isEmpty()) return IceTrickle.EndOfCandidates(generation)
     return IceTrickle.Candidate(line, if (mid.isEmpty()) MediaSection.ByIndex(index) else MediaSection.ByMid(Mid(mid)), generation)
 }
+
+private fun noSection() = WebRtcException(WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.NoSection))

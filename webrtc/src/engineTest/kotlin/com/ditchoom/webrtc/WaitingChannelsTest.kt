@@ -56,7 +56,7 @@ class WaitingChannelsTest {
             waiting.end(END)
             assertEquals(END.kind(), kindOf { channel.send("waits") })
             val late = channel("late").also(waiting::add)
-            assertEquals(DataChannelState.Closed(ChannelEnd.Failed(END.kind())), late.state.value)
+            assertEquals(DataChannelState.Closed(ChannelEnd.Failed(END.why)), late.state.value)
         }
 
     private companion object {

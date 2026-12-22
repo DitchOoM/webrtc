@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
 /** The [DataChannel] of a [BrowserPeerConnection]. */
-@OptIn(ExternalRtcPeerConnectionImplementation::class)
+@OptIn(ExternalPeerConnectionImplementation::class)
 internal class BrowserDataChannel(
     override val config: DataChannelConfig,
     private val channel: BrowserChannel,
@@ -40,7 +40,7 @@ internal class BrowserDataChannel(
 
                 override fun onBufferedAmountLow() = readBufferedAmount()
 
-                override fun onClose() = closed(owner.endUnderAChannel()?.forItsChannels() ?: ChannelEnd.InOrder(Side.Peer))
+                override fun onClose() = closed(owner.endUnderAChannel()?.forItsChannels() ?: ChannelEnd.Closed(Side.Peer))
             },
         )
         if (channel.readyState == "open") opened()
@@ -80,7 +80,7 @@ internal class BrowserDataChannel(
         readBufferedAmount()
         if (_bufferedAmount.value > threshold) channel.tellWhenBufferedAmountIs(threshold.bytes.toDouble())
         awaitUnlessLost { amount, _ -> amount <= threshold }
-        (_state.value as? DataChannelState.Closed)?.end?.unlessInOrder()
+        (_state.value as? DataChannelState.Closed)?.end?.unlessClosed()
     }
 
     override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
@@ -117,7 +117,7 @@ internal class BrowserDataChannel(
     }
 
     override suspend fun close() {
-        closed(ChannelEnd.InOrder(Side.Here))
+        closed(ChannelEnd.Closed(Side.Here))
         channel.close()
     }
 

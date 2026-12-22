@@ -15,7 +15,7 @@ public sealed interface NegotiationNeed {
     public data object NotNeeded : NegotiationNeed
 
     /** An offer is needed. Each time it is needed anew this is another one, so that a slow collector does not take two for one. */
-    public class Needed(
+    public class Needed internal constructor(
         public val reasons: Set<Reason>,
     ) : NegotiationNeed {
         override fun toString(): String = "Needed(reasons=$reasons)"
@@ -25,7 +25,7 @@ public sealed interface NegotiationNeed {
         /** A data channel was asked for, and there is no session that could carry it. */
         DataChannel,
 
-        /** ICE is to be restarted: [RtcPeerConnection.restartIce], or [IceRestartPolicy.OnNetworkChange]. */
+        /** ICE is to be restarted: [PeerConnection.restartIce], or [IceRestartPolicy.OnNetworkChange]. */
         IceRestart,
 
         /** The browser asks for it, and does not say why. */

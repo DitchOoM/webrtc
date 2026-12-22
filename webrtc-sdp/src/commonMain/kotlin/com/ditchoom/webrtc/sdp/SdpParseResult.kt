@@ -65,6 +65,24 @@ public sealed interface SdpRejectReason {
     /** An answer with another ufrag or password than before, to an offer that restarts nothing (RFC 9429 §5.10). The session layer says this. */
     public data object IceRestartNotOffered : SdpRejectReason
 
+    /**
+     * A description of this [type] is not awaited in this [state]: an answer nobody asked for, or one that comes after its offer was taken back,
+     * which an application may just as well ignore. The session layer says this.
+     */
+    public class OutOfTurn(
+        public val state: SignalingState,
+        public val type: SdpType,
+    ) : SdpRejectReason {
+        override fun equals(other: Any?): Boolean = other is OutOfTurn && other.state == state && other.type == type
+
+        override fun hashCode(): Int = state.hashCode() * 31 + type.hashCode()
+
+        override fun toString(): String = "OutOfTurn(state=$state, type=$type)"
+    }
+
+    /** A browser does not take it, and says no more than the message of the exception has. The session layer says this. */
+    public data object RefusedByBrowser : SdpRejectReason
+
     /** Signalling named the description's type with a [word] other than `offer`, `answer` and `pranswer`. The session layer says this. */
     public class UnknownDescriptionType(
         public val word: String,

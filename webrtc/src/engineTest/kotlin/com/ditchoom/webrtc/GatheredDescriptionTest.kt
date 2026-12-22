@@ -80,6 +80,6 @@ class GatheredDescriptionTest {
             alice.createDataChannel("chat")
             val waiting = async { assertFailsWith<WebRtcException> { alice.setLocalDescriptionAndGather() } }
             launch { alice.close() }
-            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, waiting.await().kind)
+            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), waiting.await().kind)
         }
 }

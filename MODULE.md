@@ -7,7 +7,7 @@ WebRTC data channels for Kotlin Multiplatform — zero-copy, sans-io, and determ
 caller-clocked, so a full establishment replays under virtual time on every platform. Browsers are the
 one exception: there a connection is the platform's own `RTCPeerConnection`.
 
-Start at `webRtc()`, which answers a `WebRtc` or why this platform has none. It makes `RtcPeerConnection`s, and those make `DataChannel`s, whose
+Start at `webRtc()`, which answers a `WebRtc` or why this platform has none. It makes `PeerConnection`s, and those make `DataChannel`s, whose
 messages are `Text` or `Binary` as in a browser. Errors are one `WebRtcException` with a `kind`. The programs in `webrtc-samples` show each of
 them in use.
 

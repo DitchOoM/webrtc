@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 
 /** The tests change the texts on their way, so they carry them as texts. */
-internal suspend fun RtcPeerConnection.setLocalDescription(
+internal suspend fun PeerConnection.setLocalDescription(
     type: SdpType,
     sdp: String,
 ) = when (val applied = AppliedSdpType.of(type)) {
@@ -17,7 +17,7 @@ internal suspend fun RtcPeerConnection.setLocalDescription(
     else -> setLocalDescription(Description.of(applied, sdp))
 }
 
-internal suspend fun RtcPeerConnection.setRemoteDescription(
+internal suspend fun PeerConnection.setRemoteDescription(
     type: SdpType,
     sdp: String,
 ) = when (val applied = AppliedSdpType.of(type)) {
@@ -26,11 +26,11 @@ internal suspend fun RtcPeerConnection.setRemoteDescription(
 }
 
 /** A candidate for the one section there is. */
-internal suspend fun RtcPeerConnection.addIceCandidate(
+internal suspend fun PeerConnection.addIceCandidate(
     line: String,
     generation: CandidateGeneration = CandidateGeneration.Untagged,
 ) = addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByIndex(0), generation))
 
 /** The lines among what it trickles. */
-internal val RtcPeerConnection.candidateLines: Flow<String>
+internal val PeerConnection.candidateLines: Flow<String>
     get() = localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }

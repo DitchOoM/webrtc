@@ -71,7 +71,7 @@ class RealUdpTransferTest {
                 }
             repeat(messages) { file.send(message(messageBytes, it.toByte())) }
             file.close()
-            assertEquals(Triple(messages, 0, ChannelEnd.InOrder(Side.Peer)), received.await())
+            assertEquals(Triple(messages, 0, ChannelEnd.Closed(Side.Peer)), received.await())
 
             sender.close()
             receiver.close()

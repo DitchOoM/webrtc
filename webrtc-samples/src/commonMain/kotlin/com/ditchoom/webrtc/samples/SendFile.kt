@@ -3,8 +3,8 @@ package com.ditchoom.webrtc.samples
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.createDataChannel
 
 /** What became of a file on the receiving side. */
@@ -25,7 +25,7 @@ sealed interface Received {
  * while too much is on its way. [progress] gets what has left this side.
  */
 suspend fun sendFile(
-    pc: RtcPeerConnection,
+    pc: PeerConnection,
     name: String,
     chunks: Iterator<ReadBuffer>,
     progress: (Long) -> Unit,
@@ -53,5 +53,5 @@ suspend fun receiveFile(
                 write(message.bytes)
             }
         }
-    return if (end is ChannelEnd.InOrder) Received.Complete(bytes) else Received.Truncated(bytes, end)
+    return if (end is ChannelEnd.Closed) Received.Complete(bytes) else Received.Truncated(bytes, end)
 }

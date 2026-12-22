@@ -44,7 +44,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
-import com.ditchoom.webrtc.sdp.DescriptionEndpoint
 import com.ditchoom.webrtc.sdp.Fingerprint
 import com.ditchoom.webrtc.sdp.JsepCheck
 import com.ditchoom.webrtc.sdp.JsepError
@@ -91,7 +90,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * The [RtcPeerConnection] this library implements itself, on every target that has UDP.
+ * The [PeerConnection] this library implements itself, on every target that has UDP.
  *
  * It is the negotiation: descriptions, credentials and candidates, under one mutex. Everything on the wire belongs to one
  * [SessionMachine] on one loop, which this class reaches by posting commands and hears from through [SessionEvents]. The loop is the
@@ -110,14 +109,14 @@ import kotlin.time.Instant
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  */
 @InternalWebRtcApi
-@OptIn(ExternalRtcPeerConnectionImplementation::class)
+@OptIn(ExternalPeerConnectionImplementation::class)
 public class NativePeerConnection(
     private val scope: CoroutineScope,
     private val network: IceNetwork,
     private val gathering: IceGatheringPolicy,
     private val dtls: PureKotlinDtls = PureKotlinDtls(),
     private val config: PeerConnectionConfig = PeerConnectionConfig.Default,
-) : RtcPeerConnection {
+) : PeerConnection {
     /** What became of the data channels. */
     private sealed interface ChannelsUp {
         class Open(
@@ -214,7 +213,7 @@ public class NativePeerConnection(
 
         /** A provisional answer has settled the exchange, and [by] whoever gave it the final one is still to come. */
         class Provisional(
-            val by: DescriptionEndpoint,
+            val by: Side,
         ) : Proposal
     }
 
@@ -228,7 +227,7 @@ public class NativePeerConnection(
     override val negotiation: StateFlow<Negotiation> get() = _negotiation
 
     private fun applied(
-        by: DescriptionEndpoint,
+        by: Side,
         description: Description,
     ) = _negotiation.update { it.after(by, description) }
 
@@ -331,7 +330,7 @@ public class NativePeerConnection(
             channelsUp.complete(ChannelsUp.Open(channels))
         }
 
-        private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.ClosedByPeer }
+        private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Peer) }
 
         override fun onChannel(config: DataChannelConfig): ChannelListener {
             val channel = SessionChannel(config, connectionState, endOf)
@@ -385,7 +384,7 @@ public class NativePeerConnection(
     }
 
     /** What every call says when there is no session any more. */
-    private fun closed() = WebRtcException((if (finished.isCompleted) finished.getCompleted() else ConnectionEnd.ClosedHere).kind())
+    private fun closed() = WebRtcException((if (finished.isCompleted) finished.getCompleted() else ConnectionEnd.Closed(Side.Here)).kind())
 
     /** Any state but the last one, which [over] sets and nothing changes. */
     private fun become(state: PeerConnectionState) = _connectionState.update { if (finished.isCompleted) it else state }
@@ -624,7 +623,7 @@ public class NativePeerConnection(
                 }
         }
 
-    // ------------------------------------------------------------------------------------------------ RtcPeerConnection
+    // ------------------------------------------------------------------------------------------------ PeerConnection
 
     /**
      * One step of the negotiation. It is not left half done: a caller that is cancelled is cancelled before it or after it.
@@ -659,8 +658,7 @@ public class NativePeerConnection(
         }
     }
 
-    private fun refusedIn(type: SdpType): Nothing =
-        throw wrongState(JsepError.InvalidTransition(jsep.signalingState, DescriptionEndpoint.Local, type))
+    private fun refusedIn(type: SdpType): Nothing = throw wrongState(JsepError.InvalidTransition(jsep.signalingState, Side.Here, type))
 
     /** The last texts written, which are the ones that can be applied (W3C `[[LastCreatedOffer]]` and `[[LastCreatedAnswer]]`). */
     private sealed interface Written {
@@ -679,7 +677,7 @@ public class NativePeerConnection(
     override suspend fun createAnswer(): Description.Answer = negotiate { writeAnswer() }
 
     private fun writeOffer(): Description.Offer {
-        checkState(DescriptionEndpoint.Local, SdpType.Offer)
+        checkState(Side.Here, SdpType.Offer)
         // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
         val sdp = jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
         lastOffer = Written.Text(sdp)
@@ -687,7 +685,7 @@ public class NativePeerConnection(
     }
 
     private fun writeAnswer(): Description.Answer {
-        checkState(DescriptionEndpoint.Local, SdpType.Answer)
+        checkState(Side.Here, SdpType.Answer)
         val params =
             when (val p = proposal) {
                 is Proposal.TheirOffer -> localParams(answered(p.peer), setupFor(p.peer))
@@ -704,12 +702,21 @@ public class NativePeerConnection(
 
     /** @throws WebRtcException when a description of this [type] cannot be applied now, whatever is in it. */
     private fun checkState(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
     ) {
         when (val verdict = jsep.check(endpoint, type)) {
             JsepCheck.Legal -> Unit
-            is JsepCheck.Refused -> throw wrongState(verdict.error)
+            is JsepCheck.Refused -> {
+                val error = verdict.error
+                throw if (endpoint == Side.Peer &&
+                    error is JsepError.InvalidTransition
+                ) {
+                    unusable(error.asRejectReason())
+                } else {
+                    wrongState(error)
+                }
+            }
         }
     }
 
@@ -753,7 +760,7 @@ public class NativePeerConnection(
     override suspend fun rollback(): Unit = describe { rollBack() }
 
     private suspend fun applyOurs(description: Description) {
-        checkState(DescriptionEndpoint.Local, description.type.sdpType)
+        checkState(Side.Here, description.type.sdpType)
         val last = if (description is Description.Offer) lastOffer else lastAnswer
         if (last !is Written.Text || last.sdp != description.sdp) throw wrongState(JsepError.NotOurDescription)
         val parsed = parseOrThrow(description.sdp)
@@ -764,7 +771,7 @@ public class NativePeerConnection(
             is Description.Answer, is Description.ProvisionalAnswer ->
                 applyOurAnswer(credentials, parsed.transportSetup(Spokesman.EachSection), event)
         }
-        applied(DescriptionEndpoint.Local, description)
+        applied(Side.Here, description)
     }
 
     private suspend fun applyOurOffer(
@@ -821,14 +828,14 @@ public class NativePeerConnection(
             }
             is Proposal.Provisional -> {
                 val session = agreed as? Agreed.Session
-                if (p.by == DescriptionEndpoint.Remote || session == null) return applyJsep(event)
+                if (p.by == Side.Peer || session == null) return applyJsep(event)
                 if (role != session.role || credentials != session.generation.credentials) {
                     throw wrongState(JsepError.NotOurDescription)
                 }
             }
             Proposal.None, is Proposal.OurOffer -> return applyJsep(event)
         }
-        answeredWith(event.type, DescriptionEndpoint.Local)
+        answeredWith(event.type, Side.Here)
         applyJsep(event)
     }
 
@@ -848,14 +855,14 @@ public class NativePeerConnection(
 
     private fun answeredWith(
         type: AppliedSdpType,
-        by: DescriptionEndpoint,
+        by: Side,
     ) {
         proposal = if (type == AppliedSdpType.PrAnswer) Proposal.Provisional(by) else Proposal.None
     }
 
     override suspend fun setRemoteDescription(description: Description): Unit =
         describe {
-            checkState(DescriptionEndpoint.Remote, description.type.sdpType)
+            checkState(Side.Peer, description.type.sdpType)
             val parsed = parseOrThrow(description.sdp)
             val peer = PeerTerms.of(parsed, spokesman(description))
             val event = JsepEvent.SetRemoteDescription.Apply(description.type, parsed)
@@ -863,7 +870,7 @@ public class NativePeerConnection(
                 is Description.Offer -> applyTheirOffer(peer, event)
                 is Description.Answer, is Description.ProvisionalAnswer -> applyTheirAnswer(peer, event)
             }
-            applied(DescriptionEndpoint.Remote, description)
+            applied(Side.Peer, description)
         }
 
     /** Before the first answer every section of a bundle still speaks for itself. */
@@ -898,13 +905,13 @@ public class NativePeerConnection(
         val announced =
             when (val p = proposal) {
                 is Proposal.OurOffer -> p.announced
-                is Proposal.Provisional -> if (p.by == DescriptionEndpoint.Remote) this.announced else null
+                is Proposal.Provisional -> if (p.by == Side.Peer) this.announced else null
                 Proposal.None, is Proposal.TheirOffer -> null
             } ?: return applyJsep(event)
         val role = ourRoleAgainst(peer)
         if (proposal is Proposal.OurOffer) refuseOtherRestartThan(announced, peer)
         settle(announced, peer, heldCandidates(), role)
-        answeredWith(event.type, DescriptionEndpoint.Remote)
+        answeredWith(event.type, Side.Peer)
         applyJsep(event)
     }
 
@@ -949,7 +956,7 @@ public class NativePeerConnection(
     }
 
     private suspend fun rollBack() {
-        checkState(DescriptionEndpoint.Local, SdpType.Rollback)
+        checkState(Side.Here, SdpType.Rollback)
         (proposal as? Proposal.OurOffer)?.let { undo(it.announced) }
         withdrawn()
     }
@@ -1310,7 +1317,7 @@ public class NativePeerConnection(
                 }
                 step { (certificate as? Certificate.AtHand)?.key?.close() }
                 certificate = Certificate.NotMade
-                over(ConnectionEnd.ClosedHere)
+                over(ConnectionEnd.Closed(Side.Here))
             }
         }
 

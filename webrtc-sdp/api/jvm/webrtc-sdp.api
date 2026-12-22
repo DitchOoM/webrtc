@@ -1,3 +1,11 @@
+public final class com/ditchoom/webrtc/Side : java/lang/Enum {
+	public static final field Here Lcom/ditchoom/webrtc/Side;
+	public static final field Peer Lcom/ditchoom/webrtc/Side;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/Side;
+	public static fun values ()[Lcom/ditchoom/webrtc/Side;
+}
+
 public final class com/ditchoom/webrtc/sdp/AppliedSdpType : java/lang/Enum {
 	public static final field Answer Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
 	public static final field Companion Lcom/ditchoom/webrtc/sdp/AppliedSdpType$Companion;
@@ -11,14 +19,6 @@ public final class com/ditchoom/webrtc/sdp/AppliedSdpType : java/lang/Enum {
 
 public final class com/ditchoom/webrtc/sdp/AppliedSdpType$Companion {
 	public final fun of (Lcom/ditchoom/webrtc/sdp/SdpType;)Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-}
-
-public final class com/ditchoom/webrtc/sdp/DescriptionEndpoint : java/lang/Enum {
-	public static final field Local Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static final field Remote Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static fun values ()[Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
 }
 
 public abstract interface annotation class com/ditchoom/webrtc/sdp/InternalSdpApi : java/lang/annotation/Annotation {
@@ -35,9 +35,9 @@ public final class com/ditchoom/webrtc/sdp/JsepError$AssociationEnding : com/dit
 }
 
 public final class com/ditchoom/webrtc/sdp/JsepError$InvalidTransition : com/ditchoom/webrtc/sdp/JsepError {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/SdpType;)V
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/Side;Lcom/ditchoom/webrtc/sdp/SdpType;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getEndpoint ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
+	public final fun getEndpoint ()Lcom/ditchoom/webrtc/Side;
 	public final fun getFrom ()Lcom/ditchoom/webrtc/sdp/SignalingState;
 	public final fun getType ()Lcom/ditchoom/webrtc/sdp/SdpType;
 	public fun hashCode ()I
@@ -128,6 +128,22 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NoUsableFingerprint :
 
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NotText : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$NotText;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$OutOfTurn : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/SdpType;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public final fun getType ()Lcom/ditchoom/webrtc/sdp/SdpType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$RefusedByBrowser : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$RefusedByBrowser;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

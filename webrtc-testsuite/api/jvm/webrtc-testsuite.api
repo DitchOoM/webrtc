@@ -102,8 +102,8 @@ public final class com/ditchoom/webrtc/testsuite/harness/NetworkImpairment$Compa
 }
 
 public final class com/ditchoom/webrtc/testsuite/harness/WebRtcHarnessConnection {
-	public final fun getAnswerer ()Lcom/ditchoom/webrtc/RtcPeerConnection;
-	public final fun getOfferer ()Lcom/ditchoom/webrtc/RtcPeerConnection;
+	public final fun getAnswerer ()Lcom/ditchoom/webrtc/PeerConnection;
+	public final fun getOfferer ()Lcom/ditchoom/webrtc/PeerConnection;
 	public final fun getSelectedPair ()Lcom/ditchoom/webrtc/ice/CandidatePair;
 }
 

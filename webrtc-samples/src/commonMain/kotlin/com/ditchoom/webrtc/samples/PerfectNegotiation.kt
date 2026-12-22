@@ -2,7 +2,7 @@ package com.ditchoom.webrtc.samples
 
 import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.NegotiationNeed
-import com.ditchoom.webrtc.RtcPeerConnection
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.WebRtcErrorKind
 import com.ditchoom.webrtc.WebRtcException
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  * wins. Runs in [scope], which must be confined to one thread, as a page's or a main thread's is.
  */
 class PerfectNegotiation(
-    private val pc: RtcPeerConnection,
+    private val pc: PeerConnection,
     private val signaling: Signaling,
     private val polite: Boolean,
     scope: CoroutineScope,

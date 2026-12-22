@@ -1,7 +1,7 @@
 package com.ditchoom.webrtc.samples
 
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.createDataChannel
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +29,7 @@ suspend fun helloPeers(
     bob.close()
 }
 
-private suspend fun answerOneQuestion(bob: RtcPeerConnection) {
+private suspend fun answerOneQuestion(bob: PeerConnection) {
     val channel = bob.incomingDataChannels.receive()
     val end =
         channel.receiveEach { question ->

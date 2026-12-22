@@ -26,11 +26,11 @@ internal class ChannelsOnWire(
 )
 
 /** A [DataChannel] of a [NativePeerConnection] in the state [connection]. It has no stream until [open], or [onOpened] for one of the peer's. */
-@OptIn(ExternalRtcPeerConnectionImplementation::class, ExperimentalCoroutinesApi::class)
+@OptIn(ExternalPeerConnectionImplementation::class, ExperimentalCoroutinesApi::class)
 internal class SessionChannel(
     override val config: DataChannelConfig,
     private val connection: StateFlow<PeerConnectionState>,
-    private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.ClosedHere },
+    private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Here) },
 ) : DataChannel,
     ChannelListener {
     override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
@@ -58,9 +58,9 @@ internal class SessionChannel(
     override fun onClosed(ending: ChannelEnding) =
         closed(
             when (ending) {
-                ChannelEnding.ClosedHere -> ChannelEnd.InOrder(Side.Here)
-                ChannelEnding.ClosedByPeer -> ChannelEnd.InOrder(Side.Peer)
-                is ChannelEnding.Refused -> ChannelEnd.Failed(WebRtcErrorKind.UsedWrongly.ChannelRefused(ending.refusal))
+                ChannelEnding.ClosedHere -> ChannelEnd.Closed(Side.Here)
+                ChannelEnding.ClosedByPeer -> ChannelEnd.Closed(Side.Peer)
+                is ChannelEnding.Refused -> ChannelEnd.Refused(ending.refusal)
                 is ChannelEnding.AssociationOver -> endOf(ending.end).forItsChannels()
             },
         )
@@ -90,7 +90,7 @@ internal class SessionChannel(
         when (val s = _state.value) {
             is DataChannelState.Closed -> WebRtcException(s.end.kind(), e)
             DataChannelState.Connecting, is DataChannelState.Open ->
-                e.cause as? WebRtcException ?: WebRtcException(WebRtcErrorKind.ClosedHere, e)
+                e.cause as? WebRtcException ?: WebRtcException(WebRtcErrorKind.Closed(Side.Here), e)
         }
 
     /** Waits for [ready], and throws when the path is lost first: nobody but the application can bring it back. */
@@ -119,7 +119,7 @@ internal class SessionChannel(
                 }
             }.first { it != null }
         when (outcome) {
-            is DataChannelState.Closed -> outcome.end.unlessInOrder()
+            is DataChannelState.Closed -> outcome.end.unlessClosed()
             is Waited.Lost -> throw WebRtcException(outcome.state.why.kind())
         }
     }
@@ -131,7 +131,7 @@ internal class SessionChannel(
     }
 
     override suspend fun close() {
-        if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Closed(ChannelEnd.InOrder(Side.Here))) &&
+        if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Closed(ChannelEnd.Closed(Side.Here))) &&
             opened.isCompleted
         ) {
             opened.getCompleted().close()
@@ -140,6 +140,6 @@ internal class SessionChannel(
 }
 
 /** A channel that was closed still sends what it has taken; under any other end it is lost. */
-internal fun ChannelEnd.unlessInOrder() {
-    if (this !is ChannelEnd.InOrder) throw WebRtcException(kind())
+internal fun ChannelEnd.unlessClosed() {
+    if (this !is ChannelEnd.Closed) throw WebRtcException(kind())
 }

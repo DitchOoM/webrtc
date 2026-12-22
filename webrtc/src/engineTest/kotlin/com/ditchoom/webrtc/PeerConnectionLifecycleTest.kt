@@ -55,7 +55,7 @@ class PeerConnectionLifecycleTest {
 
             // Liveness: connectionState reaches Closed (does not hang at Connecting) — DEF-4.
             assertEquals(
-                PeerConnectionState.Closed.Here,
+                PeerConnectionState.Closed(Side.Here),
                 withTimeoutOrNull(5.seconds) { pc.connectionState.first { it is PeerConnectionState.Closed } },
             )
             // A pending channel's send fails fast with the typed close vocabulary, never suspends forever.

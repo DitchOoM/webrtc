@@ -234,8 +234,8 @@ close-out fixed what that commitment actually means, so Phase 2 (media) does not
   `IceFailureReason`, `SctpFailureReason`, `SdpRejectReason`, `JsepError`, and `SctpRejectReason` all
   carry this rule. Phase 2 adds `PeerConnectionFailureReason.Media` under it rather than widening
   `Internal`, whose cause stays a diagnostic and is never a discriminant (§6).
-- **Adding a member to `RtcPeerConnection` is allowed.** It is marked
-  `@SubclassOptInRequired(ExternalRtcPeerConnectionImplementation::class)`. Sealing would say this more
+- **Adding a member to `PeerConnection` is allowed.** It is marked
+  `@SubclassOptInRequired(ExternalPeerConnectionImplementation::class)`. Sealing would say this more
   directly, but Kotlin treats every multiplatform source set as its own module, so a `commonMain` sealed
   interface cannot be implemented by `BrowserPeerConnection` in `jsMain`. The opt-in marker is the
   equivalent that survives that: implementing it is a deliberate act that accepts Phase-2 additions;

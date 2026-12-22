@@ -6,7 +6,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 
 /**
  * A session description as it crosses the application's signalling (W3C `RTCSessionDescription`): what it is, and its SDP text. A rollback
- * describes nothing and is a call of its own, [RtcPeerConnection.rollback].
+ * describes nothing and is a call of its own, [PeerConnection.rollback].
  */
 public sealed interface Description {
     public val sdp: String
@@ -61,7 +61,7 @@ public sealed interface Description {
          * The description a signalling message carries, from its two texts: [type] is `offer`, `answer` or `pranswer`, as in a browser's
          * `RTCSessionDescription`. [typeName] and [sdp] are the way back.
          *
-         * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly.UnusableDescription] for any other word. The text itself is read when
+         * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableDescription] for any other word. The text itself is read when
          *   the description is applied.
          */
         public fun of(

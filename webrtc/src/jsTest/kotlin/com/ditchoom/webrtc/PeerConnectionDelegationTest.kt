@@ -22,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The W6 browser-delegation Karma test: drives two real in-browser `RTCPeerConnection`s through our
- * [RtcPeerConnection] delegation (offer/answer, trickle, a data-channel message) over a localhost
+ * [PeerConnection] delegation (offer/answer, trickle, a data-channel message) over a localhost
  * loopback — proving [webRtc] maps our API onto the browser's own
  * `RTCPeerConnection` (ARCHITECTURE §1.1: the one target we wrap).
  *
@@ -73,8 +73,8 @@ class PeerConnectionDelegationTest {
 
     private fun trickle(
         scope: CoroutineScope,
-        from: RtcPeerConnection,
-        to: RtcPeerConnection,
+        from: PeerConnection,
+        to: PeerConnection,
     ) {
         scope.launch {
             from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }

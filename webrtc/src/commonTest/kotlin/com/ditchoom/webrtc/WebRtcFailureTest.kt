@@ -59,8 +59,8 @@ class WebRtcFailureTest {
     fun every_end_has_its_kind() {
         val abort = PeerConnectionFailureReason.Sctp(SctpFailureReason.AbortReceived)
         val silence = PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeTimeout)
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, ConnectionEnd.ClosedHere.kind())
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.ClosedIt, ConnectionEnd.ClosedByPeer.kind())
+        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), ConnectionEnd.Closed(Side.Here).kind())
+        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Peer), ConnectionEnd.Closed(Side.Peer).kind())
         assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.Failed(abort), ConnectionEnd.Failed(abort).kind())
         assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Network(silence), ConnectionEnd.Failed(silence).kind())
     }

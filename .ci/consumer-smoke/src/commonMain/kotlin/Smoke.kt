@@ -3,7 +3,7 @@ package consumer.smoke
 import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.HostNames
 import com.ditchoom.webrtc.PeerConnectionState
-import com.ditchoom.webrtc.RtcPeerConnection
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.WebRtcSupport
 import com.ditchoom.webrtc.createDataChannel
 import com.ditchoom.webrtc.ice.IceServer
@@ -65,7 +65,7 @@ object Smoke {
         }
 
     /** The data-channel shapes a consumer opens: reliable/ordered by default, and an unordered one. */
-    suspend fun dataChannels(pc: RtcPeerConnection): List<DataChannel> =
+    suspend fun dataChannels(pc: PeerConnection): List<DataChannel> =
         listOf(
             pc.createDataChannel("control"),
             pc.createDataChannel("telemetry") { delivery = DeliveryOrder.Unordered },

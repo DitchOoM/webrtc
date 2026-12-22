@@ -39,7 +39,7 @@ class LostPathTest {
         net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
     }
 
-    private suspend fun RtcPeerConnection.lost() = connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
+    private suspend fun PeerConnection.lost() = connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
 
     @Test
     fun aLostPathIsNoEndUntilThePatienceIsOver() =
@@ -56,7 +56,7 @@ class LostPathTest {
 
             val end = receiving.await()
             assertEquals(30_000, currentTime - lostAt)
-            assertEquals<ChannelEnd>(ChannelEnd.Failed(WebRtcErrorKind.Network(expired)), end)
+            assertEquals<ChannelEnd>(ChannelEnd.Failed(expired), end)
             assertEquals<PeerConnectionState>(PeerConnectionState.Failed(expired), p.alice.connectionState.value)
             assertTrue(
                 p.alice.incomingDataChannels
@@ -87,7 +87,7 @@ class LostPathTest {
             launch { p.negotiate() }
             val lost = p.alice.lost()
             val lostAt = currentTime
-            assertEquals<ChannelEnd>(ChannelEnd.Failed(lost.why.kind()), chat.receiveEach { })
+            assertEquals<ChannelEnd>(ChannelEnd.Failed(lost.why), chat.receiveEach { })
             assertEquals(5_000, currentTime - lostAt)
             assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { p.alice.awaitConnected() }.kind)
         }

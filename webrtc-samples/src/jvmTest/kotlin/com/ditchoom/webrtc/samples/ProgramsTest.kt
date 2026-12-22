@@ -7,8 +7,8 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.HostNames
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcSupport
@@ -50,7 +50,7 @@ class ProgramsTest {
         with { webRtc ->
             val heard = ArrayList<String>()
             coroutineScope { helloPeers(this, webRtc) { heard += it } }
-            assertEquals(listOf("hello, too", "InOrder(by=Peer)"), heard)
+            assertEquals(listOf("hello, too", "Closed(by=Peer)"), heard)
         }
 
     @Test
@@ -142,7 +142,7 @@ class ProgramsTest {
 
     /** One question and its answer; hanging up is what ends the server's side. */
     private suspend fun ask(
-        pc: RtcPeerConnection,
+        pc: PeerConnection,
         signaling: Signaling,
         question: String,
     ): String =
@@ -166,7 +166,7 @@ class ProgramsTest {
                     if (message is ReceivedMessage.Text) answer = message.text
                     channel.close()
                 }
-            assertEquals(ChannelEnd.InOrder(Side.Here), end)
+            assertEquals(ChannelEnd.Closed(Side.Here), end)
             pc.close()
             signals.cancel()
             answer

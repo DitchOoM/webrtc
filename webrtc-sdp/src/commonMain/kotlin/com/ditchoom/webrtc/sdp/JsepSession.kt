@@ -2,14 +2,9 @@
 
 package com.ditchoom.webrtc.sdp
 
+import com.ditchoom.webrtc.Side
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
-
-/** Which side of the exchange a description came from (`setLocalDescription` vs `setRemoteDescription`). */
-public enum class DescriptionEndpoint {
-    Local,
-    Remote,
-}
 
 /**
  * An event fed to a [JsepSession] (sans-io: the app/signaling seam owns I/O; the core owns truth).
@@ -71,7 +66,7 @@ public sealed interface JsepOutput {
      */
     @InternalSdpApi
     public data class DescriptionApplied(
-        public val endpoint: DescriptionEndpoint,
+        public val endpoint: Side,
         public val type: AppliedSdpType,
     ) : JsepOutput
 
@@ -119,7 +114,7 @@ public sealed interface JsepError {
     /** The (endpoint, type) is not a legal edge out of [from] in the offer/answer table (RFC 8829 §3.5.1). */
     public class InvalidTransition(
         public val from: SignalingState,
-        public val endpoint: DescriptionEndpoint,
+        public val endpoint: Side,
         public val type: SdpType,
     ) : JsepError {
         override fun equals(other: Any?): Boolean =
@@ -202,16 +197,16 @@ public class JsepSession internal constructor(
         @Suppress("UNUSED_PARAMETER") now: Instant,
     ): List<JsepOutput> =
         when (event) {
-            is JsepEvent.SetLocalDescription.Apply -> applyDescription(DescriptionEndpoint.Local, event.type, event.description)
-            JsepEvent.SetLocalDescription.Rollback -> rollback(DescriptionEndpoint.Local)
-            is JsepEvent.SetRemoteDescription.Apply -> applyDescription(DescriptionEndpoint.Remote, event.type, event.description)
-            JsepEvent.SetRemoteDescription.Rollback -> rollback(DescriptionEndpoint.Remote)
+            is JsepEvent.SetLocalDescription.Apply -> applyDescription(Side.Here, event.type, event.description)
+            JsepEvent.SetLocalDescription.Rollback -> rollback(Side.Here)
+            is JsepEvent.SetRemoteDescription.Apply -> applyDescription(Side.Peer, event.type, event.description)
+            JsepEvent.SetRemoteDescription.Rollback -> rollback(Side.Peer)
             JsepEvent.Close -> close()
         }
 
     /** Whether a description of this [type] can be applied now, from its type alone, before anybody looks into it (RFC 9429 §5.5 and §5.6). */
     public fun check(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
     ): JsepCheck {
         val from = signalingState
@@ -223,7 +218,7 @@ public class JsepSession internal constructor(
     }
 
     private fun applyDescription(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: AppliedSdpType,
         description: SessionDescription,
     ): List<JsepOutput> =
@@ -232,8 +227,8 @@ public class JsepSession internal constructor(
             if (glare) localDescription = currentLocal
             // Commit the description effect before announcing the transition.
             when (endpoint) {
-                DescriptionEndpoint.Local -> localDescription = description
-                DescriptionEndpoint.Remote -> remoteDescription = description
+                Side.Here -> localDescription = description
+                Side.Peer -> remoteDescription = description
             }
             val outputs = commit(to, JsepOutput.DescriptionApplied(endpoint, type))
             if (glare) listOf(JsepOutput.LocalOfferRolledBack) + outputs else outputs
@@ -244,7 +239,7 @@ public class JsepSession internal constructor(
      * is none to take: rollback restores ALL pending changes to the last stable snapshot — both sides, not
      * just the rolled-back one, and not to null.
      */
-    private fun rollback(endpoint: DescriptionEndpoint): List<JsepOutput> =
+    private fun rollback(endpoint: Side): List<JsepOutput> =
         onLegalEdge(endpoint, SdpType.Rollback) { to ->
             localDescription = currentLocal
             remoteDescription = currentRemote
@@ -261,7 +256,7 @@ public class JsepSession internal constructor(
      * table anyway, so without this a closed session would blame the transition instead of the close.
      */
     private fun onLegalEdge(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
         accepted: (SignalingState) -> List<JsepOutput>,
     ): List<JsepOutput> {
@@ -316,12 +311,12 @@ public class JsepSession internal constructor(
          */
         fun transitionTo(
             from: SignalingState,
-            endpoint: DescriptionEndpoint,
+            endpoint: Side,
             type: SdpType,
         ): SignalingState? =
             when (endpoint) {
-                DescriptionEndpoint.Local -> localTransition(from, type)
-                DescriptionEndpoint.Remote -> remoteTransition(from, type)
+                Side.Here -> localTransition(from, type)
+                Side.Peer -> remoteTransition(from, type)
             }
 
         fun localTransition(

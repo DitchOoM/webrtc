@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The wasmJs mirror of the js browser-delegation Karma test: two real in-browser `RTCPeerConnection`s
- * driven through our wasmJs [RtcPeerConnection] delegation (offer/answer, trickle, a data-channel
+ * driven through our wasmJs [PeerConnection] delegation (offer/answer, trickle, a data-channel
  * message) over a localhost loopback — proving [webRtc] maps our
  * API onto the browser's own `RTCPeerConnection` through the `@JsFun`/`JsString` wasm-interop bridge
  * (ARCHITECTURE §1.1). This is the runtime validation of the W6 wasmJs follow-up.
@@ -79,8 +79,8 @@ class PeerConnectionDelegationTest {
 
     private fun trickle(
         scope: CoroutineScope,
-        from: RtcPeerConnection,
-        to: RtcPeerConnection,
+        from: PeerConnection,
+        to: PeerConnection,
     ) {
         scope.launch {
             from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }

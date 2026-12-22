@@ -4,7 +4,7 @@ package com.ditchoom.webrtc
 public sealed interface HostNames {
     /**
      * The peer is told a name in place of each address of this host, as a browser does, and its names are looked up. An address that
-     * can get no name is left out and reported in [RtcPeerConnection.diagnostics]; it is never told instead, because that is a decision about
+     * can get no name is left out and reported in [PeerConnection.diagnostics]; it is never told instead, because that is a decision about
      * privacy and the application's to take: `ownStack { hostNames = HostNames.ResolvedOnly }`. A session that failed because no address could
      * be told says so ([PeerConnectionFailureReason.HostAddressesWithheld]).
      *

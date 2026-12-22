@@ -32,7 +32,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * so its type is the app's to know and ours to pass through intact. Branch on the variant; read the
  * `cause` to diagnose, never to decide.
  *
- * Delivery is **lossy on purpose** — see [RtcPeerConnection.diagnostics]. A diagnostic channel that can
+ * Delivery is **lossy on purpose** — see [PeerConnection.diagnostics]. A diagnostic channel that can
  * stall the session it describes is worse than no diagnostic channel.
  */
 public sealed interface SessionDiagnostic {
@@ -171,7 +171,7 @@ public sealed interface SessionDiagnostic {
 
     /**
      * The peer's offer met our own, which had no answer yet (glare), and ours was rolled back in favour of it, as a browser does. What our
-     * offer wanted is still to be had: [RtcPeerConnection.negotiationNeeded] says when.
+     * offer wanted is still to be had: [PeerConnection.negotiationNeeded] says when.
      */
     public data object LocalOfferRolledBack : SessionDiagnostic
 

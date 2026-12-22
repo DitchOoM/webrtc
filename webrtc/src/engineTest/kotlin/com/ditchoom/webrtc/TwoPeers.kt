@@ -101,7 +101,7 @@ internal class TwoPeers(
 }
 
 /** Hears the [candidates] of the other side that arrive. One that comes after this connection is over is late, as on any signalling channel. */
-internal suspend fun RtcPeerConnection.hearAll(
+internal suspend fun PeerConnection.hearAll(
     candidates: ReceiveChannel<IceTrickle>,
     arrives: (IceTrickle) -> Boolean = { true },
 ) {

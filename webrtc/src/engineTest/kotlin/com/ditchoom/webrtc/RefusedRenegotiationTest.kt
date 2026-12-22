@@ -109,15 +109,18 @@ class RefusedRenegotiationTest {
         val answered = ArrayList<String>()
         backgroundScope.launch { theirs.receiveEach { answered += it.contentAsString() } }
         backgroundScope.launch { runCatching { theirs.send("after") } }
-        val why = WebRtcErrorKind.Peer.Failed(PeerConnectionFailureReason.Dtls(demand.reason))
-        assertEquals(why, kindOf("$demand at $refuser") { channel.send("after") })
-        assertEquals(why, kindOf { refusing.createDataChannel(DataChannelConfig(label = "another")) })
+        val why = PeerConnectionFailureReason.Dtls(demand.reason)
+        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.Failed(why), kindOf("$demand at $refuser") { channel.send("after") })
+        assertEquals<WebRtcErrorKind>(
+            WebRtcErrorKind.Peer.Failed(why),
+            kindOf { refusing.createDataChannel(DataChannelConfig(label = "another")) },
+        )
         assertEquals<ChannelEnd>(ChannelEnd.Failed(why), ended.await(), "$demand at $refuser: receiving says why, too")
         testScheduler.runCurrent()
         assertTrue(ended.isCompleted, "$demand at $refuser: its channel is over")
         assertTrue(accepting.isCompleted, "$demand at $refuser: no channel comes any more")
         val other = if (refuser == Refuser.Answerer) p.alice else p.bob
-        assertEquals(PeerConnectionState.Closed.ByPeer, other.connectionState.value, "$demand at $refuser: the other one is told")
+        assertEquals(PeerConnectionState.Closed(Side.Peer), other.connectionState.value, "$demand at $refuser: the other one is told")
         delay(60_000)
         assertEquals(written, wires.getValue(refuser).recordsSent, "$demand at $refuser: nothing is written to the association")
         assertEquals(emptyList(), answered + heardByAlice, "$demand at $refuser: nothing is read from it")

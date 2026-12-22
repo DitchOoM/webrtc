@@ -63,9 +63,9 @@ class SessionEndAndIdentityTest {
             val at = currentTime
             job.cancelAndJoin()
 
-            assertEquals(PeerConnectionState.Closed.Here, p.alice.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), p.alice.connectionState.value)
             assertTrue(net.openEnds.none { it == addressOf("10.0.0.1", 4000) }, "her end is closed: ${net.openEnds}")
-            p.bob.connectionState.first { it == PeerConnectionState.Closed.ByPeer }
+            p.bob.connectionState.first { it == PeerConnectionState.Closed(Side.Peer) }
             assertEquals(at, currentTime, "bob heard the shutdown, he did not wait for consent to expire")
             p.alice.close() // still allowed, and does nothing
         }
@@ -82,7 +82,7 @@ class SessionEndAndIdentityTest {
             val at = currentTime
             p.alice.close()
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - at)
-            assertEquals(PeerConnectionState.Closed.Here, p.alice.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), p.alice.connectionState.value)
         }
 
     @Test

@@ -100,12 +100,12 @@ class DataChannelTest {
             ours.close()
             val received = theirs.receiveAll()
             assertEquals((1..20).map { "$it" }, received.texts)
-            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), received.end)
-            assertEquals(DataChannelState.Closed(ChannelEnd.InOrder(Side.Peer)), theirs.state.value)
-            assertEquals(DataChannelState.Closed(ChannelEnd.InOrder(Side.Here)), ours.state.value)
-            assertEquals(WebRtcErrorKind.Peer.ClosedIt, kindOf { theirs.send("late") })
-            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { ours.send("late") })
-            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Here), ours.receiveAll().end)
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), received.end)
+            assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Peer)), theirs.state.value)
+            assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Here)), ours.state.value)
+            assertEquals(WebRtcErrorKind.Closed(Side.Peer), kindOf { theirs.send("late") })
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { ours.send("late") })
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.receiveAll().end)
             assertIs<PeerConnectionState.Connected>(p.bob.connectionState.value)
         }
 
@@ -137,7 +137,7 @@ class DataChannelTest {
             p.negotiate()
             TwoPeers.connected(p.bob)
             p.alice.close()
-            assertEquals(PeerConnectionState.Closed.ByPeer, p.bob.connectionState.first { it is PeerConnectionState.Closed })
+            assertEquals(PeerConnectionState.Closed(Side.Peer), p.bob.connectionState.first { it is PeerConnectionState.Closed })
             assertEquals(Negotiation.Closed, p.bob.negotiation.value)
             assertEquals(NegotiationNeed.NotNeeded, p.bob.negotiationNeeded.value)
             val calls =
@@ -148,7 +148,7 @@ class DataChannelTest {
                     { p.bob.createDataChannel() },
                     { p.bob.rollback() },
                 )
-            for (call in calls) assertEquals(WebRtcErrorKind.Peer.ClosedIt, kindOf { call() })
+            for (call in calls) assertEquals(WebRtcErrorKind.Closed(Side.Peer), kindOf { call() })
             delay(10_000)
             assertTrue(
                 p.bob.incomingDataChannels
@@ -163,7 +163,7 @@ class DataChannelTest {
             )
             assertEquals(emptySet(), p.net.openEnds, "both have given everything back, and bob's application has done nothing")
             p.bob.close()
-            assertEquals(PeerConnectionState.Closed.ByPeer, p.bob.connectionState.value, "the first end stands")
+            assertEquals(PeerConnectionState.Closed(Side.Peer), p.bob.connectionState.value, "the first end stands")
         }
 
     /** Only the application can bring the connection back, so whoever sends is told, before the first connection and after. */
@@ -220,7 +220,7 @@ class DataChannelTest {
             val late = p.alice.createDataChannel(taken)
             val refused = DataChannelOpenRefusal.StreamIdInUse(StreamId(7))
             for (channel in listOf(early, late)) {
-                val end = ChannelEnd.Failed(WebRtcErrorKind.UsedWrongly.ChannelRefused(refused))
+                val end = ChannelEnd.Refused(refused)
                 assertEquals<ChannelEnd>(
                     end,
                     (channel.state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end,
@@ -257,9 +257,9 @@ class DataChannelTest {
             val given = p.alice.createDataChannel(DataChannelConfig(label = "given up"))
             val waiting = async { given.receiveAll() }
             given.close()
-            assertEquals(DataChannelState.Closed(ChannelEnd.InOrder(Side.Here)), given.state.value)
-            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Here), waiting.await().end)
-            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { given.send("x") })
+            assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Here)), given.state.value)
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), waiting.await().end)
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { given.send("x") })
             p.negotiate()
             TwoPeers.connected(p.alice)
         }
@@ -288,7 +288,7 @@ class DataChannelTest {
                     lent += it
                     if (it is ReceivedMessage.Binary) copies += it.copy()
                 }
-            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), end)
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), end)
             assertEquals(4, lent.size)
             for (message in lent.filterIsInstance<ReceivedMessage.Binary>()) {
                 assertEquals(7, message.size)

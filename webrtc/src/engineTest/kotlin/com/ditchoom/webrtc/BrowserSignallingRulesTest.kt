@@ -7,7 +7,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 
 /** Every cell of [SignallingCall] and every [ContentRule], held against this library one by one. */
 class BrowserSignallingRulesTest {
@@ -111,12 +110,10 @@ class BrowserSignallingRulesTest {
                         }
                         SignallingOutcome.InvalidState -> {
                             val before = at.pc.negotiation.value
-                            val kind = kindOf(what) { at.make(call) }
                             if (state == SignalingState.Closed) {
-                                assertEquals(WebRtcErrorKind.ClosedHere, kind, what)
+                                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), kindOf(what) { at.make(call) }, what)
                             } else {
-                                val error = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kind, what).why
-                                assertEquals(state, assertIs<JsepError.InvalidTransition>(error).from, what)
+                                assertEquals(state, refusingStateOf(what) { at.make(call) }, what)
                             }
                             assertEquals(before, at.pc.negotiation.value, "$what changes nothing")
                         }

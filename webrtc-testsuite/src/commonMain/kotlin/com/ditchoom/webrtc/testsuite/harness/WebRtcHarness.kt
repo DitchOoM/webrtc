@@ -14,13 +14,13 @@ import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
-import com.ditchoom.webrtc.ExternalRtcPeerConnectionImplementation
+import com.ditchoom.webrtc.ExternalPeerConnectionImplementation
 import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.NativePeerConnection
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionFailureReason
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.WebRtcException
 import com.ditchoom.webrtc.awaitConnected
@@ -396,7 +396,7 @@ public class WebRtcHarnessScope internal constructor(
             }
         }
 
-    private suspend fun RtcPeerConnection.awaitPair(): CandidatePair =
+    private suspend fun PeerConnection.awaitPair(): CandidatePair =
         when (val path = awaitConnected().path) {
             is SelectedPath.Known -> path.pair
             SelectedPath.Opaque -> error("both peers of a scenario are our own stack, which tells its pair")
@@ -406,17 +406,17 @@ public class WebRtcHarnessScope internal constructor(
 }
 
 /** One of the two peers as the scenario sees it. The kit does its signalling, and takes nothing out of its channels by that. */
-@OptIn(ExternalRtcPeerConnectionImplementation::class)
+@OptIn(ExternalPeerConnectionImplementation::class)
 private class ScenarioPeer(
     private val session: NativePeerConnection,
-) : RtcPeerConnection by session {
+) : PeerConnection by session {
     private val candidates = Channel<IceTrickle>(Channel.UNLIMITED)
     override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidates
 
     private val channels = Channel<DataChannel>(Channel.UNLIMITED)
     override val incomingDataChannels: ReceiveChannel<DataChannel> get() = channels
 
-    suspend fun trickleTo(peer: RtcPeerConnection) {
+    suspend fun trickleTo(peer: PeerConnection) {
         for (candidate in session.localIceCandidates) {
             candidates.trySend(candidate)
             peer.addIceCandidate(candidate)
@@ -461,14 +461,14 @@ private val NAT_BOB_PUBLIC = v4(203, 0, 113, 20)
 /**
  * A live, established two-peer harness scenario: the resolved [manifest], the ICE [selectedPair] (as the
  * offerer sees it — inspect `selectedPair.local.type` to assert `Relayed` under [WebRtcHarnessScope.relayOnly]),
- * and the two [RtcPeerConnection]s for direct data-channel exercise.
+ * and the two [PeerConnection]s for direct data-channel exercise.
  */
 public class WebRtcHarnessConnection internal constructor(
     @InternalTestsuiteApi
     public val manifest: HarnessManifest,
     public val selectedPair: CandidatePair,
-    public val offerer: RtcPeerConnection,
-    public val answerer: RtcPeerConnection,
+    public val offerer: PeerConnection,
+    public val answerer: PeerConnection,
 )
 
 /**

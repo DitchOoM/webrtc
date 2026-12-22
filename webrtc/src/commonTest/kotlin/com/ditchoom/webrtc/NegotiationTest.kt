@@ -1,8 +1,8 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.Negotiation.Settled
-import com.ditchoom.webrtc.sdp.DescriptionEndpoint.Local
-import com.ditchoom.webrtc.sdp.DescriptionEndpoint.Remote
+import com.ditchoom.webrtc.Side.Here
+import com.ditchoom.webrtc.Side.Peer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -20,26 +20,26 @@ class NegotiationTest {
     @Test
     fun eachStateHasItsDescriptions() {
         val new = Negotiation.Stable(Settled.Nothing)
-        val ours = new.after(Local, offer).after(Remote, answer)
-        val settled = Settled.Exchange(offer, answer, Local)
+        val ours = new.after(Here, offer).after(Peer, answer)
+        val settled = Settled.Exchange(offer, answer, Here)
         assertEquals(Negotiation.Stable(settled), ours)
         assertEquals(listOf(offer, answer), listOf(settled.local, settled.remote))
 
         val rows =
             mapOf(
                 ours to negotiationOf("stable", text(offer), text(answer), none, none),
-                ours.after(Local, next) to negotiationOf("have-local-offer", text(offer), text(answer), text(next), none),
-                ours.after(Remote, next) to negotiationOf("have-remote-offer", text(offer), text(answer), none, text(next)),
-                ours.after(Local, next).after(Remote, early) to
+                ours.after(Here, next) to negotiationOf("have-local-offer", text(offer), text(answer), text(next), none),
+                ours.after(Peer, next) to negotiationOf("have-remote-offer", text(offer), text(answer), none, text(next)),
+                ours.after(Here, next).after(Peer, early) to
                     negotiationOf("have-remote-pranswer", text(offer), text(answer), text(next), text(early)),
-                ours.after(Remote, next).after(Local, early) to
+                ours.after(Peer, next).after(Here, early) to
                     negotiationOf("have-local-pranswer", text(offer), text(answer), text(early), text(next)),
-                ours.after(Remote, next).after(Local, early).after(Local, last) to
+                ours.after(Peer, next).after(Here, early).after(Here, last) to
                     negotiationOf("stable", text(last), text(next), none, none),
                 Negotiation.Closed to negotiationOf("closed", text(offer), text(answer), none, none),
             )
         for ((mine, browsers) in rows) assertEquals(mine, browsers)
-        val theirs = (ours.after(Remote, next).after(Local, last) as Negotiation.Stable).settled as Settled.Exchange
+        val theirs = (ours.after(Peer, next).after(Here, last) as Negotiation.Stable).settled as Settled.Exchange
         assertEquals(listOf(last, next), listOf(theirs.local, theirs.remote))
     }
 }

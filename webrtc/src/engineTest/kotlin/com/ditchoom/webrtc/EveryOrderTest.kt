@@ -11,7 +11,6 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.delay
@@ -179,7 +178,7 @@ class EveryOrderTest {
                         me.offer = null
                         me.now(SignallingCall.SetRemoteAnswer)
                     } catch (e: WebRtcException) {
-                        assertIs<WebRtcErrorKind.UsedWrongly.UnusableDescription>(e.kind)
+                        assertIs<WebRtcErrorKind.Peer.UnusableDescription>(e.kind)
                         // It does not fit, and the offer still waits.
                     }
                 }
@@ -195,7 +194,7 @@ class EveryOrderTest {
             }
             test.testScheduler.runCurrent()
             // The other one is told by the association, when there is one, and is closed as if it had closed itself.
-            if (step.act == Act.Close && you.pc.connectionState.value == PeerConnectionState.Closed.ByPeer) {
+            if (step.act == Act.Close && you.pc.connectionState.value == PeerConnectionState.Closed(Side.Peer)) {
                 assertTrue(me.settled && you.settled)
                 you.state = SignalingState.Closed
             }
@@ -230,12 +229,11 @@ class EveryOrderTest {
                     }
                     SignallingOutcome.InvalidState -> {
                         if (peer.state == SignalingState.Closed) {
-                            val byPeer = peer.pc.connectionState.value == PeerConnectionState.Closed.ByPeer
-                            val end = if (byPeer) WebRtcErrorKind.Peer.ClosedIt else WebRtcErrorKind.ClosedHere
+                            val byPeer = peer.pc.connectionState.value == PeerConnectionState.Closed(Side.Peer)
+                            val end = if (byPeer) WebRtcErrorKind.Closed(Side.Peer) else WebRtcErrorKind.Closed(Side.Here)
                             assertEquals(end, kindOf("$call") { peer.pc.make(call) })
                         } else {
-                            val error = wrongStateOf("$call in ${peer.state}") { peer.pc.make(call) }
-                            assertEquals(peer.state, assertIs<JsepError.InvalidTransition>(error).from)
+                            assertEquals(peer.state, refusingStateOf("$call in ${peer.state}") { peer.pc.make(call) })
                         }
                     }
                 }

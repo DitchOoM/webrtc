@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 
 /** What one side trickles, and who reads it. */
 class TricklingTest {
-    private fun TestScope.told(pc: RtcPeerConnection): List<IceTrickle> {
+    private fun TestScope.told(pc: PeerConnection): List<IceTrickle> {
         val all = ArrayList<IceTrickle>()
         backgroundScope.launch { pc.localIceCandidates.receiveAsFlow().collect { all += it } }
         return all

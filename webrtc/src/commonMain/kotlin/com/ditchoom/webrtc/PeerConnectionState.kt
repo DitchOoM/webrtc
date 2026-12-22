@@ -69,7 +69,7 @@ public sealed interface PeerConnectionState {
      * There is no way to the peer at the moment, for [why]: none was found, or the one there was stopped answering (RFC 7675). The session is
      * not over: its data channels are still there, a send says that it cannot be sent, and [DataChannel.receiveEach] waits.
      *
-     * [RtcPeerConnection.restartIce] and an exchange of descriptions bring it back; [IceRestartPolicy] can ask for that by itself. Without
+     * [PeerConnection.restartIce] and an exchange of descriptions bring it back; [IceRestartPolicy] can ask for that by itself. Without
      * either it is over after [WebRtcConfig.lostPathPatience], as [Failed]. A server that answers clients has nothing to do here: a client that
      * has gone ends by itself.
      */
@@ -97,12 +97,17 @@ public sealed interface PeerConnectionState {
         override fun toString(): String = "Failed(why=$why)"
     }
 
-    /** The session was closed in order (W3C `closed`). It says nothing of a session that failed first: that one stays [Failed]. */
-    public sealed interface Closed : PeerConnectionState {
-        /** By this side. */
-        public data object Here : Closed
+    /**
+     * The session was closed in order (W3C `closed`), [by] one of the two sides. When it was the peer, everything it had sent has arrived. It
+     * says nothing of a session that failed first: that one stays [Failed].
+     */
+    public class Closed(
+        public val by: Side,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Closed && other.by == by
 
-        /** By the peer. Everything it had sent has arrived. */
-        public data object ByPeer : Closed
+        override fun hashCode(): Int = by.hashCode()
+
+        override fun toString(): String = "Closed(by=$by)"
     }
 }

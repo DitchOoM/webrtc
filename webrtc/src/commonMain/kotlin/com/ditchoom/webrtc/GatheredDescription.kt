@@ -10,7 +10,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * [setLocalDescription][RtcPeerConnection.setLocalDescription] for signalling that carries one offer and one answer and nothing else: waits
+ * [setLocalDescription][PeerConnection.setLocalDescription] for signalling that carries one offer and one answer and nothing else: waits
  * until the candidates have been gathered, and returns the description with all of them in it.
  *
  * ```
@@ -18,14 +18,14 @@ import kotlin.time.Duration.Companion.seconds
  * pc.setRemoteDescription(answer)
  * ```
  *
- * It takes the candidates out of [localIceCandidates][RtcPeerConnection.localIceCandidates], so an application uses this or trickles, and not
+ * It takes the candidates out of [localIceCandidates][PeerConnection.localIceCandidates], so an application uses this or trickles, and not
  * both. Trickling connects sooner. When the description begins no new ICE generation, the peer has its candidates already, and this returns
  * at once.
  *
  * @param patience how long to wait. A STUN or TURN server that does not answer would take half a minute; what there is by then is returned.
- * @throws WebRtcException as [setLocalDescription][RtcPeerConnection.setLocalDescription], and when the connection ends while it waits.
+ * @throws WebRtcException as [setLocalDescription][PeerConnection.setLocalDescription], and when the connection ends while it waits.
  */
-public suspend fun RtcPeerConnection.setLocalDescriptionAndGather(patience: Duration = 5.seconds): Description {
+public suspend fun PeerConnection.setLocalDescriptionAndGather(patience: Duration = 5.seconds): Description {
     val before = negotiation.value.lastLocal?.let { ufragOf(it.sdp) }
     val applied = setLocalDescription()
     val ufrag = ufragOf(applied.sdp)
@@ -40,7 +40,7 @@ private class Gathered(
     enum class End { Reached, NotWaitedFor }
 }
 
-private suspend fun RtcPeerConnection.gather(
+private suspend fun PeerConnection.gather(
     ufrag: String,
     patience: Duration,
 ): Gathered =
@@ -66,7 +66,7 @@ private suspend fun RtcPeerConnection.gather(
         Gathered(candidates, end)
     }
 
-private suspend fun RtcPeerConnection.untilOver(): ConnectionEnd =
+private suspend fun PeerConnection.untilOver(): ConnectionEnd =
     connectionState.first { it is PeerConnectionState.Failed || it is PeerConnectionState.Closed }.end()
 
 private fun CandidateGeneration.mayBe(ufrag: String): Boolean =

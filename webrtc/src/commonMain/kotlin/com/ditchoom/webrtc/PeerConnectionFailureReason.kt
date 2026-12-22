@@ -35,7 +35,7 @@ public sealed interface PeerConnectionFailureReason {
      * There is no way to the peer, and none of this host's own addresses was told to it: they are hidden behind names
      * ([HostNames.Published]), and no name could be had for them, for [why]. With `ownStack { hostNames = HostNames.ResolvedOnly }` the
      * addresses themselves are told; a STUN or TURN server helps as well. [ice] is what came of it. As with [Ice],
-     * [RtcPeerConnection.restartIce] tries again.
+     * [PeerConnection.restartIce] tries again.
      */
     public class HostAddressesWithheld(
         public val why: MdnsDeclineReason,

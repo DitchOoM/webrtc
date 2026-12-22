@@ -41,13 +41,13 @@ public class WebRtc internal constructor(
      * @param iceServers in place of the configured ones, for TURN credentials that are made anew for each connection.
      * @throws WebRtcException when this has been closed, or the browser does not take the [iceServers].
      */
-    public fun peerConnection(iceServers: List<IceServer> = config.iceServers): RtcPeerConnection {
-        if (!scope.isActive) throw WebRtcException(WebRtcErrorKind.ClosedHere)
+    public fun peerConnection(iceServers: List<IceServer> = config.iceServers): PeerConnection {
+        if (!scope.isActive) throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
         return platform.peerConnection(scope, iceServers)
     }
 
     /**
-     * Closes every connection, all at the same time and each as [RtcPeerConnection.close] does, and returns when they have given everything
+     * Closes every connection, all at the same time and each as [PeerConnection.close] does, and returns when they have given everything
      * back. It does so also for a caller that has been cancelled. A second call does nothing.
      */
     public suspend fun close(): Unit = withContext(NonCancellable) { life.cancelAndJoin() }
@@ -104,7 +104,7 @@ internal fun interface PlatformWebRtc {
     fun peerConnection(
         scope: CoroutineScope,
         iceServers: List<IceServer>,
-    ): RtcPeerConnection
+    ): PeerConnection
 }
 
 internal sealed interface Platform {

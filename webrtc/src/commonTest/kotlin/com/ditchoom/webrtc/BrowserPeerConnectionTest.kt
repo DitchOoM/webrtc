@@ -8,6 +8,8 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
 import com.ditchoom.webrtc.sdp.JsepError
+import com.ditchoom.webrtc.sdp.SdpRejectReason
+import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -144,14 +146,18 @@ class BrowserPeerConnectionTest {
             val w = world()
             w.peer.answer = BrowserAnswer.Refused("InvalidStateError", "not now")
             assertIs<JsepError.InvalidTransition>(wrongStateOf { w.pc.createAnswer() })
+            assertEquals(SignalingState.Stable, refusingStateOf { w.pc.setRemoteDescription(Description.Answer("x")) })
             w.peer.answer = BrowserAnswer.Refused("InvalidModificationError", "changed")
             assertEquals<JsepError>(JsepError.NotOurDescription, wrongStateOf { w.pc.setLocalDescription(Description.Offer("x")) })
             for ((name, error) in listOf("OperationError" to BrowserError.Operation, "SomethingNew" to BrowserError.Other)) {
                 w.peer.answer = BrowserAnswer.Refused(name, "")
-                val expected = WebRtcErrorKind.UsedWrongly.RefusedByBrowser(error)
-                assertEquals<WebRtcErrorKind>(expected, kindOf { w.pc.setRemoteDescription(Description.Offer("x")) })
+                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(error), kindOf { w.pc.createOffer() })
+                assertEquals<SdpRejectReason>(
+                    SdpRejectReason.RefusedByBrowser,
+                    unusableOf { w.pc.setRemoteDescription(Description.Offer("x")) },
+                )
                 assertEquals<WebRtcErrorKind>(
-                    expected,
+                    WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.RefusedByBrowser(error)),
                     kindOf { w.pc.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged)) },
                 )
             }
@@ -200,7 +206,7 @@ class BrowserPeerConnectionTest {
                 .single()
                 .events
                 .onClose()
-            assertEquals<ChannelEnd>(ChannelEnd.Failed(WebRtcErrorKind.Network(why)), channel.receiveEach { })
+            assertEquals<ChannelEnd>(ChannelEnd.Failed(why), channel.receiveEach { })
         }
 
     @Test
@@ -211,7 +217,7 @@ class BrowserPeerConnectionTest {
             val receiving = async { channel.receiveEach { } }
             testScheduler.runCurrent()
             w.pc.close()
-            assertEquals<PeerConnectionState>(PeerConnectionState.Closed.Here, w.pc.connectionState.value)
+            assertEquals<PeerConnectionState>(PeerConnectionState.Closed(Side.Here), w.pc.connectionState.value)
             assertEquals<Negotiation>(Negotiation.Closed, w.pc.negotiation.value)
             w.peer.channels
                 .single()
@@ -219,7 +225,7 @@ class BrowserPeerConnectionTest {
                 .onClose()
             assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), receiving.await())
             for (call in listOf<suspend () -> Any?>({ w.pc.createOffer() }, { w.pc.createDataChannel() }, { w.pc.rollback() })) {
-                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, kindOf { call() })
+                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), kindOf { call() })
             }
             w.pc.close()
             assertEquals(listOf("close"), w.peer.calls)
@@ -238,7 +244,7 @@ class BrowserPeerConnectionTest {
             val got = ArrayList<String>()
             assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer), channel.receiveEach { got += it.contentAsString() })
             assertEquals(listOf("half a file"), got)
-            assertEquals<PeerConnectionState>(PeerConnectionState.Closed.ByPeer, w.pc.connectionState.value)
+            assertEquals<PeerConnectionState>(PeerConnectionState.Closed(Side.Peer), w.pc.connectionState.value)
             assertEquals(listOf("close"), w.peer.calls, "and the browser's half is given back")
         }
 
@@ -261,8 +267,8 @@ class BrowserPeerConnectionTest {
                 .last()
                 .events
                 .onClose()
-            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), ours.receiveEach { })
-            assertEquals<DataChannelState>(DataChannelState.Closed(ChannelEnd.InOrder(Side.Peer)), ours.state.value)
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), ours.receiveEach { })
+            assertEquals<DataChannelState>(DataChannelState.Closed(ChannelEnd.Closed(Side.Peer)), ours.state.value)
             assertTrue(browsers.readyState == "open")
             assertIs<PeerConnectionState.Connected>(w.pc.connectionState.value)
         }
@@ -354,7 +360,7 @@ class BrowserPeerConnectionTest {
             val pc = BrowserPeerConnection(scope, peer, 30.seconds)
             scope.cancel()
             testScheduler.runCurrent()
-            assertEquals<PeerConnectionState>(PeerConnectionState.Closed.Here, pc.connectionState.value)
+            assertEquals<PeerConnectionState>(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             assertEquals(listOf("close"), peer.calls)
         }
 

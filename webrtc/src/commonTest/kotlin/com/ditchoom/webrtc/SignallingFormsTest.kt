@@ -26,7 +26,7 @@ class SignallingFormsTest {
         for (word in listOf("rollback", "", "OFFER")) {
             val refused = assertFailsWith<WebRtcException> { Description.of(word, "") }
             assertEquals<WebRtcErrorKind>(
-                WebRtcErrorKind.UsedWrongly.UnusableDescription(SdpRejectReason.UnknownDescriptionType(word)),
+                WebRtcErrorKind.Peer.UnusableDescription(SdpRejectReason.UnknownDescriptionType(word)),
                 refused.kind,
             )
         }
@@ -51,9 +51,24 @@ class SignallingFormsTest {
         assertEquals(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("data")), tagged), read)
     }
 
+    /** Both numbers and both texts come out of the peer's JSON. */
     @Test
-    fun aCandidateForNoSectionAndAnEmptyUfragAreRefused() {
-        assertFailsWith<IllegalArgumentException> { IceCandidateInit(line, null, null, "abcd").toTrickle() }
+    fun aCandidateThatNamesNoSectionIsThePeersMistake() {
+        val noSection = WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.NoSection)
+        for (mid in listOf(null, "", " ")) {
+            for (index in listOf(null, -1, Int.MIN_VALUE)) {
+                assertEquals<WebRtcErrorKind>(noSection, kindOf("$mid $index") { IceCandidateInit(line, mid, index, "abcd").toTrickle() })
+            }
+            // Its end belongs to no section, so there it is no mistake.
+            assertEquals(IceTrickle.EndOfCandidates(tagged), IceCandidateInit("", mid, -1, "abcd").toTrickle())
+            assertEquals(IceTrickle.Candidate(line, MediaSection.ByIndex(0), tagged), IceCandidateInit(line, mid, 0, "abcd").toTrickle())
+        }
+        assertEquals<WebRtcErrorKind>(noSection, kindOf { MediaSection.ByIndex(-1) })
+    }
+
+    @Test
+    fun anEmptyUfragIsNoUfrag() {
         assertFailsWith<IllegalArgumentException> { Ufrag("") }
+        assertEquals(CandidateGeneration.Untagged, IceCandidateInit(line, "0", null, "").toTrickle().generation)
     }
 }

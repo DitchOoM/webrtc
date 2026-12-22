@@ -3,8 +3,8 @@ package com.ditchoom.webrtc
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import com.ditchoom.webrtc.sdp.DescriptionEndpoint
 import com.ditchoom.webrtc.sdp.JsepError
+import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -20,17 +20,17 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration
 
 /**
- * The [RtcPeerConnection] of a browser: its own does the work, and this gives it the shapes of this library. Like all of a page it runs on one
+ * The [PeerConnection] of a browser: its own does the work, and this gives it the shapes of this library. Like all of a page it runs on one
  * thread.
  *
  * Like a [NativePeerConnection] it lives in [scope]: when that is cancelled, it is closed.
  */
-@OptIn(ExternalRtcPeerConnectionImplementation::class)
+@OptIn(ExternalPeerConnectionImplementation::class)
 internal class BrowserPeerConnection(
     private val scope: CoroutineScope,
     private val peer: BrowserPeer,
     private val lostPathPatience: Duration,
-) : RtcPeerConnection {
+) : PeerConnection {
     private sealed interface Life {
         data object Running : Life
 
@@ -140,7 +140,7 @@ internal class BrowserPeerConnection(
             "connected" -> _connectionState.value = PeerConnectionState.Connected(SelectedPath.Opaque)
             // A restart of ICE can bring it back, as with ours.
             "failed" -> lost()
-            "closed" -> over(ConnectionEnd.ClosedHere)
+            "closed" -> over(ConnectionEnd.Closed(Side.Here))
             // "disconnected" routinely recovers to "connected", so it is no end.
             else -> _connectionState.value = PeerConnectionState.Connecting
         }
@@ -175,7 +175,7 @@ internal class BrowserPeerConnection(
         (life as? Life.Over)?.let { return it.end }
         if (peer.sctpState != "closed") return null
         val state = _connectionState.value
-        over(if (state is PeerConnectionState.Lost) ConnectionEnd.Failed(state.why) else ConnectionEnd.ClosedByPeer)
+        over(if (state is PeerConnectionState.Lost) ConnectionEnd.Failed(state.why) else ConnectionEnd.Closed(Side.Peer))
         return (life as? Life.Over)?.end
     }
 
@@ -193,7 +193,7 @@ internal class BrowserPeerConnection(
         peer.close() // also when the peer has closed: the browser holds on to its half until then
     }
 
-    private fun closeHere() = over(ConnectionEnd.ClosedHere)
+    private fun closeHere() = over(ConnectionEnd.Closed(Side.Here))
 
     private fun checkLive() {
         val l = life
@@ -203,22 +203,39 @@ internal class BrowserPeerConnection(
     /** The error of a call that is about a description of this [type] on this side. */
     private fun refused(
         answer: BrowserAnswer.Refused,
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
     ): Nothing {
         checkLive()
+        val error = browserErrorOf(answer.name)
+        val state = _negotiation.value.state
         val kind =
-            when (val error = browserErrorOf(answer.name)) {
-                BrowserError.InvalidState ->
-                    WebRtcErrorKind.UsedWrongly.WrongState(JsepError.InvalidTransition(_negotiation.value.state, endpoint, type))
-                BrowserError.InvalidModification -> WebRtcErrorKind.UsedWrongly.WrongState(JsepError.NotOurDescription)
-                else -> WebRtcErrorKind.UsedWrongly.RefusedByBrowser(error)
+            when (endpoint) {
+                Side.Peer ->
+                    WebRtcErrorKind.Peer.UnusableDescription(
+                        if (error ==
+                            BrowserError.InvalidState
+                        ) {
+                            SdpRejectReason.OutOfTurn(state, type)
+                        } else {
+                            SdpRejectReason.RefusedByBrowser
+                        },
+                    )
+                Side.Here ->
+                    when (error) {
+                        BrowserError.InvalidState ->
+                            WebRtcErrorKind.UsedWrongly.WrongState(
+                                JsepError.InvalidTransition(state, endpoint, type),
+                            )
+                        BrowserError.InvalidModification -> WebRtcErrorKind.UsedWrongly.WrongState(JsepError.NotOurDescription)
+                        else -> WebRtcErrorKind.UsedWrongly.RefusedByBrowser(error)
+                    }
             }
         throw WebRtcException(kind, BrowserRefusal(answer))
     }
 
     private suspend fun step(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
         call: suspend () -> BrowserAnswer,
     ): String {
@@ -244,31 +261,29 @@ internal class BrowserPeerConnection(
         return BrowserDataChannel(config, channel, this)
     }
 
-    override suspend fun createOffer(): Description.Offer =
-        Description.Offer(step(DescriptionEndpoint.Local, SdpType.Offer) { peer.createOffer() })
+    override suspend fun createOffer(): Description.Offer = Description.Offer(step(Side.Here, SdpType.Offer) { peer.createOffer() })
 
-    override suspend fun createAnswer(): Description.Answer =
-        Description.Answer(step(DescriptionEndpoint.Local, SdpType.Answer) { peer.createAnswer() })
+    override suspend fun createAnswer(): Description.Answer = Description.Answer(step(Side.Here, SdpType.Answer) { peer.createAnswer() })
 
     override suspend fun setLocalDescription(): Description {
         val type = if (_negotiation.value is Negotiation.HaveRemoteOffer) SdpType.Answer else SdpType.Offer
-        step(DescriptionEndpoint.Local, type) { peer.setLocalDescription() }
+        step(Side.Here, type) { peer.setLocalDescription() }
         val applied = peer.description("localDescription") as? BrowserText.Of ?: throw WebRtcException(NOTHING_APPLIED)
         return if (applied.type == SdpType.Offer.token) Description.Offer(applied.sdp) else Description.Answer(applied.sdp)
     }
 
     override suspend fun setLocalDescription(description: Description) {
         val type = description.type.sdpType
-        step(DescriptionEndpoint.Local, type) { peer.setLocalDescription(type.token, description.sdp) }
+        step(Side.Here, type) { peer.setLocalDescription(type.token, description.sdp) }
     }
 
     override suspend fun setRemoteDescription(description: Description) {
         val type = description.type.sdpType
-        step(DescriptionEndpoint.Remote, type) { peer.setRemoteDescription(type.token, description.sdp) }
+        step(Side.Peer, type) { peer.setRemoteDescription(type.token, description.sdp) }
     }
 
     override suspend fun rollback() {
-        step(DescriptionEndpoint.Local, SdpType.Rollback) { peer.setLocalDescription(SdpType.Rollback.token, "") }
+        step(Side.Here, SdpType.Rollback) { peer.setLocalDescription(SdpType.Rollback.token, "") }
     }
 
     override suspend fun addIceCandidate(candidate: IceTrickle) {
@@ -278,7 +293,8 @@ internal class BrowserPeerConnection(
             peer.addIceCandidate(init.candidate, init.sdpMid.orEmpty(), init.sdpMLineIndex ?: NONE, init.usernameFragment.orEmpty())
         if (answer is BrowserAnswer.Refused) {
             checkLive()
-            throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(answer.name)), BrowserRefusal(answer))
+            val why = CandidateRejectReason.RefusedByBrowser(browserErrorOf(answer.name))
+            throw WebRtcException(WebRtcErrorKind.Peer.UnusableCandidate(why), BrowserRefusal(answer))
         }
     }
 
@@ -299,7 +315,7 @@ internal fun browserPeerConnection(
     scope: CoroutineScope,
     lostPathPatience: Duration,
     peer: () -> BrowserPeer,
-): RtcPeerConnection =
+): PeerConnection =
     try {
         BrowserPeerConnection(scope, peer(), lostPathPatience)
     } catch (e: BrowserRefusal) {

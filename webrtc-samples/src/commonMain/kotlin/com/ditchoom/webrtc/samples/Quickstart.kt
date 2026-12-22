@@ -5,9 +5,9 @@ import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.HostNames
 import com.ditchoom.webrtc.IceRestartPolicy
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.PeerConnectionState
 import com.ditchoom.webrtc.ReceivedMessage
-import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcErrorKind
 import com.ditchoom.webrtc.WebRtcException
@@ -66,7 +66,7 @@ suspend fun answer(
     webRtc: WebRtc,
     signaling: Signaling,
     offer: Signal.Describe,
-): RtcPeerConnection {
+): PeerConnection {
     val pc = webRtc.peerConnection()
     pc.setRemoteDescription(offer.description)
     signaling.send(pc.setLocalDescription())
@@ -74,7 +74,7 @@ suspend fun answer(
 }
 
 suspend fun messages(
-    pc: RtcPeerConnection,
+    pc: PeerConnection,
     chat: DataChannel,
     picture: ReadBuffer,
     show: (String) -> Unit,
@@ -91,15 +91,16 @@ suspend fun messages(
             }
         }
     when (end) {
-        is ChannelEnd.InOrder -> show("closed by ${end.by}") // the only end that means: this was all
+        is ChannelEnd.Closed -> show("closed by ${end.by}") // and everything the peer had sent before has arrived
         is ChannelEnd.ConnectionEnded -> show("connection closed by ${end.by}")
-        is ChannelEnd.Failed -> show("lost: ${end.kind}")
+        is ChannelEnd.Failed -> show("lost: ${end.why}")
+        is ChannelEnd.Refused -> show("never opened: ${end.why}")
     }
 
     for (channel in pc.incomingDataChannels) show("the peer opened ${channel.config.label}")
 }
 
-suspend fun channels(pc: RtcPeerConnection): DataChannel {
+suspend fun channels(pc: PeerConnection): DataChannel {
     val positions =
         pc.createDataChannel("positions") {
             delivery = DeliveryOrder.Unordered
@@ -109,24 +110,24 @@ suspend fun channels(pc: RtcPeerConnection): DataChannel {
 }
 
 suspend fun errors(
-    pc: RtcPeerConnection,
+    pc: PeerConnection,
     show: (String) -> Unit,
 ) {
     try {
         pc.awaitConnected()
     } catch (e: WebRtcException) {
         when (val kind = e.kind) {
-            is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program, or a text that is no description
+            is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program
             is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
-            is WebRtcErrorKind.Peer -> show("the other side: $kind")
-            WebRtcErrorKind.ClosedHere -> Unit
+            is WebRtcErrorKind.Peer -> show("$kind") // the other side, or what the signalling brought of it
+            is WebRtcErrorKind.Closed -> Unit
             is WebRtcErrorKind.Internal -> throw e
         }
     }
 }
 
 suspend fun lostPath(
-    pc: RtcPeerConnection,
+    pc: PeerConnection,
     show: (String) -> Unit,
 ) {
     pc.connectionState.collect { state ->
@@ -158,10 +159,10 @@ fun settings(scope: CoroutineScope): WebRtcSupport =
     }
 
 suspend fun withoutTrickle(
-    pc: RtcPeerConnection,
+    pc: PeerConnection,
     post: suspend (com.ditchoom.webrtc.Description) -> com.ditchoom.webrtc.Description,
 ) {
     pc.setRemoteDescription(post(pc.setLocalDescriptionAndGather()))
 }
 
-fun isUp(pc: RtcPeerConnection): Boolean = pc.connectionState.value is PeerConnectionState.Connected
+fun isUp(pc: PeerConnection): Boolean = pc.connectionState.value is PeerConnectionState.Connected

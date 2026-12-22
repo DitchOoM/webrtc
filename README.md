@@ -90,9 +90,10 @@ val end =
         }
     }
 when (end) {
-    is ChannelEnd.InOrder -> show("closed by ${end.by}") // the only end that means: this was all
+    is ChannelEnd.Closed -> show("closed by ${end.by}") // and everything the peer had sent before has arrived
     is ChannelEnd.ConnectionEnded -> show("connection closed by ${end.by}")
-    is ChannelEnd.Failed -> show("lost: ${end.kind}")
+    is ChannelEnd.Failed -> show("lost: ${end.why}")
+    is ChannelEnd.Refused -> show("never opened: ${end.why}")
 }
 
 for (channel in pc.incomingDataChannels) show("the peer opened ${channel.config.label}")
@@ -120,10 +121,10 @@ try {
     pc.awaitConnected()
 } catch (e: WebRtcException) {
     when (val kind = e.kind) {
-        is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program, or a text that is no description
+        is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program
         is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
-        is WebRtcErrorKind.Peer -> show("the other side: $kind")
-        WebRtcErrorKind.ClosedHere -> Unit
+        is WebRtcErrorKind.Peer -> show("$kind") // the other side, or what the signalling brought of it
+        is WebRtcErrorKind.Closed -> Unit
         is WebRtcErrorKind.Internal -> throw e
     }
 }
@@ -308,7 +309,7 @@ modules, takes an opt-in, and changes without notice.
 
 | Module | What |
 |---|---|
-| `webrtc` | `WebRtc`, `RtcPeerConnection`, `DataChannel` — the consumer API |
+| `webrtc` | `WebRtc`, `PeerConnection`, `DataChannel` — the consumer API |
 | `webrtc-sdp` | SDP parse/serialize — no I/O |
 | `webrtc-stun` | STUN/TURN wire codec (RFC 8489/8656) + sans-io client machines |
 | `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering, the UDP sockets |

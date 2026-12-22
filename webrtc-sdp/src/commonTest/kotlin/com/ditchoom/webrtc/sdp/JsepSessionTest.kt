@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sdp
 
+import com.ditchoom.webrtc.Side
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -201,7 +202,7 @@ class JsepSessionTest {
         val offer = s.createOffer(params(SetupRole.ActPass))
         val applied = s.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, offer), t0)
         assertEquals(
-            listOf(JsepOutput.DescriptionApplied(DescriptionEndpoint.Local, AppliedSdpType.Offer)),
+            listOf(JsepOutput.DescriptionApplied(Side.Here, AppliedSdpType.Offer)),
             applied.filterIsInstance<JsepOutput.DescriptionApplied>(),
             "an apply reports exactly which description was applied, at which endpoint",
         )

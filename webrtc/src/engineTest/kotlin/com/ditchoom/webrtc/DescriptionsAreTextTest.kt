@@ -125,7 +125,7 @@ class DescriptionsAreTextTest {
             val error = wrongStateOf { p.alice.setLocalDescription() }
             assertEquals(SignalingState.HaveRemotePrAnswer, assertIs<JsepError.InvalidTransition>(error).from)
             p.alice.close()
-            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { p.alice.setLocalDescription() })
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { p.alice.setLocalDescription() })
         }
 
     /** A text that cannot come now is refused for that, and nobody looks into it (RFC 9429 sections 5.5 and 5.6). */
@@ -134,8 +134,7 @@ class DescriptionsAreTextTest {
         runTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), hostAt(ALICE, 4000))
             for (call in listOf<suspend (Description) -> Unit>({ pc.setLocalDescription(it) }, { pc.setRemoteDescription(it) })) {
-                val error = wrongStateOf { call(Description.Answer("no sdp")) }
-                assertIs<JsepError.InvalidTransition>(error)
+                assertEquals(SignalingState.Stable, refusingStateOf { call(Description.Answer("no sdp")) })
             }
         }
 

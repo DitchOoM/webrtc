@@ -39,11 +39,14 @@ class WebRtcOwnerTest {
             offering.createDataChannel("chat")
             offering.setLocalDescription()
             webRtc.close()
-            assertEquals(PeerConnectionState.Closed.Here, untouched.connectionState.value)
-            assertEquals(PeerConnectionState.Closed.Here, offering.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), untouched.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), offering.connectionState.value)
             assertTrue(scope.isActive)
             webRtc.close()
-            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, assertFailsWith<WebRtcException> { webRtc.peerConnection() }.kind)
+            assertEquals<WebRtcErrorKind>(
+                WebRtcErrorKind.Closed(Side.Here),
+                assertFailsWith<WebRtcException> { webRtc.peerConnection() }.kind,
+            )
         }
 
     @Test
@@ -52,7 +55,7 @@ class WebRtcOwnerTest {
             val own = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
             val pc = make(own).peerConnection()
             own.coroutineContext.job.cancelAndJoin()
-            assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
         }
 
     /** The one that is closed by itself leaves nothing behind in the owner, and the others go on. */
@@ -71,7 +74,7 @@ class WebRtcOwnerTest {
             chat.send("hello")
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
             alice.close()
-            assertEquals(PeerConnectionState.Closed.ByPeer, bob.connectionState.first { it is PeerConnectionState.Closed })
+            assertEquals(PeerConnectionState.Closed(Side.Peer), bob.connectionState.first { it is PeerConnectionState.Closed })
             webRtc.close()
         }
 }

@@ -153,7 +153,7 @@ class WebRtcHarnessTests {
                 mine.close()
                 val end = theirs.receiveEach { got += (it as ReceivedMessage.Text).text }
                 assertEquals(listOf("hello"), got)
-                assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), end)
+                assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), end)
                 conn.answerer.createDataChannel(DataChannelConfig(label = "back"))
                 val back = conn.offerer.incomingDataChannels.receive()
                 assertEquals("back", back.config.label)

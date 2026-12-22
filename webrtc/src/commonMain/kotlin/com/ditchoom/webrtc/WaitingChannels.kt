@@ -7,7 +7,7 @@ import kotlinx.coroutines.channels.Channel
  * [end] that it never will be, also one that is on its way between the two.
  */
 internal class WaitingChannels {
-    private var end: ConnectionEnd = ConnectionEnd.ClosedHere
+    private var end: ConnectionEnd = ConnectionEnd.Closed(Side.Here)
     private val waiting = Channel<SessionChannel>(Channel.UNLIMITED, onUndeliveredElement = { it.connectionOver(end) })
 
     fun add(channel: SessionChannel) {

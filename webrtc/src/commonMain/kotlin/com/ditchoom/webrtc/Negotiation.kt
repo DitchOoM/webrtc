@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.sdp.DescriptionEndpoint
 import com.ditchoom.webrtc.sdp.SignalingState
 
 /**
@@ -18,13 +17,13 @@ public sealed interface Negotiation {
         public class Exchange(
             public val offer: Description.Offer,
             public val answer: Description.Answer,
-            public val offeredBy: DescriptionEndpoint,
+            public val offeredBy: Side,
         ) : Settled {
             /** W3C `currentLocalDescription`. */
-            public val local: Description get() = if (offeredBy == DescriptionEndpoint.Local) offer else answer
+            public val local: Description get() = if (offeredBy == Side.Here) offer else answer
 
             /** W3C `currentRemoteDescription`. */
-            public val remote: Description get() = if (offeredBy == DescriptionEndpoint.Local) answer else offer
+            public val remote: Description get() = if (offeredBy == Side.Here) answer else offer
 
             override fun equals(other: Any?): Boolean =
                 other is Exchange && other.offer == offer && other.answer == answer && other.offeredBy == offeredBy
@@ -143,14 +142,14 @@ internal val Negotiation.lastLocal: Description?
 
 /** This, after a [description] was applied that its state allows. One it does not allow changes nothing. */
 internal fun Negotiation.after(
-    by: DescriptionEndpoint,
+    by: Side,
     description: Description,
 ): Negotiation =
     when (description) {
         is Description.Offer ->
             when {
                 this == Negotiation.Closed -> this
-                by == DescriptionEndpoint.Local -> Negotiation.HaveLocalOffer(description, settled)
+                by == Side.Here -> Negotiation.HaveLocalOffer(description, settled)
                 else -> Negotiation.HaveRemoteOffer(description, settled)
             }
         is Description.ProvisionalAnswer ->
@@ -163,10 +162,10 @@ internal fun Negotiation.after(
             }
         is Description.Answer ->
             when (this) {
-                is Negotiation.HaveLocalOffer -> exchanged(offer, description, DescriptionEndpoint.Local)
-                is Negotiation.HaveRemotePrAnswer -> exchanged(offer, description, DescriptionEndpoint.Local)
-                is Negotiation.HaveRemoteOffer -> exchanged(offer, description, DescriptionEndpoint.Remote)
-                is Negotiation.HaveLocalPrAnswer -> exchanged(offer, description, DescriptionEndpoint.Remote)
+                is Negotiation.HaveLocalOffer -> exchanged(offer, description, Side.Here)
+                is Negotiation.HaveRemotePrAnswer -> exchanged(offer, description, Side.Here)
+                is Negotiation.HaveRemoteOffer -> exchanged(offer, description, Side.Peer)
+                is Negotiation.HaveLocalPrAnswer -> exchanged(offer, description, Side.Peer)
                 is Negotiation.Stable, Negotiation.Closed -> this
             }
     }
@@ -174,7 +173,7 @@ internal fun Negotiation.after(
 private fun exchanged(
     offer: Description.Offer,
     answer: Description.Answer,
-    offeredBy: DescriptionEndpoint,
+    offeredBy: Side,
 ) = Negotiation.Stable(Negotiation.Settled.Exchange(offer, answer, offeredBy))
 
 /** The [Negotiation] of a browser's connection, from its `signalingState` and its getters. */
@@ -193,13 +192,13 @@ internal fun negotiationOf(
                 Negotiation.Settled.Exchange(
                     Description.Offer(currentLocal.sdp),
                     Description.Answer(currentRemote.sdp),
-                    DescriptionEndpoint.Local,
+                    Side.Here,
                 )
             else ->
                 Negotiation.Settled.Exchange(
                     Description.Offer(currentRemote.sdp),
                     Description.Answer(currentLocal.sdp),
-                    DescriptionEndpoint.Remote,
+                    Side.Peer,
                 )
         }
     val ourOffer = Description.Offer(pendingLocal.sdp())

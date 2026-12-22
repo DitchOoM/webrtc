@@ -29,7 +29,7 @@ here the protocol cores are **ours**, which is what buys §5.1.
 
 A browser page has no raw UDP. That is physics, not an API gap, so it is the one place we wrap rather
 than reimplement: there `webRtc()` makes connections that are the page's own `RTCPeerConnection`s. They
-implement the same `RtcPeerConnection` interface as the native stack, so there is no branch in an application.
+implement the same `PeerConnection` interface as the native stack, so there is no branch in an application.
 
 The same constraint shapes the dependency graph: the sans-io cores are `commonMain` with no socket
 dependency at all, so `webrtc-stun`, `webrtc-sdp`, and the ICE/SCTP/DTLS cores compile and run
@@ -68,7 +68,7 @@ change-trigger halves of `systemNetworkMonitor()`.
 
 ### 3.1 The consumer API surface
 
-- `RtcPeerConnection` is a **Layer-2 session**: `establish` is signaling-shaped, not host:port-shaped,
+- `PeerConnection` is a **Layer-2 session**: `establish` is signaling-shaped, not host:port-shaped,
   so WebRTC is only ever a session type and never pretends to be a `Transport.connect(host, port)` —
   that would lie about addressing.
 - A data channel is one type on every platform, `DataChannel`, before the connection is up, while it is and after. A message

@@ -89,7 +89,7 @@ class NegotiationNeededTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             p.alice.close()
-            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { p.alice.createOffer() })
-            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { channel.send("late") })
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { p.alice.createOffer() })
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { channel.send("late") })
         }
 }

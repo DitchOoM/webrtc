@@ -42,7 +42,7 @@ class CloseAlwaysEndsTest {
             assertTrue(busy.isActive, "it waits for its loop, and holds the negotiation meanwhile")
             user.cancel()
             user.join()
-            assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             assertEquals(SignalingState.Closed, pc.negotiation.value.state)
             assertTrue(net.openEnds.isEmpty())
         }
@@ -67,7 +67,7 @@ class CloseAlwaysEndsTest {
             pc.close()
             testScheduler.runCurrent()
             assertTrue(memory.asked > 0, "the certificate's memory was to be given back")
-            assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
+            assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             assertEquals(SignalingState.Closed, pc.negotiation.value.state)
             assertTrue(sent.isCompleted && offered.isCompleted, "and whoever waited is told")
         }

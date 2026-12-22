@@ -359,6 +359,10 @@ public class IceAgent internal constructor(
     ) {
         val learned = current.remoteCandidates.indexOfFirst { it.address == candidate.address && it is IceCandidate.PeerReflexive }
         if (learned >= 0) return nameLearned(learned, candidate, out)
+        if (current.isFull) {
+            out += IceOutput.RemoteCandidateDiscarded(candidate, CandidateDiscardReason.TooMany)
+            return
+        }
         if (current.hear(candidate)) formPairs(now, out)
     }
 
@@ -557,10 +561,11 @@ public class IceAgent internal constructor(
     ) {
         val generation = current
         if (generation.remote !is RemotePeer.Signaled) return
+        val known = generation.checklist.mapTo(HashSet()) { it.pair.local to it.pair.remote }
         for (local in generation.localCandidates) {
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
-                if (generation.checklist.any { it.pair.local == local && it.pair.remote == remote }) continue
+                if (!known.add(local to remote)) continue
                 val entry = PairEntry(CandidatePair(local, remote))
                 if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
                 generation.checklist += entry
@@ -587,14 +592,18 @@ public class IceAgent internal constructor(
         val generation = current
         val keptKeys = HashSet<Pair<TransportAddress, TransportAddress>>()
         val kept = mutableListOf<PairEntry>()
+        val unstarted = mutableListOf<PairEntry>()
         for (entry in generation.checklist) {
             val started = entry.state != CheckState.Waiting && entry.state != CheckState.Frozen
             if (entry === generation.selected || started) {
                 kept += entry
                 keptKeys += entry.pair.local.base to entry.pair.remote.address
+            } else {
+                unstarted += entry
             }
         }
-        for (entry in generation.checklist.filter { it !in kept }.sortedByDescending { it.pair.priority(generation.role) }) {
+        unstarted.sortByDescending { it.pair.priority(generation.role) }
+        for (entry in unstarted) {
             if (keptKeys.add(entry.pair.local.base to entry.pair.remote.address)) kept += entry
         }
         generation.checklist.clear()
@@ -944,9 +953,11 @@ public class IceAgent internal constructor(
 
         // A triggered check (RFC 8445 §7.3.1.4): (re)schedule this pair, promptly.
         if (nominatedByPeer && generation.role == IceRole.Controlled) entry.nominatedByPeer = true
-        when (entry.state) {
+        when (val state = entry.state) {
             CheckState.Succeeded -> if (entry.nominatedByPeer) selectPair(entry, now, out)
-            is CheckState.InProgress -> Unit
+            // The peer just reached us, so the path works now, while a check of ours that got no answer may be seconds away from its next
+            // try. The same request goes out once more; its transaction, and an answer still on its way, stay.
+            is CheckState.InProgress -> repeatCheck(entry, state.check, now, out)
             CheckState.Waiting, CheckState.Frozen, CheckState.Failed ->
                 startCheck(entry, CheckPurpose.Connectivity, now, out)
         }
@@ -1018,6 +1029,11 @@ public class IceAgent internal constructor(
         if (onConsentResponse(message, source, now)) return
         val entry = generation.byTransaction[message.transactionId] ?: return
         val txn = entry.transaction ?: return
+        // RFC 8489 section 9.1.4: an answer whose MESSAGE-INTEGRITY is absent or wrong is discarded as if it had never come, an error as
+        // well as a success; the check goes on being sent. Peers sign their 487, and a role conflict is settled by the peer's own checks
+        // too, which carry its tie-breaker.
+        val remote = generation.signaledCredentials ?: return
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
         if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
@@ -1041,12 +1057,7 @@ public class IceAgent internal constructor(
             }
             return
         }
-        // Success. Authenticate with the remote's password and require a symmetric transport address.
-        val remote = generation.signaledCredentials ?: return
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) {
-            failCheck(entry, out)
-            return
-        }
+        // Success: require a symmetric transport address.
         if (source != entry.pair.remote.address) {
             failCheck(entry, out)
             return
@@ -1079,9 +1090,24 @@ public class IceAgent internal constructor(
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
         if (nominate) entry.nominatedByUs = true
         val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
-        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, now))
+        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
         generation.byTransaction[txid] = entry
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
+    }
+
+    /** At most once per RTO, so two agents cannot keep triggering each other. */
+    private fun repeatCheck(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        if (now - check.sentAgainAt < config.checkPolicy.rto) return
+        val remote = current.signaledCredentials ?: return
+        check.sentAgainAt = now
+        val nominate = check.purpose == CheckPurpose.Nomination && current.role == IceRole.Controlling
+        val request = bindingRequest(entry, check.transaction.transactionId, nominate, remote)
+        out += transmit(entry.pair.local.base, entry.pair.remote.address, request)
     }
 
     /**
@@ -1272,9 +1298,29 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ): IceCandidate {
         val prflx = peerReflexive(source, priorityHint, component)
+        forgetOldestLearned()
         current.remoteCandidates += prflx
         formPairs(now, out)
         return prflx
+    }
+
+    /**
+     * A NAT may give the peer a new address again and again, so the oldest learned one makes room. Not the one in use, and not
+     * one with a check under way.
+     */
+    private fun forgetOldestLearned() {
+        val generation = current
+        val learned = generation.remoteCandidates.filterIsInstance<IceCandidate.PeerReflexive>()
+        if (learned.size < MAX_LEARNED_CANDIDATES) return
+        val oldest =
+            learned.firstOrNull { candidate ->
+                generation.checklist.none {
+                    it.pair.remote == candidate && (it === generation.selected || it.state is CheckState.InProgress)
+                }
+            } ?: learned.first { it != generation.selected?.pair?.remote }
+        for (entry in generation.checklist) if (entry.pair.remote == oldest) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.removeAll { it.pair.remote == oldest }
+        generation.remoteCandidates -= oldest
     }
 
     private fun peerReflexive(
@@ -1491,6 +1537,8 @@ public class IceAgent internal constructor(
         val transaction: StunTransaction,
         val purpose: CheckPurpose,
         val startedAt: Instant,
+        /** When the peer last made us repeat it out of turn; its start before that. */
+        var sentAgainAt: Instant,
     )
 
     /**
@@ -1597,8 +1645,11 @@ public class IceAgent internal constructor(
             if (remoteCandidates.any { it.address == candidate.address && it.type == candidate.type }) return false
             // Known from an early check already, and now by its name; with a checklist, [nameLearned] does this.
             if (checklist.isEmpty()) remoteCandidates.removeAll { it.address == candidate.address && it is IceCandidate.PeerReflexive }
-            return remoteCandidates.add(candidate)
+            return !isFull && remoteCandidates.add(candidate)
         }
+
+        /** Whether the peer has signaled as many as are kept; those learned from its checks do not count. */
+        val isFull: Boolean get() = remoteCandidates.count { it !is IceCandidate.PeerReflexive } >= MAX_SIGNALED_CANDIDATES
 
         /** Local bases and peer addresses the peer nominated before there was a pair for them. */
         val nominatedEarly = HashSet<Pair<TransportAddress, TransportAddress>>()
@@ -1799,6 +1850,12 @@ public class IceAgent internal constructor(
         val SETTLING: Duration = 3.seconds
 
         const val ROLE_CONFLICT = 487
+
+        /** Signaled candidates kept for a generation. They bound the pairs as well: the other side of each is ours. */
+        const val MAX_SIGNALED_CANDIDATES = 100
+
+        /** Addresses learned from the peer's checks, kept for a generation. */
+        const val MAX_LEARNED_CANDIDATES = 100
 
         // RFC 7675 §4.1: "each interval MUST be randomized from between 0.8 and 1.2 times the basic period".
         // Deliberately not `const`: a const in a private companion is still emitted as a public static

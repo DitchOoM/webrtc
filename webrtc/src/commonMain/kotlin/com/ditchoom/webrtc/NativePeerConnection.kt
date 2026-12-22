@@ -320,6 +320,8 @@ public class NativePeerConnection(
                 ) {
                     // The application's code: its failure is this generation's candidates, not the application's scope.
                     report(SessionDiagnostic.GatheringFailed(e))
+                    val unanswered = round.await()
+                    session.post { gathering.gatherNothing(unanswered) }
                     return@launch
                 }
             val asked = round.await()

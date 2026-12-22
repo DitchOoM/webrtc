@@ -265,6 +265,7 @@ internal class SessionMachine(
 
     /** The connection's state, from what the layers are now. */
     private fun derive() {
+        if (told == Told.Over) return // the last state was told with the end
         val ended = verdict
         val iceState = ice.state
         val path = ice.path

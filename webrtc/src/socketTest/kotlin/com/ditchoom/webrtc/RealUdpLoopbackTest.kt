@@ -5,6 +5,7 @@ import com.ditchoom.buffer.deterministic
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
+import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.UdpIceNetwork
@@ -25,7 +26,6 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -40,7 +40,6 @@ class RealUdpLoopbackTest {
     private fun session(
         scope: CoroutineScope,
         at: TransportAddress = addressOf("127.0.0.1", 0),
-        ice: IceConfig = IceConfig(),
     ) = NativePeerConnection(
         scope = scope,
         network = UdpIceNetwork(factory),
@@ -48,7 +47,7 @@ class RealUdpLoopbackTest {
         dtls = PureKotlinDtls(DtlsConfig(bufferFactory = factory)),
         config =
             PeerConnectionConfig(
-                iceConfig = ice.copy(bufferFactory = factory),
+                iceConfig = IceConfig(bufferFactory = factory),
                 sctpConfig = SctpConfig(bufferFactory = factory),
             ),
     )
@@ -93,20 +92,23 @@ class RealUdpLoopbackTest {
             answerer.close()
         }
 
-    /** A port somebody else holds: the session says so, and fails at its own deadline. It does not stay in Connecting. */
+    /** A port somebody else holds: the session says so and fails for that. It does not stay in Connecting. */
     @Test
     fun a_taken_port_is_a_notice_with_its_reason_and_the_session_ends() =
         check { scope ->
             val holder = UdpIceNetwork(factory).enter()
             val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0)))
-            val pc = session(scope, held.local, IceConfig(establishmentTimeout = 300.milliseconds))
+            val pc = session(scope, held.local)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer())
 
             val missing = pc.diagnostics.filterIsInstance<SessionDiagnostic.CandidateUnavailable>().first()
             val notice = assertIs<IceGatheringNotice.AddressUnusable>(missing.notice)
             assertEquals(held.local, notice.address)
             assertEquals("InUse", notice.why.toString())
-            assertIs<PeerConnectionState.Failed>(pc.connectionState.first { it is PeerConnectionState.Failed })
+            assertEquals(
+                PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)),
+                pc.connectionState.first { it is PeerConnectionState.Failed },
+            )
 
             pc.close()
             held.link.close()

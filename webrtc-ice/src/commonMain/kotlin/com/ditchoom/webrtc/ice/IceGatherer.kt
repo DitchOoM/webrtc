@@ -127,9 +127,14 @@ public class IceGatherer(
         var refusalsTold = 0
     }
 
+    /** Whether a generation may still get an end. */
+    private enum class Supply { PlanAwaited, PlanCarriedOut, NothingLeftTold }
+
     private class Generation {
         val hosts = ArrayList<TransportAddress>()
         val relays = ArrayList<Relay>()
+        val lost = HashSet<TransportAddress>()
+        var supply = Supply.PlanAwaited
     }
 
     private sealed interface Outgoing {
@@ -169,6 +174,20 @@ public class IceGatherer(
 
     // ------------------------------------------------------------------------------------------------ between turns
 
+    /** There is no plan for [asked]: the policy could not make one. */
+    public fun gatherNothing(asked: GatheringRound) {
+        if (asked == round && current.supply == Supply.PlanAwaited) current.supply = Supply.PlanCarriedOut
+    }
+
+    /** Tells ICE, once per generation, when no end is open and none can come. */
+    private fun tellWhenNothingIsLeft() {
+        val g = current
+        if (g.supply != Supply.PlanCarriedOut || g.hosts.any { it !in g.lost }) return
+        if (g.relays.any { it.turn.state != TurnState.Released && it.turn.state !is TurnState.Failed }) return
+        g.supply = Supply.NothingLeftTold
+        ice.noLocalEnds()
+    }
+
     /** Opens what [plan] names, unless another restart overtook the plan made for [asked]. */
     public fun gather(
         plan: GatherPlan,
@@ -191,6 +210,7 @@ public class IceGatherer(
                 }
             }
         }
+        current.supply = Supply.PlanCarriedOut
         relink()
     }
 
@@ -370,7 +390,11 @@ public class IceGatherer(
         on: PeerKey,
         why: DatagramRefusal,
         now: Nanos,
-    ) = bottom.onLinkLost(on, why, now)
+    ) {
+        val end = on.toTransportAddress()
+        for (g in generations()) if (end in g.hosts) g.lost += end
+        bottom.onLinkLost(on, why, now)
+    }
 
     override fun onFlush(
         out: DatagramOutlet,
@@ -378,6 +402,7 @@ public class IceGatherer(
     ): DatagramWake {
         val wake = bottom.onFlush(out, now)
         val settled = settle(now)
+        tellWhenNothingIsLeft()
         return if (ice.hasCommands) DatagramWake.at(now) else wake.earlier(settled)
     }
 

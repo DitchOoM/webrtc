@@ -89,6 +89,9 @@ public sealed interface CandidateDiscardReason {
 public sealed interface IceFailureReason {
     public object NoCandidatePairs : IceFailureReason
 
+    /** This side has no local candidate and none is coming: nothing could be opened, or everything that was is gone. */
+    public object NoLocalCandidates : IceFailureReason
+
     public object ConsentExpired : IceFailureReason
 
     public data class AllPairsFailed(

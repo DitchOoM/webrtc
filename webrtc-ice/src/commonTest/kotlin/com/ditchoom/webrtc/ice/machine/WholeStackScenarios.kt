@@ -368,6 +368,7 @@ open class WholeStackScenarios {
     internal fun restartAfterTheSelectedPairDies(k: Int): Int {
         val w = World(lostAt = k)
         w.openChannel()
+        assertTrue(w.run(60_000) { w.alice.selected != null }, "a pair is nominated: ${w.describe()}")
         val first = w.alice.selected!!
         val movesBefore = w.alice.ice.routeMoves
         w.send(w.alice, 0 until 40)
@@ -463,6 +464,7 @@ open class WholeStackScenarios {
         val w = World(relay = true, lostAt = k)
         w.signalWithRelay()
         w.openChannel()
+        assertTrue(w.run(60_000) { w.alice.selected != null }, "a pair is nominated: ${w.describe()}")
         val first = w.alice.selected!!
         // With a datagram lost at the start the relayed pair may be the first one nominated; the switch below is then from the relay to a
         // fresh relay generation, and the clean run is where the direct pair must win.
@@ -489,6 +491,7 @@ open class WholeStackScenarios {
         assertEquals((0 until 40).toList(), w.bob.received, "once and in order")
         assertEquals((1000 until 1020).toList(), w.alice.received)
         assertTrue(!w.alice.aborted && !w.bob.aborted)
+        assertTrue(w.run(60_000) { w.alice.selected != null }, "a pair is nominated again: ${w.describe()}")
         assertTrue(w.alice.selected!!.local is IceCandidate.Relayed, "the data moved to the relay: ${w.alice.selected}")
         assertTrue(w.server.relayedToPeers > relayedBefore)
         if (first.local is IceCandidate.Host) {

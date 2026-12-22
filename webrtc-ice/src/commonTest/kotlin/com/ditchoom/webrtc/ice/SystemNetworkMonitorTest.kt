@@ -251,7 +251,7 @@ class SystemNetworkMonitorTest {
         InterfaceSnapshot.Enumerated(
             ids.mapIndexed { index, id ->
                 // Port 0: enumerating interfaces tells you nothing about which ephemeral port ICE bound.
-                LocalInterface(NetworkId(id), SocketAddress.ofLiteral("10.0.0.${index + 1}", 0))
+                LocalInterface(NetworkId(id), checkNotNull(transportAddressOrNull("10.0.0.${index + 1}", 0)))
             },
         )
 

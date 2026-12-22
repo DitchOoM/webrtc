@@ -24,6 +24,7 @@ public final class com/ditchoom/webrtc/dtls/Dtls {
 }
 
 public final class com/ditchoom/webrtc/dtls/DtlsConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/dtls/KeyExchangeGroup;IJLkotlin/random/Random;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/dtls/KeyExchangeGroup;IJLkotlin/random/Random;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getBufferFactory ()Lcom/ditchoom/buffer/BufferFactory;

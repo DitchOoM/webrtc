@@ -403,6 +403,7 @@ public final class com/ditchoom/webrtc/ice/IceCandidateLine {
 }
 
 public final class com/ditchoom/webrtc/ice/IceConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (JLcom/ditchoom/webrtc/stun/StunRetransmitPolicy;JJJLcom/ditchoom/buffer/BufferFactory;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JLcom/ditchoom/webrtc/stun/StunRetransmitPolicy;JJJLcom/ditchoom/buffer/BufferFactory;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
@@ -1444,6 +1445,7 @@ public final class com/ditchoom/webrtc/ice/MulticastMdnsResolver : com/ditchoom/
 	public static final field MDNS_GROUP_V6 Ljava/lang/String;
 	public static final field MDNS_PORT I
 	public static final field MDNS_TTL I
+	public fun <init> ()V
 	public synthetic fun <init> (Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1749,6 +1751,7 @@ public final class com/ditchoom/webrtc/ice/TurnMaintenance$None : com/ditchoom/w
 }
 
 public final class com/ditchoom/webrtc/ice/TurnMaintenance$Renewing : com/ditchoom/webrtc/ice/TurnMaintenance {
+	public fun <init> ()V
 	public synthetic fun <init> (DJDDILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (DJDDLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()D

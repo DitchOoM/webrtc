@@ -14,6 +14,8 @@ kotlin {
             // and is consumed at the platform-edge gathering driver, keeping the core all-platform.
             api(project(":webrtc-stun"))
             api(libs.buffer.flow)
+            // The platform's cryptographic random source, for the ICE credentials.
+            implementation(libs.buffer.crypto)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

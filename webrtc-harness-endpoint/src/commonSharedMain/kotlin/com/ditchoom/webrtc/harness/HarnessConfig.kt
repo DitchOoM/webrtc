@@ -299,7 +299,7 @@ internal data class HarnessConfig(
     companion object {
         fun fromEnv(): HarnessConfig {
             val role = if (envRequired("WEBRTC_ROLE").equals("offerer", ignoreCase = true)) Role.Offerer else Role.Answerer
-            val localPort = env("WEBRTC_LOCAL_PORT")?.toIntOrNull() ?: 40000
+            val localPort = env("WEBRTC_LOCAL_PORT")?.toIntOrNull() ?: 20000
             val stunHost = env("WEBRTC_STUN_HOST") ?: "coturn"
             val turnHost = env("WEBRTC_TURN_HOST") ?: "coturn"
             // The primary family = the address in WEBRTC_LOCAL_IP (v4 on a v4/dual lane, v6 on a v6-only

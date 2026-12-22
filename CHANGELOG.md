@@ -6,6 +6,33 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — connecting over bad networks, and limits on what a peer can signal
+
+No API change.
+
+- **Connecting under loss.** Records that arrive before their keys wait for them, a flight is repeated at intervals that
+  follow the measured round trip (100 ms to 1 s at first, at most 4 s), and a check from the peer repeats one of ours that
+  still waits for an answer. With 20 % drawn loss, about 40 of 6,001 establishments ran into the 30 s limit before and 1 does
+  now, over DTLS 1.2 as well as 1.3.
+- Two peers that have both finished the handshake no longer repeat their last flight to each other where the round trip is
+  above one second.
+- **At most 100 signaled candidates per ICE generation and 100 candidate pairs** (RFC 8445 section 6.1.2.5), the best ones
+  first, with places kept for relayed pairs. Candidates above that are ignored and reported as
+  `SessionDiagnostic.RemoteCandidateDiscarded`. At most 100 `.local` names are looked up at the same time.
+- **A renegotiation that names another certificate** is refused with `DtlsFailureReason.NewAssociationRequested`, as a changed
+  `a=tls-id` already was.
+- **A session that refuses a renegotiation really ends.** After a changed certificate, `a=tls-id` or DTLS role the state said
+  `Failed` while open channels went on carrying data. Now the association is closed first: sends fail, `receive()` and
+  `incomingDataChannels` complete, and the peer is told. This takes at most
+  `gracefulShutdownTimeout`, whatever the peer sends, and a remote description that comes after the refused one throws
+  `JsepStateException(SessionClosed)`. A new `RtcPeerConnection` is needed, as the state already said.
+- Answers to connectivity checks count only with a valid MESSAGE-INTEGRITY (RFC 8489 section 9.1.4).
+- ICE credentials come from the platform's cryptographic random source by default.
+- **Built with Kotlin 2.4.21** and buffer 6.31.9. A project on Kotlin 2.4.0 can go on using the JVM, Android, Apple and Linux
+  artifacts; a **wasmJs** application needs Kotlin 2.4.21, because its compiler and standard library have to match.
+- **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the
+  `_CCCryptorGCM…` symbols.
+
 ### Changed — DTLS: strict handshake order and message limits
 
 No API change.

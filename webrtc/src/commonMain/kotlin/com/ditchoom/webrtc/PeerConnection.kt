@@ -5,6 +5,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.flow.Connection
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.CandidateParse
 import com.ditchoom.webrtc.ice.CandidatePrivacy
@@ -41,6 +42,7 @@ import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import com.ditchoom.webrtc.sdp.DataChannelSection
 import com.ditchoom.webrtc.sdp.Fingerprint
+import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.JsepEvent
 import com.ditchoom.webrtc.sdp.JsepOutput
 import com.ditchoom.webrtc.sdp.JsepSession
@@ -64,6 +66,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -78,7 +82,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
@@ -568,6 +574,9 @@ public class NativePeerConnection(
     private var establishJob: Job? = null
     private val pendingChannels = mutableListOf<PendingChannel>()
     private val pendingRemoteCandidates = mutableListOf<TrickledCandidate>()
+
+    /** Candidate names looked up at the same time; each lookup is a multicast query and a coroutine. */
+    private val nameLookups = Semaphore(MAX_WAITING_CANDIDATES)
     private var closed = false
 
     // What the next createOffer() must produce: a plain re-offer, or one carrying a fresh ICE generation.
@@ -646,6 +655,7 @@ public class NativePeerConnection(
                     RemoteSetup.NotDeclared -> SetupRole.Active
                 }
             resolveRole(ourSetup == SetupRole.Active)
+            endRefusedAssociation()
             jsep.createAnswer(localParams(d, ourSetup)).toText()
         }
 
@@ -789,6 +799,8 @@ public class NativePeerConnection(
         sdp: String,
     ): Unit =
         negotiationLock.withLock {
+            // Also one that waited while the association ended: there is nothing left that it could describe.
+            if (refusal is Refusal.Ended) throw JsepStateException(JsepError.SessionClosed)
             val applied = AppliedSdpType.of(type)
             if (applied == null) {
                 applyJsep(JsepEvent.SetRemoteDescription.Rollback)
@@ -802,6 +814,7 @@ public class NativePeerConnection(
                 // A remote ANSWER fixes the offerer's role: the answer's setup names the peer's role, so we
                 // take its complement (answer active → peer is client → we are server; passive → client).
                 if (applied == AppliedSdpType.Answer) resolveRole(asClient = !remoteSetupIsActive())
+                endRefusedAssociation()
             }
         }
 
@@ -837,7 +850,7 @@ public class NativePeerConnection(
         val role = if (asClient) DtlsRole.Client else DtlsRole.Server
         if (roleResolved.complete(role)) return
         if (roleResolved.isCompleted && !roleResolved.isCancelled && roleResolved.getCompleted() != role) {
-            fail(PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation))
+            refuseAssociation(DtlsFailureReason.RoleChangeOnRenegotiation)
         }
     }
 
@@ -848,7 +861,14 @@ public class NativePeerConnection(
         negotiationLock.withLock {
             val trickled = TrickledCandidate(candidate, generation)
             when (val current = transport) {
-                IceTransport.NotStarted -> pendingRemoteCandidates += trickled
+                IceTransport.NotStarted ->
+                    if (pendingRemoteCandidates.size <
+                        MAX_WAITING_CANDIDATES
+                    ) {
+                        pendingRemoteCandidates += trickled
+                    } else {
+                        reportOverflow(trickled)
+                    }
                 is IceTransport.Started -> addRemoteCandidateLine(current.driver, trickled)
             }
         }
@@ -866,12 +886,27 @@ public class NativePeerConnection(
             is CandidateParse.Parsed -> d.addRemoteCandidate(parsed.candidate, generationOf(trickled.generation, parsed.generation))
             is CandidateParse.MdnsHost -> {
                 val generation = generationOf(trickled.generation, parsed.generation)
+                if (!nameLookups.tryAcquire()) return reportOverflow(trickled)
                 scope.launch {
-                    config.mdnsResolver.resolveHostCandidate(parsed)?.let { d.addRemoteCandidate(it, generation) }
+                    try {
+                        config.mdnsResolver.resolveHostCandidate(parsed)?.let { d.addRemoteCandidate(it, generation) }
+                    } finally {
+                        nameLookups.release()
+                    }
                 }
             }
             CandidateParse.Reject -> Unit
         }
+    }
+
+    /** More candidates than wait at a time; reported like one that the agent has no room for. */
+    private fun reportOverflow(trickled: TrickledCandidate) {
+        val ufrag =
+            when (val named = trickled.generation) {
+                is CandidateGeneration.Tagged -> named.ufrag
+                CandidateGeneration.Untagged -> (remoteIceCredentials as? RemoteIceCredentials.Received)?.credentials?.ufrag ?: return
+            }
+        report(SessionDiagnostic.RemoteCandidateDiscarded(trickled.line, CandidateDiscardReason.UnappliedGenerationOverflow(ufrag)))
     }
 
     /**
@@ -963,7 +998,7 @@ public class NativePeerConnection(
 
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> =
         negotiationLock.withLock {
-            if (closed) throw SctpClosedException(null)
+            if (closed || refusal is Refusal.Ended) throw SctpClosedException(null)
             when (val channels = dataChannels) {
                 is DataChannelStack.Up -> channels.stack.open(config)
                 // SCTP is not up yet (the offerer creates channels before negotiating) — hand back a proxy
@@ -981,49 +1016,96 @@ public class NativePeerConnection(
             // suspended on d.state forever (IceAgentDriver.close emits no terminal state).
             establishJob?.cancel()
             roleResolved.cancel() // unblock any runEstablishment awaiting the role
-            // Graceful association teardown (RFC 4960 §9.2) BEFORE the transport under it disappears:
-            // `shutdown()` only posts the request to the stack's drive loop, so closing the ICE driver in
-            // the same breath would pull the socket out from under the SHUTDOWN chunk and the peer would
-            // see the association vanish rather than close. Bounded by
-            // [PeerConnectionConfig.gracefulShutdownTimeout] and skipped unless something is established,
-            // so `close()` still never hangs.
-            val live = (dataChannels as? DataChannelStack.Up)?.stack
-            if (live != null) {
-                live.shutdown()
-                // Wait only where a shutdown can actually complete: an established association, or one
-                // already mid-shutdown (our own request may have been processed before this check). A
-                // handshake that never finished has nothing to shut down gracefully, so waiting there
-                // would just add the timeout to every failed session's teardown.
-                val shuttingDown =
-                    when (live.state.value) {
-                        SctpAssociationState.Established,
-                        SctpAssociationState.ShutdownPending,
-                        SctpAssociationState.ShutdownSent,
-                        SctpAssociationState.ShutdownReceived,
-                        SctpAssociationState.ShutdownAckSent,
-                        -> true
-                        else -> false
-                    }
-                if (shuttingDown && config.gracefulShutdownTimeout > Duration.ZERO) {
-                    withTimeoutOrNull(config.gracefulShutdownTimeout) {
-                        live.state.first { it == SctpAssociationState.Closed }
-                    }
-                }
-            }
-            // Close the DTLS session explicitly, before the ICE pair under it goes away. It used to be
-            // reached only through the SCTP stack's own teardown — which runs when that stack notices its
-            // transport has closed — so a PeerConnection whose association had not torn down left the
-            // session, its certificate identity and its traffic keys alive until the whole scope died.
-            // On a long-lived application scope that is key material outliving the connection it belongs
-            // to, which is worse than the memory: `close()` is exactly when a caller expects it gone.
-            (dataChannels as? DataChannelStack.Up)?.secured?.close()
+            endAssociation()
             startedTransport()?.close()
             localCandidateChannel.close()
-            incomingChannels.close()
-            for (pending in pendingChannels) pending.fail(SctpClosedException(null))
-            pendingChannels.clear()
             _connectionState.value = PeerConnectionState.Closed
         }
+
+    /** Ends the association and everything the application holds on it. The peer is told where it can still be reached. */
+    private suspend fun endAssociation() {
+        // Graceful association teardown (RFC 4960 §9.2) BEFORE the transport under it disappears:
+        // `shutdown()` only posts the request to the stack's drive loop, so closing the ICE driver in
+        // the same breath would pull the socket out from under the SHUTDOWN chunk and the peer would
+        // see the association vanish rather than close. Bounded by
+        // [PeerConnectionConfig.gracefulShutdownTimeout] and skipped unless something is established,
+        // so `close()` still never hangs.
+        val live = (dataChannels as? DataChannelStack.Up)?.stack
+        if (live != null) {
+            live.shutdown()
+            // Wait only where a shutdown can actually complete: an established association, or one
+            // already mid-shutdown (our own request may have been processed before this check). A
+            // handshake that never finished has nothing to shut down gracefully, so waiting there
+            // would just add the timeout to every failed session's teardown.
+            val shuttingDown =
+                when (live.state.value) {
+                    SctpAssociationState.Established,
+                    SctpAssociationState.ShutdownPending,
+                    SctpAssociationState.ShutdownSent,
+                    SctpAssociationState.ShutdownReceived,
+                    SctpAssociationState.ShutdownAckSent,
+                    -> true
+                    else -> false
+                }
+            if (shuttingDown && config.gracefulShutdownTimeout > Duration.ZERO) {
+                withTimeoutOrNull(config.gracefulShutdownTimeout) {
+                    live.state.first { it == SctpAssociationState.Closed }
+                }
+            }
+        }
+        // Close the DTLS session explicitly, before the ICE pair under it goes away. It used to be
+        // reached only through the SCTP stack's own teardown — which runs when that stack notices its
+        // transport has closed — so a PeerConnection whose association had not torn down left the
+        // session, its certificate identity and its traffic keys alive until the whole scope died.
+        // On a long-lived application scope that is key material outliving the connection it belongs
+        // to, which is worse than the memory: `close()` is exactly when a caller expects it gone.
+        (dataChannels as? DataChannelStack.Up)?.secured?.close()
+        incomingChannels.close()
+        for (pending in pendingChannels) pending.fail(SctpClosedException(null))
+        pendingChannels.clear()
+    }
+
+    /**
+     * What becomes of an association whose peer asked for another one. A session that says it has failed must not go on
+     * carrying data, so the association ends first and the state changes after it.
+     */
+    private sealed interface Refusal {
+        data object None : Refusal
+
+        class Requested(
+            val reason: DtlsFailureReason,
+        ) : Refusal
+
+        data object Ended : Refusal
+    }
+
+    private var refusal: Refusal = Refusal.None
+
+    private fun refuseAssociation(reason: DtlsFailureReason) {
+        if (refusal == Refusal.None) refusal = Refusal.Requested(reason)
+    }
+
+    private suspend fun endRefusedAssociation() {
+        val requested = refusal as? Refusal.Requested ?: return
+        refusal = Refusal.Ended
+        // Once begun it is finished, also for a caller that gives up: half an ended association would still say Connected.
+        withContext(NonCancellable) {
+            // Joined, so that its watcher does not take the end of the association for an orderly close by the peer.
+            establishJob?.cancelAndJoin()
+            endAssociation()
+            // The association is closed before its stack is, and a send in between is dropped without an error.
+            when (val channels = dataChannels) {
+                is DataChannelStack.Up -> channels.accepting.join()
+                DataChannelStack.NotUp -> Unit
+            }
+            // Also where DTLS was still coming up. ICE itself stays: an application may restart it, and its offer has to be true.
+            startedTransport()?.appDataTransport()?.close()
+            // This replaces a lost path as the reason: a restart could mend that one, but not this.
+            if (_connectionState.value !is PeerConnectionState.Closed) {
+                _connectionState.value = PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(requested.reason))
+            }
+        }
+    }
 
     // ── composition ──
 
@@ -1278,16 +1360,14 @@ public class NativePeerConnection(
                 liveStack.shutdown()
                 return null
             }
-            dataChannels = DataChannelStack.Up(liveStack, secured)
+            // Accepting the peer's channels belongs to the ASSOCIATION, not to an ICE generation: it must keep
+            // running across a restart and across the recovery from a lost path, so it is launched once, here,
+            // with the stack it serves. Under the establishment coroutine it would have to be torn down and
+            // rebuilt on every attempt, which is how an incoming DCEP OPEN gets dropped in the gap.
+            dataChannels = DataChannelStack.Up(liveStack, secured, accepting = scope.launch { pumpIncomingChannels(liveStack) })
             for (pending in pendingChannels) scope.launch { pending.bind(liveStack) }
             pendingChannels.clear()
         }
-        // Accepting the peer's channels belongs to the ASSOCIATION, not to an ICE generation: it must keep
-        // running across a restart and across the recovery from a lost path, so it is launched once, here,
-        // with the stack it serves. Under the establishment coroutine it would have to be torn down and
-        // rebuilt on every attempt, which is how an incoming DCEP OPEN gets dropped in the gap.
-        scope.launch { pumpIncomingChannels(liveStack) }
-
         // Declare the transport usable only once SCTP has actually established — not merely because ICE
         // nominated a pair. The stack's *initial* state is Closed, so first wait for the handshake to get
         // underway (leave Closed), then for it to resolve to Established or tear back down; a
@@ -1426,7 +1506,7 @@ public class NativePeerConnection(
         // certificate, and a peer offering several digests for one cert gains nothing by the extras).
         val fingerprint =
             (media?.fingerprints() ?: emptyList()).firstOrNull() ?: description.fingerprints().firstOrNull()
-        if (fingerprint != null) remoteFingerprint = RemoteFingerprint.Declared(fingerprint)
+        if (fingerprint != null) honorFingerprint(fingerprint, (media?.fingerprints() ?: emptyList()) + description.fingerprints())
         honorTlsId(media, description)
         honorPeerMessageLimit(description)
         // A candidate carried *inside* a description belongs to that description's generation by
@@ -1469,6 +1549,27 @@ public class NativePeerConnection(
     }
 
     /**
+     * The certificate the association was made with cannot change under it (RFC 8842 section 5.5). Once a role is resolved, a
+     * description that no longer names it asks for a new association, which is refused like a changed `a=tls-id`; before
+     * that, the latest one counts.
+     */
+    private fun honorFingerprint(
+        first: Fingerprint,
+        all: List<Fingerprint>,
+    ) {
+        val known = remoteFingerprint
+        when {
+            known !is RemoteFingerprint.Declared || !roleResolved.isCompleted -> remoteFingerprint = RemoteFingerprint.Declared(first)
+            all.any { it.names(known.fingerprint) } -> Unit
+            else -> refuseAssociation(DtlsFailureReason.NewAssociationRequested)
+        }
+    }
+
+    /** RFC 8122 section 5: hash function and hex digits are case-insensitive. */
+    private fun Fingerprint.names(other: Fingerprint): Boolean =
+        hashFunction.equals(other.hashFunction, ignoreCase = true) && value.equals(other.value, ignoreCase = true)
+
+    /**
      * RFC 8842 §5.5, the explicit half. `a=tls-id` is the peer *stating* which DTLS association a
      * description refers to, where an unchanged `a=fingerprint` only implies it: a description repeating
      * the tls-id it already declared wants the association it already has, and one carrying a **new**
@@ -1509,7 +1610,7 @@ public class NativePeerConnection(
             is RemoteTlsId.Declared ->
                 when {
                     known.tlsId == incoming -> Unit // the association it already has — which is the one we keep
-                    roleResolved.isCompleted -> fail(PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested))
+                    roleResolved.isCompleted -> refuseAssociation(DtlsFailureReason.NewAssociationRequested)
                     else -> remoteTlsId = RemoteTlsId.Declared(incoming)
                 }
         }
@@ -1595,6 +1696,8 @@ public class NativePeerConnection(
              * rather than only through the stack's own teardown — see the note there.
              */
             val secured: SctpDatagramTransport,
+            /** Hands on the channels the peer opens. Ends when [stack] is torn down, after every channel was closed. */
+            val accepting: Job,
         ) : DataChannelStack
     }
 
@@ -1746,3 +1849,6 @@ public fun PeerConnectionConfig.withMulticastMdns(endpoint: MdnsEndpoint): PeerC
         mdnsResolver = endpoint,
         mdnsAdvertising = MdnsAdvertisePolicy.Advertise(endpoint),
     )
+
+// As many as the ICE agent keeps for a generation. At file level: in the companion it would be a public field on the JVM.
+private const val MAX_WAITING_CANDIDATES = 100

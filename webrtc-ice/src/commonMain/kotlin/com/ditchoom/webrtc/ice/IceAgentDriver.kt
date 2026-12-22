@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.crypto.secureRandom
 import com.ditchoom.buffer.flow.AddressedDatagramChannel
 import com.ditchoom.buffer.flow.Datagram
 import com.ditchoom.buffer.flow.DatagramReadResult
@@ -118,6 +119,12 @@ public data class GatheredCandidate(
 )
 
 /**
+ * A stream of its own for one of the driver's coroutines. The platform's cryptographic source keeps no state, so it is shared
+ * as it is. A seeded source, which a replayable test passes, gets an independent child.
+ */
+internal fun streamOf(random: Random): Random = if (random === secureRandom) random else Random(random.nextLong())
+
+/**
  * The production **driver** the sans-io [IceAgent] lacks by design (ARCHITECTURE §5.1: cores own truth, drivers
  * own I/O). `PeerConnection` and a future media layer compose the *same* transport over the selected
  * pair rather than re-deriving it — which is why this is one class and not a pattern.
@@ -143,10 +150,9 @@ public class IceAgentDriver(
 ) {
     // Derive two independent, deterministic streams from the single injected seam: the agent and the
     // gathering coroutines run concurrently, so they must not share one Random's mutable state.
-    private val agentRandom = Random(random.nextLong())
+    private val agentRandom = streamOf(random)
 
-    @Suppress("UnseamedEntropy") // derived from the injected [random]; not an ambient default
-    private val gatheringRandom = Random(random.nextLong())
+    private val gatheringRandom = streamOf(random)
 
     // The sans-io agent this driver clocks — internal, never public: every `handle` call must go through
     // the single [driveLoop], so exposing the raw core would let a caller race it and corrupt checklist

@@ -17,15 +17,19 @@ import com.ditchoom.webrtc.sdp.TlsId
 import com.ditchoom.webrtc.sdp.TlsIdAttribute
 import com.ditchoom.webrtc.sdp.dataChannelSection
 import com.ditchoom.webrtc.sdp.fingerprints
+import com.ditchoom.webrtc.sdp.icePacing
 import com.ditchoom.webrtc.sdp.icePwd
 import com.ditchoom.webrtc.sdp.iceUfrag
 import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
+import kotlin.time.Duration
 
 /** What a description of the peer's says about the session. Reading it changes nothing. */
 internal class PeerTerms private constructor(
     val credentials: IceCredentials,
+    /** How often the peer proposes to start a connectivity check. */
+    val icePacing: Duration,
     val setup: Declared<SetupRole>,
     val tlsId: Declared<TlsId>,
     val fingerprints: PeerFingerprints,
@@ -63,7 +67,7 @@ internal class PeerTerms private constructor(
     fun after(earlier: PeerTerms): PeerTerms =
         when (tlsId) {
             is Declared.As -> this
-            Declared.Not -> PeerTerms(credentials, setup, earlier.tlsId, fingerprints, messageLimit, candidates, transport)
+            Declared.Not -> PeerTerms(credentials, icePacing, setup, earlier.tlsId, fingerprints, messageLimit, candidates, transport)
         }
 
     companion object {
@@ -75,6 +79,7 @@ internal class PeerTerms private constructor(
             val sections = description.transportSections(spokesman)
             return PeerTerms(
                 credentials = description.iceCredentials(spokesman) ?: throw unusable(SdpRejectReason.MissingIceCredentials),
+                icePacing = description.icePacing(),
                 setup = declared(sections.firstNotNullOfOrNull { it.setup() }),
                 tlsId = declared(sections.firstNotNullOfOrNull { (it.tlsId() as? TlsIdAttribute.Present)?.tlsId }),
                 fingerprints = PeerFingerprints.of(sections.map { it.fingerprints() }.firstOrNull { it.isNotEmpty() }.orEmpty()),

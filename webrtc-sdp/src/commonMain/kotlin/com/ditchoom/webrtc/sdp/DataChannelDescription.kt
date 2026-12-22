@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sdp
 
+import kotlin.time.Duration
+
 /**
  * The parameters needed to lay out a data-channel `m=application` section (RFC 8841 + the JSEP
  * data-channel convention). The ICE and DTLS values ([iceUfrag], [icePwd], [fingerprint], [setup])
@@ -31,6 +33,8 @@ public data class DataChannelParameters(
      * association, so a caller that regenerates it per offer is unwittingly asking for a fresh handshake.
      */
     public val tlsId: TlsId? = null,
+    /** How often we propose to start a connectivity check. No line says [DEFAULT_ICE_PACING] (RFC 8839 section 5.5), so that one writes none. */
+    public val icePacing: Duration = DEFAULT_ICE_PACING,
 ) {
     @InternalSdpApi
     public companion object {
@@ -67,6 +71,7 @@ public fun dataChannelDescription(
             .origin(Origin("-", sessionId, sessionVersion.toString(), "IN", "IP4", "127.0.0.1"))
             .sessionName()
             .timing()
+    if (params.icePacing != DEFAULT_ICE_PACING) builder.icePacing(params.icePacing)
     if (params.bundle) builder.bundle(listOf(params.mid))
     builder.media("${MediaLine.APPLICATION_MEDIA} ${params.port} ${Sdp.PROTO_UDP_DTLS_SCTP} ${Sdp.DATA_CHANNEL_FMT}") {
         connection(params.connection)

@@ -6,6 +6,7 @@ import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
 /**
@@ -50,6 +51,8 @@ public sealed interface IceEvent {
     @InternalIceApi
     public data class SetRemoteCredentials(
         public val credentials: IceCredentials,
+        /** The check interval the same description proposes. */
+        public val ta: Duration = IceConfig.UNSAID_TA,
     ) : IceEvent
 
     /**

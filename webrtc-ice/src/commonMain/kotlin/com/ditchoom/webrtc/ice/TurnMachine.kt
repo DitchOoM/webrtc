@@ -755,6 +755,14 @@ internal class TurnMachine internal constructor(
         return true
     }
 
+    /** Asks for the permission for [peer]'s host unless it was asked for before; whether a request waits for the next flush. */
+    internal fun permit(peer: PeerKey): Boolean {
+        val host = hostOf(peer)
+        if (state !is TurnState.Allocated || host in permissions) return false
+        askPermission(host)
+        return true
+    }
+
     private fun askPermission(host: PeerKey) {
         permissions[host] = Permission.Asked(now.raw + policy.rto.inWholeNanoseconds * RETRY_ASK_RTOS)
         issue(Kind.Permit(listOf(host)), 0)

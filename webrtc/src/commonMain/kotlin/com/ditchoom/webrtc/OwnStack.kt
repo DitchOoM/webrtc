@@ -2,6 +2,7 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.CandidateOffer
+import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
@@ -34,13 +35,14 @@ public fun webRtcOver(
     return WebRtc(scope, config, OwnStack(config, network, gathering))
 }
 
-/** The sessions of this library's own stack, which share [network] and the settings. */
+/** The sessions of this library's own stack, which share [network], the settings and the limit of the connectivity checks. */
 internal class OwnStack(
     private val config: WebRtcConfig,
     private val network: IceNetwork,
     private val gathering: OwnStackGathering,
 ) : PlatformWebRtc {
     private val own = config.ownStack
+    private val limit = CheckLimit()
     private val dtls = PureKotlinDtls(DtlsConfig(bufferFactory = own.bufferFactory))
     private val shared =
         PeerConnectionConfig.Default
@@ -69,6 +71,7 @@ internal class OwnStack(
                         HostNames.ResolvedOnly -> shared.withMdnsResolver(names)
                         HostNames.Published -> shared.withMdnsResolver(names).withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(names))
                     },
+                limit = limit,
             )
         names.belongTo(session)
         // A session has a loop of its own only from its first description on, and before that it ends with the scope as well.

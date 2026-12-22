@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sdp
 
+import kotlin.time.Duration
+
 /**
  * Assembles a [SessionDescription] programmatically (the write side of the codec). It is a thin,
  * order-preserving line builder — every convenience method appends a verbatim [SdpLine], so what you
@@ -45,6 +47,9 @@ public class SessionDescriptionBuilder {
         name: String,
         value: String? = null,
     ): SessionDescriptionBuilder = line('a', if (value == null) name else "$name:$value")
+
+    /** `a=ice-pacing:<ms>` (RFC 8839 section 5.5). */
+    public fun icePacing(interval: Duration): SessionDescriptionBuilder = attribute(ICE_PACING, interval.inWholeMilliseconds.toString())
 
     /** `a=group:BUNDLE <mid>…` (RFC 9143 §7). */
     public fun bundle(mids: List<Mid>): SessionDescriptionBuilder =

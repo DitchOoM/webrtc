@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc.sdp
 
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
 /**
  * A run of SDP lines that carries `a=` attributes — either the session block ([SessionDescription])
  * or one media block ([MediaDescription]). RFC 8866 §5.13 attributes appear in both, and the JSEP
@@ -42,6 +45,20 @@ public fun SdpSection.iceUfrag(): String? = firstAttributeValue("ice-ufrag")
 /** The ICE password (`a=ice-pwd`, RFC 8839 §5.4), or null. */
 @InternalSdpApi
 public fun SdpSection.icePwd(): String? = firstAttributeValue("ice-pwd")
+
+internal const val ICE_PACING = "ice-pacing"
+
+/** What a description without `a=ice-pacing` means (RFC 8839 section 5.5). */
+@InternalSdpApi
+public val DEFAULT_ICE_PACING: Duration = 50.milliseconds
+
+/** How often the peer proposes to start a connectivity check. A value that is not a number of one to ten digits is as good as none. */
+@InternalSdpApi
+public fun SessionDescription.icePacing(): Duration {
+    val value = firstAttributeValue(ICE_PACING) ?: return DEFAULT_ICE_PACING
+    val isNumber = value.length in 1..10 && value.all { it in '0'..'9' }
+    return if (isNumber) value.toLong().milliseconds else DEFAULT_ICE_PACING
+}
 
 /** The negotiated DTLS role (`a=setup`, RFC 8842), or null if absent/unrecognized. */
 @InternalSdpApi

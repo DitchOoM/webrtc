@@ -464,6 +464,27 @@ class IceGathererTest {
             scope.coroutineContext.job.cancelAndJoin()
         }
 
+    /** The peer's check to the relay may come before ours leaves it, and without a permission the server drops it. */
+    @Test
+    fun aRelayLetsThePeerInAsSoonAsItsAddressIsKnown() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            val hosts = setOf(v4(1, 0).toPeerKey().ipv4, v4(2, 0).toPeerKey().ipv4)
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from.ipv4 in hosts && to.ipv4 in hosts }
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            assertEquals(0, server.permissionsInstalled)
+            signal(a, b)
+            delay(1)
+            assertEquals(1, server.permissionsInstalled, "the first check from the relay is not due yet")
+            delay(1_000)
+            assertEquals(1, server.permissionRequests, "and nobody asks twice")
+        }
+
     /** A TURN permission is for an IP address, so another program on the peer's host does reach our relay (RFC 8656 section 9). */
     @Test
     fun aRelayCarriesThePeersDataAndNotThatOfAnotherPortOfItsHost() =

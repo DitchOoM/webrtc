@@ -490,9 +490,20 @@ public class IceGatherer(
     ): DatagramWake {
         val wake = bottom.onFlush(out, now)
         val settled = settle(now)
+        val asked = askPermissions()
         for (g in gathering()) tellWhenComplete(g)
         tellWhenNothingIsLeft()
-        return if (ice.hasCommands) DatagramWake.at(now) else wake.earlier(settled)
+        return if (ice.hasCommands || asked) DatagramWake.at(now) else wake.earlier(settled)
+    }
+
+    /** Has our relays let the peer in at every address it named, before anything is sent there. Whether there is a request to send. */
+    private fun askPermissions(): Boolean {
+        var asked = false
+        for (pair in ice.takeNewRelayPairs()) {
+            val relay = gathering().firstNotNullOfOrNull { g -> g.relays.firstOrNull { it.gives(pair.local.base) } } ?: continue
+            if (relay.turn.permit(pair.remote.address.toPeerKey())) asked = true
+        }
+        return asked
     }
 
     /** Turns what the layers below ICE learned in this flush into candidates and notices. */

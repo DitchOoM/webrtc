@@ -48,6 +48,11 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there.
 - **Hosts with many addresses find each other sooner.** Every address is checked once before any is checked with a second one: with 24 on each
   side after 1.2 seconds, where it took 26.
+- **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
+  the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
+  start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
+- **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
+  sooner and need one relay instead of two.
 - **Data counts only from an address the peer has shown to be its own**, with a check or an answer that verified (RFC 8445 section 12). An address
   that signalling named is not enough. Data that is faster than the first check waits for it, up to two seconds and in a bounded room.
 - **A handshake gets through where datagrams arrive damaged.** A handshake message in clear text that does not parse or does not fit is dropped

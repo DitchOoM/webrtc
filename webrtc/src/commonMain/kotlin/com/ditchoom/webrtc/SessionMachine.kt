@@ -13,6 +13,7 @@ import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidatePrivacy
+import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.EndFragmentation
@@ -105,6 +106,7 @@ internal class SessionMachine(
     private val config: PeerConnectionConfig,
     certificate: DtlsCertificate,
     dtlsConfig: DtlsConfig,
+    limit: CheckLimit,
     private val events: SessionEvents,
 ) : DatagramMachine,
     GatheringSink,
@@ -151,7 +153,7 @@ internal class SessionMachine(
     }
 
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
-    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER, slot::pathMeasured)
+    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation, limit), slot, LOCAL, PEER, slot::pathMeasured)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated

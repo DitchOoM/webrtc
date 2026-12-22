@@ -81,6 +81,8 @@ public class IceMachine(
     /** The credentials of the agent's newest generation, for the signaling that carries them to the peer. */
     public val localCredentials: IceCredentials get() = agent.localCredentials
 
+    internal fun takeNewRelayPairs(): List<CandidatePair> = agent.takeNewRelayPairs()
+
     internal fun drawGeneration(): IceGeneration = agent.drawGeneration()
 
     /** Whether a [restart] waits for the peer's credentials. */
@@ -120,8 +122,12 @@ public class IceMachine(
         commands.addLast(IceEvent.AddRemoteCandidate(candidate, generation))
     }
 
-    public fun setRemoteCredentials(credentials: IceCredentials) {
-        commands.addLast(IceEvent.SetRemoteCredentials(credentials))
+    /** [ta] is the check interval the peer's description proposes. */
+    public fun setRemoteCredentials(
+        credentials: IceCredentials,
+        ta: Duration = IceConfig.UNSAID_TA,
+    ) {
+        commands.addLast(IceEvent.SetRemoteCredentials(credentials, ta))
     }
 
     /**

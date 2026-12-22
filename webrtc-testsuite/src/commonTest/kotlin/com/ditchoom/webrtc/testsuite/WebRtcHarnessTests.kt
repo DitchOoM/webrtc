@@ -75,24 +75,23 @@ class WebRtcHarnessTests {
         }
 
     /**
-     * A symmetric NAT defeats server-reflexive addresses, so the peers meet on a TURN relay. The offerer's host end to the answerer's
-     * relayed address is a valid result (decided): the answerer's relay accepts the offerer's NAT address through the permission it
-     * installed, so the offerer needs no relay of its own.
+     * A symmetric NAT defeats server-reflexive addresses, so the peers meet on a TURN relay, and one of the two is enough: the relay lets the
+     * other side's NAT address in through a permission it asked for when that address was named. The answerer's check reaches the offerer's
+     * relay first here.
      */
     @Test
-    fun symmetricNatMeetsOnTheAnswerersRelay() =
+    fun symmetricNatMeetsOnOneRelay() =
         runTest {
             scenario {
                 natType(NatType.Symmetric)
                 assertEquals("relayed", roundTrip("relayed"))
                 val pair = assertNotNull(establish().selectedPair)
-                assertEquals(CandidateType.Host, pair.local.type)
-                assertEquals(CandidateType.Relayed, pair.remote.type, "symmetric to symmetric can only meet through a relay")
+                assertEquals(CandidateType.Relayed, pair.local.type, "symmetric to symmetric can only meet through a relay")
+                assertEquals(CandidateType.PeerReflexive, pair.remote.type, "and the other side comes without one")
                 assertEquals(
-                    establish().manifest.turn.ip,
-                    pair.remote.address.ip
-                        .toString(),
-                    "the relay is the TURN server's",
+                    listOf(establish().manifest.turn.ip, "203.0.113.20"),
+                    listOf(pair.local.address, pair.remote.address).map { it.ip.toString() },
+                    "the TURN server's address and the answerer's NAT",
                 )
             }
         }

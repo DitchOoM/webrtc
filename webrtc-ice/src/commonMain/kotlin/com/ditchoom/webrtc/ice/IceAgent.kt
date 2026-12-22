@@ -42,8 +42,11 @@ import kotlin.time.Instant
 public class IceConfig
     @InternalIceApi
     constructor(
-        /** Pacing interval Ta (RFC 8445 §14.2) — one new connectivity check is started per tick. */
-        public val ta: Duration = 50.milliseconds,
+        /**
+         * How often we propose to start a new connectivity check (Ta, RFC 8445 section 14.2). Both peers use the longer of the two
+         * proposals, and one that proposes nothing means [UNSAID_TA].
+         */
+        public val ta: Duration = 20.milliseconds,
         /**
          * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
          *
@@ -91,6 +94,12 @@ public class IceConfig
                         bufferFactory = bufferFactory,
                     )
             }
+
+        @InternalIceApi
+        public companion object {
+            /** The interval of a peer whose description has no `a=ice-pacing` (RFC 8839 section 5.5). */
+            public val UNSAID_TA: Duration = 50.milliseconds
+        }
     }
 
 /**
@@ -129,6 +138,8 @@ public const val MAX_HELD_CANDIDATES: Int = 32
  *
  * The tie-breaker, the credentials and every transaction id come from the platform's cryptographic source ([EntropyRandom]). Only
  * this module's tests can put a seeded one in its place, so that a scenario replays bit for bit.
+ *
+ * @param limit shared by all agents of a program that check at the same time.
  */
 @InternalIceApi
 public class IceAgent internal constructor(
@@ -136,17 +147,30 @@ public class IceAgent internal constructor(
     private val random: Random,
     internal val config: IceConfig = IceConfig(),
     first: IceGeneration = IceGeneration.random(random),
+    private val limit: CheckLimit = CheckLimit(),
 ) {
     /** [first] is the generation the session begins with, when a description has announced it already. */
     public constructor(
         initialRole: IceRole,
         config: IceConfig = IceConfig(),
         first: IceGeneration = IceGeneration.fresh(),
-    ) : this(initialRole, EntropyRandom(), config, first)
+        limit: CheckLimit = CheckLimit(),
+    ) : this(initialRole, EntropyRandom(), config, first, limit)
 
     private var current: Generation = newGeneration(initialRole, first)
     private var proposal: Proposal = Proposal.None
     private var retained: RetainedGeneration = RetainedGeneration.None
+
+    private val newRelayPairs = ArrayList<CandidatePair>()
+
+    /**
+     * The pairs over a relay of ours formed since the last call. The relay lets the peer in from the moment it has a permission for it, and
+     * the peer's first check may come before ours goes out.
+     */
+    internal fun takeNewRelayPairs(): List<CandidatePair> {
+        if (newRelayPairs.isEmpty()) return emptyList()
+        return newRelayPairs.toList().also { newRelayPairs.clear() }
+    }
 
     // ---- the PEER's generation timeline (RFC 8838 §3.1) ---------------------------------------------
     //
@@ -251,7 +275,7 @@ public class IceAgent internal constructor(
         when (event) {
             is IceEvent.AddLocalCandidate -> onAddLocalCandidate(event, now, out)
             is IceEvent.AddRemoteCandidate -> onTrickledCandidate(event, now, out)
-            is IceEvent.SetRemoteCredentials -> onSetRemoteCredentials(event.credentials, now, out)
+            is IceEvent.SetRemoteCredentials -> onSetRemoteCredentials(event, now, out)
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now)
@@ -406,14 +430,16 @@ public class IceAgent internal constructor(
     }
 
     private fun onSetRemoteCredentials(
-        credentials: IceCredentials,
+        event: IceEvent.SetRemoteCredentials,
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
+        val credentials = event.credentials
         adoptProposal(now, out)
-        val before = current.signaledCredentials
-        current.remote = RemotePeer.Signaled(credentials)
-        if (before != null && before != credentials) checkAnew(out)
+        val before = current.remote as? RemotePeer.Signaled
+        // The interval belongs to the generation: only a restart may change it (RFC 8839 section 4.4.1.1.1).
+        if (before?.credentials != credentials) current.remote = RemotePeer.Signaled(credentials, maxOf(config.ta, event.ta))
+        if (before != null && before.credentials != credentials) checkAnew(out)
         val released = adoptRemoteGeneration(credentials.ufrag)
         formPairs(now, out)
         // Whatever was waiting for these credentials was waiting for exactly this (RFC 8838 §3.1), and
@@ -583,6 +609,7 @@ public class IceAgent internal constructor(
                 val entry = PairEntry(CandidatePair(local, remote))
                 if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
                 generation.checklist += entry
+                if (local is IceCandidate.Relayed) newRelayPairs += entry.pair
             }
         }
         pruneRedundant()
@@ -657,12 +684,8 @@ public class IceAgent internal constructor(
         }
         // 2. Pace one new ordinary check per Ta (RFC 8445 §6.1.4.2).
         val pacingAt = generation.nextPacingAt
-        if (generation.remote is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) {
-            val next = generation.nextToCheck()
-            if (next != null) startCheck(next, CheckPurpose.Connectivity, now, out)
-            generation.nextPacingAt =
-                if (generation.checklist.any { it.state == CheckState.Waiting }) now + config.ta else null
-        }
+        val peer = generation.remote
+        if (peer is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) startNextCheck(peer.ta, now, out)
         // 3. Nomination (controlling): the best valid pair, and the next one when that does not answer in time.
         nominate(now, out)
         // 4. Consent freshness on the selected pair (RFC 7675).
@@ -1102,7 +1125,40 @@ public class IceAgent internal constructor(
 
     // ---- check + response construction --------------------------------------------------------------
 
+    /** The next check of the list, or the wait for its turn among all agents. */
+    private fun startNextCheck(
+        ta: Duration,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        val next = generation.nextToCheck()
+        val taken = generation.turn
+        generation.turn = CheckTurn.None
+        if (next != null) {
+            val turn = if (taken is CheckTurn.At) taken.time else limit.take(now)
+            if (turn > now) {
+                generation.turn = CheckTurn.At(turn)
+                generation.nextPacingAt = turn
+                return
+            }
+            send(next, CheckPurpose.Connectivity, now, out)
+        }
+        generation.nextPacingAt = if (generation.checklist.any { it.state == CheckState.Waiting }) now + ta else null
+    }
+
+    /** A check that does not wait for its turn: see [CheckLimit]. */
     private fun startCheck(
+        entry: PairEntry,
+        purpose: CheckPurpose,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        limit.take(now)
+        send(entry, purpose, now, out)
+    }
+
+    private fun send(
         entry: PairEntry,
         purpose: CheckPurpose,
         now: Instant,
@@ -1552,7 +1608,18 @@ public class IceAgent internal constructor(
         /** The peer's [credentials] arrived from signaling; pairing and checks can proceed. */
         class Signaled(
             val credentials: IceCredentials,
+            /** The interval the two of us agreed on. */
+            val ta: Duration,
         ) : RemotePeer
+    }
+
+    /** The turn among all agents that the next check of the list has taken and waits for. */
+    private sealed interface CheckTurn {
+        data object None : CheckTurn
+
+        class At(
+            val time: Instant,
+        ) : CheckTurn
     }
 
     /** Why the single in-flight check on a pair is being sent (RFC 8445 §7). RFC 7675 consent is *not* a
@@ -1739,6 +1806,7 @@ public class IceAgent internal constructor(
         // path and the 487-response path must not both flip the role, or a glare oscillates.
         var roleConflictResolved: Boolean = false
         var nextPacingAt: Instant? = null
+        var turn: CheckTurn = CheckTurn.None
         var establishmentDeadline: Instant? = null
 
         /** How many pairs answered their last check, or answered one and are being asked again for the nomination. */

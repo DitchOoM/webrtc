@@ -13,6 +13,7 @@ import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidateParse
 import com.ditchoom.webrtc.ice.CandidatePrivacy
+import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.Foundation
@@ -109,6 +110,7 @@ import kotlin.time.Instant
  * @param network where ends are opened and what the session waits on; also its clock.
  * @param gathering which ends, asked once per ICE generation.
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
+ * @param limit of the connectivity checks, for all sessions that share it.
  */
 @InternalWebRtcApi
 @OptIn(ExternalPeerConnectionImplementation::class)
@@ -118,6 +120,7 @@ public class NativePeerConnection(
     private val gathering: IceGatheringPolicy,
     private val dtls: PureKotlinDtls = PureKotlinDtls(),
     private val config: PeerConnectionConfig = PeerConnectionConfig.Default,
+    private val limit: CheckLimit = CheckLimit(),
 ) : PeerConnection {
     /** What became of the data channels. */
     private sealed interface ChannelsUp {
@@ -489,7 +492,7 @@ public class NativePeerConnection(
         val loop =
             try {
                 driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
-                    machine = SessionMachine(port, loop, role, generation, config, own.key, dtls.config, listener)
+                    machine = SessionMachine(port, loop, role, generation, config, own.key, dtls.config, limit, listener)
                     Driven(machine, machine)
                 }
             } catch (
@@ -1053,7 +1056,7 @@ public class NativePeerConnection(
         val wire = session.wire
         agreed = session
         outgoing.keepOnly(session.generation.credentials.ufrag)
-        wire.post { agent.setRemoteCredentials(peer.credentials) }
+        wire.post { agent.setRemoteCredentials(peer.credentials, peer.icePacing) }
         if (before == Agreed.Nothing) wire.post { secure(role, peer.fingerprints.promised) }
         if (demand is Demand.AnotherAssociation && refusal == Refusal.None) {
             refusal = Refusal.Begun
@@ -1479,6 +1482,7 @@ public class NativePeerConnection(
             maxMessageSize = advertisedMaxMessageSize(config.sctpConfig.receiveMessageLimit),
             // The same in every description of one association: a changed one asks for a new one (RFC 8842 section 5.5).
             tlsId = identity().tlsId,
+            icePacing = config.iceConfig.ta,
         )
 
     private fun parseOrThrow(sdp: String): SessionDescription =

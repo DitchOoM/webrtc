@@ -160,6 +160,7 @@ public sealed interface MdnsResolution {
  * candidate's own [port][CandidateParse.MdnsHost.port] and browser-supplied foundation/priority ride the
  * line unobfuscated, so the resolved IP is combined with them.
  */
+@InternalIceApi
 public suspend fun MdnsResolver.resolveHostCandidate(mdns: CandidateParse.MdnsHost): IceCandidate? =
     when (val resolution = resolve(mdns.hostname)) {
         is MdnsResolution.Resolved ->

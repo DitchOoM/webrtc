@@ -87,7 +87,7 @@ public sealed interface TurnFailure {
 }
 
 /** Where a [TurnMachine] stands. */
-public sealed interface TurnState {
+internal sealed interface TurnState {
     /** [TurnMachine.allocate] was not called yet. */
     public data object Idle : TurnState
 
@@ -108,7 +108,7 @@ public sealed interface TurnState {
 }
 
 /** Whether the machine moves a peer onto a channel (RFC 8656 section 12) once its permission exists. */
-public sealed interface TurnChannels {
+internal sealed interface TurnChannels {
     /** Always Send and Data indications. */
     public data object Off : TurnChannels
 
@@ -133,7 +133,7 @@ public sealed interface TurnChannels {
  * Signals are hints: a refusal the network reports for the server only brings nothing forward and ends nothing; only the
  * server's own answer (a refused Refresh) or a lost local end removes the allocation.
  */
-public class TurnMachine internal constructor(
+internal class TurnMachine internal constructor(
     private val upper: DatagramMachine,
     private val local: PeerKey,
     private val server: PeerKey,

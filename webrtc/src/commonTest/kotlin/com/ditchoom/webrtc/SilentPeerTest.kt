@@ -23,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
 class SilentPeerTest {
     @Test
     fun aHandshakeWithoutAnAnswerFailsAtItsTimeoutAndNotBefore() {
-        if (CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) !is SignatureSupport.Blocking) return // the browsers' own stack does this
+        if (CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) !is SignatureSupport.Blocking) return
         val local = PeerKey.v4(9, 0xC0000201L)
         val peer = PeerKey.v4(9, 0xC0000202L)
         val factory = BufferFactory.Default

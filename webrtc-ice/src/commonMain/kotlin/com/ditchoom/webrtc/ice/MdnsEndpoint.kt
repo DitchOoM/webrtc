@@ -54,9 +54,17 @@ public class MdnsEndpoint internal constructor(
         families: List<IpFamily> = IpFamily.entries,
         factory: BufferFactory = networkBuffer(),
         queryTimeout: Duration = DEFAULT_MDNS_QUERY_TIMEOUT,
-        /** Sees every decision of the responder, on the loop. The payload of an answer is lent for the call. */
-        onResponse: (MdnsResponse) -> Unit = {},
-    ) : this(scope, network, families, factory, queryTimeout, onResponse, EntropyRandom())
+    ) : this(scope, network, families, factory, queryTimeout, {}, EntropyRandom())
+
+    /** [onResponse] sees every decision of the responder, on the loop. The payload of an answer is lent for the call. */
+    @InternalIceApi
+    public constructor(
+        scope: CoroutineScope,
+        network: IceNetwork,
+        families: List<IpFamily>,
+        factory: BufferFactory,
+        onResponse: (MdnsResponse) -> Unit,
+    ) : this(scope, network, families, factory, DEFAULT_MDNS_QUERY_TIMEOUT, onResponse, EntropyRandom())
 
     private sealed interface GroupEnd {
         class Open(

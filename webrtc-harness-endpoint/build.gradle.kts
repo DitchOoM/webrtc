@@ -55,6 +55,8 @@ kotlin {
         compilations.getByName("test").defaultSourceSet.kotlin.srcDir("src/commonSharedTest/kotlin")
     }
 
+    compilerOptions { optIn.add("com.ditchoom.webrtc.ice.InternalIceApi") }
+
     jvm {
         // The shared harness code is compiled into the jvm main/test compilations too (per-target KSP, as
         // for the native targets), so the JVM peer sees its own kspJvm-generated codecs.

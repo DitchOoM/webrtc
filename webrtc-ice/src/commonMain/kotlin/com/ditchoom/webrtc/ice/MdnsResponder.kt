@@ -52,7 +52,7 @@ private const val TYPE_ANY: Int = 255
  * because, per the point above, a hijack already degrades to a failed pair rather than to a leak, so it
  * would buy tidiness rather than safety.
  */
-public class MdnsResponder(
+internal class MdnsResponder(
     private val bufferFactory: BufferFactory = networkBuffer(),
 ) {
     // Keyed by the lowercased name: RFC 6762 §16 says a query matches a record case-insensitively, and a
@@ -181,6 +181,7 @@ public class MdnsResponder(
  * the peer's query" and "we answered it with the wrong thing" are the two ways this feature fails in the
  * field, and only a named silence tells them apart in a log.
  */
+@InternalIceApi
 public sealed interface MdnsResponse {
     /** Send [payload] to [destination]; it answers for [names], all of which are ours. */
     public data class Answer(
@@ -196,6 +197,7 @@ public sealed interface MdnsResponse {
 }
 
 /** Where a response goes (RFC 6762 §6 vs §6.7) — the querier's transport decides, so the caller cannot guess. */
+@InternalIceApi
 public sealed interface MdnsDestination {
     /** Straight back to a one-shot legacy querier's ephemeral port. */
     public data class Unicast(
@@ -210,6 +212,7 @@ public sealed interface MdnsDestination {
  * Why an [MdnsResponder] said nothing. Exhaustive and typed (directive #3) — these are the discriminants a
  * lane greps and a consumer logs, never strings.
  */
+@InternalIceApi
 public sealed interface MdnsSilenceReason {
     /** A response, or a non-QUERY opcode. Most of what lands on a shared group; entirely routine. */
     public data object NotAQuery : MdnsSilenceReason
@@ -238,7 +241,7 @@ public sealed interface MdnsSilenceReason {
  * What [MdnsResponder.withdraw] produced — sealed, so "there is a goodbye to send" and "we were not
  * advertising that name" are different values rather than a nullable buffer a caller might send anyway.
  */
-public sealed interface MdnsWithdrawal {
+internal sealed interface MdnsWithdrawal {
     /** The name was ours; [payload] is the RFC 6762 §10.1 TTL-0 record to multicast on the group. */
     public data class Goodbye(
         public val name: MdnsHostName,

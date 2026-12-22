@@ -101,6 +101,7 @@ kotlin {
             "com.ditchoom.io.InternalIoApi",
             "com.ditchoom.sansio.ExperimentalSansIoApi",
             "com.ditchoom.sansio.InternalSansIoApi",
+            "com.ditchoom.webrtc.ice.InternalIceApi",
         )
     }
     sourceSets {

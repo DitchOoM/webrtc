@@ -18,6 +18,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * Transport scope: UDP only — a non-UDP / TCP-`tcptype` line parses to `null` rather than a lossy
  * coercion. Both IPv4 and IPv6 connection-addresses (RFC 8839 §5.1, raw/unbracketed) are supported.
  */
+@InternalIceApi
 public object IceCandidateLine {
     private const val PREFIX = "candidate:"
     private const val MIN_TOKENS = 8 // foundation component transport priority addr port "typ" type
@@ -255,6 +256,7 @@ public object IceCandidateLine {
  * [Obfuscated] for a host candidate an [MdnsAdvertiser] has named, [Redacted] for the reflexive and relayed
  * candidates of that same session, [Disclosed] for everything a session that does not obfuscate emits.
  */
+@InternalIceApi
 public sealed interface CandidatePrivacy {
     /** Address, related address and foundation exactly as gathered — the behaviour before #88, and the default. */
     public data object Disclosed : CandidatePrivacy
@@ -290,6 +292,7 @@ public sealed interface CandidatePrivacy {
  * A caller `when`s over it exhaustively: [Parsed] is added directly, [MdnsHost] is resolved first, and
  * [Reject] is a malformed or unsupported line (a typed reject, never a throw — T0 discipline).
  */
+@InternalIceApi
 public sealed interface CandidateParse {
     /**
      * A fully-parsed candidate carrying a concrete IP address (host with a real IP, or srflx/relay), and
@@ -321,6 +324,7 @@ public sealed interface CandidateParse {
 }
 
 /** [ip] (an IPv4 or IPv6 address without brackets) and [port] as an address, or null when either cannot be read. */
+@InternalIceApi
 public fun transportAddressOrNull(
     ip: String,
     port: Int,

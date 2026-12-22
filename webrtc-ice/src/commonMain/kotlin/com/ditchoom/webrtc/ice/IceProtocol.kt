@@ -13,6 +13,7 @@ import kotlin.time.ExperimentalTime
  * applies the returned [IceOutput]s. Every event carries `now` at the call site — the core never reads
  * a clock — so the whole agent runs under `runTest` virtual time.
  */
+@InternalIceApi
 public sealed interface IceEvent {
     /** A gathering driver produced a local candidate (host / srflx / relay). */
     public data class AddLocalCandidate(
@@ -94,6 +95,7 @@ public sealed interface IceEvent {
  * unrelated meanings — "nothing nominated yet" and "restarting, keep using the old pair" — and so made
  * the restart window unrepresentable except as a silently-stale field (DESIGN_PRINCIPLES §2).
  */
+@InternalIceApi
 public sealed interface IcePath {
     /** No pair nominated in this generation — app data has nowhere to go (DTLS/SCTP have not started). */
     public data object Unnominated : IcePath
@@ -116,6 +118,7 @@ public sealed interface IcePath {
  * A side effect the driver must perform for the [IceAgent]. The core returns these from `handle`; it
  * never touches a socket itself. Exhaustive and sealed so a driver `when`s over it with no `else`.
  */
+@InternalIceApi
 public sealed interface IceOutput {
     /**
      * Send [data] from the socket bound to [fromBase] to [to] — a connectivity check, its response, or a
@@ -179,6 +182,7 @@ public sealed interface IceOutput {
  * plus a nullable pair (which could encode "connected but no pair"); the illegal combinations are
  * simply unrepresentable (DESIGN_PRINCIPLES §2).
  */
+@InternalIceApi
 public sealed interface IceConnectionState {
     /** No checks started yet — awaiting candidates and remote credentials. */
     public data object New : IceConnectionState

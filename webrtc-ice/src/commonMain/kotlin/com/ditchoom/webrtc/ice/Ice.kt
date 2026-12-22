@@ -17,6 +17,7 @@ public value class Ufrag(
 )
 
 /** ICE password, distinct in the type system from [Ufrag] even though both wrap a `String`. */
+@InternalIceApi
 @JvmInline
 public value class IcePassword(
     public val value: String,

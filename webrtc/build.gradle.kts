@@ -100,6 +100,7 @@ kotlin {
     }
     sourceSets {
         commonTest {
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
             dependencies { implementation(libs.socket.io.testkit) }
         }

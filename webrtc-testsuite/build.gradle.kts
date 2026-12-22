@@ -26,7 +26,12 @@ kotlin {
 // shared with the module tests as plain source: one physical copy, compiled into every module that uses it.
 kotlin {
     compilerOptions {
-        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+        optIn.addAll(
+            "com.ditchoom.io.InternalIoApi",
+            "com.ditchoom.sansio.ExperimentalSansIoApi",
+            "com.ditchoom.sansio.InternalSansIoApi",
+            "com.ditchoom.webrtc.ice.InternalIceApi",
+        )
     }
     sourceSets {
         commonMain {

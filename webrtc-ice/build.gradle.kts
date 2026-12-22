@@ -110,6 +110,7 @@ kotlin {
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
             kotlin.srcDir(rootProject.file("test-support/leak"))
+            kotlin.srcDir(rootProject.file("test-support/interfaces"))
             kotlin.include(
                 "**/machine/**",
                 "*.kt",

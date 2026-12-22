@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.promise
@@ -72,7 +71,7 @@ class PeerConnectionDelegationTest {
             withTimeout(20.seconds) {
                 val incoming = bob.incomingDataChannels.receive()
                 channel.send(textBuffer("hi-over-rtcpeerconnection"))
-                assertEquals("hi-over-rtcpeerconnection", incoming.receive().first().contentAsString())
+                assertEquals("hi-over-rtcpeerconnection", incoming.nextText())
             }
 
             alice.close()

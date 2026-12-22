@@ -12,12 +12,14 @@ import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.ExternalRtcPeerConnectionImplementation
 import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionFailureReason
+import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.WebRtcException
@@ -31,7 +33,6 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -43,7 +44,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
@@ -224,7 +227,7 @@ public class WebRtcHarnessScope internal constructor(
         harnessScope.launch { bob.trickleTo(offerer) }
         harnessScope.launch { alice.handOutChannels() }
         // The echo behind [roundTrip] answers on its own channels only: every other one the scenario opens is the scenario's.
-        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { echoUntilTheEnd(echo) } } }
+        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { runCatching { echoOn(echo) } } } }
 
         answerer.setRemoteDescription(offerer.setLocalDescription())
         offerer.setRemoteDescription(answerer.setLocalDescription())
@@ -270,18 +273,25 @@ public class WebRtcHarnessScope internal constructor(
             // message payload. A Text send still allocates one, inside the stack, through the stack's own
             // injected factory. `assertNoBufferLeaks` fails outright on `chunksCreated == 0`, so a census
             // that stopped exercising anything reports that rather than passing.
-            channel.send(DataChannelPayload.Text(message))
-            val echoed = channel.receive().first()
-            try {
-                when (echoed) {
-                    is DataChannelPayload.Text -> echoed.text.toString()
-                    is DataChannelPayload.Binary -> echoed.bytes.decodeUtf8()
-                }
-            } finally {
-                echoed.release()
-            }
+            channel.send(message)
+            channel.messages().first()
         }
     }
+
+    /** What comes, as text. */
+    private fun DataChannel.messages(): Flow<String> =
+        flow {
+            val end =
+                receiveEach {
+                    emit(
+                        when (it) {
+                            is ReceivedMessage.Text -> it.text
+                            is ReceivedMessage.Binary -> it.bytes.decodeUtf8()
+                        },
+                    )
+                }
+            throw AssertionError("the echo never came, and the channel ended: $end")
+        }
 
     /**
      * Tear the scenario down: close both peers (graceful SCTP shutdown included), stop and **join** every
@@ -376,26 +386,14 @@ public class WebRtcHarnessScope internal constructor(
     private fun checkConfigurable() =
         check(connection == null) { "the harness is already established; configure natType/relayOnly/impaired before establish()" }
 
-    /**
-     * An inbound message is TRANSFERRED to its collector, so this responder owes it a release once it has been echoed: `send` reads the
-     * message and never takes it. Skipping that would leak one reassembly buffer per echoed message, in the harness rather than in the
-     * stack, which is precisely the kind of accounting [BufferCensus] must not invent.
-     */
-    private suspend fun echoUntilTheEnd(channel: DataChannel) {
-        try {
-            channel.receive().collect { message ->
-                try {
-                    // Echoed whole: a Text round-trips as Text, so a harness user asserting the message KIND survives the wire gets a
-                    // truthful answer.
-                    channel.send(message)
-                } finally {
-                    message.release()
-                }
+    /** Echoed whole: a text comes back as a text, so a scenario that asserts the message KIND survives the wire gets a truthful answer. */
+    private suspend fun echoOn(channel: DataChannel): ChannelEnd =
+        channel.receiveEach {
+            when (it) {
+                is ReceivedMessage.Text -> channel.send(it.text)
+                is ReceivedMessage.Binary -> channel.send(it.bytes)
             }
-        } catch (_: WebRtcException) {
-            // The scenario has ended the connection under the channel, or its peer has.
         }
-    }
 
     private suspend fun RtcPeerConnection.awaitPair(): CandidatePair? =
         // The harness surfaces a plain pair-or-null: a scenario asserts on the pair it got, and "the browser

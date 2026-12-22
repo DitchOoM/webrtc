@@ -88,9 +88,7 @@ class MainThreadSessionTest {
             "ping",
             bob.incomingDataChannels
                 .first()
-                .receive()
-                .first()
-                .contentAsString(),
+                .nextText(),
         )
         alice.close()
         bob.close()

@@ -2,10 +2,12 @@
 
 package com.ditchoom.webrtc.testsuite
 
+import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.IceTrickle
+import com.ditchoom.webrtc.ReceivedMessage
+import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.testsuite.harness.HarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
@@ -14,7 +16,6 @@ import com.ditchoom.webrtc.testsuite.harness.WebRtcHarnessUnavailableException
 import com.ditchoom.webrtc.testsuite.harness.webRtcHarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.withWebRtcHarness
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -148,7 +149,11 @@ class WebRtcHarnessTests {
                 assertEquals("ping", roundTrip("ping"))
                 val theirs = conn.answerer.incomingDataChannels.receive()
                 mine.send("hello")
-                assertEquals("hello", (theirs.receive().first() as DataChannelPayload.Text).text.toString())
+                val got = ArrayList<String>()
+                mine.close()
+                val end = theirs.receiveEach { got += (it as ReceivedMessage.Text).text }
+                assertEquals(listOf("hello"), got)
+                assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), end)
                 conn.answerer.createDataChannel(DataChannelConfig(label = "back"))
                 val back = conn.offerer.incomingDataChannels.receive()
                 assertEquals("back", back.config.label)

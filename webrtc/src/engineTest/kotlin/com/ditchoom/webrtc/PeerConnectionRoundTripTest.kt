@@ -13,8 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -80,17 +78,11 @@ class PeerConnectionRoundTripTest {
             channel.send(textBuffer("ping"))
             channel.send(textBuffer("from-alice"))
             val received =
-                withTimeoutOrNull(timeout) {
-                    incoming
-                        .receive()
-                        .take(2)
-                        .toList()
-                        .map { it.contentAsString() }
-                }
+                withTimeoutOrNull(timeout) { List(2) { incoming.nextText() } }
             assertEquals(listOf("ping", "from-alice"), received)
 
             incoming.send(textBuffer("pong"))
-            assertEquals("pong", withTimeoutOrNull(timeout) { channel.receive().first().contentAsString() })
+            assertEquals("pong", withTimeoutOrNull(timeout) { channel.nextText() })
 
             assertTrue(alice.negotiation.value.state is com.ditchoom.webrtc.sdp.SignalingState.Stable)
         }
@@ -112,7 +104,7 @@ class PeerConnectionRoundTripTest {
             // offered, echo every message back on that channel. It has no idea a close is coming.
             backgroundScope.launch {
                 bob.incomingDataChannels.receiveAsFlow().collect { channel ->
-                    launch { channel.receive().collect { channel.send(it) } }
+                    launch { channel.echoAll() }
                 }
             }
 
@@ -143,7 +135,7 @@ class PeerConnectionRoundTripTest {
         text: String,
     ): String? {
         channel.send(textBuffer(text))
-        return withTimeoutOrNull(timeout) { channel.receive().first().contentAsString() }
+        return withTimeoutOrNull(timeout) { channel.nextText() }
     }
 
     /** Two peers, negotiated over scripted signaling and both [PeerConnectionState.Connected], on the vnet. */

@@ -2,7 +2,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -91,7 +90,7 @@ class SessionEndAndIdentityTest {
         runTest {
             val p = pair(testNet())
             val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
-            val sent = async { kindOf { chat.send(DataChannelPayload.Text("secret")) } }
+            val sent = async { kindOf { chat.send("secret") } }
             val offered = async { p.bob.incomingDataChannels.toList() }
             val other = List(32) { "5A" }.joinToString(":")
             p.negotiate { offer ->

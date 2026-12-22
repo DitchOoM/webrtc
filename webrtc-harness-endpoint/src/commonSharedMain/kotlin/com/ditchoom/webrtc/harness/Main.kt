@@ -741,7 +741,7 @@ private suspend fun runAnswerer(
     if (!cfg.semantics) {
         // Linger before teardown so SCTP reliably delivers + gets the final "pong" acked. Without this the
         // answerer closes its association the instant after send(), racing delivery, and the offerer's
-        // channel.receive() times out (the pong was queued but never transmitted/retransmitted). The
+        // channel.messages() times out (the pong was queued but never transmitted/retransmitted). The
         // offerer's ECHO_TIMEOUT bounds the wait on the other side; this window is shorter than that.
         delay(FLUSH_LINGER)
         return true
@@ -840,7 +840,7 @@ private suspend fun originateRestart(
 private suspend fun originateReverseChannel(pc: NativePeerConnection): Boolean {
     val channel = pc.createDataChannel(DataChannelConfig(label = REVERSE_LABEL))
     channel.send(textBuffer(REVERSE_PAYLOAD))
-    val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.receive().first() }?.peekText()
+    val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.messages().first() }?.peekText()
     println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (${channel.stream}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
     return echo == REVERSE_PAYLOAD
 }

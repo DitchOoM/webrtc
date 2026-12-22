@@ -9,7 +9,6 @@ import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.SctpRole
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +41,7 @@ class WaitingChannelsTest {
             val binding = launch { waiting.bindTo(ChannelsOnWire(machine()) { END }) }
             testScheduler.runCurrent()
             val channel = channel("handed over").also(waiting::add)
-            val sent = async { kindOf { channel.send(DataChannelPayload.Text("waits")) } }
+            val sent = async { kindOf { channel.send("waits") } }
             binding.cancel()
             waiting.end(END)
             testScheduler.runCurrent()
@@ -57,7 +56,7 @@ class WaitingChannelsTest {
             waiting.end(END)
             assertEquals(END.kind(), kindOf { channel.send("waits") })
             val late = channel("late").also(waiting::add)
-            assertEquals(DataChannelState.Closed(DataChannelEnd.ConnectionOver(END)), late.state.value)
+            assertEquals(DataChannelState.Closed(ChannelEnd.Failed(END.kind())), late.state.value)
         }
 
     private companion object {

@@ -232,7 +232,7 @@ class PeerConnectionTrickleGenerationTest {
         // which is the point: continuity is asserted from the side that was never told.
         backgroundScope.launch {
             bob.incomingDataChannels.receiveAsFlow().collect { channel ->
-                launch { channel.receive().collect { channel.send(it) } }
+                launch { channel.echoAll() }
             }
         }
 
@@ -276,7 +276,7 @@ class PeerConnectionTrickleGenerationTest {
         text: String,
     ): String? {
         channel.send(textBuffer(text))
-        return withTimeoutOrNull(timeout) { channel.receive().first().contentAsString() }
+        return withTimeoutOrNull(timeout) { channel.nextText() }
     }
 
     private fun textBuffer(s: String): ReadBuffer {

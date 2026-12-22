@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
@@ -12,13 +13,10 @@ import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedException
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 
 /** The data channels of a session whose peer is verified; [endOf] says, on the loop, what an end of theirs means for the connection. */
@@ -49,7 +47,7 @@ internal class SessionChannel(
     }
 
     /** The connection ended before the channel got onto it. */
-    fun connectionOver(end: ConnectionEnd) = closed(DataChannelEnd.ConnectionOver(end))
+    fun connectionOver(end: ConnectionEnd) = closed(end.forItsChannels())
 
     override fun onOpened(connection: DataChannelConnection) {
         opened.complete(connection)
@@ -60,17 +58,21 @@ internal class SessionChannel(
     override fun onClosed(ending: ChannelEnding) =
         closed(
             when (ending) {
-                ChannelEnding.ClosedHere -> DataChannelEnd.ClosedHere
-                ChannelEnding.ClosedByPeer -> DataChannelEnd.ClosedByPeer
-                is ChannelEnding.Refused -> DataChannelEnd.Refused(ending.refusal)
-                is ChannelEnding.AssociationOver -> DataChannelEnd.ConnectionOver(endOf(ending.end))
+                ChannelEnding.ClosedHere -> ChannelEnd.InOrder(Side.Here)
+                ChannelEnding.ClosedByPeer -> ChannelEnd.InOrder(Side.Peer)
+                is ChannelEnding.Refused -> ChannelEnd.Failed(WebRtcErrorKind.UsedWrongly.ChannelRefused(ending.refusal))
+                is ChannelEnding.AssociationOver -> endOf(ending.end).forItsChannels()
             },
         )
 
     /** The first end stands. */
-    private fun closed(end: DataChannelEnd) = _state.update { if (it is DataChannelState.Closed) it else DataChannelState.Closed(end) }
+    private fun closed(end: ChannelEnd) = _state.update { if (it is DataChannelState.Closed) it else DataChannelState.Closed(end) }
 
-    override suspend fun send(message: DataChannelPayload) {
+    override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
+
+    override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
+
+    private suspend fun send(message: DataChannelPayload) {
         if (_state.value == DataChannelState.Connecting) awaitUnlessFailed { it != DataChannelState.Connecting }
         val over = _state.value as? DataChannelState.Closed
         if (over != null) throw WebRtcException(over.end.kind())
@@ -117,21 +119,27 @@ internal class SessionChannel(
                 }
             }.first { it != null }
         when (outcome) {
-            is DataChannelState.Closed -> outcome.end.finishReceiving()
+            is DataChannelState.Closed -> outcome.end.unlessInOrder()
             is Waited.Failed -> throw WebRtcException(outcome.state.reason.kind())
         }
     }
 
-    override fun receive(): Flow<DataChannelPayload> =
-        flow {
-            _state.first { it != DataChannelState.Connecting }
-            if (opened.isCompleted) emitAll(opened.getCompleted().receive())
-            (_state.value as? DataChannelState.Closed)?.end?.finishReceiving()
-        }
+    override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
+        _state.first { it != DataChannelState.Connecting }
+        if (opened.isCompleted) opened.getCompleted().receive().collect { it.lendTo(handle) }
+        return (_state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end
+    }
 
     override suspend fun close() {
-        if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Closed(DataChannelEnd.ClosedHere)) && opened.isCompleted) {
+        if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Closed(ChannelEnd.InOrder(Side.Here))) &&
+            opened.isCompleted
+        ) {
             opened.getCompleted().close()
         }
     }
+}
+
+/** A channel that was closed still sends what it has taken; under any other end it is lost. */
+internal fun ChannelEnd.unlessInOrder() {
+    if (this !is ChannelEnd.InOrder) throw WebRtcException(kind())
 }

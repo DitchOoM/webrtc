@@ -4,9 +4,6 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -16,9 +13,12 @@ import kotlinx.coroutines.flow.StateFlow
  * ```
  * val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
  * chat.send("hello")                                   // waits until the peer is there
- * chat.receive().collect { message -> … ; message.release() }
+ * val end = chat.receiveEach { message ->              // until the channel is over
+ *     if (message is ReceivedMessage.Text) show(message.text)
+ * }
  * ```
  */
+@MustUseReturnValues
 @SubclassOptInRequired(ExternalRtcPeerConnectionImplementation::class)
 public interface DataChannel {
     /** Its label, protocol, order, reliability and how its id is agreed on. For a channel of the peer's, as the peer opened it. */
@@ -40,40 +40,48 @@ public interface DataChannel {
     public suspend fun awaitBufferedAmountLow(threshold: BufferedAmount = BufferedAmount.ZERO)
 
     /**
-     * Sends one message. Returns when this side has taken it, and then it is delivered unless the connection fails or [config] allows less:
-     * [close] and [RtcPeerConnection.close] still send it. Waits while the channel is not open yet and while too much is buffered, so a plain
-     * loop of sends goes at the peer's pace.
+     * Sends one text message. Returns when this side has taken it, and then it is delivered unless the connection fails or [config] allows
+     * less: [close] and [RtcPeerConnection.close] still send it. Waits while the channel is not open yet and while too much is buffered, so a
+     * plain loop of sends goes at the peer's pace.
      *
      * Whatever it throws, a cancellation included, the message was not sent and can be sent again without arriving twice. So under
      * `withTimeout` a send that ran into the limit was not sent.
      *
-     * The payload stays the caller's, who may use its memory again when this has ended.
-     *
      * @throws WebRtcException when the channel or its connection is over, when the peer takes no message of this size, and while the connection
      *   has failed: when [RtcPeerConnection.restartIce] has brought it back, the channel sends again.
      */
-    public suspend fun send(message: DataChannelPayload)
-
-    /** [send] of a text message. */
-    public suspend fun send(text: CharSequence): Unit = send(DataChannelPayload.Text(text))
-
-    /** [send] of a binary message: what is between the position of [bytes] and its limit. */
-    public suspend fun send(bytes: ReadBuffer): Unit = send(DataChannelPayload.Binary(bytes))
+    public suspend fun send(text: CharSequence)
 
     /**
-     * The messages, each to one collector; collecting again goes on where the last one stopped. A message is the collector's to
-     * [release][DataChannelPayload.release]. The peer is asked for more as the messages are taken, so a slow collector slows it down.
-     *
-     * It completes only when the **channel** was closed, by either side, and then everything the peer had sent before it closed has come. Any
-     * other end throws, after the messages that arrived: a file that was cut off never looks complete. That includes a connection that was
-     * closed with the channel open, here or by the peer, so a sender closes the channel when it has sent everything.
-     *
-     * @throws WebRtcException when the connection ended under the channel, or the channel could not be opened. While the connection has only
-     *   failed and [RtcPeerConnection.restartIce] can bring it back, this waits.
+     * Sends one binary message, what is between the position of [bytes] and its limit, in the same way. The memory stays the caller's, who may
+     * use it again when this has ended.
      */
-    public fun receive(): Flow<DataChannelPayload>
+    public suspend fun send(bytes: ReadBuffer)
 
-    /** Closes this channel and leaves the connection as it is. What was sent before still arrives, and then the peer's [receive] completes. */
+    /**
+     * Hands [handle] every message, one after the other and in their order, until the channel is over, and says how it ended. It does not throw
+     * for any end, so nothing happens to the coroutine it runs in when the other side leaves; but the answer is worth a look:
+     *
+     * ```
+     * val end = file.receiveEach { message -> if (message is ReceivedMessage.Binary) out.write(message.bytes) }
+     * when (end) {
+     *     is ChannelEnd.InOrder -> out.complete()                // the only end that means: this was all
+     *     is ChannelEnd.ConnectionEnded, is ChannelEnd.Failed -> out.discard()
+     * }
+     * ```
+     *
+     * A message is lent for the length of the block; [ReceivedMessage.Binary.copy] keeps one. The peer is asked for more as the blocks end, so a
+     * slow one slows it down. A block that throws, or a caller that is cancelled, stops receiving; calling this again goes on with the next
+     * message. Two at a time share the messages out.
+     *
+     * While the connection has only failed and [RtcPeerConnection.restartIce] can bring it back, this waits.
+     */
+    public suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd
+
+    /**
+     * Closes this channel and leaves the connection as it is. What was sent before still arrives, and then the peer's [receiveEach] ends in
+     * order. So does ours, at once: messages that are still on their way to this side are lost.
+     */
     public suspend fun close()
 }
 
@@ -95,7 +103,7 @@ public sealed interface DataChannelState {
 
     /** It is over, for good. */
     public class Closed(
-        public val end: DataChannelEnd,
+        public val end: ChannelEnd,
     ) : DataChannelState {
         override fun equals(other: Any?): Boolean = other is Closed && other.end == end
 
@@ -105,48 +113,58 @@ public sealed interface DataChannelState {
     }
 }
 
+/** Which of the two sides did something. */
+public enum class Side { Here, Peer }
+
 /** How a [DataChannel] ended. */
-public sealed interface DataChannelEnd {
-    /** [DataChannel.close]. */
-    public data object ClosedHere : DataChannelEnd
+public sealed interface ChannelEnd {
+    /** The channel was closed, [by] either side after its last message. When it was the peer, everything it had sent has arrived. */
+    public class InOrder(
+        public val by: Side,
+    ) : ChannelEnd {
+        override fun equals(other: Any?): Boolean = other is InOrder && other.by == by
 
-    /** The peer closed the channel, after everything it had sent on it arrived. */
-    public data object ClosedByPeer : DataChannelEnd
+        override fun hashCode(): Int = by.hashCode()
 
-    /** It could not be opened. */
-    public class Refused(
-        public val refusal: DataChannelOpenRefusal,
-    ) : DataChannelEnd {
-        override fun equals(other: Any?): Boolean = other is Refused && other.refusal == refusal
-
-        override fun hashCode(): Int = refusal.hashCode()
-
-        override fun toString(): String = "Refused(refusal=$refusal)"
+        override fun toString(): String = "InOrder(by=$by)"
     }
 
-    /** Nobody closed it: the connection ended under it, which may have been in the middle of something. */
-    public class ConnectionOver(
-        public val end: ConnectionEnd,
-    ) : DataChannelEnd {
-        override fun equals(other: Any?): Boolean = other is ConnectionOver && other.end == end
+    /** Nobody closed the channel: the connection was closed under it, which may have been in the middle of something. */
+    public class ConnectionEnded(
+        public val by: Side,
+    ) : ChannelEnd {
+        override fun equals(other: Any?): Boolean = other is ConnectionEnded && other.by == by
 
-        override fun hashCode(): Int = end.hashCode()
+        override fun hashCode(): Int = by.hashCode()
 
-        override fun toString(): String = "ConnectionOver(end=$end)"
+        override fun toString(): String = "ConnectionEnded(by=$by)"
+    }
+
+    /** The connection failed for good, or the channel could not be opened; [kind] is what an exception would say. */
+    public class Failed(
+        public val kind: WebRtcErrorKind,
+    ) : ChannelEnd {
+        override fun equals(other: Any?): Boolean = other is Failed && other.kind == kind
+
+        override fun hashCode(): Int = kind.hashCode()
+
+        override fun toString(): String = "Failed(kind=$kind)"
     }
 }
 
-internal fun DataChannelEnd.kind(): WebRtcErrorKind =
+internal fun ChannelEnd.kind(): WebRtcErrorKind =
     when (this) {
-        DataChannelEnd.ClosedHere -> WebRtcErrorKind.ClosedHere
-        DataChannelEnd.ClosedByPeer -> WebRtcErrorKind.Peer.ClosedIt
-        is DataChannelEnd.Refused -> WebRtcErrorKind.UsedWrongly.ChannelRefused(refusal)
-        is DataChannelEnd.ConnectionOver -> end.kind()
+        is ChannelEnd.InOrder -> by.closedIt()
+        is ChannelEnd.ConnectionEnded -> by.closedIt()
+        is ChannelEnd.Failed -> kind
     }
 
-/** What [DataChannel.receive] ends with, after the last message. */
-internal fun DataChannelEnd.finishReceiving() =
+private fun Side.closedIt(): WebRtcErrorKind = if (this == Side.Here) WebRtcErrorKind.ClosedHere else WebRtcErrorKind.Peer.ClosedIt
+
+/** What the end of its connection is for a channel that was open, or was to be. */
+internal fun ConnectionEnd.forItsChannels(): ChannelEnd =
     when (this) {
-        DataChannelEnd.ClosedHere, DataChannelEnd.ClosedByPeer -> Unit
-        is DataChannelEnd.Refused, is DataChannelEnd.ConnectionOver -> throw WebRtcException(kind())
+        ConnectionEnd.ClosedHere -> ChannelEnd.ConnectionEnded(Side.Here)
+        ConnectionEnd.ClosedByPeer -> ChannelEnd.ConnectionEnded(Side.Peer)
+        is ConnectionEnd.Failed -> ChannelEnd.Failed(kind())
     }

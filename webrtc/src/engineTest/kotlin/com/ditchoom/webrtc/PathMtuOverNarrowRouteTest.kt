@@ -4,9 +4,7 @@ import com.ditchoom.datagramsim.NarrowRoute
 import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -36,13 +34,11 @@ class PathMtuOverNarrowRouteTest {
         delay(60_000)
         ways[0].through.clear()
         val before = ways[0].cut
-        backgroundScope.launch { channel.send(DataChannelPayload.Text(MESSAGE)) }
+        backgroundScope.launch { channel.send(MESSAGE) }
         assertEquals(
             MESSAGE.length,
             channel
-                .receive()
-                .first()
-                .contentAsString()
+                .nextText()
                 .length,
         )
         assertTrue(ways[0].through.max() <= limit || ways[0].cut > before)

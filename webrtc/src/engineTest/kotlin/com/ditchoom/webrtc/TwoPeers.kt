@@ -4,7 +4,6 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -49,7 +48,7 @@ internal class TwoPeers(
     /** Until the channel is over, which may be between a message and its echo. */
     private suspend fun echoOn(channel: DataChannel) {
         try {
-            channel.receive().collect { channel.send(it) }
+            channel.echoAll()
         } catch (over: WebRtcException) {
             check(over.kind !is WebRtcErrorKind.UsedWrongly) { "${over.kind}" }
         }
@@ -92,8 +91,8 @@ internal class TwoPeers(
             text: String,
         ): String =
             withTimeout(LONG) {
-                channel.send(DataChannelPayload.Text(text))
-                channel.receive().first().contentAsString()
+                channel.send(text)
+                channel.nextText()
             }
     }
 }

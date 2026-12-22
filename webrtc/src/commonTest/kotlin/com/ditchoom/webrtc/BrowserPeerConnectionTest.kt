@@ -161,7 +161,7 @@ class BrowserPeerConnectionTest {
         runTest {
             val w = world()
             val (channel, _) = w.openChannel()
-            val receiving = async { kindOf { channel.receive().collect { } } }
+            val receiving = async { channel.receiveEach { } }
             testScheduler.runCurrent()
             w.pc.close()
             assertEquals<PeerConnectionState>(PeerConnectionState.Closed.Here, w.pc.connectionState.value)
@@ -170,7 +170,7 @@ class BrowserPeerConnectionTest {
                 .single()
                 .events
                 .onClose()
-            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, receiving.await())
+            assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), receiving.await())
             for (call in listOf<suspend () -> Any?>({ w.pc.createOffer() }, { w.pc.createDataChannel() }, { w.pc.rollback() })) {
                 assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, kindOf { call() })
             }
@@ -189,10 +189,7 @@ class BrowserPeerConnectionTest {
             w.peer.sctpState = "closed"
             browsers.events.onClose()
             val got = ArrayList<String>()
-            assertEquals<WebRtcErrorKind>(
-                WebRtcErrorKind.Peer.ClosedIt,
-                kindOf { channel.receive().collect { got += it.contentAsString() } },
-            )
+            assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer), channel.receiveEach { got += it.contentAsString() })
             assertEquals(listOf("half a file"), got)
             assertEquals<PeerConnectionState>(PeerConnectionState.Closed.ByPeer, w.pc.connectionState.value)
             assertEquals(listOf("close"), w.peer.calls, "and the browser's half is given back")
@@ -217,8 +214,8 @@ class BrowserPeerConnectionTest {
                 .last()
                 .events
                 .onClose()
-            ours.receive().collect { }
-            assertEquals<DataChannelState>(DataChannelState.Closed(DataChannelEnd.ClosedByPeer), ours.state.value)
+            assertEquals<ChannelEnd>(ChannelEnd.InOrder(Side.Peer), ours.receiveEach { })
+            assertEquals<DataChannelState>(DataChannelState.Closed(ChannelEnd.InOrder(Side.Peer)), ours.state.value)
             assertTrue(browsers.readyState == "open")
             assertIs<PeerConnectionState.Connected>(w.pc.connectionState.value)
         }

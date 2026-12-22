@@ -11,7 +11,6 @@ import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -101,9 +100,9 @@ class SessionSeamOwnershipTest {
             val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }
             assertNotNull(incoming, "bob received the data channel")
             channel.send(textBuffer("ping"))
-            assertEquals("ping", withTimeoutOrNull(timeout) { incoming.receive().first().consumeText() })
+            assertEquals("ping", withTimeoutOrNull(timeout) { incoming.nextText() })
             incoming.send(textBuffer("pong"))
-            assertEquals("pong", withTimeoutOrNull(timeout) { channel.receive().first().consumeText() })
+            assertEquals("pong", withTimeoutOrNull(timeout) { channel.nextText() })
 
             alice.close()
             bob.close()
@@ -158,18 +157,5 @@ class SessionSeamOwnershipTest {
         buf.resetForRead()
         buf.setLimit(bytes.size)
         return buf
-    }
-
-    // Read a delivered message and release it. What `receive()` hands a consumer is the consumer's — the
-    // reassembly copy is allocated from `SctpConfig.bufferFactory` and transferred — so a fixture that
-    // only read it would report a leak that was its own.
-    // Reads a received message and discharges its ownership together: `release()` is now what hands the
-    // reassembly buffer back, so this exercises the contract that actually changed.
-    private fun DataChannelPayload.consumeText(): String {
-        val out = StringBuilder()
-        val buffer = expectBytes()
-        for (i in buffer.position() until buffer.limit()) out.append((buffer.get(i).toInt() and 0xFF).toChar())
-        release()
-        return out.toString()
     }
 }

@@ -2,7 +2,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.GatherPlan
@@ -14,7 +13,6 @@ import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
 import com.ditchoom.webrtc.sctp.datachannel.ChannelListener
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -53,24 +51,40 @@ internal class GenerationalGathering(
     override suspend fun plan(): GatherPlan = GatherPlan(listOf(addressOf(ip, nextPort++)))
 }
 
-/**
- * Receive-side helpers for fixtures that assert on a data-channel message.
- *
- * They assert the **variant** first rather than quietly coercing: a `Text` read as bytes (or the reverse)
- * would let a fixture named for one message kind pass while exercising the other — the class of green
- * test this repo has been bitten by before.
- */
-internal fun DataChannelPayload.expectBytes(): ReadBuffer =
-    when (this) {
-        is DataChannelPayload.Binary -> bytes
-        is DataChannelPayload.Text -> kotlin.test.fail("expected a Binary message, got Text(\"$text\")")
+/** What the next message says, whichever kind it is, a byte for a character. Reading goes on with the one after it. */
+internal suspend fun DataChannel.nextText(): String = next { it.contentAsString() }
+
+/** What [read] makes of the next message. */
+internal suspend fun <T> DataChannel.next(read: (ReceivedMessage) -> T): T {
+    val enough = Enough()
+    val got = ArrayList<T>()
+    try {
+        val end =
+            receiveEach {
+                got += read(it)
+                throw enough
+            }
+        throw AssertionError("no message, and the channel ended: $end")
+    } catch (_: Enough) {
+        return got.single()
+    }
+}
+
+private class Enough : Exception()
+
+/** Sends back whatever comes, as it came, until the channel is over; how that came about. */
+internal suspend fun DataChannel.echoAll(): ChannelEnd =
+    receiveEach {
+        when (it) {
+            is ReceivedMessage.Text -> send(it.text)
+            is ReceivedMessage.Binary -> send(it.bytes)
+        }
     }
 
-/** The message content as a string, whichever kind it arrived as — for round-trip content assertions. */
-internal fun DataChannelPayload.contentAsString(): String =
+internal fun ReceivedMessage.contentAsString(): String =
     when (this) {
-        is DataChannelPayload.Text -> text.toString()
-        is DataChannelPayload.Binary -> {
+        is ReceivedMessage.Text -> text
+        is ReceivedMessage.Binary -> {
             val out = StringBuilder()
             for (i in bytes.position() until bytes.limit()) out.append((bytes.get(i).toInt() and 0xFF).toChar())
             out.toString()

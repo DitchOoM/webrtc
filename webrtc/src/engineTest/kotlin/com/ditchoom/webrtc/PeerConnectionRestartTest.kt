@@ -920,7 +920,7 @@ class PeerConnectionRestartTest {
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { delivering } }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) { delivering } }
             backgroundScope.launch {
-                bob.incomingDataChannels.receiveAsFlow().collect { channel -> launch { channel.receive().collect { channel.send(it) } } }
+                bob.incomingDataChannels.receiveAsFlow().collect { channel -> launch { channel.echoAll() } }
             }
             val channel = alice.createDataChannel(DataChannelConfig(label = "consent/cold"))
             renegotiate(alice, bob)
@@ -1066,7 +1066,7 @@ class PeerConnectionRestartTest {
         // it arrived on. It has no idea a restart is coming, which is the point.
         backgroundScope.launch {
             bob.incomingDataChannels.receiveAsFlow().collect { channel ->
-                launch { channel.receive().collect { channel.send(it) } }
+                launch { channel.echoAll() }
             }
         }
 
@@ -1145,7 +1145,7 @@ class PeerConnectionRestartTest {
         text: String,
     ): String? {
         channel.send(textBuffer(text))
-        return withTimeoutOrNull(timeout) { channel.receive().first().contentAsString() }
+        return withTimeoutOrNull(timeout) { channel.nextText() }
     }
 
     private fun trickle(

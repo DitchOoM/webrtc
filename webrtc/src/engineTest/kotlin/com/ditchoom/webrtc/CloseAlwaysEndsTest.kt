@@ -8,7 +8,6 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineStart
@@ -61,7 +60,7 @@ class CloseAlwaysEndsTest {
                 )
             pc.createOffer().sdp
             val channel = pc.createDataChannel(DataChannelConfig(label = "waits"))
-            val sent = async { kindOf { channel.send(DataChannelPayload.Text("waits")) } }
+            val sent = async { kindOf { channel.send("waits") } }
             val offered = async { pc.incomingDataChannels.toList() }
             testScheduler.runCurrent()
             memory.refuses = true

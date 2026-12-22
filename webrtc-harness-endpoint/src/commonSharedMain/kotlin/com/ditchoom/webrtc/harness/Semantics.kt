@@ -13,6 +13,7 @@ import com.ditchoom.webrtc.DataChannelState
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.sctp.DeliveryOrder
@@ -25,9 +26,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -269,7 +272,7 @@ internal class Reflector(
             // ICE trickle, the state trace — and the peer would report a cancellation instead of the
             // failure that actually happened.
             try {
-                channel.receive().collect { message ->
+                channel.messages().collect { message ->
                     val size = message.wireSize()
                     count++
                     bytes += size
@@ -333,7 +336,7 @@ internal class ControlChannel(
             // peer's sibling loops. A stopped collector simply makes the next exchange time out — which is
             // exactly the failure the phase should report.
             try {
-                channel.receive().collect { message ->
+                channel.messages().collect { message ->
                     inbox.trySend(message.peekText() ?: "<${message.wireSize()}B binary>")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -626,7 +629,7 @@ private suspend fun echoIsIdentical(
 ): Verdict {
     channel.send(patternBuffer(size, seed))
     val message =
-        withTimeoutOrNull(wait) { channel.receive().firstOrNull() }
+        withTimeoutOrNull(wait) { channel.messages().firstOrNull() }
             ?: return Verdict(false, "no echo of the ${size}B message within $wait")
     // A pattern goes out as `WebRTC Binary`; a peer that echoed `WebRTC String` did not echo it verbatim,
     // and decoding its characters into bytes here would compare equal and hide the PPID it changed.
@@ -752,7 +755,7 @@ private suspend fun phaseMultiplex(
             bg.async {
                 val echoed =
                     try {
-                        withTimeoutOrNull(ECHO_WAIT) { channel.receive().firstOrNull()?.peekText() }
+                        withTimeoutOrNull(ECHO_WAIT) { channel.messages().firstOrNull()?.peekText() }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1288,6 +1291,27 @@ private fun knownPair(path: SelectedPath): CandidatePair? =
         SelectedPath.Opaque -> null
     }
 
+/** The messages as a flow of copies, which the phases read one at a time. It ends when the channel does, however that came about. */
+internal fun DataChannel.messages(): Flow<DataChannelPayload> =
+    flow {
+        val end =
+            receiveEach {
+                emit(
+                    when (it) {
+                        is ReceivedMessage.Text -> DataChannelPayload.Text(it.text)
+                        is ReceivedMessage.Binary -> DataChannelPayload.Binary(it.copy())
+                    },
+                )
+            }
+        println("[harness] channel \"${config.label}\" ended: $end")
+    }
+
+internal suspend fun DataChannel.send(message: DataChannelPayload) =
+    when (message) {
+        is DataChannelPayload.Text -> send(message.text)
+        is DataChannelPayload.Binary -> send(message.bytes)
+    }
+
 /** Where a channel stands: `Open` with its SCTP stream id, once it has one. */
 internal val DataChannel.stream: DataChannelState get() = state.value
 
@@ -1309,7 +1333,7 @@ private suspend fun echoesBack(
     wait: Duration = ECHO_WAIT,
 ): Boolean {
     channel.send(textBuffer(text))
-    return withTimeoutOrNull(wait) { channel.receive().firstOrNull() }?.peekText() == text
+    return withTimeoutOrNull(wait) { channel.messages().firstOrNull() }?.peekText() == text
 }
 
 // ── shared helpers ───────────────────────────────────────────────────────────────────────────────────
@@ -1329,7 +1353,7 @@ private suspend fun collectTagged(
     withTimeoutOrNull(timeout) {
         // `first { … }` collects until the predicate holds, then stops — leaving any later message queued
         // on the channel rather than draining it (the flow is a Channel, not a broadcast).
-        channel.receive().first { message ->
+        channel.messages().first { message ->
             message.peekText()?.removePrefix(prefix)?.toIntOrNull()?.let { seen += it }
             seen.size >= want
         }

@@ -4,7 +4,6 @@ import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -116,7 +115,7 @@ class GatheringNothingTest {
             val (alice, bob) = pair(net, NothingTheSecondTime())
             backgroundScope.launch {
                 bob.incomingDataChannels.receiveAsFlow().collect { c ->
-                    launch { c.receive().collect { c.send(it) } }
+                    launch { c.echoAll() }
                 }
             }
             negotiate(alice, bob)
@@ -126,8 +125,8 @@ class GatheringNothingTest {
             alice.restartIce()
             negotiate(alice, bob)
             alice.connectionState.first { it is PeerConnectionState.Restarting }
-            channel.send(DataChannelPayload.Text("during"))
-            assertEquals("during", channel.receive().first().contentAsString(), "the old pair still carries data")
+            channel.send("during")
+            assertEquals("during", channel.nextText(), "the old pair still carries data")
             assertEquals(noEnds, withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } })
             assertEquals(
                 com.ditchoom.webrtc.ice
@@ -139,7 +138,7 @@ class GatheringNothingTest {
             alice.restartIce()
             negotiate(alice, bob)
             alice.connectionState.first { it is PeerConnectionState.Connected }
-            channel.send(DataChannelPayload.Text("after"))
-            assertEquals("after", channel.receive().first().contentAsString())
+            channel.send("after")
+            assertEquals("after", channel.nextText())
         }
 }

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -7,12 +8,10 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 
 /** The [DataChannel] of a [BrowserPeerConnection]. */
 @OptIn(ExternalRtcPeerConnectionImplementation::class)
@@ -41,8 +40,7 @@ internal class BrowserDataChannel(
 
                 override fun onBufferedAmountLow() = readBufferedAmount()
 
-                override fun onClose() =
-                    closed(owner.endUnderAChannel()?.let(DataChannelEnd::ConnectionOver) ?: DataChannelEnd.ClosedByPeer)
+                override fun onClose() = closed(owner.endUnderAChannel()?.forItsChannels() ?: ChannelEnd.InOrder(Side.Peer))
             },
         )
         if (channel.readyState == "open") opened()
@@ -53,7 +51,7 @@ internal class BrowserDataChannel(
     }
 
     /** The first end stands. */
-    private fun closed(end: DataChannelEnd) {
+    private fun closed(end: ChannelEnd) {
         if (_state.value is DataChannelState.Closed) return
         _state.value = DataChannelState.Closed(end)
         _bufferedAmount.value = BufferedAmount.ZERO
@@ -82,10 +80,14 @@ internal class BrowserDataChannel(
         readBufferedAmount()
         if (_bufferedAmount.value > threshold) channel.tellWhenBufferedAmountIs(threshold.bytes.toDouble())
         awaitUnlessFailed { amount, _ -> amount <= threshold }
-        (_state.value as? DataChannelState.Closed)?.end?.finishReceiving()
+        (_state.value as? DataChannelState.Closed)?.end?.unlessInOrder()
     }
 
-    override suspend fun send(message: DataChannelPayload) {
+    override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
+
+    override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
+
+    private suspend fun send(message: DataChannelPayload) {
         // The browser queues without bound and then throws, so the waiting is here. It resumes at the low mark, as the native one does.
         if (_state.value == DataChannelState.Connecting) awaitUnlessFailed { _, s -> s != DataChannelState.Connecting }
         if (_bufferedAmount.value.bytes > HIGH_WATER) awaitUnlessFailed { amount, _ -> amount.bytes <= LOW_WATER }
@@ -109,14 +111,13 @@ internal class BrowserDataChannel(
         return if (size > limit.bytes) MessageRefusedReason.ExceedsAdvertisedLimit(size, limit.bytes) else null
     }
 
-    override fun receive(): Flow<DataChannelPayload> =
-        flow {
-            for (message in inbound) emit(message)
-            (_state.value as? DataChannelState.Closed)?.end?.finishReceiving()
-        }
+    override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
+        for (message in inbound) message.lendTo(handle)
+        return (_state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end
+    }
 
     override suspend fun close() {
-        closed(DataChannelEnd.ClosedHere)
+        closed(ChannelEnd.InOrder(Side.Here))
         channel.close()
     }
 

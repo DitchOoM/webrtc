@@ -82,9 +82,9 @@ class RealUdpLoopbackTest {
             }
             val incoming = answerer.incomingDataChannels.receive()
             channel.send("ping")
-            assertEquals("ping", incoming.receive().first().contentAsString())
+            assertEquals("ping", incoming.nextText())
             incoming.send("pong")
-            assertEquals("pong", channel.receive().first().contentAsString())
+            assertEquals("pong", channel.nextText())
 
             offerer.close()
             assertEquals(PeerConnectionState.Closed.ByPeer, answerer.connectionState.first { it is PeerConnectionState.Closed })

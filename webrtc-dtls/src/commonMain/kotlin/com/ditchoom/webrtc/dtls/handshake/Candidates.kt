@@ -151,6 +151,9 @@ internal class Candidates<S : CandidateStep, F>(
 ) : ClearTextMessages.User {
     private val open = arrayListOf(first)
     private val refused = HashMap<Said, RefusedOnce>()
+
+    /** Refused for what they say, so that no repetition makes them worth more than another content. */
+    private val useless = HashSet<Said>()
     private val evidence = Evidence(trials)
 
     /** The round in which we answered with a flight of this candidate. */
@@ -227,7 +230,7 @@ internal class Candidates<S : CandidateStep, F>(
     private fun nextTrial(): Trial<S, F>? =
         open
             .flatMap { on -> messages.numbered(on.conversation.peerNumber).filter { it !in on.tried }.map { Trial(on, it) } }
-            .filter { trial -> trial.way.none { evidence.isOutdone(it, messages.numbered(it.message.messageSeq)) } }
+            .filter { trial -> trial.way.none { evidence.isOutdone(it, messages.numbered(it.message.messageSeq) - useless) } }
             .maxWithOrNull { a, b -> evidence.compareWays(a.way, b.way) }
 
     private fun explore(react: (Candidate<S, F>, Said) -> Reaction<S, F>): Outcome<S, F> {
@@ -240,7 +243,14 @@ internal class Candidates<S : CandidateStep, F>(
                 is Reaction.Proves -> return Outcome.Proven(trial.on, reaction)
                 is Reaction.Refused -> {
                     lastRefusal = Refusal.Because(reaction.why)
-                    if (reaction.restsOn == RestsOn.TheMessage) refused.getOrPut(trial.said) { RefusedOnce(reaction.why, ownRepetitions()) }
+                    when (reaction.restsOn) {
+                        RestsOn.TheMessage -> {
+                            refused.getOrPut(trial.said) { RefusedOnce(reaction.why, ownRepetitions()) }
+                            useless += trial.said
+                        }
+                        RestsOn.AnotherHandshake -> useless += trial.said
+                        RestsOn.WhatCameBefore -> Unit
+                    }
                 }
                 is Reaction.Taken -> {
                     open += reaction.next
@@ -265,6 +275,7 @@ internal class Candidates<S : CandidateStep, F>(
         for (candidate in going) candidate.release()
         for (candidate in open) candidate.tried -= said
         refused -= said
+        useless -= said
     }
 
     /** [right] is the way it went: the others are given up, and what [right] owns is the receiver's. */

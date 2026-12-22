@@ -71,6 +71,9 @@ internal object Tls13Bodies {
         return b
     }
 
+    /** What a hello that offers DTLS 1.3 has beside the extensions of one for 1.2. */
+    val OFFERED_EXTENSIONS = setOf(ExtensionType.SupportedVersions, ExtensionType.KeyShare)
+
     /** True if [random] (a 32-byte ServerHello `Random` view) is the HelloRetryRequest sentinel. */
     fun isHelloRetryRandom(random: ReadBuffer): Boolean {
         if (random.remaining() != 32) return false

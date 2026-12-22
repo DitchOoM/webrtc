@@ -40,7 +40,7 @@ import kotlin.time.Instant
  * §4.1.3 / RFC 9147). The sentinel unit test ([DtlsDowngradeSentinelTest]) proves each half in isolation
  * — the server *stamps* the sentinel, and a client *rejects* a hand-crafted ServerHello carrying it. This
  * test closes the loop: it drives a genuine 1.3-capable client against a genuine 1.3-capable server and
- * shows the client engine end in [DtlsState.Failed] with [DtlsFailureReason.DowngradeDetected] — but only
+ * shows that the client engine takes no 1.2 and gives [DtlsFailureReason.DowngradeDetected] as the reason — but only
  * when an on-path attacker is present.
  *
  * **Why it takes an attacker.** A server that has only 1.2 chooses it and leaves its random alone, and the client goes on in 1.2
@@ -75,6 +75,8 @@ class DtlsDowngradeE2ETest {
     private class Outcome(
         val client: DtlsState,
         val server: DtlsState,
+        /** Of the client. */
+        val whyUnfinished: DtlsFailureReason,
     )
 
     // ── the three proofs ─────────────────────────────────────────────────────────────────────────
@@ -82,7 +84,7 @@ class DtlsDowngradeE2ETest {
     /**
      * THE PROOF (audit #5a): an active on-path attacker that strips the 1.3 offer from the ClientHello is
      * detected end-to-end. Two real 1.3-capable engines; the MITM downshifts the server to 1.2; the
-     * untampered 1.3 client rejects the sentinel-bearing ServerHello as [DowngradeDetected] — never a
+     * untampered 1.3 client takes no 1.2 from a server that wrote the sentinel, and names that as the reason when its time is over — never a
      * silent fallback. Every seed.
      */
     @Test
@@ -90,12 +92,8 @@ class DtlsDowngradeE2ETest {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = true, seed = seed)
-            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: the 1.3 client must not take the downgrade, was ${o.client}")
-            assertEquals(
-                DtlsFailureReason.DowngradeDetected,
-                client.reason,
-                "seed=$seed: a 1.2 ServerHello carrying the RFC 8446 §4.1.3 sentinel is a detected downgrade, not a plain failure",
-            )
+            assertTrue(o.client !is DtlsState.Established && o.server !is DtlsState.Established, "seed=$seed: ${o.client}, ${o.server}")
+            assertEquals(DtlsFailureReason.DowngradeDetected, o.whyUnfinished, "seed=$seed")
         }
     }
 
@@ -189,7 +187,7 @@ class DtlsDowngradeE2ETest {
                     }
                 }
             }
-            return Outcome(states.getValue(client), states.getValue(server)) to now - epoch
+            return Outcome(states.getValue(client), states.getValue(server), client.whyUnfinished) to now - epoch
         } finally {
             client.close()
             server.close()
@@ -237,16 +235,20 @@ class DtlsDowngradeE2ETest {
         assertTrue(after <= 1.seconds + 10.milliseconds, "after $after")
     }
 
-    /** The peer stays at an answer that does not fit, whatever we say. */
+    /**
+     * The peer stays at an answer that does not fit, whatever we say. That is in clear text and could be anybody's, so the client goes on offering
+     * until the time for the handshake is over, and then it knows why there was none.
+     */
     @Test
-    fun a_client_reports_a_downgrade_after_two_hellos_more() {
+    fun a_client_whose_offer_never_arrives_says_so_at_the_end() {
         if (!engineCryptoAvailable()) return
         val (end, after) =
             overAWire(clientDtls13 = true, serverDtls13 = true, latency = 10.milliseconds) { _, hello ->
                 listOf(stripDtls13FromFlight(hello, BufferFactory.managed()))
             }
-        assertEquals(DtlsFailureReason.DowngradeDetected, assertIs<DtlsState.Failed>(end.client).reason)
-        assertTrue(after <= 4.seconds, "after $after")
+        assertIs<DtlsState.Handshaking>(end.client)
+        assertEquals(DtlsFailureReason.DowngradeDetected, end.whyUnfinished)
+        assertTrue(after >= DtlsConfig().handshakeTimeout, "after $after")
     }
 
     /** Our offer was lost on the way, and the server repeats its answer to what was left of it before our next hello gets there. */
@@ -261,9 +263,9 @@ class DtlsDowngradeE2ETest {
         assertIs<DtlsState.Established>(end.server)
     }
 
-    /** What remains, as [Candidates] says: with the next two hellos lost as well, a third would have mended it and comes too late. */
+    /** However many hellos are lost after the damaged one. */
     @Test
-    fun a_damaged_hello_and_the_loss_of_the_next_two_ends_the_handshake() {
+    fun a_damaged_hello_and_the_loss_of_the_next_two_only_cost_time() {
         if (!engineCryptoAvailable()) return
         val (end, after) =
             overAWire(clientDtls13 = true, serverDtls13 = true, latency = 300.milliseconds) { number, hello ->
@@ -273,7 +275,7 @@ class DtlsDowngradeE2ETest {
                     else -> listOf(hello)
                 }
             }
-        assertEquals(DtlsFailureReason.DowngradeDetected, assertIs<DtlsState.Failed>(end.client, "after $after").reason)
+        assertEquals(DtlsVersion.Dtls13, assertIs<DtlsState.Established>(end.client, "after $after").negotiatedVersion)
     }
 
     @Test
@@ -321,7 +323,7 @@ class DtlsDowngradeE2ETest {
             toServer(client.start(DtlsRole.Client, now).records)
             server.start(DtlsRole.Server, now) // the server emits nothing until the ClientHello arrives
 
-            fun outcome() = Outcome(clientState, serverState)
+            fun outcome() = Outcome(clientState, serverState, client.whyUnfinished)
 
             var guard = 0
             while (true) {

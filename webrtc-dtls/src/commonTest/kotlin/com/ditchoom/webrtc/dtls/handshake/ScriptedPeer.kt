@@ -169,8 +169,12 @@ internal class ScriptedPeer13(
             },
         )
 
-    /** Asks for [cookie] and nothing else, after [receiveClientHello]. */
-    fun helloRetryRequest(cookie: ReadBuffer): ReadBuffer {
+    /** Asks for a cookie and nothing else when [extensions] has one, after [receiveClientHello]. */
+    fun helloRetryRequest(
+        vararg extensions: Extension,
+        suite: CipherSuiteId = CipherSuiteId.TlsAes128GcmSha256,
+        sessionId: ReadBuffer = bytes(),
+    ): ReadBuffer {
         transcript.collapseToMessageHash()
         return plain(
             HandshakeType.ServerHello,
@@ -178,9 +182,9 @@ internal class ScriptedPeer13(
                 ServerHello(
                     ProtocolVersion.Dtls12,
                     Tls13Bodies.helloRetryRandom(factory),
-                    bytes(),
-                    CipherSuiteId.TlsAes128GcmSha256,
-                    listOf(Tls13Bodies.supportedVersionsServerHello(factory), Extension(ExtensionType.Cookie, cookie)),
+                    sessionId,
+                    suite,
+                    listOf(Tls13Bodies.supportedVersionsServerHello(factory)) + extensions,
                 ).bodyInto(it)
             },
         )
@@ -388,9 +392,16 @@ internal class ScriptedPeer12(
         )
 
     /** Asks for [cookie]. It takes the number 0, and is no part of the transcript (RFC 6347 section 4.2.1). */
-    fun helloVerifyRequest(cookie: ReadBuffer): ReadBuffer {
-        val message =
-            HandshakeMessage(HandshakeType.HelloVerifyRequest, 0, body(HelloVerifyRequest(ProtocolVersion(0xFEFF), cookie)::bodyInto))
+    fun helloVerifyRequest(
+        cookie: ReadBuffer,
+        bytesBehind: Int = 0,
+    ): ReadBuffer {
+        val body =
+            body {
+                HelloVerifyRequest(ProtocolVersion(0xFEFF), cookie).bodyInto(it)
+                repeat(bytesBehind) { _ -> it.writeByte(0) }
+            }
+        val message = HandshakeMessage(HandshakeType.HelloVerifyRequest, 0, body)
         val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
@@ -403,7 +414,7 @@ internal class ScriptedPeer12(
         serverRandom = bytes(*IntArray(24) { it }, 0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
     }
 
-    fun serverHello(): ReadBuffer =
+    fun serverHello(vararg more: Extension): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
             body {
@@ -412,7 +423,7 @@ internal class ScriptedPeer12(
                     serverRandom,
                     bytes(),
                     CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256,
-                    listOf(emsExtension),
+                    listOf(emsExtension) + more,
                 ).bodyInto(it)
             },
         )

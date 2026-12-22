@@ -23,6 +23,8 @@ import com.ditchoom.webrtc.dtls.engineCryptoAvailable
 import com.ditchoom.webrtc.dtls.wire.CipherSuiteId
 import com.ditchoom.webrtc.dtls.wire.ClientHello
 import com.ditchoom.webrtc.dtls.wire.DtlsRecord
+import com.ditchoom.webrtc.dtls.wire.Extension
+import com.ditchoom.webrtc.dtls.wire.ExtensionType
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
@@ -239,7 +241,7 @@ class ServerChoosesDtls12Test {
             )
         val server = ScriptedPeer13(DtlsRole.Server, identity)
         server.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
-        val again = client.onDatagram(server.helloRetryRequest(cookie(40)), now).records.single()
+        val again = client.onDatagram(server.helloRetryRequest(Extension(ExtensionType.Cookie, cookie(40))), now).records.single()
         val point = server.receiveClientHello(again)
         client.onDatagram(server.serverHello(), now)
         server.deriveFrom(point)

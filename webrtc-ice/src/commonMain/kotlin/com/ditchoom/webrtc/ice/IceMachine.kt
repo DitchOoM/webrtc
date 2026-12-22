@@ -35,16 +35,16 @@ import kotlin.time.ExperimentalTime
  *
  * - STUN datagrams (first byte 0 to 3, RFC 7983) go to the agent with the end they arrived on; what the agent sends leaves from
  *   the end it names.
- * - Every other datagram from one of the peer's addresses (a candidate it signalled, or the source of a check that carried our
- *   password, in this generation or in the one a restart keeps) goes to [upper], as a datagram from [upperPeer] to [upperLocal]: two fixed
- *   names, so a point-to-point machine above (DTLS) never sees an address change. Which local end and which remote address it really
+ * - Every other datagram from an address the peer has shown to be its own (a check that carries our password came from there, or an answer
+ *   with its own, in this generation or in the one a restart keeps; RFC 8445 section 12) goes to [upper], as a datagram from [upperPeer] to
+ *   [upperLocal]: two fixed names, so a point-to-point machine above (DTLS) never sees an address change. Which local end and which remote address it really
  *   came from is kept for the call in [arrivedOn] and [arrivedFrom]; the layer above is never denied it.
  * - [upper] writes through an outlet that sends over whatever pair is selected now. It is flushed only while a pair carries data
  *   ([IcePath.Nominated] or [IcePath.Restarting]). Its [DatagramOutlet.pathEpoch] moves when the selected pair changes and when the
  *   link under the selected end changes its own, so a layer above that sized datagrams or timed round trips over the old route
  *   starts again (RFC 8261 section 6.1 for SCTP, RFC 9147 section 4 for DTLS PMTU).
  *
- * - Data may overtake the check that makes its address known. A datagram from an address nobody has vouched for waits for that
+ * - Data may overtake the first check from its address. A datagram from an address nothing vouches for yet, signalled or not, waits for that
  *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
  * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
@@ -236,7 +236,10 @@ public class IceMachine(
         }
     }
 
-    /** Whether [from] is the peer's. Asked for every datagram, so the pair in use is compared first, which costs nothing. */
+    /**
+     * Whether the peer is at [from] ([IceAgent.isPeerAddress]). Asked for every datagram, so the pair in use, which checks have verified, is
+     * compared first, and that costs nothing.
+     */
     private fun isPeers(from: PeerKey): Boolean =
         selected.isTo(from) || previous.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
 
@@ -338,7 +341,7 @@ public class IceMachine(
         applyCommands(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant))
-        deliverVouched(now) // a candidate signalled since may be where they came from
+        forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
         if (path != IcePath.Unnominated) {

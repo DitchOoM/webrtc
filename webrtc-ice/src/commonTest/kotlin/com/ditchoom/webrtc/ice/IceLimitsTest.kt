@@ -107,6 +107,34 @@ class IceLimitsTest {
         bob.close()
     }
 
+    /** The peer's answer shows as much as its own check does: only it knows its password. */
+    @Test
+    fun an_address_is_the_peers_when_a_check_or_an_answer_from_it_verified() {
+        val alice = agent(IceRole.Controlling, 1)
+        val bob = agent(IceRole.Controlled, 2)
+        val at = address("10.0.0.1", 4000)
+        val peer = address("10.0.0.2", 5000)
+        bob.handle(IceEvent.AddLocalCandidate(IceCandidate.host(peer)), now)
+        alice.handle(IceEvent.AddLocalCandidate(IceCandidate.host(at)), now)
+        alice.handle(IceEvent.SetRemoteCredentials(bob.localCredentials), now)
+        val check =
+            (
+                alice.handle(
+                    IceEvent.AddRemoteCandidate(IceCandidate.host(peer)),
+                    now,
+                ) + alice.handle(IceEvent.TimerFired, now)
+            ).transmitted()
+        assertFalse(alice.isPeerAddress(peer), "signaled and asked")
+        val answer = bob.handle(IceEvent.DatagramReceived(peer, at, check.slice()), now).transmitted()
+        assertTrue(bob.isPeerAddress(at), "its check verified")
+        alice.handle(IceEvent.DatagramReceived(at, address("10.0.0.3", 5000), answer.slice()), now)
+        assertFalse(alice.isPeerAddress(address("10.0.0.3", 5000)), "an answer from elsewhere")
+        alice.handle(IceEvent.DatagramReceived(at, peer, answer.slice()), now)
+        assertTrue(alice.isPeerAddress(peer), "its answer verified")
+        alice.close()
+        bob.close()
+    }
+
     /** The peer nominates once: whoever forgets that address has no pair to go on with. */
     @Test
     fun a_nominated_address_is_not_the_one_that_makes_room() {

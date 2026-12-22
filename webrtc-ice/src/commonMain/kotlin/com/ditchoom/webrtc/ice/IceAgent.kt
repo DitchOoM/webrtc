@@ -330,13 +330,13 @@ public class IceAgent internal constructor(
     }
 
     /**
-     * Whether [address] belongs to the peer: a candidate it signaled, or the source of a check that carried our password
-     * (RFC 8445 section 7.3.1.3), in this generation, in a proposed one or in the one a restart keeps alive.
+     * Whether the peer is at [address]: a check that carries our password came from there, or an answer with its own. That a description names
+     * it says nothing about who is there. In this generation, in a proposed one or in the one a restart keeps alive.
      */
     internal fun isPeerAddress(address: TransportAddress): Boolean =
-        current.isPeerAddress(address) ||
-            (proposal as? Proposal.Made)?.generation?.isPeerAddress(address) == true ||
-            (retained as? RetainedGeneration.Retained)?.generation?.isPeerAddress(address) == true
+        address in current.verified ||
+            (proposal as? Proposal.Made)?.generation?.verified?.contains(address) == true ||
+            (retained as? RetainedGeneration.Retained)?.generation?.verified?.contains(address) == true
 
     // ---- candidate + credential intake --------------------------------------------------------------
 
@@ -903,6 +903,8 @@ public class IceAgent internal constructor(
         if (username.substringBefore(':') != generation.localCredentials.ufrag.value) return
         val localCandidate = generation.localCandidates.firstOrNull { it.base == localBase } ?: return
 
+        generation.verify(source)
+
         // Role-conflict resolution (RFC 8445 §7.3.1.1): the agent with the larger tie-breaker ends up
         // CONTROLLING in both directions — the controlling agent keeps its role (487s the peer) or switches
         // to controlled; the controlled agent switches to controlling or 487s the peer.
@@ -982,7 +984,8 @@ public class IceAgent internal constructor(
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return true
         if (username.substringBefore(':') != proposed.localCredentials.ufrag.value) return true
         val local = proposed.localCandidates.firstOrNull { it.base == localBase } ?: return true
-        if (!proposed.isPeerAddress(source)) {
+        proposed.verify(source)
+        if (proposed.remoteCandidates.none { it.address == source }) {
             forgetOldestLearned(proposed)
             proposed.remoteCandidates +=
                 peerReflexive(source, covered.firstOrNull { it.type == IceAttributes.PRIORITY }?.asPriority(), local.component)
@@ -1014,6 +1017,7 @@ public class IceAgent internal constructor(
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return
         if (username.substringBefore(':') != previous.localCredentials.ufrag.value) return
         if (previous.localCandidates.none { it.base == localBase }) return
+        previous.verify(source)
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, password))
     }
 
@@ -1036,6 +1040,7 @@ public class IceAgent internal constructor(
         val remote = generation.signaledCredentials ?: return
         if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
         if (source != entry.pair.remote.address) return
+        generation.verify(source)
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
@@ -1321,6 +1326,7 @@ public class IceAgent internal constructor(
         generation.checklist.removeAll { it.pair.remote == oldest }
         generation.nominatedEarly.removeAll { it.second == oldest.address }
         generation.remoteCandidates -= oldest
+        generation.verified -= oldest.address
     }
 
     private fun peerReflexive(
@@ -1638,7 +1644,13 @@ public class IceAgent internal constructor(
         val checklist: MutableList<PairEntry> = mutableListOf()
         val byTransaction: HashMap<TransactionId, PairEntry> = HashMap()
 
-        fun isPeerAddress(address: TransportAddress): Boolean = remoteCandidates.any { it.address == address }
+        /** Where the peer is: the addresses a check or an answer of its came from and verified, the latest last. */
+        val verified = LinkedHashSet<TransportAddress>()
+
+        fun verify(address: TransportAddress) {
+            if (!verified.add(address) || verified.size <= MAX_VERIFIED) return
+            verified.first { it != selected?.pair?.remote?.address }.let { verified -= it }
+        }
 
         /** Takes a signaled candidate of the peer's; whether it is a new one. */
         fun hear(candidate: IceCandidate): Boolean {
@@ -1856,6 +1868,9 @@ public class IceAgent internal constructor(
 
         /** Addresses learned from the peer's checks, kept for a generation. */
         const val MAX_LEARNED_CANDIDATES = 100
+
+        /** Each verified address is a signaled or a learned one, unless a restart has ended the learning. */
+        const val MAX_VERIFIED = MAX_SIGNALED_CANDIDATES + MAX_LEARNED_CANDIDATES
 
         // RFC 7675 §4.1: "each interval MUST be randomized from between 0.8 and 1.2 times the basic period".
         // Deliberately not `const`: a const in a private companion is still emitted as a public static

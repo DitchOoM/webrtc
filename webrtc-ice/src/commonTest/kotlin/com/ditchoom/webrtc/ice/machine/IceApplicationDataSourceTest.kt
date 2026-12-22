@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
@@ -91,16 +92,20 @@ class IceApplicationDataSourceTest {
         }
     }
 
+    private fun payload(vararg bytes: Byte): ReadBuffer {
+        val payload = factory.allocate(bytes.size.bytes)
+        for (b in bytes) payload.writeByte(b)
+        payload.resetForRead()
+        return payload
+    }
+
     /** A socket of somebody else. */
     private fun VirtualDatagramLink.send(
         to: TransportAddress,
         vararg bytes: Byte,
     ) {
         val outbox = DatagramOutbox(this, factory, 1, 1500)
-        val payload = factory.allocate(bytes.size.bytes)
-        for (b in bytes) payload.writeByte(b)
-        payload.resetForRead()
-        outbox.put(to.toPeerKey(), local, payload)
+        outbox.put(to.toPeerKey(), local, payload(*bytes))
         send(outbox)
     }
 
@@ -113,6 +118,37 @@ class IceApplicationDataSourceTest {
         w.alice.upper.send(byteArrayOf(0x16, 1))
         assertTrue(w.run { w.bob.got.isNotEmpty() })
         assertEquals(listOf(listOf<Byte>(0x16, 1)), w.bob.got)
+    }
+
+    /** Signalling names an address, and only a check shows who is there (RFC 8445 section 12). */
+    @Test
+    fun aSignaledAddressCountsOnceACheckFromItVerified() {
+        val w = World().connect()
+        val named = v4(66, 6666)
+        w.bob.ice.addRemoteCandidate(IceCandidate.host(named))
+        w.runFor(1)
+        w.bob.ice.onDatagram(arrived(named.toPeerKey(), b1.toPeerKey(), payload(0x16, 6, 6)), w.net.now)
+        w.runFor(60_000)
+        assertEquals(emptyList(), w.bob.got)
+        assertEquals(0, w.bob.ice.waiting)
+    }
+
+    /** A handshake's first datagram may be faster than the check that was sent before it. */
+    @Test
+    fun dataFromASignaledAddressWaitsForTheFirstCheckFromIt() {
+        val w = World()
+        w.alice.open(a1)
+        w.bob.open(b1)
+        w.exchange()
+        w.alice.ice.addRemoteCandidate(IceCandidate.host(b1))
+        w.bob.ice.addRemoteCandidate(IceCandidate.host(a1))
+        w.bob.host.turn(w.net.now)
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 9)), w.net.now)
+        assertEquals(emptyList(), w.bob.got)
+        assertEquals(1, w.bob.ice.waiting)
+        assertTrue(w.run { w.bob.got.isNotEmpty() })
+        assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
+        assertEquals(0, w.net.now.raw / MS, "it waits for the check and for nothing else")
     }
 
     @Test
@@ -197,11 +233,7 @@ class IceApplicationDataSourceTest {
         w.alice.ice.addRemoteCandidate(IceCandidate.host(b2))
         w.bob.ice.addRemoteCandidate(IceCandidate.host(a2))
         assertTrue(w.run { (w.bob.ice.path as? IcePath.Nominated)?.pair?.local?.base == b2 })
-        val payload = factory.allocate(2.bytes)
-        payload.writeByte(0x16)
-        payload.writeByte(9)
-        payload.resetForRead()
-        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload), w.net.now)
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 9)), w.net.now)
         assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
     }
 }

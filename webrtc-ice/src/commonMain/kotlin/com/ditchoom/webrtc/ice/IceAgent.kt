@@ -1241,7 +1241,7 @@ public class IceAgent internal constructor(
      *
      * The agent is sans-io and owns no sockets, so this is not a lifecycle in the usual sense; it exists
      * because `StunTransaction` releases its request only when it *finishes*, and a session that closes
-     * mid-check finishes nothing. `IceAgentDriver.close` calls it, which is the one place that knows the
+     * mid-check finishes nothing. [IceMachine.release] calls it, which is the one place that knows the
      * session is over. Idempotent: `abandon()` is.
      */
     public fun close() {

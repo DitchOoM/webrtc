@@ -74,7 +74,7 @@ public value class MdnsHostName(
  * every candidate *we* publish carries a literal LAN address, which makes a page using this library
  * strictly less private on the wire than the same page using `RTCPeerConnection`.
  *
- * Injected, never hardwired: a production actual ([MulticastMdnsEndpoint], non-browser targets only) mints
+ * Injected, never hardwired: a production actual ([MdnsEndpoint], non-browser targets only) mints
  * a name, starts answering queries for it on `224.0.0.251` / `[ff02::fb]`, and returns the name to publish;
  * a test double returns a scripted name with no socket anywhere. Browsers need no actual — there
  * `peerConnectionSupport()` delegates to `RTCPeerConnection`, which obfuscates its own candidates.

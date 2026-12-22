@@ -19,9 +19,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * forbid. They are *observations*, so they ride their own flow.
  *
  * **Why a flow at all, rather than logging.** Each of these was already computed, typed, and then
- * dropped on the floor because there was nowhere to put it. `IceAgentDriver` even said so in a comment —
- * "an output rather than a silent return so a fixture — and a future diagnostics surface — can see the
- * difference between a candidate discarded and a candidate that never arrived". This is that surface. A
+ * dropped on the floor because there was nowhere to put it. A
  * consumer that wants none of it collects nothing and pays nothing.
  *
  * **The discriminant is the variant.** Where a case carries a payload it is an already-typed reason

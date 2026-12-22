@@ -17,7 +17,7 @@ import com.ditchoom.webrtc.stun.IpAddress
  * The one-shot mDNS query/response **wire codec** (RFC 6762 over the RFC 1035 DNS message format) — pure,
  * sans-io, `commonMain`, so it is exercised deterministically on every target under `runTest`, while the
  * multicast socket that carries these bytes is a platform actual ([MulticastMdnsResolver] /
- * [MulticastMdnsEndpoint], non-browser targets only). A browser advertises an `<uuid>.local` host candidate
+ * [MdnsEndpoint], non-browser targets only). A browser advertises an `<uuid>.local` host candidate
  * to hide its private IP (RFC 8828); to send a connectivity check to it we resolve the name to an address
  * with a single QM/QU query — and, since #88, we obfuscate our own host candidates the same way and must
  * therefore *answer* the peer's query for the names we mint.

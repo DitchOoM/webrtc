@@ -6,7 +6,8 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
+import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
@@ -304,7 +305,7 @@ private fun arrayBufferToReadBuffer(ab: ArrayBuffer): ReadBuffer {
     // whole stack is the browser's own RTCPeerConnection, `create(scope, iceServers)` takes no config, and
     // so there is no consumer-injected factory in play to honour. Every allocation the PURE-KOTLIN stack
     // makes routes through an injected factory (see webrtc-stun / SctpConfig / IceConfig).
-    val out = BufferFactory.Default.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+    val out = BufferFactory.Default.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
     for (i in 0 until len) out.writeByte(u8[i])
     out.resetForRead()
     out.setLimit(len)

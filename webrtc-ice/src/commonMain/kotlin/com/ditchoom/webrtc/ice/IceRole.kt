@@ -1,7 +1,7 @@
 package com.ditchoom.webrtc.ice
 
-import kotlin.jvm.JvmInline
 import com.ditchoom.webrtc.stun.TransactionId
+import kotlin.jvm.JvmInline
 import kotlin.random.Random
 
 /**

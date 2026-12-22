@@ -1,10 +1,9 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
@@ -202,7 +201,10 @@ internal class SecuredSlot(
     ) {
         s.flushed = true
         s.until = Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds)
-        s.dtls.onFlush(NoRoom, now)
+        val none = config.bufferFactory.allocate(1.bytes)
+        none.setLimit(0)
+        s.dtls.onFlush(NoRoom(none), now)
+        none.freeIfNeeded()
     }
 
     /** Ends the secured half for [reason]; the channels, if there are any, are told their link is lost. */
@@ -244,7 +246,13 @@ internal class SecuredSlot(
         // The peer's first flight can come in the same turn as the answer that nominated the pair, before this side's first flush.
         // A server starts by listening, so it starts now; a client has asked nothing yet that this could answer.
         // Stays here until DtlsMachine starts itself on its first call.
-        if (!s.flushed) if (s.role == DtlsRole.Server) begin(s, now) else return
+        if (!s.flushed) {
+            if (s.role == DtlsRole.Server) {
+                begin(s, now)
+            } else {
+                return
+            }
+        }
         s.dtls.onDatagram(from, on, payload, mark, now)
     }
 
@@ -286,9 +294,9 @@ internal class SecuredSlot(
 }
 
 /** Nothing can be written now. */
-private object NoRoom : DatagramOutlet {
-    private val none = BufferFactory.Default.allocate(1.bytes).also { it.setLimit(0) }
-
+private class NoRoom(
+    private val none: WriteBuffer,
+) : DatagramOutlet {
     override fun buffer(from: PeerKey): WriteBuffer = none
 
     override fun cut(

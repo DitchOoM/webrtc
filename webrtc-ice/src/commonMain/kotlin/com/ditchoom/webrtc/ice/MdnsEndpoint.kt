@@ -78,17 +78,17 @@ public class MdnsEndpoint internal constructor(
         driveDatagrams(scope, port, factory) { Driven(machine, goodbye()) }
 
     private fun goodbye() =
-            object : LoopEnding {
-                override val budget: Duration get() = GOODBYE_BUDGET
+        object : LoopEnding {
+            override val budget: Duration get() = GOODBYE_BUDGET
 
-                override fun begin(now: Nanos) {
-                    for ((address, name) in names) ends[address.ipFamily]?.let { machine.withdraw(name, it.local.toPeerKey()) }
-                }
-
-                override fun isOver(): Boolean = machine.isQuiet
-
-                override fun release() = machine.release()
+            override fun begin(now: Nanos) {
+                for ((address, name) in names) ends[address.ipFamily]?.let { machine.withdraw(name, it.local.toPeerKey()) }
             }
+
+            override fun isOver(): Boolean = machine.isQuiet
+
+            override fun release() = machine.release()
+        }
 
     private suspend fun <T> onLoop(
         otherwise: T,

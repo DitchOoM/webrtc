@@ -78,15 +78,18 @@ class IceGathererTest {
         val gatherer = IceGatherer(port, ice, factory, this)
         val loop: DatagramLoop =
             driveDatagrams(scope, port, factory) {
-                Driven(gatherer, object : LoopEnding {
-                    override val budget: Duration = 2.seconds
+                Driven(
+                    gatherer,
+                    object : LoopEnding {
+                        override val budget: Duration = 2.seconds
 
-                    override fun begin(now: com.ditchoom.sansio.Nanos) = gatherer.beginClose()
+                        override fun begin(now: com.ditchoom.sansio.Nanos) = gatherer.beginClose()
 
-                    override fun isOver() = gatherer.isOver
+                        override fun isOver() = gatherer.isOver
 
-                    override fun release() = gatherer.release()
-                })
+                        override fun release() = gatherer.release()
+                    },
+                )
             }
 
         override fun onGathered(gathered: GatheredCandidate) {
@@ -124,8 +127,20 @@ class IceGathererTest {
     ) {
         a.loop.post(LoopCommand { _, _ -> a.ice.setRemoteCredentials(b.ice.localCredentials) })
         b.loop.post(LoopCommand { _, _ -> b.ice.setRemoteCredentials(a.ice.localCredentials) })
-        for (g in b.gathered) if (g.ufrag == b.ice.localCredentials.ufrag) a.loop.post(LoopCommand { _, _ -> a.ice.addRemoteCandidate(g.candidate) })
-        for (g in a.gathered) if (g.ufrag == a.ice.localCredentials.ufrag) b.loop.post(LoopCommand { _, _ -> b.ice.addRemoteCandidate(g.candidate) })
+        for (g in b.gathered) {
+            if (g.ufrag ==
+                b.ice.localCredentials.ufrag
+            ) {
+                a.loop.post(LoopCommand { _, _ -> a.ice.addRemoteCandidate(g.candidate) })
+            }
+        }
+        for (g in a.gathered) {
+            if (g.ufrag ==
+                a.ice.localCredentials.ufrag
+            ) {
+                b.loop.post(LoopCommand { _, _ -> b.ice.addRemoteCandidate(g.candidate) })
+            }
+        }
     }
 
     @Test
@@ -152,7 +167,11 @@ class IceGathererTest {
             delay(1)
             network.net.rebind(v4(1, 4000).toPeerKey(), v4(200, 61_000).toPeerKey())
             delay(5_000)
-            val reflexive = a.gathered.map { it.candidate }.filterIsInstance<IceCandidate.ServerReflexive>().single()
+            val reflexive =
+                a.gathered
+                    .map { it.candidate }
+                    .filterIsInstance<IceCandidate.ServerReflexive>()
+                    .single()
             assertEquals(v4(200, 61_000), reflexive.address)
             assertEquals(v4(1, 4000), reflexive.base)
         }
@@ -178,7 +197,12 @@ class IceGathererTest {
             val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
             a.gather(GatherPlan(listOf(v4(2, 4000), v4(1, 4000)), listOf(stunServer)))
             delay(60_000)
-            assertEquals(v4(1, 4000), a.gathered.single().candidate.address)
+            assertEquals(
+                v4(1, 4000),
+                a.gathered
+                    .single()
+                    .candidate.address,
+            )
             assertEquals(v4(2, 4000), assertIs<IceGatheringNotice.AddressUnusable>(a.notices[0]).address)
             assertEquals(ReflexiveFailure.NoResponse, assertIs<IceGatheringNotice.ReflexiveUnavailable>(a.notices[1]).why)
         }
@@ -192,7 +216,11 @@ class IceGathererTest {
             val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, CoroutineScope(coroutineContext + job))
             a.gather(turn(v4(1, 4000)))
             delay(5_000)
-            val relay = a.gathered.map { it.candidate }.filterIsInstance<IceCandidate.Relayed>().single()
+            val relay =
+                a.gathered
+                    .map { it.candidate }
+                    .filterIsInstance<IceCandidate.Relayed>()
+                    .single()
             assertTrue(relay.address in relayEnds)
             assertTrue(relay.relatedAddress != v4(1, 4000), "the relay has an end of its own")
             assertEquals(1, server.live)

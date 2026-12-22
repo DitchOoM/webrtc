@@ -10,6 +10,7 @@ import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -29,7 +30,6 @@ import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.carrier
-import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.ridesOneOf
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
@@ -41,7 +41,6 @@ import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpRole
-import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.time.Duration
 
 /** What a [SessionMachine] tells the peer connection, on the loop. None of it may block. */

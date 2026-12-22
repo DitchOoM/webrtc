@@ -158,7 +158,9 @@ class DataPathFoldTest {
         assertEquals(PathAddressFamily.Ipv6, shape.family)
         assertEquals(PathOverheadBytes(40 + 8 + 37), shape.overhead)
         assertTrue(
-            SctpPathProfile.Assessed(PathIdentity(0u), shape.family, shape.overhead).unprobedFragmentCeiling.value + 28 + shape.overhead.value <= 1280,
+            SctpPathProfile.Assessed(PathIdentity(0u), shape.family, shape.overhead).unprobedFragmentCeiling.value + 28 +
+                shape.overhead.value <=
+                1280,
             "a full fragment plus every header must fit RFC 8200 §5's guaranteed minimum",
         )
     }

@@ -10,7 +10,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  *
  * ## Why [fromBase] is the candidate's `base`
  *
- * `IceAgentDriver.channels` is keyed by `candidate.base` for **every** candidate kind: `bind(host.base,
+ * The host's ends are keyed by `candidate.base` for **every** candidate kind: `bind(host.base,
  * channel)` for a host or server-reflexive candidate, `bind(relay.base, allocation)` for a relayed one
  * (where the allocation *is* the channel). Both readers look it back up by that key — the app-data seam
  * with `channels[pair.local.base]`, the check path with `channels[output.fromBase]`. So the base is the

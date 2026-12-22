@@ -23,7 +23,7 @@ private const val UDP_HEADER_BYTES = 8
 // half of the negotiation this layer does not get to choose.
 private const val DTLS12_RECORD_BYTES = 37
 
-// A TURN Send indication (RFC 8656 §11.2), which is how `TurnAllocation.send` frames relayed application
+// A TURN Send indication (RFC 8656 §11.2), which is how `TurnMachine` frames relayed application
 // data: the 20-byte STUN header, an XOR-PEER-ADDRESS attribute, and the DATA attribute's own TLV header.
 // The attribute value is 8 bytes for an IPv4 peer and 20 for an IPv6 one (RFC 8489 §14.1/§14.3).
 private const val STUN_HEADER_BYTES = 20

@@ -5,7 +5,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * How a [TurnAllocation] keeps itself alive once it exists (RFC 8656 §8 Refresh, §9 CreatePermission).
+ * How a [TurnMachine] keeps itself alive once it exists (RFC 8656 §8 Refresh, §9 CreatePermission).
  *
  * A TURN allocation and its permissions both expire on the **server's** clock, and they expire
  * differently: the permission goes first and silently (outbound Send indications keep working, inbound
@@ -67,7 +67,7 @@ public sealed interface TurnMaintenance {
      * LIFETIME and its permissions exactly 300 s. Deallocation on close still happens — that is a
      * correctness property of shutting down, not of staying alive.
      *
-     * Present for the anti-vacuity half of `TurnAllocationRefreshTest`, not as a supported deployment.
+     * Present for the anti-vacuity half of the refresh tests, not as a supported deployment.
      */
     public data object None : TurnMaintenance
 }

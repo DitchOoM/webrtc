@@ -95,7 +95,9 @@ class SessionEndAndIdentityTest {
             val sent = async { assertFailsWith<SctpClosedException> { chat.send(DataChannelPayload.Text("secret")) } }
             val offered = async { p.bob.incomingDataChannels.toList() }
             val other = PureKotlinDtls().localFingerprint.value
-            p.negotiate { offer -> offer.lines().joinToString("\r\n") { if (it.startsWith("a=fingerprint:")) "a=fingerprint:sha-256 $other" else it } }
+            p.negotiate { offer ->
+                offer.lines().joinToString("\r\n") { if (it.startsWith("a=fingerprint:")) "a=fingerprint:sha-256 $other" else it }
+            }
 
             val failed = p.bob.connectionState.first { it is PeerConnectionState.Failed }
             assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch)), failed)

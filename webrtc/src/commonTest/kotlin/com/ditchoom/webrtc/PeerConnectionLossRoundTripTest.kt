@@ -6,8 +6,6 @@ import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SignatureScheme
 import com.ditchoom.buffer.crypto.SignatureSupport
 import com.ditchoom.buffer.crypto.signatures
-import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
@@ -17,13 +15,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertNotNull
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
  * A whole establishment (ICE, DTLS, SCTP, a data channel) survives the loss of any one datagram, wherever it falls. The loss is

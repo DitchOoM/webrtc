@@ -105,7 +105,7 @@ public sealed interface DataChannelPayload {
  * the agreement is now **equality on every target**. It used to be the weaker "never under-states any
  * target's answer", because the targets did not agree with each other: `writeText` threw on the JVM
  * where a `TextEncoder`-backed target substituted. The send path moved to `Utf8.Lenient`, which
- * substitutes everywhere, and `SctpDataChannelStack.encodeUtf8` sizes its allocation from this number —
+ * substitutes everywhere, and `DataChannelMachine.encodeUtf8` sizes its allocation from this number —
  * so equality is what that buffer's exactness rests on, not just the RFC 8841 §6 gate.
  *
  * **This is deliberately not buffer's `CharSequence.utf8Size()`**, which is the same count and is what

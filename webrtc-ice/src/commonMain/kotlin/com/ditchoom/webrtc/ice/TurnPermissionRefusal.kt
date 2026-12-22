@@ -5,10 +5,10 @@ import com.ditchoom.webrtc.stun.TransportAddress
 
 /**
  * A TURN server **answered** a CreatePermission (RFC 8656 §9) and refused it — the payload of
- * [TurnAllocation.permissionRefused].
+ * [TurnMachine.refusals].
  *
  * Distinct from silence, and the distinction is the whole point: an unanswered CreatePermission is a lost
- * datagram that [TurnAllocation]'s retransmit loop is built to absorb, whereas a refusal is the server
+ * datagram that [TurnMachine]'s retransmit loop is built to absorb, whereas a refusal is the server
  * stating that this permission will never exist. Without one of these the two present identically — as a
  * relay path that carries nothing — and the session ends at [IceFailureReason.NoCandidatePairs], which
  * names the symptom while pointing away from the cause.

@@ -58,9 +58,9 @@ public sealed interface MessageRefusedReason {
      * [PeerMessageLimit.ASSUMED_DEFAULT_BYTES] as [ExceedsAssumedDefault], and reported separately
      * because the two are different situations: one peer said nothing, the other has not been heard from.
      *
-     * A stack driven without a signaling layer at all — `SctpDataChannelStack` is a published module and
+     * A stack driven without a signaling layer at all — `DataChannelMachine` is a published module and
      * a peer's ceiling can be known by other means — says so with
-     * [SctpDataChannelStack.setPeerMessageLimit] rather than living under this ceiling forever.
+     * [DataChannelMachine.setPeerMessageLimit] rather than living under this ceiling forever.
      */
     public data class PeerLimitUnknown(
         override val messageBytes: Long,

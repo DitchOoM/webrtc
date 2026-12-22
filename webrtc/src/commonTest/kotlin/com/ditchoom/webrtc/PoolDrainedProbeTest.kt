@@ -1,7 +1,7 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.test.Test
 import kotlin.test.assertFailsWith

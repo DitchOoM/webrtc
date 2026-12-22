@@ -85,7 +85,10 @@ internal class MachinePair(
         config: SctpConfig,
         random: Random,
     ): DataChannelMachine =
-        host(DataChannelMachine(local, peer, { shape }, role, config, random, TransportErrorDetection.CrcOnly) { signal.trySend(Unit) }, local)
+        host(
+            DataChannelMachine(local, peer, { shape }, role, config, random, TransportErrorDetection.CrcOnly) { signal.trySend(Unit) },
+            local,
+        )
 
     private fun <M : DatagramMachine> host(
         machine: M,

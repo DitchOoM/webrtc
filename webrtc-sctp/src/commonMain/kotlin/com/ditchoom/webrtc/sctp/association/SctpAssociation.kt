@@ -204,7 +204,7 @@ public class SctpAssociation internal constructor(
     // walking the deque there would make a full send buffer quadratic in the number of queued fragments.
     //
     // INTERNAL, deliberately. This is the association-wide depth the *driver* uses to park and release
-    // senders (see SctpDataChannelStack), and it is NOT what a consumer sees: W3C's `bufferedAmount` is
+    // senders (see DataChannelMachine), and it is NOT what a consumer sees: W3C's `bufferedAmount` is
     // per channel and counts application bytes only, which is [bufferedAmount] below. Two different
     // questions over the same queue, and conflating them would report DCEP traffic to an application that
     // did not send it.
@@ -742,7 +742,7 @@ public class SctpAssociation internal constructor(
      *   is retained until the COOKIE ECHO returns (§5.1.3, the stateless-responder mechanism). The
      *   Tie-Tags stay zero, which is the cookie saying "no previous TCB existed" (§5.2.2 note).
      * - **COOKIE-WAIT / COOKIE-ECHOED** — an initialization collision (§5.2.1), which is now the norm
-     *   rather than the exception since both roles associate (see SctpDataChannelStack). The INIT ACK
+     *   rather than the exception since both roles associate (see DataChannelMachine). The INIT ACK
      *   MUST repeat the Initiate Tag and initial TSN of *our own* INIT. Minting fresh ones instead is
      *   exactly what deadlocks a collision: the peer echoes a cookie naming a tag we no longer stamp on
      *   our packets, so each side's COOKIE ECHO fails the other's Verification Tag check and both

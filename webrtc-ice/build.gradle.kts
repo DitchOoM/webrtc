@@ -229,13 +229,7 @@ kotlin {
     sourceSets {
         val notYetPorted =
             listOf(
-                "IceAgentDriver",
-                "IceGathering",
-                "SocketReads",
-                "SocketSends",
-                "WireBufferRequirement",
                 "PlatformNetworkMonitor",
-                "TurnAllocation",
             )
         commonMain { kotlin.exclude(notYetPorted.map { "**/$it.kt" }) }
         for (name in listOf(

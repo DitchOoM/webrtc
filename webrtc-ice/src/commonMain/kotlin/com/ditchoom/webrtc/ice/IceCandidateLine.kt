@@ -238,7 +238,6 @@ public object IceCandidateLine {
     // "raddr <addr> rport <port>" — the four tokens that sit between the fixed part and the extension
     // attributes when a reflexive/relayed candidate carries a related address (RFC 8839 §5.1).
     private const val RELATED_TOKENS = 4
-
 }
 
 /**

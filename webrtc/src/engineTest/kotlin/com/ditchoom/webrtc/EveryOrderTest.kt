@@ -5,6 +5,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.webrtc.EveryOrderTest.Who.Alice
 import com.ditchoom.webrtc.EveryOrderTest.Who.Bob
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
@@ -26,14 +27,27 @@ import kotlin.test.assertTrue
 
 /**
  * Every order of offers, answers, restarts, rollbacks and close between two peers, from a new pair and from a connected one. After each
- * step both peers are in the state the browser's table names, everything the table refuses is refused without a trace, and on a connected
- * pair data still flows. After the last step what is left open is taken back, one ordinary round connects the two, and when both are closed
- * every buffer, end and relay is back.
+ * step both peers are in the state the browser's table names, everything the table refuses is refused without a trace, so is an answer that
+ * is none to the offer there is, and on a connected pair data still flows. An answer may be lost, and an old one may come in place of the
+ * right one. After the last step what is left open is taken back, one ordinary round connects the two, and when both are closed every
+ * buffer, end and relay is back.
  */
 class EveryOrderTest {
     enum class Who { Alice, Bob }
 
-    private enum class Act { WantRestart, Offer, TakeOffer, Provisional, Answer, TakeAnswer, Rollback, Close }
+    private enum class Act {
+        WantRestart,
+        Offer,
+        TakeOffer,
+        Provisional,
+        Answer,
+        TakeAnswer,
+
+        /** An answer to an offer that is over, for the one there is. Whether it fits is decided by what is in it, so it is a last step. */
+        TakeOldAnswer,
+        Rollback,
+        Close,
+    }
 
     private data class Step(
         val who: Who,
@@ -55,6 +69,9 @@ class EveryOrderTest {
 
         /** Its last answer, and the offer that was for. */
         var answer: Answer? = null
+
+        /** Every answer it has given. */
+        val answers = ArrayList<Answer>()
 
         /** The offer of the other one's it has taken. */
         var taken: String? = null
@@ -118,6 +135,7 @@ class EveryOrderTest {
                 Act.Answer -> accepts(me.state, SignallingCall.SetLocalAnswer)
                 Act.TakeAnswer ->
                     you.answer?.to == me.offer && you.answer != null && accepts(me.state, SignallingCall.SetRemoteAnswer)
+                Act.TakeOldAnswer -> me.state == SignalingState.HaveLocalOffer && you.answers.any { it.to != me.offer }
                 Act.Rollback -> accepts(me.state, SignallingCall.SetLocalRollback)
                 Act.Close -> true
             }
@@ -126,7 +144,7 @@ class EveryOrderTest {
         private fun accepts(
             state: SignalingState,
             call: SignallingCall,
-        ): Boolean = BrowserSignallingRules.outcome(state, call) is SignallingOutcome.Accepted
+        ): Boolean = call.outcomeIn(state) is SignallingOutcome.Accepted
 
         suspend fun take(step: Step) {
             val me = of(step.who)
@@ -156,6 +174,17 @@ class EveryOrderTest {
                     me.now(if (final) SignallingCall.SetRemoteAnswer else SignallingCall.SetRemotePrAnswer)
                     if (final) me.offer = null
                 }
+                Act.TakeOldAnswer -> {
+                    val old = you.answers.last { it.to != me.offer }
+                    try {
+                        me.pc.setRemoteDescription(SdpType.Answer, old.sdp)
+                        me.settled = true
+                        me.offer = null
+                        me.now(SignallingCall.SetRemoteAnswer)
+                    } catch (_: SdpFormatException) {
+                        // It does not fit, and the offer still waits.
+                    }
+                }
                 Act.Rollback -> {
                     me.pc.rollback()
                     me.offer = null
@@ -175,13 +204,13 @@ class EveryOrderTest {
         ) {
             val sdp = pc.createAnswer().sdp
             pc.setLocalDescription(type, sdp)
-            answer = Answer(checkNotNull(taken), type, sdp)
+            answer = Answer(checkNotNull(taken), type, sdp).also { answers += it }
             settled = true
             now(call)
         }
 
         private fun Peer.now(call: SignallingCall) {
-            state = assertIs<SignallingOutcome.Accepted>(BrowserSignallingRules.outcome(state, call)).state
+            state = assertIs<SignallingOutcome.Accepted>(call.outcomeIn(state)).state
         }
 
         /** Makes every call the table refuses in this state, and one that only writes text: none leaves a trace. */
@@ -191,10 +220,11 @@ class EveryOrderTest {
             assertEquals(peer.state, peer.pc.negotiation.value.state)
             val before = Triple(peer.pc.connectionState.value, net.everOpened.size, net.openEnds)
             for (call in SignallingCall.entries) {
-                when (BrowserSignallingRules.outcome(peer.state, call)) {
+                when (call.outcomeIn(peer.state)) {
                     is SignallingOutcome.Accepted -> {
-                        if (call == SignallingCall.CreateOffer) peer.pc.createOffer().sdp
-                        if (call == SignallingCall.CreateAnswer) peer.pc.createAnswer().sdp
+                        // The ones that write text, and the ones that a closed connection takes, change nothing.
+                        val harmless = call in TEXT || call == SignallingCall.AddIceCandidate || peer.state == SignalingState.Closed
+                        if (harmless) peer.pc.make(call)
                     }
                     SignallingOutcome.InvalidState -> {
                         if (peer.state == SignalingState.Closed) {
@@ -206,15 +236,48 @@ class EveryOrderTest {
                     }
                 }
             }
+            assertOnlyAnAnswer(who)
             test.testScheduler.runCurrent()
             assertEquals(before, Triple(peer.pc.connectionState.value, net.everOpened.size, net.openEnds))
             assertEquals(peer.state, peer.pc.signalingState.value)
         }
 
+        /** Shows [who] the answer it waits for with something in it that makes it none, in every way there is. */
+        private suspend fun assertOnlyAnAnswer(who: Who) {
+            val me = of(who)
+            val right = other(who).answer?.takeIf { it.to == me.offer && me.state == SignalingState.HaveLocalOffer } ?: return
+            val offers = ufragOf(checkNotNull(me.offer))
+            val wrong =
+                buildList {
+                    add(right.sdp.replace("a=setup:active", "a=setup:actpass").replace("a=setup:passive", "a=setup:actpass"))
+                    add(
+                        right.sdp
+                            .lines()
+                            .filterNot { it.startsWith("a=ice-pwd:") }
+                            .joinToString("\r\n"),
+                    )
+                    val settled = (me.pc.negotiation.value as Negotiation.HaveLocalOffer).settled
+                    if (settled is Negotiation.Settled.Exchange && ufragOf(settled.local.sdp) != offers) {
+                        val old = settled.remote.sdp
+                        add(
+                            right.sdp
+                                .replace(valueOf(right.sdp, "a=ice-ufrag:"), valueOf(old, "a=ice-ufrag:"))
+                                .replace(valueOf(right.sdp, "a=ice-pwd:"), valueOf(old, "a=ice-pwd:")),
+                        )
+                    }
+                }
+            for (sdp in wrong) assertFailsWith<SdpFormatException> { me.pc.setRemoteDescription(right.type, sdp) }
+        }
+
         private suspend fun NativePeerConnection.make(call: SignallingCall) {
             when (call) {
-                SignallingCall.CreateOffer -> createOffer().sdp
-                SignallingCall.CreateAnswer -> createAnswer().sdp
+                SignallingCall.CreateOffer -> createOffer()
+                SignallingCall.CreateAnswer -> createAnswer()
+                SignallingCall.SetLocalByState -> setLocalDescription()
+                SignallingCall.AddIceCandidate -> addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged))
+                SignallingCall.RestartIce -> restartIce()
+                SignallingCall.CreateDataChannel -> createDataChannel()
+                SignallingCall.Close -> close()
                 SignallingCall.SetLocalOffer -> setLocalDescription(SdpType.Offer, SOME_TEXT)
                 SignallingCall.SetLocalPrAnswer -> setLocalDescription(SdpType.PrAnswer, SOME_TEXT)
                 SignallingCall.SetLocalAnswer -> setLocalDescription(SdpType.Answer, SOME_TEXT)
@@ -286,8 +349,8 @@ class EveryOrderTest {
         }
         if (Who.entries.none { world.of(it).state == SignalingState.Closed }) {
             world.settleOpenExchanges()
-            // The one that has no session makes the offer: the other one's certificate and role are settled.
-            val from = if (world.of(Alice).settled && !world.of(Bob).settled) Bob else Alice
+            // Where only one has a session, it makes the offer: the other one then chooses the DTLS role anew.
+            val from = if (world.of(Bob).settled && !world.of(Alice).settled) Bob else Alice
             world.peers.negotiate(world.of(from).pc, world.other(from).pc)
             TwoPeers.connected(world.peers.alice)
             TwoPeers.connected(world.peers.bob)
@@ -329,6 +392,7 @@ class EveryOrderTest {
             val answerTo: Int = 0,
             val final: Boolean = false,
             val settled: Boolean = false,
+            val answered: Set<Int> = emptySet(),
         )
 
         private data class Both(
@@ -355,7 +419,7 @@ class EveryOrderTest {
             so: List<Step>,
             left: Int,
         ): List<List<Step>> {
-            if (left == 0) return listOf(so)
+            if (left == 0 || so.lastOrNull()?.act == Act.TakeOldAnswer) return listOf(so)
             val next =
                 Who.entries.flatMap { who -> Act.entries.map { Step(who, it) } }.mapNotNull { step ->
                     // The two are alike at first, so the first word is alice's.
@@ -373,8 +437,7 @@ class EveryOrderTest {
             val you = at.of(if (step.who == Alice) Bob else Alice)
             if (me.state == SignalingState.Closed || you.state == SignalingState.Closed) return null
 
-            fun next(call: SignallingCall): SignalingState? =
-                (BrowserSignallingRules.outcome(me.state, call) as? SignallingOutcome.Accepted)?.state
+            fun next(call: SignallingCall): SignalingState? = (call.outcomeIn(me.state) as? SignallingOutcome.Accepted)?.state
             return when (step.act) {
                 Act.WantRestart -> if (me.settled && me.state == SignalingState.Stable) at else null
                 Act.Offer ->
@@ -400,6 +463,8 @@ class EveryOrderTest {
                             at.with(step.who, me.copy(state = it, offer = if (you.final) 0 else me.offer, settled = true))
                         }
                     }
+                Act.TakeOldAnswer ->
+                    at.takeIf { me.state == SignalingState.HaveLocalOffer && you.answered.any { it != me.offer } }
                 Act.Rollback -> next(SignallingCall.SetLocalRollback)?.let { at.with(step.who, me.copy(state = it, offer = 0)) }
                 Act.Close -> at.with(step.who, me.copy(state = SignalingState.Closed))
             }
@@ -408,7 +473,7 @@ class EveryOrderTest {
         private fun Side.answered(
             state: SignalingState,
             final: Boolean,
-        ) = copy(state = state, answerTo = taken, final = final, settled = true)
+        ) = copy(state = state, answerTo = taken, final = final, settled = true, answered = answered + taken)
     }
 
     @Test
@@ -462,6 +527,52 @@ class EveryOrderTest {
                 "closed between the provisional and the final answer" to
                     listOf(Alice to Act.Offer, Bob to Act.TakeOffer, Bob to Act.Provisional, Alice to Act.TakeAnswer, Bob to Act.Close),
             )
+        val lost =
+            mapOf(
+                "the answer is lost, and the one that gave it offers" to
+                    listOf(
+                        Alice to Act.Offer,
+                        Bob to Act.TakeOffer,
+                        Bob to Act.Answer,
+                        Bob to Act.Offer,
+                        Alice to Act.TakeOffer,
+                        Alice to Act.Answer,
+                        Bob to Act.TakeAnswer,
+                    ),
+                "and that answer is lost as well" to
+                    listOf(
+                        Alice to Act.Offer,
+                        Bob to Act.TakeOffer,
+                        Bob to Act.Answer,
+                        Bob to Act.Offer,
+                        Alice to Act.TakeOffer,
+                        Alice to Act.Answer,
+                        Bob to Act.Rollback,
+                        Alice to Act.Offer,
+                        Bob to Act.TakeOffer,
+                        Bob to Act.Answer,
+                        Alice to Act.TakeAnswer,
+                    ),
+                "the answer to the offer before comes for the one there is" to
+                    listOf(
+                        Alice to Act.Offer,
+                        Bob to Act.TakeOffer,
+                        Bob to Act.Answer,
+                        Alice to Act.Rollback,
+                        Alice to Act.Offer,
+                        Alice to Act.TakeOldAnswer,
+                    ),
+                "it comes for a restart, which it does not answer" to
+                    listOf(
+                        Alice to Act.Offer,
+                        Bob to Act.TakeOffer,
+                        Bob to Act.Answer,
+                        Alice to Act.TakeAnswer,
+                        Alice to Act.WantRestart,
+                        Alice to Act.Offer,
+                        Alice to Act.TakeOldAnswer,
+                    ),
+            )
         val restarts =
             mapOf(
                 "both restart at once" to
@@ -500,7 +611,7 @@ class EveryOrderTest {
                         Alice to Act.TakeAnswer,
                     ),
             )
-        for ((why, row) in rows) for (start in Start.entries) row(start, row, why)
+        for ((why, row) in rows + lost) for (start in Start.entries) row(start, row, why)
         for ((why, row) in restarts) row(Start.Connected, row, why)
     }
 
@@ -513,6 +624,8 @@ class EveryOrderTest {
     private companion object {
         const val NEW_STEPS = 4
         const val CONNECTED_STEPS = 4
+
+        val TEXT = setOf(SignallingCall.CreateOffer, SignallingCall.CreateAnswer)
 
         /** A description of nobody's; it is well formed, so it is the state that refuses it. */
         val SOME_TEXT =

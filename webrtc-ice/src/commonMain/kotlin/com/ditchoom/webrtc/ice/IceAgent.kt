@@ -354,21 +354,23 @@ public class IceAgent internal constructor(
     }
 
     /**
-     * The peer has other credentials now and we have not restarted: what was checked with the old ones says nothing (RFC 9429 section 5.10).
-     * Its nominations stay, because a check can overtake the description it belongs to. A pair that is nominated keeps carrying data, and
-     * its consent decides.
+     * The peer has other credentials now and we have not restarted: the checklist and what came of it were another agent's, and are
+     * discarded (RFC 9429 section 5.10). Only the nominations of pairs that were never valid stay, because a check can overtake the
+     * description it belongs to.
      */
     private fun checkAnew(out: MutableList<IceOutput>) {
         val generation = current
-        if (generation.selection !is Selection.None) return
         for (entry in generation.checklist) {
+            if (entry.state == CheckState.Succeeded) entry.nominatedByPeer = false
             clearTransaction(entry, becomes = CheckState.Waiting)
             entry.state = CheckState.Waiting
         }
-        generation.roleConflictResolved = false // that was with another agent
+        generation.selection = Selection.None
+        generation.roleConflictResolved = false
         generation.nextPacingAt = null
         generation.establishmentDeadline = null
-        if (generation.state is IceConnectionState.Failed) transition(IceConnectionState.Checking, out)
+        if (generation.checklist.isNotEmpty()) transition(IceConnectionState.Checking, out)
+        publishPath(out)
     }
 
     // ---- trickle generations (RFC 8838 §3.1) --------------------------------------------------------

@@ -20,6 +20,7 @@ import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
+import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
@@ -52,17 +53,25 @@ public class SctpMachine(
     /** The association, for its state. Drive it only through this machine. */
     public val state: com.ditchoom.webrtc.sctp.association.SctpAssociationState get() = association.state
 
+    /** How many paths the association has been told about: 1 after the first flush, one more per epoch change below. */
+    public val pathsSeen: Int get() = pathCount.toInt()
+
     /** Begin the four-way handshake at the next flush. */
     public fun associate() {
         commands.addLast(SctpEvent.Associate)
     }
 
-    /** Send one message at the next flush. The payload is read then;. */
+    /** Send one message at the next flush. The payload is read then. */
     public fun send(
         options: SctpSendOptions,
         payload: ReadBuffer,
     ) {
         commands.addLast(SctpEvent.SendMessage(options, payload))
+    }
+
+    /** Credit a delivered message back to the receive window, at the next flush ([SctpEvent.MessageConsumed]). */
+    public fun consumed(receipt: DeliveryReceipt) {
+        commands.addLast(SctpEvent.MessageConsumed(receipt))
     }
 
     /** Ask for an orderly shutdown at the next flush. */
@@ -135,7 +144,6 @@ public class SctpMachine(
         association.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
         return wake
     }
-
 }
 
 private val ORIGIN: Instant = Instant.fromEpochSeconds(0)

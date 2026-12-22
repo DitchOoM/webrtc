@@ -111,13 +111,20 @@ public class DtlsMachine(
         }
     }
 
+    /** The latest refusal the link reported for the peer, passed up unchanged; for diagnostics. */
+    public var lastRefusal: DatagramRefusal? = null
+        private set
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
         why: DatagramRefusal,
         now: Nanos,
     ) {
-        if (peer == this.peer && on == local) upper.onPeerRefused(peer, on, why, now)
+        if (peer == this.peer && on == local) {
+            lastRefusal = why
+            upper.onPeerRefused(peer, on, why, now)
+        }
     }
 
     override fun onLinkLost(

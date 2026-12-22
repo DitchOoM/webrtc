@@ -163,7 +163,10 @@ kotlin {
     sourceSets {
         commonTest {
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
-            dependencies { implementation(libs.socket.io.testkit) }
+            dependencies {
+                implementation(libs.socket.io.testkit)
+                implementation(project(":webrtc-dtls")) // the SCTP-over-DTLS stack test; dtls does not depend on sctp
+            }
         }
     }
 }

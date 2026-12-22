@@ -117,7 +117,7 @@ kotlin {
     // there is no separate `android {}` block. commonTest also runs on the Android host JVM.
     android {
         namespace = androidNamespace
-        compileSdk = 36
+        compileSdk = 37 // socket 5 asks it of everybody who depends on it
         // 28, and every level below it is excluded by evidence rather than by preference. Two separate
         // floors stack here; 28 is the higher, but both are real and removing either one alone changes
         // nothing.

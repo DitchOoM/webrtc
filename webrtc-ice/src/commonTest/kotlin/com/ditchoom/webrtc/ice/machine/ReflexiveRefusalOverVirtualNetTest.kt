@@ -29,10 +29,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * What a refused send does to a server-reflexive question, on the virtual net. The old driver gave up at the first refusal that
- * said "payload too large" and kept retransmitting on every other reason; the machine treats every refusal as a hint (the layer
- * above is told, the question runs to the end of its own budget), so a link that refuses everything ends the question the same way
- * a silent server does, and never hangs.
+ * What a refused send does to a server-reflexive question, on the virtual net: a permanent refusal ends the question with a named
+ * reason, and a link that takes the request answers it.
  */
 class ReflexiveRefusalOverVirtualNetTest {
     private val factory = BufferFactory.Default
@@ -90,7 +88,10 @@ class ReflexiveRefusalOverVirtualNetTest {
         ): DatagramWake = DatagramWake.Idle
     }
 
-    private fun answerWith(mtu: Int?): Triple<ReflexiveAnswer, Int, VirtualDatagramNet> {
+    private fun answerWith(
+        mtu: Int?,
+        limit: Nanos = Nanos(300_000 * MS),
+    ): Triple<ReflexiveAnswer, Int, VirtualDatagramNet> {
         val net = VirtualDatagramNet(factory)
         val upper = Counting(Idle())
         val reflexive = ReflexiveMachine(upper, factory)
@@ -101,18 +102,23 @@ class ReflexiveRefusalOverVirtualNetTest {
         val serverHost = DatagramHost(StunServerMachine(), factory)
         serverHost.add(server.toPeerKey(), net.link(server.toPeerKey()))
         reflexive.ask(client.toPeerKey(), server.toPeerKey())
-        assertTrue(net.run(listOf(clientHost, serverHost), limit = Nanos(300_000 * MS)) { reflexive.hasAnswers }, "the question ended")
+        assertTrue(net.run(listOf(clientHost, serverHost), limit = limit) { reflexive.hasAnswers }, "the question ended")
         lateinit var answer: ReflexiveAnswer
         reflexive.drain { answer = it }
         return Triple(answer, upper.refusals, net)
     }
 
+    /**
+     * RED against the machine: a refusal that says the request can never fit (the payload is larger than the path takes) is
+     * permanent, and the question ends at once with a reason that names it. The old driver stopped at the first such refusal and
+     * reported a typed send failure; the machine retransmits to the end of its budget and reports NoResponse, so the cause is lost.
+     */
     @Test
-    fun a_link_that_refuses_every_request_as_too_large_ends_the_question_with_no_response_after_retransmitting() {
-        val (answer, refusals, net) = answerWith(mtu = 10)
+    fun a_permanent_refusal_ends_the_question_at_once_and_names_the_refusal_and_not_a_silent_server() {
+        val (answer, refusals, net) = answerWith(mtu = 10, limit = Nanos(2_000 * MS))
         val missing = assertIs<ReflexiveAnswer.Missing>(answer)
-        assertEquals(ReflexiveFailure.NoResponse, missing.why)
-        assertTrue(refusals > 1, "every refusal reached the layer above and the request was offered again: $refusals")
+        assertTrue(missing.why !is ReflexiveFailure.NoResponse, "the refusal is named, not reported as a server that did not answer")
+        assertEquals(1, refusals, "the request is not offered again after a permanent refusal")
         assertEquals(0, net.takenCount, "nothing crossed the net")
     }
 

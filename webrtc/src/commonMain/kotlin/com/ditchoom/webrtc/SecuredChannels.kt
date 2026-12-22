@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
+import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import kotlin.time.Duration
@@ -174,6 +175,14 @@ internal class SecuredSlot(
     val channels: DataChannelMachine?
         get() = ((stage as? Stage.Running)?.gate?.stage as? VerifiedPeerGate.Stage.Proven)?.channels
 
+    /** What the handshake came to, while the connection it made is there. */
+    val handshake: HandshakeResult
+        get() {
+            val running = stage as? Stage.Running ?: return HandshakeResult.NotThere
+            val established = running.dtls.state as? DtlsState.Established ?: return HandshakeResult.NotThere
+            return HandshakeResult.Agreed(established.negotiatedVersion, running.role)
+        }
+
     /** Whether the peer has said goodbye (close_notify). */
     val peerHasLeft: Boolean get() = (stage as? Stage.Running)?.dtls?.state == DtlsState.Closed
 
@@ -304,4 +313,17 @@ internal class SecuredSlot(
         }
         return DatagramWake.Idle
     }
+}
+
+/** What the two sides agreed on in DTLS. Our stack has one cipher suite in each version. */
+@InternalWebRtcApi
+public sealed interface HandshakeResult {
+    @InternalWebRtcApi
+    public data object NotThere : HandshakeResult
+
+    @InternalWebRtcApi
+    public class Agreed(
+        public val version: DtlsVersion,
+        public val ourRole: DtlsRole,
+    ) : HandshakeResult
 }

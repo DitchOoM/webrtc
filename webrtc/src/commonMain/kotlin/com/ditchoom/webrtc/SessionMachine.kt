@@ -226,6 +226,8 @@ internal class SessionMachine(
     /** Whether the handshake with the peer has completed. */
     val hasAssociation: Boolean get() = slot.hasAssociation
 
+    val handshake: HandshakeResult get() = slot.handshake
+
     /** See [SecuredSlot.changeRole]. */
     fun changeRole(role: DtlsRole): SecuredSlot.RoleChange = slot.changeRole(role)
 

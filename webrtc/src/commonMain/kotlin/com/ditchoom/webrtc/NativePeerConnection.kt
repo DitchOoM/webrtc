@@ -811,6 +811,10 @@ public class NativePeerConnection(
 
     private fun DtlsRole.asSetup(): SetupRole = if (this == DtlsRole.Client) SetupRole.Active else SetupRole.Passive
 
+    /** For the interop lanes, which check that a peer negotiated what the lane is about. */
+    public suspend fun handshake(): HandshakeResult =
+        (agreed as? Agreed.Session)?.wire?.onLoop { _, _ -> handshake } ?: HandshakeResult.NotThere
+
     override suspend fun restartIce(): Unit = negotiationLock.withLock { toItsEnd { requestIceRestart() } }
 
     override suspend fun setLocalDescription(): Description {

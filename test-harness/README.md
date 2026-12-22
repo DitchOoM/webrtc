@@ -372,17 +372,10 @@ differential oracle. It runs the same topology (Pion behind `nat_b`, gathering f
 signaling over the same rendezvous — the Go client in `pion/signaling.go` speaks the identical
 buffer-codec wire schema). Pion accepts the data channel and echoes `ping`→`pong`.
 
-- **DTLS 1.2**: Pion's released v3 is DTLS-1.2-only, so this lane sets `PEER_DTLS13=false` (via
-  `WEBRTC_DTLS13`) — our peer pins its tested 1.2 fallback and version negotiation meets at 1.2.
-  - **Why this is not a downgrade (the 1.3→1.2 non-fallback is deliberate + secure).** Meeting at 1.2 here
-    is *version negotiation*, not a *downgrade*: Pion never offers 1.3, so there is nothing to downgrade —
-    both sides simply agree on the highest common version. Our stack refuses a **silent** 1.3→1.2 downshift,
-    because that silent fallback *is* the downgrade attack (an on-path attacker strips a 1.3-capable peer's
-    offer to force the weaker version). A client that offered 1.3 treats any lower selected version as fatal:
-    it detects the RFC 8446 §4.1.3 `DOWNGRD\x01` sentinel a 1.3-capable server stamps when it negotiates down
-    (⇒ the offer was stripped) and fails `DtlsFailureReason.DowngradeDetected`. So interop with a 1.2-only
-    peer works *because that peer never offers 1.3*, whereas a 1.3-capable peer downshifted mid-flight is
-    correctly rejected. Proven end-to-end in `webrtc-dtls` by `DtlsDowngradeE2ETest`.
+- **DTLS 1.2**: Pion's released v3 has only that. Our side offers 1.3 and 1.2, as an application's does, and goes on in the version the peer
+  chooses. A server that has 1.3 and answers in 1.2 did not get our offer, which its random says (RFC 8446 section 4.1.3), and is refused
+  (`DtlsFailureReason.DowngradeDetected`; `DtlsDowngradeE2ETest`).
+- As a server Pion asks for a cookie first (`HelloVerifyRequest`, RFC 6347 section 4.2.1); lane `pion-offers`.
 - The Pion service is gated behind the `pion` compose profile (activated by `run-interop.sh` for this
   scenario only); it and `peer_b` share `PEER_B_IP` but never run at once.
 - Its image builds natively per-arch (pure Go, no cross-compile / QEMU), so CI needs no extra build step.
@@ -407,9 +400,8 @@ against a real *browser* WebRTC engine and echoes `ping`→`pong`. One image, th
 Same topology as the Pion lane (the browser behind `nat_b`, same coturn), accepting the data channel and
 echoing `ping`→`pong`.
 
-- **DTLS 1.3**: all three browsers negotiate DTLS 1.3, so these lanes leave the native peer at its
-  **default** (`WEBRTC_DTLS13=true`) — the opposite of the Pion 1.2 lane. This exercises our real DTLS 1.3
-  handshake against three production browser stacks.
+- **Which DTLS version** each one comes to with us is measured: our peer prints it (`negotiated:`), `run-interop.sh` holds it against
+  `dtls_of_peer`, a lane that came to another one fails, and every run ends with the table.
 - **No raw UDP in a browser** → the browser signals over the rendezvous **HTTP face** (`rendezvous.py`
   serves a `POST /put` + `GET /poll` JSON API onto the *same* in-memory mailbox the UDP peers use, so a
   browser and a native peer meet in the same slot). ICE/DTLS/SRTP still run in the engine's native code
@@ -464,9 +456,9 @@ echoing `ping`→`pong`.
   matrix (`l2-browser`), separate from the fast native `l2` job.
 
 ```bash
-./run-interop.sh chrome-interop     # our native offerer ⇄ headless-Chrome answerer, DTLS 1.3, over port-restricted NAT
-./run-interop.sh firefox-interop    # our native offerer ⇄ headless-Firefox answerer, DTLS 1.3, over port-restricted NAT
-./run-interop.sh webkit-interop     # our native offerer ⇄ headless-WebKit (Safari engine) answerer, DTLS 1.3
+./run-interop.sh chrome-interop     # our native offerer ⇄ headless-Chrome answerer, over port-restricted NAT
+./run-interop.sh firefox-interop    # our native offerer ⇄ headless-Firefox answerer, over port-restricted NAT
+./run-interop.sh webkit-interop     # our native offerer ⇄ headless-WebKit (Safari engine) answerer
 ```
 
 ## Interop: the JVM-offerer lanes
@@ -480,7 +472,9 @@ on the real wire from a managed runtime, where "we support JVM" once rested on u
 alone.
 
 - **`jvm-native`** ⇄ our native answerer · **`jvm-pion`** ⇄ Pion (DTLS 1.2) · **`jvm-chrome`** /
-  **`jvm-firefox`** / **`jvm-webkit`** ⇄ the real browser engines (DTLS 1.3).
+  **`jvm-firefox`** / **`jvm-webkit`** ⇄ the real browser engines.
+- **`pion-offers`**, **`node-offers`**, **`chrome-offers`**, **`firefox-offers`**, **`webkit-offers`**: the same peers the other way round. They make the offer and
+  the channel, so ours is the answerer, the DTLS client and the controlled ICE agent. They send one `ping` and wait for the `pong`.
 - No io_uring (NIO, not socket-udp's native datapath), so — unlike `peer_a` — `peer_a_jvm` needs **no
   `seccomp=unconfined`**, only `NET_ADMIN` for the default-route rewrite.
 - The jar is **arch-independent** (JVM bytecode): one build (`:webrtc-harness-endpoint:peerJar`) runs on
@@ -494,7 +488,7 @@ alone.
 ```bash
 ./run-interop.sh jvm-native         # our JVM offerer ⇄ native answerer, DTLS 1.3, over port-restricted NAT
 ./run-interop.sh jvm-pion           # our JVM offerer ⇄ Pion answerer, DTLS 1.2
-./run-interop.sh jvm-chrome         # our JVM offerer ⇄ headless-Chrome answerer, DTLS 1.3
+./run-interop.sh jvm-chrome         # our JVM offerer ⇄ headless-Chrome answerer
 ```
 
 The deterministic sibling of these lanes is `:webrtc-harness-endpoint`'s `JvmRealUdpLoopbackTest` — two

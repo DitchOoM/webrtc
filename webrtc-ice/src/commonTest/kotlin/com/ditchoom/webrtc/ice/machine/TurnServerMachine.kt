@@ -100,8 +100,15 @@ class TurnServerMachine(
         private set
     var requestsSeen = 0
         private set
+    var permissionRequests = 0
+        private set
 
     val live: Int get() = allocs.size
+
+    /** The server lost every allocation (a restart, an operator): the next Refresh is answered 437, as RFC 8656 section 8 says. */
+    fun forgetAllocations() {
+        for (a in allocs.values.toList()) drop(a)
+    }
 
     /** The next request is answered 438 Stale Nonce with a fresh one (RFC 8656 section 10). */
     fun rotateNonce() {
@@ -297,6 +304,7 @@ class TurnServerMachine(
                 }
             }
             StunMethod.CreatePermission -> {
+                permissionRequests++
                 if (a == null) {
                     outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
                     return

@@ -19,6 +19,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
+import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -176,8 +177,9 @@ public class TurnMachine(
             val seconds: Int,
         ) : Kind
 
+        /** One permission per IP address, the port ignored (RFC 8656 section 9): [hosts] are keys with port 0. */
         class Permit(
-            val peers: List<PeerKey>,
+            val hosts: List<PeerKey>,
         ) : Kind
 
         class Bind(
@@ -219,11 +221,11 @@ public class TurnMachine(
         class Bound(
             val number: Int,
         ) : Channel
-    }
 
-    private class Peer {
-        var permission: Permission = Permission.None
-        var channel: Channel = Channel.None
+        /** The server refused the bind; asked again at [retryAfter] machine time, Send indications carry the datagrams until then. */
+        class Refused(
+            val retryAfter: Long,
+        ) : Channel
     }
 
     private sealed interface Due {
@@ -252,7 +254,12 @@ public class TurnMachine(
     private var lent: Lent = Lent.None
 
     private val requests = LinkedHashMap<TransactionId, Request>()
-    private val peers = HashMap<PeerKey, Peer>()
+
+    /** RFC 8656 section 9: a permission is for an IP address, whatever the port. Keyed by the address with port 0. */
+    private val permissions = HashMap<PeerKey, Permission>()
+
+    /** RFC 8656 section 12: a channel is for a peer's transport address, address and port. */
+    private val bound = HashMap<PeerKey, Channel>()
     private val channelOwner = HashMap<Int, PeerKey>()
     private val sends = ArrayList<ReadBuffer>()
     private val refused = ArrayList<TurnPermissionRefusal>()
@@ -263,7 +270,7 @@ public class TurnMachine(
 
     /** Starts the Allocate exchange at the next flush. */
     public fun allocate() {
-        if (state == TurnState.Idle) want = Want.Allocate
+        if (state == TurnState.Idle || state is TurnState.Failed || state == TurnState.Released) want = Want.Allocate
     }
 
     /** Gives the allocation back (Refresh with LIFETIME 0) at the next flush. */
@@ -304,8 +311,8 @@ public class TurnMachine(
                 is Kind.Refresh -> builder(StunMethod.Refresh, id).add(RawAttribute.ofLifetime(kind.seconds.toUInt(), factory))
                 is Kind.Permit -> {
                     val p = builder(StunMethod.CreatePermission, id)
-                    for (peer in kind.peers) {
-                        p.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, peer.toTransportAddress(), id, factory))
+                    for (host in kind.hosts) {
+                        p.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, host.toTransportAddress(), id, factory))
                     }
                     p
                 }
@@ -375,12 +382,10 @@ public class TurnMachine(
                     scheduleRefresh(at)
                 }
             }
-            is Kind.Permit -> for (p in kind.peers) peers[p]?.permission = Permission.Installed
+            is Kind.Permit -> for (h in kind.hosts) permissions[h] = Permission.Installed
             is Kind.Bind -> {
-                peers[kind.peer]?.let {
-                    it.permission = Permission.Installed
-                    it.channel = Channel.Bound(kind.number)
-                }
+                permissions[hostOf(kind.peer)] = Permission.Installed // a ChannelBind installs the permission as well
+                bound[kind.peer] = Channel.Bound(kind.number)
                 channelOwner[kind.number] = kind.peer
             }
         }
@@ -398,17 +403,17 @@ public class TurnMachine(
                 refreshDue = Due.Never
                 permissionDue = Due.Never
                 state = TurnState.Failed(TurnFailure.Gone(error))
+                // Reported, not repaired: the layer above (ICE) decides whether to gather again or restart, and asks for a new
+                // allocation with [allocate] if it wants one. Nothing here allocates another address.
+                if (relayedKey != PeerKey.Unknown) upper.onLinkLost(relayedKey, DatagramRefusal.Closed, at)
             }
             is Kind.Permit ->
-                for (p in kind.peers) {
-                    peers[p]?.permission = Permission.Refused(retryAt)
-                    refused += TurnPermissionRefusal(relayAddress(), p.toTransportAddress(), error)
+                for (h in kind.hosts) {
+                    permissions[h] = Permission.Refused(retryAt)
+                    refused += TurnPermissionRefusal(relayAddress(), h.toTransportAddress(), error)
                 }
             is Kind.Bind -> {
-                peers[kind.peer]?.let {
-                    it.channel = Channel.None
-                    it.permission = Permission.Refused(retryAt)
-                }
+                bound[kind.peer] = Channel.Refused(retryAt)
                 refused += TurnPermissionRefusal(relayAddress(), kind.peer.toTransportAddress(), error)
             }
         }
@@ -424,10 +429,8 @@ public class TurnMachine(
             Kind.Allocate -> state = TurnState.Failed(TurnFailure.NoResponse)
             is Kind.Refresh ->
                 if (kind.seconds != 0) refreshDue = Due.At(at.raw + retryDelay().inWholeNanoseconds) else state = TurnState.Released
-            is Kind.Permit -> for (p in kind.peers) peers[p]?.permission = Permission.None
-            is Kind.Bind -> {
-                peers[kind.peer]?.channel = Channel.None
-            }
+            is Kind.Permit -> for (h in kind.hosts) permissions[h] = Permission.None
+            is Kind.Bind -> bound[kind.peer] = Channel.None
         }
     }
 
@@ -458,10 +461,9 @@ public class TurnMachine(
         val p = permissionDue
         if (p is Due.At && p.raw <= at.raw) {
             schedulePermissions(at)
-            val installed = peers.filter { it.value.permission == Permission.Installed && it.value.channel !is Channel.Bound }.keys.toList()
+            val installed = permissions.filter { it.value == Permission.Installed }.keys.toList()
             if (installed.isNotEmpty()) issue(Kind.Permit(installed), 0)
-            for ((peer, state) in peers) {
-                val c = state.channel
+            for ((peer, c) in bound.entries.toList()) {
                 if (c is Channel.Bound) issue(Kind.Bind(peer, c.number), 0)
             }
         }
@@ -575,7 +577,14 @@ public class TurnMachine(
         val instant = now.toInstant()
         when (want) {
             Want.Allocate ->
-                if (state == TurnState.Idle) {
+                if (state == TurnState.Idle || state is TurnState.Failed || state == TurnState.Released) {
+                    // A new allocation owns nothing of the old one: no permission, no channel, no address.
+                    permissions.clear()
+                    bound.clear()
+                    channelOwner.clear()
+                    for (r in requests.values) r.tx.abandon()
+                    requests.clear()
+                    relayedKey = PeerKey.Unknown
                     state = TurnState.Allocating
                     issue(Kind.Allocate, 0)
                 }
@@ -633,45 +642,51 @@ public class TurnMachine(
 
     // ------------------------------------------------------------------------------------------------ outbound
 
-    private fun peerOf(to: PeerKey): Peer = peers.getOrPut(to) { Peer() }
+    /** The IP address of [peer] as a key: the same key for every port. */
+    private fun hostOf(peer: PeerKey): PeerKey =
+        when (peer.family) {
+            PeerFamily.V4 -> PeerKey.v4(0, peer.ipv4)
+            PeerFamily.V6 -> PeerKey.v6(0, peer.ipv6Hi.toLong(), peer.ipv6Lo.toLong())
+            PeerFamily.Unknown -> peer
+        }
 
     /** Whether a datagram to [to] may go now; asks for the permission (and the channel) when it may not. */
     private fun ready(to: PeerKey): Boolean {
-        val peer = peerOf(to)
-        when (val p = peer.permission) {
+        val host = hostOf(to)
+        when (val p = permissions[host] ?: Permission.None) {
             Permission.Installed -> Unit
             is Permission.Asked -> {
-                if (now.raw >= p.retryAfter) askPermission(to, peer)
+                if (now.raw >= p.retryAfter) askPermission(host)
                 return false
             }
             is Permission.Refused -> {
-                if (now.raw >= p.retryAfter) askPermission(to, peer)
+                if (now.raw >= p.retryAfter) askPermission(host)
                 return false
             }
             Permission.None -> {
-                askPermission(to, peer)
+                askPermission(host)
                 return false
             }
         }
-        if (channels == TurnChannels.Bind && peer.channel == Channel.None && nextChannel <= LAST_CHANNEL) {
-            val number = nextChannel++
-            peer.channel = Channel.Binding(number)
-            issue(Kind.Bind(to, number), 0)
+        if (channels == TurnChannels.Bind && nextChannel <= LAST_CHANNEL) {
+            val c = bound[to] ?: Channel.None
+            if (c == Channel.None || (c is Channel.Refused && now.raw >= c.retryAfter)) {
+                val number = nextChannel++
+                bound[to] = Channel.Binding(number)
+                issue(Kind.Bind(to, number), 0)
+            }
         }
         return true
     }
 
-    private fun askPermission(
-        to: PeerKey,
-        peer: Peer,
-    ) {
-        peer.permission = Permission.Asked(now.raw + policy.rto.inWholeNanoseconds * RETRY_ASK_RTOS)
-        issue(Kind.Permit(listOf(to)), 0)
+    private fun askPermission(host: PeerKey) {
+        permissions[host] = Permission.Asked(now.raw + policy.rto.inWholeNanoseconds * RETRY_ASK_RTOS)
+        issue(Kind.Permit(listOf(host)), 0)
     }
 
     /** Header bytes in front of the data for a datagram to [to]. */
     private fun overhead(to: PeerKey): Int {
-        val c = peers[to]?.channel
+        val c = bound[to]
         if (c is Channel.Bound) return CHANNEL_HEADER_BYTES
         val v6 = to.toTransportAddress().ip is IpAddress.V6
         return STUN_HEADER_BYTES + TLV_HEADER_BYTES + (if (v6) ADDRESS_V6_BYTES else ADDRESS_V4_BYTES) + TLV_HEADER_BYTES
@@ -684,7 +699,7 @@ public class TurnMachine(
         data: ReadBuffer,
     ): Boolean {
         val length = data.remaining()
-        val c = peers[to]?.channel
+        val c = bound[to]
         if (c is Channel.Bound) {
             if (into.remaining() < CHANNEL_HEADER_BYTES + length) return false
             into.writeUShort(c.number.toUShort())

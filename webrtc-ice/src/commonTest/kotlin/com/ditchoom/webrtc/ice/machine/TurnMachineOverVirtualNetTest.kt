@@ -44,6 +44,7 @@ private class RelayUser : DatagramMachine {
 
     val received = ArrayList<Arrival>()
     val epochs = ArrayList<PathEpoch>()
+    val lost = ArrayList<PeerKey>()
     private val queued = ArrayDeque<Pair<PeerKey, ByteArray>>()
 
     fun send(
@@ -74,7 +75,9 @@ private class RelayUser : DatagramMachine {
         on: PeerKey,
         why: DatagramRefusal,
         now: Nanos,
-    ) = Unit
+    ) {
+        lost += on
+    }
 
     override fun onFlush(
         out: DatagramOutlet,
@@ -104,18 +107,23 @@ class TurnMachineOverVirtualNetTest {
     private val relay1 = PeerKey.v4(50001, 0x0A000009L)
     private val peerEnd = PeerKey.v4(6000, 0x0A000102L)
 
+    /** The same IP address as [peerEnd], another port. */
+    private val peerEnd2 = PeerKey.v4(6001, 0x0A000102L)
+
     private inner class World(
         val net: VirtualDatagramNet,
         val user: RelayUser,
         val turn: TurnMachine,
         val server: TurnServerMachine,
         val peer: PayloadPeer,
+        val peer2: PayloadPeer,
         val clientHost: DatagramHost,
         val serverHost: DatagramHost,
         val peerHost: DatagramHost,
+        val peer2Host: DatagramHost,
         val clientLink: com.ditchoom.io.testkit.datagram.VirtualDatagramLink,
     ) {
-        val hosts get() = listOf(clientHost, serverHost, peerHost)
+        val hosts get() = listOf(clientHost, serverHost, peerHost, peer2Host)
 
         fun run(
             limitMillis: Long = 300_000,
@@ -160,7 +168,9 @@ class TurnMachineOverVirtualNetTest {
                 it.add(relay1, net.link(relay1))
             }
         val peerHost = DatagramHost(peer, factory).also { it.add(peerEnd, net.link(peerEnd)) }
-        return World(net, user, turn, server, peer, clientHost, serverHost, peerHost, clientLink)
+        val peer2 = PayloadPeer(peerEnd2, relay0)
+        val peer2Host = DatagramHost(peer2, factory).also { it.add(peerEnd2, net.link(peerEnd2)) }
+        return World(net, user, turn, server, peer, peer2, clientHost, serverHost, peerHost, peer2Host, clientLink)
     }
 
     @Test
@@ -305,5 +315,56 @@ class TurnMachineOverVirtualNetTest {
         w.user.send(peerEnd, byteArrayOf(2))
         assertTrue(w.run { w.peer.received.size == 2 })
         assertNotEquals(before, w.user.epochs.last(), "the layer above sees the move and starts its estimates again")
+    }
+
+    @Test
+    fun aPermissionIsPerIpAddressNotPerAddressAndPort() {
+        val w = world()
+        w.turn.allocate()
+        assertTrue(w.run { w.allocated })
+        w.user.send(peerEnd, byteArrayOf(1))
+        assertTrue(w.run { w.peer.received.size == 1 })
+        assertEquals(1, w.server.permissionRequests)
+
+        // Another port on the same address needs no permission request of its own.
+        w.user.send(peerEnd2, byteArrayOf(2))
+        assertTrue(w.run { w.peer2.received.size == 1 }, "state ${w.turn.state}")
+        assertEquals(1, w.server.permissionRequests, "RFC 8656 section 9: the permission covers the IP address, whatever the port")
+
+        // And the peer's other port is heard on the relay without a request either.
+        w.peer2.send(byteArrayOf(5))
+        assertTrue(w.run { w.user.received.size == 1 })
+        assertEquals(
+            peerEnd2,
+            w.user.received
+                .single()
+                .from,
+        )
+        assertEquals(1, w.server.permissionRequests)
+        assertTrue(w.turn.refusals.isEmpty())
+    }
+
+    @Test
+    fun aRefusedRefreshIsReportedToTheLayerAboveAndNoNewAddressIsAllocatedUntilItAsks() {
+        val w = world()
+        w.turn.allocate()
+        assertTrue(w.run { w.allocated })
+        val first = w.turn.relayedKey
+        w.server.forgetAllocations()
+        assertTrue(w.run(limitMillis = 1_500_000) { w.turn.state is TurnState.Failed }, "state ${w.turn.state}")
+        assertIs<TurnFailure.Gone>((w.turn.state as TurnState.Failed).why)
+        assertEquals(listOf(first), w.user.lost, "the layer above is told which end is gone")
+        w.runFor(1_500_000)
+        assertEquals(1, w.server.allocationsMade, "TURN does not allocate another address by itself")
+        assertTrue(w.turn.state is TurnState.Failed)
+
+        val epochBefore = w.user.epochs.lastOrNull()
+        w.turn.allocate() // the layer above decided to gather again
+        assertTrue(w.run { w.allocated }, "state ${w.turn.state}")
+        assertEquals(2, w.server.allocationsMade)
+        assertNotEquals(first, w.turn.relayedKey, "a new allocation is a new relayed address")
+        w.user.send(peerEnd, byteArrayOf(3))
+        assertTrue(w.run { w.peer.received.size == 1 }, "the new allocation carries traffic: permissions start again")
+        assertNotEquals(epochBefore, w.user.epochs.last())
     }
 }

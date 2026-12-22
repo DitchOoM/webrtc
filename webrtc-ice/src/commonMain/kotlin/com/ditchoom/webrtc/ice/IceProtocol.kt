@@ -143,6 +143,15 @@ public sealed interface IceOutput {
     ) : IceOutput
 
     /**
+     * The local end [base] is gone: the TURN server refused to keep the allocation it belongs to, or the link under it was lost.
+     * Nothing leaves from [base] any more and nothing arrives on it. This is a report, not a verdict: the pairs through it fail by
+     * their own checks and consent (RFC 7675), and the application decides what to do (gather again, [IceEvent.Restart]).
+     */
+    public data class LocalEndLost(
+        public val base: TransportAddress,
+    ) : IceOutput
+
+    /**
      * A trickled remote candidate was deliberately **not** added, and [reason] says why (RFC 8838 §3.1).
      *
      * The driver has nothing to *do* with this — no socket to touch, no state to change — which is

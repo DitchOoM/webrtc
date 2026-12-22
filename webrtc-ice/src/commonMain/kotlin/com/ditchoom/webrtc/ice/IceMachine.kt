@@ -200,7 +200,9 @@ public class IceMachine(
         now: Nanos,
     ) {
         // A local end gone is a hint as well: the pairs through it fail by their own checks and consent, and another end may carry.
+        // The application is told which end, to gather again or restart as it sees fit.
         commands.addLast(IceEvent.PathHint)
+        notices.addLast(IceOutput.LocalEndLost(on.toTransportAddress()))
     }
 
     override fun onFlush(

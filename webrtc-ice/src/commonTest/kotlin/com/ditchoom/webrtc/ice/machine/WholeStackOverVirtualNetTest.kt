@@ -30,6 +30,7 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceMachine
+import com.ditchoom.webrtc.ice.IceOutput
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.IceTransport
@@ -55,6 +56,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * ICE, DTLS, SCTP and a data channel (DCEP) as machines over one virtual network, two peers on different networks: a lossy,
@@ -100,6 +103,7 @@ class WholeStackOverVirtualNetTest {
     private val aliceTurnEnd = v4(1, 1, 4100)
     private val turnServer = v4(9, 9, 3478)
     private val relayEnd = v4(9, 9, 50000)
+    private val relayEnd2 = v4(9, 9, 50001)
 
     private inner class Side(
         val ice: IceMachine,
@@ -114,6 +118,7 @@ class WholeStackOverVirtualNetTest {
         var channelOpen = false
         var aborted = false
         var opened = 0
+        val lostEnds = ArrayList<TransportAddress>()
 
         val selected get() = (ice.path as? IcePath.Nominated)?.pair
         val connected get() = ice.state is IceConnectionState.Connected || ice.state is IceConnectionState.Completed
@@ -177,15 +182,17 @@ class WholeStackOverVirtualNetTest {
 
     private inner class World(
         val relay: Boolean = false,
+        turnLifetime: Duration = 600.seconds,
     ) {
         val net = VirtualDatagramNet(factory, latencyNanos = 2 * MS)
         val server =
             if (relay) {
                 TurnServerMachine(
                     turnServer.toPeerKey(),
-                    listOf(relayEnd.toPeerKey()),
+                    listOf(relayEnd.toPeerKey(), relayEnd2.toPeerKey()),
                     factory,
                     mapOf("alice" to "secret"),
+                    lifetime = turnLifetime,
                 )
             } else {
                 null
@@ -195,6 +202,7 @@ class WholeStackOverVirtualNetTest {
                 DatagramHost(it, factory).also { h ->
                     h.add(turnServer.toPeerKey(), net.link(turnServer.toPeerKey()))
                     h.add(relayEnd.toPeerKey(), net.link(relayEnd.toPeerKey()))
+                    h.add(relayEnd2.toPeerKey(), net.link(relayEnd2.toPeerKey()))
                 }
             }
         val alice =
@@ -260,6 +268,7 @@ class WholeStackOverVirtualNetTest {
 
         fun collect() {
             for (s in sides) {
+                s.ice.drain { if (it is IceOutput.LocalEndLost) s.lostEnds += it.base }
                 s.sctp.drain { out ->
                     when (out) {
                         is SctpOutput.MessageReceived -> {
@@ -300,7 +309,7 @@ class WholeStackOverVirtualNetTest {
 
         fun describe() =
             "at ${net.now.raw / MS} ms: ice ${alice.ice.state}/${bob.ice.state}, sctp ${alice.sctp.state}/${bob.sctp.state}, " +
-                "dtls ${alice.dtls.state}, aborted ${alice.aborted}/${bob.aborted}, got ${bob.received.size}/${alice.received.size}"
+                "dtls ${alice.dtls.state}, turn ${alice.turn?.state} (server saw ${server?.requestsSeen} requests, ${server?.refreshes} refreshes, ${server?.live} live), aborted ${alice.aborted}/${bob.aborted}, got ${bob.received.size}/${alice.received.size}"
 
         fun send(
             from: Side,
@@ -446,5 +455,44 @@ class WholeStackOverVirtualNetTest {
         assertTrue(w.server.relayedToPeers > relayedBefore)
         assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
         assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+    }
+
+    @Test
+    fun theServerRefusesTheRefreshOfTheRelayCarryingTheDataAndTheApplicationGathersAgainAndRestartsWithoutLossOrRepeat() {
+        if (!canRunDtls()) return
+        val w = World(relay = true, turnLifetime = 20.seconds)
+        w.cutDirect()
+        w.signalWithRelay()
+        w.openChannel()
+        val oldRelay = (w.alice.turn!!.state as TurnState.Allocated).relayed
+        w.send(w.alice, 0 until 40)
+        w.send(w.bob, 1000 until 1020)
+        assertTrue(w.run(240_000) { w.bob.received.size >= 8 }, w.describe())
+        assertTrue(w.bob.received.size < 40, "the loss has to land with data in flight: ${w.describe()}")
+
+        w.server!!.forgetAllocations()
+        assertTrue(w.run(120_000) { w.alice.lostEnds.isNotEmpty() }, w.describe())
+        assertEquals(listOf(oldRelay), w.alice.lostEnds, "ICE tells the application which end went")
+        assertEquals(1, w.server.allocationsMade, "TURN allocated nothing on its own")
+
+        // The application decides: gather again and restart.
+        w.alice.turn.allocate()
+        assertTrue(w.run(120_000) { w.alice.turn.state is TurnState.Allocated }, "turn ${w.alice.turn.state}")
+        assertNotEquals(oldRelay, (w.alice.turn.state as TurnState.Allocated).relayed)
+        w.alice.ice.restart()
+        w.bob.ice.restart()
+        w.run(1) { false }
+        w.exchange()
+        for (a in w.alice.addresses) w.alice.ice.addLocalCandidate(IceCandidate.host(a))
+        for (a in w.bob.addresses) w.bob.ice.addLocalCandidate(IceCandidate.host(a))
+        for (a in w.bob.addresses) w.alice.ice.addRemoteCandidate(IceCandidate.host(a))
+        for (a in w.alice.addresses) w.bob.ice.addRemoteCandidate(IceCandidate.host(a))
+        w.addRelay()
+
+        assertTrue(w.run(600_000) { w.bob.received.size == 40 && w.alice.received.size == 20 }, w.describe())
+        assertEquals((0 until 40).toList(), w.bob.received, "once and in order")
+        assertEquals((1000 until 1020).toList(), w.alice.received)
+        assertTrue(!w.alice.aborted && !w.bob.aborted)
+        assertEquals(2, w.server.allocationsMade)
     }
 }

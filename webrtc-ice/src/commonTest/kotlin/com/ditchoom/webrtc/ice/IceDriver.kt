@@ -323,6 +323,7 @@ internal class IceDriver(
                 // (RFC 8838 §3.1) needs somewhere to read that from, and "the checklist did not grow" is
                 // equally true of a candidate that never arrived.
                 is IceOutput.RemoteCandidateDiscarded -> discarded += output
+                is IceOutput.LocalEndLost -> Unit
             }
         }
     }

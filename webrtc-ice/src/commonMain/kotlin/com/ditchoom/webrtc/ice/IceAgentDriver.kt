@@ -828,6 +828,8 @@ public class IceAgentDriver(
                 // trySend, never send: the drive loop is serialized, so suspending it on a diagnostic
                 // nobody is obliged to collect would let a peer stall ICE by trickling junk.
                 is IceOutput.RemoteCandidateDiscarded -> discarded.trySend(output).let { }
+                // Only the machine form (IceMachine) learns of a lost end; this driver's channels report their own failures.
+                is IceOutput.LocalEndLost -> Unit
             }
         }
     }

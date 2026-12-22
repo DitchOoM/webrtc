@@ -571,6 +571,17 @@ public final class com/ditchoom/webrtc/ice/IceOutput$ConnectionStateChanged : co
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/IceOutput$LocalEndLost : com/ditchoom/webrtc/ice/IceOutput {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
+	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/IceOutput$LocalEndLost;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceOutput$LocalEndLost;Lcom/ditchoom/webrtc/stun/TransportAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceOutput$LocalEndLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBase ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/IceOutput$PathChanged : com/ditchoom/webrtc/ice/IceOutput {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/IcePath;)V
 	public final fun component1 ()Lcom/ditchoom/webrtc/ice/IcePath;

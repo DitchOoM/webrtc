@@ -641,10 +641,10 @@ public class IceAgent internal constructor(
             val deadline = txn.nextDeadline() ?: continue
             if (deadline <= now) driveTransaction(entry, txn.handle(StunTransactionEvent.TimerExpired, now), now, out)
         }
-        // 2. Pace one new ordinary check per Ta, highest priority first (RFC 8445 §6.1.4.2).
+        // 2. Pace one new ordinary check per Ta (RFC 8445 §6.1.4.2).
         val pacingAt = generation.nextPacingAt
         if (generation.remote is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) {
-            val next = generation.checklist.firstOrNull { it.state == CheckState.Waiting }
+            val next = generation.nextToCheck()
             if (next != null) startCheck(next, CheckPurpose.Connectivity, now, out)
             generation.nextPacingAt =
                 if (generation.checklist.any { it.state == CheckState.Waiting }) now + config.ta else null
@@ -1059,6 +1059,7 @@ public class IceAgent internal constructor(
                     switchRole(generation.role.opposite)
                 }
                 entry.state = CheckState.Waiting
+                generation.turns.giveBack(entry) // the check was refused for our role and says nothing about the path
                 armPacing(now) // re-arm pacing so the retry is actually scheduled (it may have gone idle)
             } else {
                 failCheck(entry, out)
@@ -1094,6 +1095,7 @@ public class IceAgent internal constructor(
         if (nominate) entry.nominatedByUs = true
         val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
+        generation.turns.take(entry)
         generation.byTransaction[txid] = entry
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
     }
@@ -1327,6 +1329,7 @@ public class IceAgent internal constructor(
         generation.nominatedEarly.removeAll { it.second == oldest.address }
         generation.remoteCandidates -= oldest
         generation.verified -= oldest.address
+        generation.turns.forget(oldest.address)
     }
 
     private fun peerReflexive(
@@ -1644,6 +1647,18 @@ public class IceAgent internal constructor(
         val checklist: MutableList<PairEntry> = mutableListOf()
         val byTransaction: HashMap<TransactionId, PairEntry> = HashMap()
 
+        val turns = Turns()
+
+        /**
+         * The waiting pair to check next: one whose addresses have not been tried, both before one of them, then the one whose addresses have
+         * had the fewest turns, and by priority among equals. The order of RFC 8445 section 6.1.4.2 alone tries the best address with each of
+         * the peer's before it comes to the last one, which with 24 on each side takes 26 seconds of the 30 there are.
+         */
+        fun nextToCheck(): PairEntry? =
+            checklist
+                .filter { it.state == CheckState.Waiting }
+                .minWithOrNull(compareBy({ -turns.untriedEnds(it) }, { turns.of(it) })) // the first of equals, and the list is by priority
+
         /** Where the peer is: the addresses a check or an answer of its came from and verified, the latest last. */
         val verified = LinkedHashSet<TransportAddress>()
 
@@ -1702,6 +1717,36 @@ public class IceAgent internal constructor(
         /** How many pairs answered their last check, or answered one and are being asked again for the nomination. */
         val workingPairs: Int
             get() = checklist.count { it.state == CheckState.Succeeded || it.inFlightPurpose == CheckPurpose.Nomination }
+    }
+
+    /** How often each address was checked, ours and the peer's. */
+    private class Turns {
+        private val ours = HashMap<TransportAddress, Int>()
+        private val theirs = HashMap<TransportAddress, Int>()
+
+        fun untriedEnds(entry: PairEntry): Int = (if (ofOurs(entry) == 0) 1 else 0) + (if (ofTheirs(entry) == 0) 1 else 0)
+
+        fun of(entry: PairEntry): Int = ofOurs(entry) + ofTheirs(entry)
+
+        fun take(entry: PairEntry) = add(entry, 1)
+
+        fun giveBack(entry: PairEntry) = add(entry, -1)
+
+        fun forget(peer: TransportAddress) {
+            theirs -= peer
+        }
+
+        private fun ofOurs(entry: PairEntry): Int = ours[entry.pair.local.base] ?: 0
+
+        private fun ofTheirs(entry: PairEntry): Int = theirs[entry.pair.remote.address] ?: 0
+
+        private fun add(
+            entry: PairEntry,
+            count: Int,
+        ) {
+            ours[entry.pair.local.base] = ofOurs(entry) + count
+            theirs[entry.pair.remote.address] = ofTheirs(entry) + count
+        }
     }
 
     /**

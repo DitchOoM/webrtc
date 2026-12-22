@@ -46,6 +46,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   HostNames.Published }` tells names instead, as a browser does. Names the peer tells are looked up either way; no multicast socket is opened before
   one arrives, and one that is not found costs a diagnostic and no time.
 - **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there.
+- **Hosts with many addresses find each other sooner.** Every address is checked once before any is checked with a second one: with 24 on each
+  side after 1.2 seconds, where it took 26.
 - **Data counts only from an address the peer has shown to be its own**, with a check or an answer that verified (RFC 8445 section 12). An address
   that signalling named is not enough. Data that is faster than the first check waits for it, up to two seconds and in a bounded room.
 - **A handshake gets through where datagrams arrive damaged.** A handshake message in clear text that does not parse or does not fit is dropped

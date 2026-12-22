@@ -52,6 +52,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
   the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
+- **All connections of a `WebRtc` share four threads at most**, where each held one of its own. 200 pairs of connections opened at once on one
+  machine are all open after 2.3 seconds instead of 17.7. The threads end with the `WebRtc`.
 - **The first message arrives one round trip sooner.** What was sent on a channel before the connection is up, and the channel's own beginning, go in
   the packet of the SCTP handshake that has room for them (RFC 9260 section 5.1). It needs nothing from the peer.
 - **A connection's certificate is made from `peerConnection()` on**, beside what the application does before it asks for the first description.

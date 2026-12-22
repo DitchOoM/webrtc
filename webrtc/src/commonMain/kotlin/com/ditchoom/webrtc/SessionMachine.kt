@@ -209,7 +209,7 @@ internal class SessionMachine(
                 // Every packet has passed the record layer's authentication, which is what RFC 9653 section 6 asks of a lower layer.
                 errorDetection = TransportErrorDetection.Provided(ErrorDetectionMethodId.ZeroChecksum),
                 explain = { WebRtcException(endOf(it).kind()) },
-                wake = network::wake,
+                wake = { loop.post(LoopCommand { _, _ -> }) },
             )
         channels.setPeerMessageLimit(peerLimit)
         events.onChannels(ChannelsOnWire(channels, ::endOf))
@@ -368,6 +368,12 @@ internal class SessionMachine(
         d: Arrived,
         now: Nanos,
     ) = gatherer.onDatagram(d, now)
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) = gatherer.onCut(from, on, now)
 
     override fun onPeerRefused(
         peer: PeerKey,

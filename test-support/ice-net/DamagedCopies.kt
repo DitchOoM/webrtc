@@ -1,10 +1,11 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.datagramsim
 
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.ReceiveRecords
 import com.ditchoom.io.datagram.ReceiveResult
@@ -12,7 +13,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.yield
 import kotlin.random.Random
@@ -28,7 +29,7 @@ internal class DamagedCopies(
     var handedIn = 0
         private set
 
-    override fun enter(): LoopNetwork = Loop(under.enter())
+    override fun enter(): ParkedLoop = Loop(under.enter() as ParkedLoop)
 
     private class Waiting(
         val bytes: ByteArray,
@@ -40,8 +41,8 @@ internal class DamagedCopies(
     )
 
     private inner class Loop(
-        private val inner: LoopNetwork,
-    ) : LoopNetwork by inner {
+        private val inner: ParkedLoop,
+    ) : ParkedLoop by inner {
         private val ends = ArrayList<End>()
 
         override fun open(

@@ -52,6 +52,8 @@ internal class OwnStack(
             .withLostPathPatience(config.lostPathPatience)
             .withGracefulShutdownTimeout(own.gracefulShutdownTimeout)
 
+    override fun close() = network.close()
+
     override fun peerConnection(
         scope: CoroutineScope,
         iceServers: List<IceServer>,

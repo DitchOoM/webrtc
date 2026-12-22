@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.datagramsim
 
@@ -9,6 +9,7 @@ import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkInfo

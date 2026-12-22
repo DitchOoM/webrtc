@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.datagramsim
 
@@ -7,6 +7,7 @@ import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
@@ -17,7 +18,7 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
 
 /**
@@ -47,7 +48,7 @@ internal class ImpairedIceNetwork(
     var duplicated: Int = 0
         private set
 
-    override fun enter(): LoopNetwork = ImpairedLoop(under.enter())
+    override fun enter(): ParkedLoop = ImpairedLoop(under.enter() as ParkedLoop)
 
     private class Held(
         val due: Long,
@@ -58,8 +59,8 @@ internal class ImpairedIceNetwork(
     )
 
     private inner class ImpairedLoop(
-        private val inner: LoopNetwork,
-    ) : LoopNetwork by inner {
+        private val inner: ParkedLoop,
+    ) : ParkedLoop by inner {
         private val links = ArrayList<ImpairedEnd>()
 
         override fun now(): Nanos {

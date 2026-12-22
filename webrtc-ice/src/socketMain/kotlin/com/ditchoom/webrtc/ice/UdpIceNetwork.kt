@@ -1,99 +1,87 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class)
+@file:OptIn(InternalDatagramLoopApi::class)
 
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.MonotonicClock
+import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.HopLimit
-import com.ditchoom.io.datagram.LinkClosed
-import com.ditchoom.io.datagram.LinkWaits
-import com.ditchoom.io.datagram.PeerFamily
+import com.ditchoom.sansio.Clock
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.udp.DatagramEngine
-import com.ditchoom.udp.Fragmentation
-import com.ditchoom.udp.GroupLoop
+import com.ditchoom.udp.DatagramEngines
+import com.ditchoom.udp.DatagramLoops
+import com.ditchoom.udp.EngineFound
 import com.ditchoom.udp.GroupPort
 import com.ditchoom.udp.GroupStack
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.LinkBind
 import com.ditchoom.udp.LinkSpec
-import com.ditchoom.udp.LinkSpecBuilder
+import com.ditchoom.udp.LoopEnd
+import com.ditchoom.udp.LoopsOptions
 import com.ditchoom.udp.Opened
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.coroutines.CoroutineContext
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.nanoseconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
+import com.ditchoom.udp.DatagramLoop as SharedLoop
+import com.ditchoom.udp.LoopCommand as SharedLoopCommand
 
 /**
  * The operating system's UDP sockets as an [IceNetwork], on the system's monotonic clock. One network serves any number of sessions.
  *
- * A session's loop runs on the platform's I/O pool and never on the application's dispatcher: its sockets, its cryptography and its
- * waiting are all there, so the scope may be the main thread's. Each open session holds one thread of that pool.
- *
- * Datagrams may be cut on their way: the sockets do not set the don't-fragment bit.
+ * Its sessions run on four threads at most, which they share, and never on the application's dispatcher: their sockets, their cryptography and
+ * their waiting are all there, so an application's scope may be the main thread's. A thread is started when the first session needs it, and
+ * [close] ends them.
  *
  * @param bufferFactory memory for the sockets' own scratch; it must be memory the platform can send from, as [networkBuffer] is.
  */
 @InternalIceApi
 public class UdpIceNetwork internal constructor(
-    engine: Lazy<DatagramEngine>,
-    private val poller: () -> PollerOpened,
-    private val blocking: CoroutineDispatcher,
-    time: TimeSource,
+    /** Loaded when the first session needs them. */
+    private val loops: Lazy<DatagramLoops>,
+    private val clock: Clock = MonotonicClock,
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
 ) : IceNetwork {
-    public constructor(bufferFactory: BufferFactory = networkBuffer()) :
-        this(lazy { udpEngine(bufferFactory) }, ::openLinkPoller, blockingThreads, TimeSource.Monotonic)
+    public constructor(bufferFactory: BufferFactory = networkBuffer()) : this(lazy { loopsOfThisHost(bufferFactory) })
 
-    private val origin = time.markNow()
+    override val setup: CoroutineContext get() = blockingThreads
 
-    /** Loaded when the first loop needs it, and on its thread. */
-    private val engine by engine
+    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator)
 
-    override val setup: CoroutineContext get() = blocking
+    override fun networkChanged() {
+        if (loops.isInitialized()) loops.value.engine.networkChanged()
+    }
 
-    override fun enter(): LoopNetwork =
-        when (val opened = poller()) {
-            is PollerOpened.Opened -> UdpLoop(engine, opened.poller, blocking, origin, enumerator)
-            is PollerOpened.Refused -> NoSockets(opened.why, origin)
-        }
-
-    override fun networkChanged(): Unit = engine.networkChanged()
+    override fun close() {
+        if (loops.isInitialized()) loops.value.close()
+    }
 }
 
-private fun TimeMark.asNanos(): Nanos = Nanos(elapsedNow().inWholeNanoseconds)
+/** A handshake takes milliseconds of one, and every session on it waits meanwhile. */
+private const val THREADS = 4
 
-/** How long a wait that begins at [now] may take. */
-private fun DatagramWake.from(now: Nanos): Duration = fold({ Duration.INFINITE }, { (it.raw - now.raw).nanoseconds })
+internal fun loopsOfThisHost(factory: BufferFactory): DatagramLoops =
+    when (val found = DatagramEngines.ofThisHost(factory)) {
+        is EngineFound.Ready -> found.loops(MonotonicClock, LoopsOptions.Default.withThreads(THREADS).withName("webrtc"))
+        // Every target this is compiled for has an engine.
+        is EngineFound.Unavailable -> throw UnsupportedOperationException("no datagram engine: ${found.why}")
+    }
 
-private class UdpLoop(
-    private val engine: DatagramEngine,
-    private val poller: LinkPoller,
-    private val blocking: CoroutineDispatcher,
-    private val origin: TimeMark,
+private class UdpEnds(
+    private val loops: DatagramLoops,
+    private val clock: Clock,
     private val enumerator: InterfaceEnumerator,
-) : LoopNetwork {
-    private val gate = WakeGate(poller)
+) : HostingLoop {
+    private val engine: DatagramEngine get() = loops.engine
 
-    override val context: CoroutineContext get() = blocking
+    override fun now(): Nanos = clock.now()
 
-    override fun now(): Nanos = origin.asNanos()
-
+    /** On the machine's thread: binding a socket for any peer waits for nothing. */
     override fun open(
         at: TransportAddress,
         fragmentation: EndFragmentation,
@@ -101,11 +89,11 @@ private class UdpLoop(
         val cut =
             when (fragmentation) {
                 EndFragmentation.Allowed -> Fragmentation.Allowed
-                EndFragmentation.Forbidden -> Fragmentation.DontFragment
+                EndFragmentation.Forbidden -> Fragmentation.Forbidden
             }
-        return when (val opened = hosted(LinkSpecBuilder(LinkBind.At(at.toPeerKey())).fragmentation(cut).build())) {
+        return when (val opened = bound(LinkSpec.of(LinkBind.At(at.toPeerKey())).withFragmentation(cut))) {
             is Opened.Refused -> EndOpened.Refused(opened.refusal)
-            is Opened.Link -> EndOpened.Opened(opened.local.toTransportAddress(), WatchedLink(opened.link))
+            is Opened.Link -> EndOpened.Opened(opened.local.toTransportAddress(), opened.link)
         }
     }
 
@@ -114,86 +102,56 @@ private class UdpLoop(
         port: UShort,
     ): GroupOpened {
         val stack = if (group is IpAddress.V4) GroupStack.V4 else GroupStack.V6
-        val bind = LinkBind.Group(stack, port.toInt(), GroupPort.Shared, GroupLoop.HearOwn)
-        return when (val opened = hosted(LinkSpecBuilder(bind).hopLimit(HopLimit.of(FARTHEST)).build())) {
+        val bind =
+            LinkBind.Group
+                .of(stack)
+                .withPort(port.toInt())
+                .withSharing(GroupPort.Shared)
+        return when (val opened = bound(LinkSpec.of(bind).withHopLimit(HopLimit.of(FARTHEST)))) {
             is Opened.Refused -> GroupOpened.Refused(opened.refusal)
             is Opened.Link -> {
-                val link = WatchedLink(opened.link)
                 val reach = JoinedInterfaces(group, opened.groups, enumerator)
                 if (reach.interfaces().isNotEmpty()) {
-                    GroupOpened.Opened(opened.local.toTransportAddress(), link, reach)
+                    GroupOpened.Opened(opened.local.toTransportAddress(), opened.link, reach)
                 } else {
-                    link.close()
+                    opened.link.close()
                     GroupOpened.Refused(reach.refusal)
                 }
             }
         }
     }
 
-    /** Opens what [spec] says and waits on it, or says why not. */
-    private fun hosted(spec: LinkSpec): Opened {
-        val opened =
-            try {
-                engine.open(spec)
-            } catch (
-                // An engine answers with a refusal. What it throws instead is still about this address and not about the session.
-                @Suppress("SwallowedException") e: UnsupportedOperationException,
-            ) {
-                return Opened.Refused(DatagramRefusal.Address.FamilyUnsupported)
-            } catch (
-                @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
-            ) {
-                return Opened.Refused(DatagramRefusal.LinkRefusal.Broken.Invalid)
-            }
-        if (opened !is Opened.Link || (opened.local.family != PeerFamily.Unknown && watch(opened.link) == Watched.Yes)) return opened
-        opened.link.close()
-        return Opened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
-    }
-
-    private fun watch(link: DatagramLink): Watched =
-        when (val waits = link.waits) {
-            is LinkWaits.Channel, is LinkWaits.Readiness -> poller.watch(link)
-            is LinkWaits.Callbacks -> {
-                waits.wake.install(::wake)
-                Watched.Yes
-            }
-            LinkWaits.Completions -> Watched.NotThisWay
-        }
-
-    override suspend fun park(until: DatagramWake) {
-        val wait = until.from(now())
-        if (!wait.isPositive() || !gate.arm()) return yield()
+    private fun bound(spec: LinkSpec): Opened =
         try {
-            coroutineScope {
-                // Ends before this function does, whatever happens: the poller is one thread's at a time.
-                val blocked = launch(blocking) { poller.block(wait) }
-                try {
-                    blocked.join()
-                } catch (e: CancellationException) {
-                    wake()
-                    throw e
-                }
-            }
-        } finally {
-            gate.disarm()
+            engine.open(spec)
+        } catch (
+            // An engine answers with a refusal. What it throws instead is still about this address and not about the session.
+            @Suppress("SwallowedException") e: UnsupportedOperationException,
+        ) {
+            Opened.Refused(DatagramRefusal.Address.FamilyUnsupported)
+        } catch (
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
+        ) {
+            Opened.Refused(DatagramRefusal.LinkRefusal.Broken.Invalid)
         }
-    }
 
-    override fun wake() = gate.wake()
+    override fun host(
+        machine: DatagramMachine,
+        ended: (HostedEnd) -> Unit,
+    ): HostedMachine =
+        Hosted(
+            loops.host(machine) { how ->
+                ended(
+                    when (how) {
+                        LoopEnd.Closed -> HostedEnd.Closed
+                        is LoopEnd.MachineThrew -> HostedEnd.Threw(how.cause.cause)
+                        is LoopEnd.LoopFailed -> HostedEnd.Threw(how.cause.cause)
+                    },
+                )
+            },
+        )
 
-    override fun close() {
-        poller.close()
-        gate.close()
-    }
-
-    private inner class WatchedLink(
-        private val inner: DatagramLink,
-    ) : DatagramLink by inner {
-        override fun close(): LinkClosed {
-            poller.unwatch(inner)
-            return inner.close()
-        }
-    }
+    override fun close(): Unit = Unit
 
     private companion object {
         /** RFC 6762 section 11: a neighbour may ignore what does not have it. */
@@ -201,33 +159,30 @@ private class UdpLoop(
     }
 }
 
-/** A loop the system gave nothing to wait on sockets with: it opens none and says [why], so its session ends with a reason. */
-private class NoSockets(
-    private val why: DatagramRefusal,
-    private val origin: TimeMark,
-) : LoopNetwork {
-    private val news = Channel<Unit>(Channel.CONFLATED)
+private class Hosted(
+    private val on: SharedLoop,
+) : HostedMachine {
+    override fun post(command: LoopCommand) =
+        on.post(
+            object : SharedLoopCommand {
+                /** What it throws ends the machine. Whoever waits for the command hears of that from here: the loop has it no more. */
+                override fun run(
+                    host: DatagramHost,
+                    now: Nanos,
+                ) {
+                    try {
+                        command.run(host, now)
+                    } catch (
+                        @Suppress("TooGenericExceptionCaught") threw: Throwable,
+                    ) {
+                        command.ended()
+                        throw threw
+                    }
+                }
 
-    override fun now(): Nanos = origin.asNanos()
+                override fun gone(how: LoopEnd) = command.ended()
+            },
+        )
 
-    override fun open(
-        at: TransportAddress,
-        fragmentation: EndFragmentation,
-    ): EndOpened = EndOpened.Refused(why)
-
-    override fun openGroup(
-        group: IpAddress,
-        port: UShort,
-    ): GroupOpened = GroupOpened.Refused(why)
-
-    override suspend fun park(until: DatagramWake) {
-        val wait = until.from(now())
-        if (wait.isPositive()) withTimeoutOrNull(wait) { news.receive() } else yield()
-    }
-
-    override fun wake() {
-        news.trySend(Unit)
-    }
-
-    override fun close(): Unit = Unit
+    override fun close() = on.close()
 }

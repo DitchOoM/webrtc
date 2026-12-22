@@ -1,9 +1,10 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.datagramsim
 
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
@@ -12,7 +13,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
 
 /**
@@ -35,11 +36,11 @@ internal class NarrowRoute(
     var lost = 0
         private set
 
-    override fun enter(): LoopNetwork = Loop(under.enter())
+    override fun enter(): ParkedLoop = Loop(under.enter() as ParkedLoop)
 
     private inner class Loop(
-        private val inner: LoopNetwork,
-    ) : LoopNetwork by inner {
+        private val inner: ParkedLoop,
+    ) : ParkedLoop by inner {
         override fun open(
             at: TransportAddress,
             fragmentation: EndFragmentation,

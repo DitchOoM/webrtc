@@ -604,6 +604,18 @@ internal class TurnMachine internal constructor(
         }
     }
 
+    /** Of a datagram the server relayed, the part that says whose it was is gone with the rest. */
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) {
+        when {
+            on != local -> upper.onCut(from, on, now)
+            relayedKey != PeerKey.Unknown -> upper.onCut(PeerKey.Unknown, relayedKey, now)
+        }
+    }
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,

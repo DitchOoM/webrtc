@@ -169,6 +169,7 @@ private fun DatagramRefusal.OpenRefusal.asNetworkRefusal(): NetworkRefusal =
         is DatagramRefusal.LinkRefusal.Broken -> asNetworkRefusal()
         DatagramRefusal.Address.InUse -> NetworkRefusal.AddressInUse
         DatagramRefusal.Address.Unavailable -> NetworkRefusal.AddressNotLocal
+        DatagramRefusal.Address.NotPermitted, DatagramRefusal.Group.NotPermitted -> NetworkRefusal.NotPermitted
         DatagramRefusal.Address.FamilyUnsupported, DatagramRefusal.Address.DualStackOnly -> NetworkRefusal.FamilyUnsupported
         DatagramRefusal.Group.NotAGroup,
         DatagramRefusal.Group.NoSuchInterface,
@@ -176,8 +177,12 @@ private fun DatagramRefusal.OpenRefusal.asNetworkRefusal(): NetworkRefusal =
         DatagramRefusal.Group.NotJoined,
         -> NetworkRefusal.InvalidRequest
         DatagramRefusal.Group.TooMany -> NetworkRefusal.Exhausted(SystemResource.GroupMemberships)
-        DatagramRefusal.Group.NotPermitted -> NetworkRefusal.NotPermitted
-        DatagramRefusal.Pin.Unpinnable, DatagramRefusal.IoUringUnavailable -> NetworkRefusal.Unsupported
+        is DatagramRefusal.Group.Os ->
+            NetworkRefusal.Unmapped(if (errno < 0) SystemErrorCode.NotGiven else SystemErrorCode.Errno(errno))
+        DatagramRefusal.Group.SourceNotSupported,
+        DatagramRefusal.Pin.Unpinnable,
+        DatagramRefusal.IoUringUnavailable,
+        -> NetworkRefusal.Unsupported
         is DatagramRefusal.Pin.Refused -> cause.asNetworkRefusal()
         is DatagramRefusal.NativeAccessClosed -> NetworkRefusal.NativeAccessClosed(flag)
         DatagramRefusal.Descriptors.Process -> NetworkRefusal.Exhausted(SystemResource.ProcessDescriptors)

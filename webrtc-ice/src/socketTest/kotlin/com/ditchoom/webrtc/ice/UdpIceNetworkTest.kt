@@ -4,18 +4,17 @@ package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.deterministic
+import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.io.datagram.DatagramHost
-import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.LinkClosed
-import com.ditchoom.io.datagram.LinkWaits
-import com.ditchoom.io.datagram.LoopWake
-import com.ditchoom.io.datagram.RoomWake
-import com.ditchoom.io.datagram.SendWait
+import com.ditchoom.io.datagram.Fragmentation
+import com.ditchoom.io.datagram.LinkAdded
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.udp.DatagramEngine
-import com.ditchoom.udp.Fragmentation
+import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.LinkSpec
 import com.ditchoom.udp.Opened
@@ -28,345 +27,254 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
-import kotlin.time.TimeSource
 
-/**
- * [UdpIceNetwork] on this platform's own sockets and its own way of waiting. Every order of a wake and a wait is forced: the poller
- * under test is the platform's, inside one that does something at the moment its thread is about to block. A test whose wake is lost
- * hangs, and only then does the watchdog matter.
- */
+/** [UdpIceNetwork] on this platform's own sockets. What hangs is found by the watchdog, and nothing else depends on time. */
 class UdpIceNetworkTest {
     private val factory = BufferFactory.deterministic()
     private val loopback = TransportAddress(IpAddress.V4(0x7F000001u), 0u)
 
-    /** The platform's poller, and what happens on the blocking thread right before each block. */
-    private class Forced(
-        private val real: LinkPoller,
-        private val beforeBlock: (Int) -> Unit,
-    ) : LinkPoller by real {
-        var blocks = 0
-            private set
-        var ended = 0
-            private set
-
-        override fun block(atMost: Duration) {
-            beforeBlock(++blocks)
-            real.block(atMost)
-            ended++
+    /** [test] with a network, which is closed whatever comes of it. */
+    private fun check(
+        network: UdpIceNetwork = UdpIceNetwork(factory),
+        test: suspend CoroutineScope.(UdpIceNetwork) -> Unit,
+    ) = runBlocking(Dispatchers.Default) {
+        try {
+            withTimeout(WATCHDOG) { test(network) }
+        } finally {
+            network.close()
         }
     }
 
-    private class Rig(
-        val loop: LoopNetwork,
-        val poller: Forced,
-    )
+    /** A machine on an end of its own, driven as a session is. */
+    private class Driving<M : DatagramMachine>(
+        scope: CoroutineScope,
+        network: UdpIceNetwork,
+        at: TransportAddress,
+        factory: BufferFactory,
+        ending: (M) -> LoopEnding = { LoopEnding.AtOnce },
+        make: (TransportAddress) -> M,
+    ) {
+        private val ends = network.enter()
+        val end = assertIs<EndOpened.Opened>(ends.open(at, EndFragmentation.Allowed))
+        val machine = make(end.local)
+        val loop = driveDatagrams(scope, ends, factory) { Driven(machine, ending(machine)) }
 
-    private fun rig(
-        engine: DatagramEngine = udpEngine(factory),
-        beforeBlock: (Int) -> Unit = {},
-    ): Rig {
-        val poller = Forced((openLinkPoller() as PollerOpened.Opened).poller, beforeBlock)
-        return Rig(UdpIceNetwork(lazyOf(engine), { PollerOpened.Opened(poller) }, blockingThreads, TimeSource.Monotonic).enter(), poller)
+        init {
+            loop.post(LoopCommand { host, _ -> check(host.add(end.local.toPeerKey(), end.link) == LinkAdded.Added) })
+        }
+
+        suspend fun <T> onLoop(run: (DatagramHost, Nanos) -> T): T {
+            val done = CompletableDeferred<T>()
+            loop.post(LoopCommand { host, now -> done.complete(run(host, now)) })
+            return done.await()
+        }
     }
 
-    private fun check(test: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(WATCHDOG) { test() } }
+    private suspend fun CoroutineScope.askedAndAnswered(
+        network: UdpIceNetwork,
+        server: TransportAddress,
+    ) {
+        val client = Driving(this, network, loopback, factory) { StunClientMachine(it.toPeerKey()) }
+        client.onLoop { _, _ -> client.machine.bindingRequest(server.toPeerKey()) }
+        while (client.onLoop { _, _ -> client.machine.results.isEmpty() }) yield()
+        assertEquals(client.end.local, assertIs<StunResult.Done>(client.onLoop { _, _ -> client.machine.results.single() }).mapped)
+        client.loop.stop()
+        client.loop.join()
+    }
 
+    /** Many more machines than threads, all at the same time. */
     @Test
-    fun aWakeBeforeTheParkEndsItWithoutBlocking() =
-        check {
-            val rig = rig()
-            rig.loop.wake()
-            rig.loop.park(DatagramWake.Idle)
-            assertEquals(0, rig.poller.blocks)
-            rig.loop.close()
+    fun anyNumberOfMachinesShareAFewThreads() {
+        val loops = loopsOfThisHost(factory)
+        check(UdpIceNetwork(lazyOf(loops))) { network ->
+            val servers = List(40) { Driving(this, network, loopback, factory) { StunServerMachine() } }
+            assertEquals(4, loops.running)
+            for (server in servers) askedAndAnswered(network, server.end.local)
+            for (server in servers) server.loop.stop()
+            for (server in servers) server.loop.join()
         }
+    }
 
-    @Test
-    fun aWakeAfterTheLoopDecidedToBlockAndBeforeItDoesEndsTheBlock() =
-        check {
-            lateinit var loop: LoopNetwork
-            val rig = rig { loop.wake() }
-            loop = rig.loop
-            assertIs<EndOpened.Opened>(loop.open(loopback, EndFragmentation.Allowed))
-            repeat(3) { loop.park(DatagramWake.Idle) }
-            assertEquals(3, rig.poller.ended)
-            loop.close()
-        }
+    /** Writes one datagram when it is asked to leave, and is through when it is written. */
+    private class LastWord(
+        private val to: TransportAddress,
+        local: TransportAddress,
+        private val inner: PayloadPeer = PayloadPeer(local.toPeerKey(), to.toPeerKey()),
+    ) : DatagramMachine by inner {
+        private var said = false
 
-    @Test
-    fun aWakeFromAnotherThreadEndsTheBlock() =
-        check {
-            val blocking = CompletableDeferred<Unit>()
-            val rig = rig { blocking.complete(Unit) }
-            val parked = launch(Dispatchers.Default) { rig.loop.park(DatagramWake.Idle) }
-            blocking.await()
-            rig.loop.wake()
-            parked.join()
-            assertEquals(1, rig.poller.ended)
-            rig.loop.close()
-        }
+        override fun onFlush(
+            out: DatagramOutlet,
+            now: Nanos,
+        ): DatagramWake = inner.onFlush(out, now)
 
-    @Test
-    fun aCancelledParkEndsItsBlockFirstAndTheNextParkStillWaitsAndWakes() =
-        check {
-            val blocks = List(2) { CompletableDeferred<Unit>() }
-            val rig = rig { n -> if (n <= 2) blocks[n - 1].complete(Unit) }
-            val goodbye = CompletableDeferred<Int>()
-            val loop =
-                launch(Dispatchers.Default) {
-                    try {
-                        rig.loop.park(DatagramWake.Idle)
-                    } finally {
-                        goodbye.complete(rig.poller.ended)
-                        withContext(NonCancellable) { while (rig.poller.blocks < 2) rig.loop.park(DatagramWake.Idle) }
-                    }
+        val goodbye =
+            object : LoopEnding {
+                override val budget: Duration get() = 10.seconds
+
+                override fun begin(now: Nanos) {
+                    inner.send(byteArrayOf(7))
+                    said = true
                 }
-            blocks[0].await()
-            val cancelled = async { loop.cancelAndJoin() }
-            assertEquals(1, goodbye.await(), "the blocking thread is out before the loop goes on")
-            blocks[1].await()
-            rig.loop.wake()
-            cancelled.await()
-            assertEquals(2, rig.poller.ended)
-            rig.loop.close()
-        }
 
-    @Test
-    fun aDatagramSentAtTheMomentTheLoopBlocksEndsTheBlock() =
-        check {
-            lateinit var send: () -> Unit
-            val rig = rig { send() }
-            val server = (rig.loop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened)
-            val clientLoop = UdpIceNetwork(factory).enter()
-            val clientEnd = clientLoop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened
-            val client = StunClientMachine(clientEnd.local.toPeerKey())
-            val clientHost = DatagramHost(client, factory)
-            clientHost.add(clientEnd.local.toPeerKey(), clientEnd.link)
-            val serverHost = DatagramHost(StunServerMachine(), factory)
-            serverHost.add(server.local.toPeerKey(), server.link)
-            serverHost.turn(rig.loop.now())
-            client.bindingRequest(server.local.toPeerKey())
-            send = { clientHost.turn(clientLoop.now()) }
+                override fun isOver(): Boolean = said
 
-            rig.loop.park(DatagramWake.Idle)
-            serverHost.turn(rig.loop.now())
-            while (client.results.isEmpty()) {
-                clientLoop.park(DatagramWake.Idle)
-                clientHost.turn(clientLoop.now())
+                override fun release() = released.complete(Unit).let { }
             }
-            assertEquals(clientEnd.local, assertIs<StunResult.Done>(client.results.single()).mapped)
-            clientHost.close(clientLoop.now())
-            serverHost.close(rig.loop.now())
-            clientLoop.close()
-            rig.loop.close()
-        }
+        val released = CompletableDeferred<Unit>()
+    }
 
     @Test
-    fun aParkBlocksForTheTimeThatIsLeftAndNotAtAllWhenNoneIs() =
-        check {
-            val time = TestTimeSource()
-            val asked = ArrayList<Duration>()
-            val real = (openLinkPoller() as PollerOpened.Opened).poller
-            val poller =
-                object : LinkPoller by real {
-                    override fun block(atMost: Duration) {
-                        asked += atMost
+    fun theLastWordOfASessionStillLeavesAndItsScopeEndsAfterIt() =
+        check { network ->
+            val heard = Driving(this, network, loopback, factory) { PayloadPeer(it.toPeerKey(), it.toPeerKey()) }
+            val job = Job(coroutineContext.job)
+            val leaving = Driving(this + job, network, loopback, factory, { it.goodbye }) { LastWord(heard.end.local, it) }
+            leaving.onLoop { _, _ -> }
+            job.cancel()
+            job.join()
+            assertEquals(Unit, leaving.machine.released.await())
+            while (heard.onLoop { _, _ -> heard.machine.received.isEmpty() }) yield()
+            assertEquals(
+                listOf<Byte>(7),
+                heard.machine.received
+                    .single()
+                    .bytes
+                    .toList(),
+            )
+            heard.loop.stop()
+            heard.loop.join()
+        }
+
+    /** What one machine throws is its own end: its scope goes on, and so do the machines beside it. */
+    @Test
+    fun aMachineThatThrowsEndsAloneAndIsToldWhy() =
+        check { network ->
+            val beside = List(8) { Driving(this, network, loopback, factory) { StunServerMachine() } }
+            val why = IllegalStateException("on purpose")
+            val told = CompletableDeferred<Throwable>()
+            val released = CompletableDeferred<Unit>()
+            val broken =
+                Driving(this, network, loopback, factory, {
+                    object : LoopEnding by LoopEnding.AtOnce {
+                        override fun failed(cause: Throwable) {
+                            told.complete(cause)
+                        }
+
+                        override fun release() {
+                            released.complete(Unit)
+                        }
                     }
-                }
-            val loop = UdpIceNetwork(lazyOf(udpEngine(factory)), { PollerOpened.Opened(poller) }, blockingThreads, time).enter()
-            time += 1.milliseconds
-            loop.park(DatagramWake.at(Nanos(2_500_000)))
-            time += 2.milliseconds
-            loop.park(DatagramWake.at(Nanos(2_500_000)))
-            loop.park(DatagramWake.Idle)
-            assertEquals(listOf(1.5.milliseconds, Duration.INFINITE), asked)
-            loop.close()
+                }) { StunServerMachine() }
+            val unanswered = CompletableDeferred<Unit>()
+            broken.loop.post(
+                object : LoopCommand {
+                    override fun run(
+                        host: DatagramHost,
+                        now: Nanos,
+                    ) = throw why
+
+                    override fun ended() {
+                        unanswered.complete(Unit)
+                    }
+                },
+            )
+            broken.loop.join()
+            assertSame(why, told.await())
+            released.await()
+            unanswered.await()
+            val late = CompletableDeferred<Unit>()
+            broken.loop.post(
+                object : LoopCommand {
+                    override fun run(
+                        host: DatagramHost,
+                        now: Nanos,
+                    ) = error("there is no machine")
+
+                    override fun ended() {
+                        late.complete(Unit)
+                    }
+                },
+            )
+            late.await()
+            for (server in beside) askedAndAnswered(network, server.end.local)
+            for (server in beside) server.loop.stop()
+            for (server in beside) server.loop.join()
         }
 
     @Test
-    fun aWaitIsRoundedUpToMillisecondsSoThatItDoesNotEndBeforeItsTime() {
-        assertEquals(listOf(0L, 1L, 1L, 2L), listOf(0, 1, 1_000_000, 1_000_001).map { it.nanoseconds.wholeMillisUp() })
-    }
-
-    /** A link that is what [inner] is but for the way it is waited on. */
-    private open class Dressed(
-        private val inner: DatagramLink,
-        override val waits: LinkWaits = inner.waits,
-        override val roomWake: RoomWake = inner.roomWake,
-        override val sendWait: SendWait = inner.sendWait,
-    ) : DatagramLink by inner {
-        var closes = 0
-            private set
-
-        override fun close(): LinkClosed {
-            closes++
-            return inner.close()
+    fun aScopeThatEndedBeforeStillGivesTheMachineBack() =
+        check { network ->
+            val job = Job(coroutineContext.job).also { it.cancel() }
+            val machine = Driving(this + job, network, loopback, factory, { it.goodbye }) { LastWord(loopback, it) }
+            machine.loop.join()
+            machine.machine.released.await()
         }
-    }
 
-    private fun engineOf(dress: (DatagramLink) -> DatagramLink): DatagramEngine {
-        val real = udpEngine(factory)
-        return object : DatagramEngine {
-            override fun open(spec: LinkSpec): Opened {
-                val opened = real.open(spec) as? Opened.Link ?: error("loopback opens")
-                return Opened.Link(dress(opened.link), opened.paths, opened.groups, opened.local, opened.granted)
-            }
+    @Test
+    fun closingTheNetworkEndsWhatStillRunsOnIt() =
+        check { network ->
+            val left = List(5) { Driving(this, network, loopback, factory) { StunServerMachine() } }
+            for (l in left) l.onLoop { _, _ -> }
+            network.close()
+            for (l in left) l.loop.join()
         }
-    }
 
     /** The real engine opens both kinds; that it sets the bit is its own test's business. */
     @Test
-    fun anEndIsOpenedWithTheFragmentationItIsAskedFor() =
-        check {
-            val asked = ArrayList<Fragmentation>()
-            val real = udpEngine(factory)
-            val rig =
-                rig(
-                    object : DatagramEngine {
-                        override fun open(spec: LinkSpec): Opened {
-                            asked += spec.fragmentation
-                            return real.open(spec)
-                        }
-                    },
-                )
-            for (kind in EndFragmentation.entries) assertIs<EndOpened.Opened>(rig.loop.open(loopback, kind))
-            assertEquals(listOf(Fragmentation.Allowed, Fragmentation.DontFragment), asked)
-            rig.loop.close()
+    fun anEndIsOpenedWithTheFragmentationItIsAskedFor() {
+        val asked = ArrayList<Fragmentation>()
+        val real = loopsOfThisHost(factory)
+        val watching =
+            object : DatagramEngine by real.engine {
+                override fun open(spec: LinkSpec): Opened {
+                    asked += spec.fragmentation
+                    return real.engine.open(spec)
+                }
+            }
+        val loops =
+            object : DatagramLoops by real {
+                override val engine: DatagramEngine get() = watching
+            }
+        check(UdpIceNetwork(lazyOf(loops))) { network ->
+            val ends = network.enter()
+            for (kind in EndFragmentation.entries) assertIs<EndOpened.Opened>(ends.open(loopback, kind)).link.close()
+            assertEquals(listOf(Fragmentation.Allowed, Fragmentation.Forbidden), asked)
         }
+    }
 
     @Test
-    fun aLinkWithoutRoomIsWaitedOnUntilItHasSome() =
-        check {
-            val rig = rig(engineOf { Dressed(it, roomWake = RoomWake.Signalled, sendWait = SendWait.SocketFull) })
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
-            rig.loop.park(DatagramWake.Idle) // the socket underneath has room, and nothing to read
-            assertEquals(1, rig.poller.ended)
-            rig.loop.close()
-        }
-
-    @Test
-    fun aLinkThatCallsBackAtTheMomentTheLoopBlocksEndsTheBlock() =
-        check {
-            val news = LoopWake()
-            val rig = rig(engineOf { Dressed(it, waits = LinkWaits.Callbacks(news)) }) { news.fire() }
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
-            rig.loop.park(DatagramWake.Idle)
-            assertEquals(1, rig.poller.ended)
-            rig.loop.close()
-        }
-
-    @Test
-    fun aLinkWaitedOnInAWayThisPlatformHasNotIsClosedAndRefused() =
-        check {
-            val opened = ArrayList<Dressed>()
-            val rig = rig(engineOf { link -> Dressed(link, waits = LinkWaits.Completions).also { opened += it } })
-            val refused = assertIs<EndOpened.Refused>(rig.loop.open(loopback, EndFragmentation.Allowed))
-            assertEquals(DatagramRefusal.LinkRefusal.Broken.Unsupported, refused.why)
-            assertEquals(1, opened.single().closes)
-            rig.loop.close()
-        }
-
-    @Test
-    fun aTakenPortIsRefusedWithItsReasonAndTheLoopGoesOn() =
-        check {
-            val rig = rig()
-            val first = rig.loop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened
-            assertEquals(
-                DatagramRefusal.Address.InUse,
-                assertIs<EndOpened.Refused>(rig.loop.open(first.local, EndFragmentation.Allowed)).why,
-            )
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
-            rig.loop.close()
+    fun aTakenPortIsRefusedWithItsReason() =
+        check { network ->
+            val ends = network.enter()
+            val first = ends.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened
+            assertEquals(DatagramRefusal.Address.InUse, assertIs<EndOpened.Refused>(ends.open(first.local, EndFragmentation.Allowed)).why)
+            first.link.close()
         }
 
     @Test
     fun anAddressThisHostDoesNotHaveIsRefusedWithItsReason() =
-        check {
-            val rig = rig()
+        check { network ->
             val elsewhere = TransportAddress(IpAddress.V4(0xC0000201u), 0u) // 192.0.2.1, documentation only (RFC 5737)
             assertEquals(
                 DatagramRefusal.Address.Unavailable,
-                assertIs<EndOpened.Refused>(rig.loop.open(elsewhere, EndFragmentation.Allowed)).why,
+                assertIs<EndOpened.Refused>(network.enter().open(elsewhere, EndFragmentation.Allowed)).why,
             )
-            rig.loop.close()
         }
-
-    @Test
-    fun aHostWithoutAnythingToWaitWithRefusesEveryEndAndCanStillBeWoken() =
-        check {
-            val network =
-                UdpIceNetwork(
-                    lazyOf(udpEngine(factory)),
-                    { PollerOpened.Refused(DatagramRefusal.Descriptors.Process) },
-                    blockingThreads,
-                    TimeSource.Monotonic,
-                )
-            val loop = network.enter()
-            assertEquals(
-                DatagramRefusal.Descriptors.Process,
-                assertIs<EndOpened.Refused>(loop.open(loopback, EndFragmentation.Allowed)).why,
-            )
-            loop.wake()
-            loop.park(DatagramWake.Idle)
-            loop.close()
-        }
-
-    /** The I/O pool gives the application 64 threads. Waiting loops take none of them. */
-    @Test
-    fun moreWaitingLoopsThanTheIoPoolHasThreadsLeaveItToTheApplication() =
-        check {
-            val blocking = List(IO_POOL + 1) { CompletableDeferred<Unit>() }
-            val rigs = blocking.map { entered -> rig { entered.complete(Unit) } }
-            val parked = rigs.map { launch { it.loop.park(DatagramWake.Idle) } }
-            for (entered in blocking) entered.await()
-            assertEquals("ran", withContext(Dispatchers.IO) { "ran" })
-            for (rig in rigs) rig.loop.wake()
-            for (park in parked) park.join()
-            assertEquals(rigs.size, rigs.sumOf { it.poller.ended })
-            for (rig in rigs) rig.loop.close()
-        }
-
-    @Test
-    fun whatASignalUsesIsReleasedAfterTheLastSignalAndOnce() {
-        val heard = ArrayList<String>()
-        lateinit var gate: WakeGate
-        gate =
-            WakeGate(
-                object : Wakeable {
-                    override fun signal() {
-                        gate.close() // the loop ends while this thread is about to signal
-                        heard += "signalled"
-                    }
-
-                    override fun release() {
-                        heard += "released"
-                    }
-                },
-            )
-        assertEquals(true, gate.arm())
-        gate.wake()
-        gate.wake()
-        assertEquals(listOf("signalled", "released"), heard)
-    }
 
     private companion object {
-        const val IO_POOL = 64
         val WATCHDOG = 60.seconds
     }
 }

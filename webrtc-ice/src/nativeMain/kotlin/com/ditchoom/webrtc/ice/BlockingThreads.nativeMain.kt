@@ -1,0 +1,7 @@
+package com.ditchoom.webrtc.ice
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+
+internal actual val blockingThreads: CoroutineDispatcher = Dispatchers.IO

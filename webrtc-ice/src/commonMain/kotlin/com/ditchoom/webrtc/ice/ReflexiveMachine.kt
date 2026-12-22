@@ -159,6 +159,12 @@ internal class ReflexiveMachine internal constructor(
         }
     }
 
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) = upper.onCut(from, on, now)
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,

@@ -82,6 +82,15 @@ internal class VerifiedPeerGate(
         Stage.Unproven, Stage.Refused -> Unit
     }
 
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) = when (val s = stage) {
+        is Stage.Proven -> s.channels.onCut(from, on, now)
+        Stage.Unproven, Stage.Refused -> Unit
+    }
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
@@ -267,6 +276,14 @@ internal class SecuredSlot(
         now: Nanos,
     ) {
         (stage as? Stage.Running)?.dtls?.onDatagram(d, now)
+    }
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) {
+        (stage as? Stage.Running)?.dtls?.onCut(from, on, now)
     }
 
     override fun onPeerRefused(

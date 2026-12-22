@@ -1,3 +1,5 @@
+@file:OptIn(InternalLinkLoopApi::class)
+
 package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.BufferFactory
@@ -6,6 +8,7 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkFacts
 import com.ditchoom.io.datagram.LinkGroupReach
@@ -25,7 +28,7 @@ import com.ditchoom.webrtc.ice.GroupOpened
 import com.ditchoom.webrtc.ice.GroupReach
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -85,12 +88,12 @@ internal class VirtualIceNetwork(
         for (loop in loops) loop.wake()
     }
 
-    override fun enter(): LoopNetwork = Loop(emptyList()).also { loops += it }
+    override fun enter(): ParkedLoop = Loop(emptyList()).also { loops += it }
 
     /** This network as a host with the addresses [ips] sees it, one of a family: only such a host can join a group. */
     fun hostAt(vararg ips: IpAddress): IceNetwork =
         object : IceNetwork {
-            override fun enter(): LoopNetwork = Loop(ips.toList()).also { loops += it }
+            override fun enter(): ParkedLoop = Loop(ips.toList()).also { loops += it }
         }
 
     /** Decides which hosts send to a group and reach nobody, themselves included, and are not told. */
@@ -104,7 +107,7 @@ internal class VirtualIceNetwork(
 
     private inner class Loop(
         private val ips: List<IpAddress>,
-    ) : LoopNetwork {
+    ) : ParkedLoop {
         private val news = Channel<Unit>(Channel.CONFLATED)
 
         override fun now(): Nanos {

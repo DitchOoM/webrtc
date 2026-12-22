@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.datagramsim
 
@@ -9,6 +9,7 @@ import com.ditchoom.io.datagram.DatagramInbox
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkInfo
@@ -28,7 +29,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -110,11 +111,11 @@ internal class NatSite(
     /** Every external address this NAT ever mapped, in order. */
     val mapped = ArrayList<TransportAddress>()
 
-    override fun enter(): LoopNetwork = NatLoop(outside.enter())
+    override fun enter(): ParkedLoop = NatLoop(outside.enter() as ParkedLoop)
 
     private inner class NatLoop(
-        private val outer: LoopNetwork,
-    ) : LoopNetwork by outer {
+        private val outer: ParkedLoop,
+    ) : ParkedLoop by outer {
         override fun open(
             at: TransportAddress,
             fragmentation: EndFragmentation,
@@ -136,7 +137,7 @@ internal class NatSite(
 
     private inner class NatLink(
         private val local: TransportAddress,
-        private val outer: LoopNetwork,
+        private val outer: ParkedLoop,
         private val fragmentation: EndFragmentation,
     ) : DatagramLink {
         private val mappings = HashMap<String, Mapping>()

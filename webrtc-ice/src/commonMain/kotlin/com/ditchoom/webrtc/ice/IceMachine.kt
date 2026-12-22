@@ -342,6 +342,14 @@ public class IceMachine(
         arrivedFrom = PeerKey.Unknown
     }
 
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) {
+        if (isPeers(from, now)) upper.onCut(upperPeer, upperLocal, now)
+    }
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,

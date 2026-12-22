@@ -35,6 +35,10 @@ public class WebRtc internal constructor(
     private val life = SupervisorJob(scope.coroutineContext[Job])
     private val scope = scope + life
 
+    init {
+        life.invokeOnCompletion { platform.close() }
+    }
+
     /**
      * A new connection. Its certificate, which every description needs, is made in the background from now on; it does nothing else until it is
      * asked for a description or a channel. One that is not used after all is closed like any other.
@@ -103,6 +107,9 @@ internal fun interface PlatformWebRtc {
         scope: CoroutineScope,
         iceServers: List<IceServer>,
     ): PeerConnection
+
+    /** Every connection has ended, and there will be no other. */
+    fun close() = Unit
 }
 
 internal sealed interface Platform {

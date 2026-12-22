@@ -15,7 +15,6 @@ import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /** The descriptors of the process, as the system counts them: the names' endpoint keeps none of its sockets, selectors and pipes. */
 class MdnsDescriptorsJvmTest {
@@ -33,11 +32,12 @@ class MdnsDescriptorsJvmTest {
     private suspend fun useOnce(): Long =
         withTimeout(30.seconds) {
             val factory = BufferFactory.Default
-            val network = UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback)
+            val network = UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = loopback)
             val endpoint = MdnsEndpoint(this, network, listOf(IpFamily.V4), factory)
             assertIs<MdnsAdvertisement.Advertised>(endpoint.advertise(IpAddress.V4(0x0A000001u)))
             val inUse = checkNotNull(openDescriptors())
             endpoint.close()
+            network.close()
             inUse
         }
 

@@ -1,7 +1,8 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
+import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
@@ -11,6 +12,8 @@ import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramSlots
+import com.ditchoom.io.datagram.HostOptions
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendRecords
@@ -303,7 +306,7 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
         val net = VirtualDatagramNet(factory)
         val upper = PayloadPeer(upperA, upperB)
         val machine = IceMachine(IceAgent(IceRole.Controlling, Random(1), IceConfig(bufferFactory = factory)), upper, upperA, upperB)
-        val host = DatagramHost(machine, factory, DatagramSlots(count = 1))
+        val host = DatagramHost(machine, factory, HostOptions.Default.withSlots(DatagramSlots.of(1, 1500.bytes)))
         val stuck = NeverWritable(net.link(full.toPeerKey()))
         host.add(full.toPeerKey(), stuck)
         host.add(free.toPeerKey(), net.link(free.toPeerKey()))

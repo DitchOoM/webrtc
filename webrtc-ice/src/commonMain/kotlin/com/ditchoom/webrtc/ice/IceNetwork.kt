@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Via
@@ -11,6 +12,7 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,17 +49,15 @@ public interface IceNetwork {
     /** The interfaces or the routes have changed: what was remembered of them (how large a datagram may be, for example) is asked again. From any thread. */
     @InternalIceApi
     public fun networkChanged(): Unit = Unit
+
+    /** Nothing uses it any more: what it kept for its loops goes. From any thread. */
+    @InternalIceApi
+    public fun close(): Unit = Unit
 }
 
-/** One loop's side of an [IceNetwork]. The loop calls every member, except [wake]. */
+/** One machine's side of an [IceNetwork]. The loop calls every member. It is one of two kinds, by who turns the machine: see [driveDatagrams]. */
 @InternalIceApi
-public interface LoopNetwork {
-    /**
-     * Where the loop runs, on top of its scope's context. A network whose calls must not be made on just any thread names its own
-     * dispatcher here: an application's scope is often its main thread's, where Android makes every use of a socket an exception.
-     */
-    public val context: CoroutineContext get() = EmptyCoroutineContext
-
+public sealed interface LoopNetwork {
     /** The network's clock: the only one a session has. */
     public fun now(): Nanos
 
@@ -79,14 +79,51 @@ public interface LoopNetwork {
         port: UShort,
     ): GroupOpened
 
+    /** The loop has ended and its links are closed. */
+    public fun close()
+}
+
+/** A coroutine of the session's scope turns the machine, and waits here: how a network of a test keeps to the test's clock. */
+@InternalIceApi
+public interface ParkedLoop : LoopNetwork {
     /** Returns when an end opened here has news, when [wake] was called, or when [until] has come. May return early. */
     public suspend fun park(until: DatagramWake)
 
     /** Ends the current [park], or the next one when none is running. Any thread. */
     public fun wake()
+}
 
-    /** The loop has ended and its links are closed. */
+/** The network turns the machine itself, on a thread it shares with others: a session holds no thread of its own. */
+@InternalIceApi
+public interface HostingLoop : LoopNetwork {
+    /** Puts [machine] on a thread, where it stays. [ended] is told once, on that thread, when it is over and its links are closed. */
+    public fun host(
+        machine: DatagramMachine,
+        ended: (HostedEnd) -> Unit,
+    ): HostedMachine
+}
+
+/** The door to a machine on a [HostingLoop]. Any thread. */
+@InternalIceApi
+public interface HostedMachine {
+    /** Runs [command] on the machine's thread and flushes the machine after it, or tells it that there is no machine any more. */
+    public fun post(command: LoopCommand)
+
+    /** Ends the machine. From inside its own flush, what that flush wrote still goes to the sockets. */
     public fun close()
+}
+
+/** How a machine on a [HostingLoop] ended. */
+@InternalIceApi
+public sealed interface HostedEnd {
+    @InternalIceApi
+    public data object Closed : HostedEnd
+
+    /** The machine, a command or the thread's own wait threw [cause]. */
+    @InternalIceApi
+    public class Threw(
+        public val cause: Throwable,
+    ) : HostedEnd
 }
 
 /** Whether a router may cut what an end sends, and the receiver put it together again. */
@@ -216,15 +253,28 @@ public class Driven(
 )
 
 /**
- * Starts the one coroutine that drives what [build] makes: run what was posted, turn the host, wait. [build] is given the loop it
- * will run on, and is called before the first turn. When [scope] is cancelled or [DatagramLoop.stop] is called, the loop goes on,
- * bounded by [LoopEnding.budget], until the ending is over, and then closes its links.
+ * Drives what [build] makes: run what was posted, turn the host, wait. [build] is given the loop it will run on, and is called before the first
+ * turn. When [scope] is cancelled or [DatagramLoop.stop] is called, the loop goes on, bounded by [LoopEnding.budget], until the ending is over, and
+ * then closes its links. [scope] ends after that. On a [ParkedLoop] one coroutine of [scope] does it; on a [HostingLoop] the network does, and a
+ * coroutine only waits for the end.
  */
 @InternalIceApi
 @OptIn(ExperimentalCoroutinesApi::class)
 public fun driveDatagrams(
     scope: CoroutineScope,
     network: LoopNetwork,
+    factory: BufferFactory,
+    build: (DatagramLoop) -> Driven,
+): DatagramLoop =
+    when (network) {
+        is ParkedLoop -> driveInScope(scope, network, factory, build)
+        is HostingLoop -> hostOutside(scope, network, build)
+    }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun driveInScope(
+    scope: CoroutineScope,
+    network: ParkedLoop,
     factory: BufferFactory,
     build: (DatagramLoop) -> Driven,
 ): DatagramLoop {
@@ -240,12 +290,12 @@ public fun driveDatagrams(
         }
     val host = DatagramHost(driven.machine, factory)
     // Atomic: a scope cancelled before the first turn still ends the machine and gives its memory back.
-    loop.job = scope.launch(network.context, CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
+    loop.job = scope.launch(start = CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
     return loop
 }
 
 private class DrivenLoop(
-    private val network: LoopNetwork,
+    private val network: ParkedLoop,
 ) : DatagramLoop {
     lateinit var job: Job
     private val commands = Channel<LoopCommand>(Channel.UNLIMITED)
@@ -335,18 +385,101 @@ private class DrivenLoop(
         }
         attempt(tell) { network.close() }
     }
+}
 
-    /** One step of the end. Whatever it throws goes to [tell], and the next step is taken. */
-    private inline fun attempt(
-        tell: (Throwable) -> Unit,
-        step: () -> Unit,
+/** One step of the end. Whatever it throws goes to [tell], and the next step is taken. */
+private inline fun attempt(
+    tell: (Throwable) -> Unit,
+    step: () -> Unit,
+) {
+    try {
+        step()
+    } catch (
+        @Suppress("TooGenericExceptionCaught") threw: Throwable,
     ) {
+        tell(threw)
+    }
+}
+
+private fun hostOutside(
+    scope: CoroutineScope,
+    network: HostingLoop,
+    build: (DatagramLoop) -> Driven,
+): DatagramLoop {
+    val loop = OutsideLoop()
+    val driven =
         try {
-            step()
+            build(loop)
         } catch (
             @Suppress("TooGenericExceptionCaught") threw: Throwable,
         ) {
-            tell(threw)
+            network.close()
+            throw threw
         }
+    val machine = SayingGoodbye(driven.machine, driven.ending) { loop.hosted.close() }
+    loop.hosted =
+        network.host(machine) { how ->
+            val tell: (Throwable) -> Unit = { threw -> attempt({}) { driven.ending.closingFailed(threw) } }
+            if (how is HostedEnd.Threw) attempt({}) { driven.ending.failed(how.cause) }
+            attempt(tell) { driven.ending.release() }
+            attempt(tell) { network.close() }
+            loop.over.complete(Unit)
+        }
+    // Undispatched: a scope that was cancelled before still ends the machine, and waits for it.
+    loop.job = scope.launch(start = CoroutineStart.UNDISPATCHED) { loop.live(machine) }
+    return loop
+}
+
+private class OutsideLoop : DatagramLoop {
+    lateinit var hosted: HostedMachine
+    lateinit var job: Job
+    val over = CompletableDeferred<Unit>()
+
+    override fun post(command: LoopCommand) = hosted.post(command)
+
+    override fun stop() = job.cancel()
+
+    override suspend fun join() = job.join()
+
+    suspend fun live(machine: SayingGoodbye) {
+        try {
+            over.await()
+        } catch (_: CancellationException) {
+            hosted.post { _, now -> machine.leave(now) }
+            withContext(NonCancellable) { over.await() }
+        }
+    }
+}
+
+/** [inner], and once it is to [leave] its goodbye: for as long as [ending] says, and then [close] in the flush that wrote its last word. */
+internal class SayingGoodbye(
+    private val inner: DatagramMachine,
+    private val ending: LoopEnding,
+    private val close: () -> Unit,
+) : DatagramMachine by inner {
+    private sealed interface Stay {
+        data object On : Stay
+
+        class Until(
+            val time: Nanos,
+        ) : Stay
+    }
+
+    private var stay: Stay = Stay.On
+
+    fun leave(now: Nanos) {
+        if (stay != Stay.On) return
+        stay = Stay.Until(Nanos(now.raw + ending.budget.inWholeNanoseconds))
+        ending.begin(now)
+    }
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        val wake = inner.onFlush(out, now)
+        val until = (stay as? Stay.Until)?.time ?: return wake
+        if (ending.isOver() || now.raw >= until.raw) close()
+        return wake.earlier(DatagramWake.at(until))
     }
 }

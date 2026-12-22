@@ -139,6 +139,14 @@ public class DtlsMachine(
     public var lastRefusal: DatagramRefusal? = null
         private set
 
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) {
+        if (from == peer && on == local) upper.onCut(from, on, now)
+    }
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,

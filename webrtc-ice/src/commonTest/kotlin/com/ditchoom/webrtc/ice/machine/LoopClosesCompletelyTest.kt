@@ -1,4 +1,4 @@
-@file:OptIn(InternalIceApi::class)
+@file:OptIn(InternalIceApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
@@ -8,6 +8,7 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
@@ -18,7 +19,7 @@ import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.InternalIceApi
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
-import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.ice.transportAddressOrNull
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -76,10 +77,10 @@ class LoopClosesCompletelyTest {
 
     private suspend fun TestScope.endWith(steps: Set<Step>) {
         val network = VirtualIceNetwork(BufferFactory.Default) { currentTime * 1_000_000 }
-        val port = network.enter()
+        val port = network.enter() as ParkedLoop
         var networkClosed = 0
         val throwingPort =
-            object : LoopNetwork by port {
+            object : ParkedLoop by port {
                 override fun close() {
                     port.close()
                     networkClosed++
@@ -163,10 +164,10 @@ class LoopClosesCompletelyTest {
     fun aMachineThatCannotBeBuiltClosesItsNetwork() =
         runTest {
             val network = VirtualIceNetwork(BufferFactory.Default) { currentTime * 1_000_000 }
-            val port = network.enter()
+            val port = network.enter() as ParkedLoop
             var closed = 0
             val counting =
-                object : LoopNetwork by port {
+                object : ParkedLoop by port {
                     override fun close() {
                         closed++
                         port.close()

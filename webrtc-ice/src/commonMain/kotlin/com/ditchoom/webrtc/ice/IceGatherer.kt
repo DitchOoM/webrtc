@@ -83,6 +83,12 @@ public class IceGatherer(
             now: Nanos,
         ) = next.onDatagram(d, now)
 
+        override fun onCut(
+            from: PeerKey,
+            on: PeerKey,
+            now: Nanos,
+        ) = next.onCut(from, on, now)
+
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
@@ -466,6 +472,12 @@ public class IceGatherer(
         if (server != null && server != d.from) return
         bottom.onDatagram(d, now)
     }
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = bottom.onCut(from, on, now)
 
     override fun onPeerRefused(
         peer: PeerKey,

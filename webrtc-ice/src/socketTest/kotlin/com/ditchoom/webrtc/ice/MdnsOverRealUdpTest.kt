@@ -1,10 +1,11 @@
-@file:OptIn(InternalDatagramLoopApi::class)
+@file:OptIn(InternalDatagramLoopApi::class, InternalLinkLoopApi::class)
 
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.InterfaceIndex
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.Via
@@ -24,7 +25,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /** Names over this host's own multicast groups on port 5353, beside whatever answers there already. */
 class MdnsOverRealUdpTest {
@@ -38,7 +38,7 @@ class MdnsOverRealUdpTest {
             InterfaceSnapshot.Enumerated(all.filter { it.networkId == id })
         }
 
-    private fun network() = UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback)
+    private fun network() = UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = loopback)
 
     private fun CoroutineScope.endpoint(family: IpFamily) =
         MdnsEndpoint(
@@ -91,7 +91,7 @@ class MdnsOverRealUdpTest {
     fun aHostWithoutAnInterfaceOfTheFamilyRefusesTheGroupAndClosesWhatItOpened() =
         runBlocking {
             val none = InterfaceEnumerator { InterfaceSnapshot.Enumerated(emptyList()) }
-            val loop = UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, none).enter()
+            val loop = UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = none).enter()
             val refused = assertIs<GroupOpened.Refused>(loop.openGroup(IpFamily.V4.mdnsGroup, 5353u))
             assertEquals(DatagramRefusal.Group.NoSuchInterface, refused.why)
             loop.close()
@@ -105,11 +105,11 @@ class MdnsOverRealUdpTest {
         var opened = 0
             private set
 
-        override fun enter(): LoopNetwork = Loop(under.enter())
+        override fun enter(): LoopNetwork = Loop(under.enter() as HostingLoop)
 
         private inner class Loop(
-            private val inner: LoopNetwork,
-        ) : LoopNetwork by inner {
+            private val inner: HostingLoop,
+        ) : HostingLoop by inner {
             override fun openGroup(
                 group: IpAddress,
                 port: UShort,

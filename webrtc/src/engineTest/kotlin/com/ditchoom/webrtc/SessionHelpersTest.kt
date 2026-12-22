@@ -4,7 +4,10 @@ import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
+import com.ditchoom.webrtc.ice.MdnsHostName
+import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
+import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -104,6 +108,34 @@ class SessionHelpersTest {
             testScheduler.runCurrent()
             app.assertUntouched()
             app.job.cancel()
+        }
+
+    /** The candidate is lost either way, and only this tells why. Asked early or late, it is told once for each candidate. */
+    @Test
+    fun aNameWithoutAnAddressIsReportedWithTheReason() =
+        runTest {
+            val rows =
+                mapOf(
+                    PeerConnectionConfig.Default to MdnsUnresolvedReason.NoResolver,
+                    PeerConnectionConfig.Default.withMdnsResolver { MdnsResolution.Unresolved(MdnsUnresolvedReason.NoAnswer) } to
+                        MdnsUnresolvedReason.NoAnswer,
+                )
+            for ((config, reason) in rows) {
+                val net = testNet()
+                val pc = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000), config = config)
+                val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+                val told = ArrayList<SessionDiagnostic>()
+                backgroundScope.launch { pc.diagnostics.collect { told += it } }
+                val names = List(2) { "0f0f0f0f-0000-4000-8000-00000000000$it.local" }
+                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[0]} 5000 typ host")
+                pc.offerTo(bob)
+                bob.answerTo(pc)
+                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[1]} 5000 typ host")
+                testScheduler.runCurrent()
+                assertEquals<List<SessionDiagnostic>>(names.map { SessionDiagnostic.NameUnresolved(MdnsHostName(it), reason) }, told)
+                pc.close()
+                bob.close()
+            }
         }
 
     @Test

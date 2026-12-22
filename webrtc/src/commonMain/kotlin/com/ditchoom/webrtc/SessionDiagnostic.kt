@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
 import com.ditchoom.webrtc.ice.MdnsHostName
+import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkRefusal
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -134,6 +135,18 @@ public sealed interface SessionDiagnostic {
      * offer wanted is still to be had: [RtcPeerConnection.negotiationNeeded] says when.
      */
     public data object LocalOfferRolledBack : SessionDiagnostic
+
+    /** The peer hid an address behind [name], and there is no address to be had for it, for [reason]. That candidate is not used. */
+    public class NameUnresolved(
+        public val name: MdnsHostName,
+        public val reason: MdnsUnresolvedReason,
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is NameUnresolved && other.name == name && other.reason == reason
+
+        override fun hashCode(): Int = name.hashCode() * 31 + reason.hashCode()
+
+        override fun toString(): String = "NameUnresolved($name, $reason)"
+    }
 
     /** The application's resolver threw instead of answering for [name], so the peer's candidate of that name is not used. */
     public class NameLookupFailed(

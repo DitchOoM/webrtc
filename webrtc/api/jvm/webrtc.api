@@ -640,6 +640,15 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$NameLookupFailed : com/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/SessionDiagnostic$NameUnresolved : com/ditchoom/webrtc/SessionDiagnostic {
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName-G48gZ24 ()Ljava/lang/String;
+	public final fun getReason ()Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/SessionDiagnostic$NetworkWatcherStopped : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Ljava/lang/Throwable;)V
 	public final fun component1 ()Ljava/lang/Throwable;

@@ -149,27 +149,65 @@ public sealed interface MdnsResolution {
         public val address: IpAddress,
     ) : MdnsResolution
 
-    /** The name could not be resolved (no responder, or not a resolvable `.local` name). */
-    public data object Unresolved : MdnsResolution
+    /** There is no address to be had for the name, for [reason]. */
+    public class Unresolved(
+        public val reason: MdnsUnresolvedReason,
+    ) : MdnsResolution {
+        override fun equals(other: Any?): Boolean = other is Unresolved && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Unresolved(reason=$reason)"
+    }
+}
+
+/** Why a peer's `.local` name has no address. */
+public enum class MdnsUnresolvedReason {
+    /** Nothing here resolves such names: no resolver was configured. */
+    NoResolver,
+
+    /** It is no `.local` name. */
+    NotALocalName,
+
+    /** The multicast group could not be joined, so nobody was asked. */
+    GroupUnavailable,
+
+    /** The group was asked and nobody answered in time: the peer is on another network, or the network carries no multicast. */
+    NoAnswer,
+
+    /** The resolver was closed first. */
+    ResolverClosed,
+}
+
+/** What came of looking up a candidate that has a name for an address. */
+@InternalIceApi
+public sealed interface HostCandidateLookup {
+    public class Found(
+        public val candidate: IceCandidate,
+    ) : HostCandidateLookup
+
+    public class NotFound(
+        public val reason: MdnsUnresolvedReason,
+    ) : HostCandidateLookup
 }
 
 /**
- * Resolve a parsed [CandidateParse.MdnsHost] to a concrete host [IceCandidate] via this resolver, or null
- * if the `<uuid>.local` name has no responder ([MdnsResolution.Unresolved]) — an unresolvable privacy
- * candidate is simply dropped, never checked. mDNS resolves a **name to an address** (RFC 6762); the
+ * Resolve a parsed [CandidateParse.MdnsHost] to a concrete host [IceCandidate] via this resolver. mDNS resolves a **name to an address** (RFC 6762); the
  * candidate's own [port][CandidateParse.MdnsHost.port] and browser-supplied foundation/priority ride the
  * line unobfuscated, so the resolved IP is combined with them.
  */
 @InternalIceApi
-public suspend fun MdnsResolver.resolveHostCandidate(mdns: CandidateParse.MdnsHost): IceCandidate? =
+public suspend fun MdnsResolver.resolveHostCandidate(mdns: CandidateParse.MdnsHost): HostCandidateLookup =
     when (val resolution = resolve(mdns.hostname)) {
         is MdnsResolution.Resolved ->
-            IceCandidate.Host(
-                address = TransportAddress(resolution.address, mdns.port.toUShort()),
-                component = mdns.component,
-                transport = IceTransport.Udp,
-                foundation = mdns.foundation,
-                priority = mdns.priority,
+            HostCandidateLookup.Found(
+                IceCandidate.Host(
+                    address = TransportAddress(resolution.address, mdns.port.toUShort()),
+                    component = mdns.component,
+                    transport = IceTransport.Udp,
+                    foundation = mdns.foundation,
+                    priority = mdns.priority,
+                ),
             )
-        MdnsResolution.Unresolved -> null
+        is MdnsResolution.Unresolved -> HostCandidateLookup.NotFound(resolution.reason)
     }

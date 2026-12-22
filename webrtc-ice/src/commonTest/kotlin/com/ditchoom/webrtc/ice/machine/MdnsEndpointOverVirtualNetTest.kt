@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.MdnsEndpoint
 import com.ditchoom.webrtc.ice.MdnsResolution
+import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -65,7 +66,7 @@ class MdnsEndpointOverVirtualNetTest {
             val b = endpoint(network, bob)
             val name = assertIs<MdnsAdvertisement.Advertised>(a.advertise(alice)).name
             a.withdraw(name)
-            assertEquals(MdnsResolution.Unresolved, b.resolve(name.value))
+            assertEquals(MdnsResolution.Unresolved(MdnsUnresolvedReason.NoAnswer), b.resolve(name.value))
             assertEquals(2_000, currentTime)
         }
 
@@ -76,7 +77,8 @@ class MdnsEndpointOverVirtualNetTest {
             network.refusesGroups = { it == alice }
             val a = endpoint(network, alice)
             assertEquals(MdnsDeclineReason.GroupUnavailable, assertIs<MdnsAdvertisement.Declined>(a.advertise(alice)).reason)
-            assertEquals(MdnsResolution.Unresolved, a.resolve("x.local"))
+            assertEquals(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable), a.resolve("x.local"))
+            assertEquals(MdnsResolution.Unresolved(MdnsUnresolvedReason.NotALocalName), a.resolve("example.org"))
             network.refusesGroups = { false }
             assertIs<MdnsAdvertisement.Advertised>(a.advertise(alice))
         }
@@ -87,6 +89,6 @@ class MdnsEndpointOverVirtualNetTest {
             val a = endpoint(network(), alice)
             a.close()
             assertEquals(MdnsDeclineReason.NoResponder, assertIs<MdnsAdvertisement.Declined>(a.advertise(alice)).reason)
-            assertEquals(MdnsResolution.Unresolved, a.resolve("x.local"))
+            assertEquals(MdnsResolution.Unresolved(MdnsUnresolvedReason.ResolverClosed), a.resolve("x.local"))
         }
 }

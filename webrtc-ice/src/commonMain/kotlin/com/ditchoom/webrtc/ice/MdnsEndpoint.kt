@@ -150,12 +150,18 @@ public class MdnsEndpoint internal constructor(
     }
 
     override suspend fun resolve(hostname: String): MdnsResolution {
-        if (!hostname.endsWith(MdnsHostName.SUFFIX, ignoreCase = true)) return MdnsResolution.Unresolved
-        for (family in families) {
-            val resolution = ask(hostname, family)
-            if (resolution is MdnsResolution.Resolved) return resolution
+        if (!hostname.endsWith(MdnsHostName.SUFFIX, ignoreCase = true)) {
+            return MdnsResolution.Unresolved(MdnsUnresolvedReason.NotALocalName)
         }
-        return MdnsResolution.Unresolved
+        // A family whose group was asked says more than one that has none.
+        var unresolved = MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable)
+        for (family in families) {
+            when (val resolution = ask(hostname, family)) {
+                is MdnsResolution.Resolved -> return resolution
+                is MdnsResolution.Unresolved -> if (resolution.reason != MdnsUnresolvedReason.GroupUnavailable) unresolved = resolution
+            }
+        }
+        return unresolved
     }
 
     private suspend fun ask(
@@ -170,13 +176,13 @@ public class MdnsEndpoint internal constructor(
                     now: Nanos,
                 ) {
                     when (val end = endFor(family, host)) {
-                        GroupEnd.Unavailable -> ended()
+                        GroupEnd.Unavailable -> found.complete(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
                         is GroupEnd.Open -> machine.query(hostname, end.local.toPeerKey(), queryTimeout, now) { found.complete(it) }
                     }
                 }
 
                 override fun ended() {
-                    found.complete(MdnsResolution.Unresolved)
+                    found.complete(MdnsResolution.Unresolved(MdnsUnresolvedReason.ResolverClosed))
                 }
             },
         )

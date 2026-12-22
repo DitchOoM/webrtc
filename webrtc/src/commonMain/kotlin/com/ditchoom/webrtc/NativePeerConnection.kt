@@ -18,6 +18,7 @@ import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.Foundation
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringRound
+import com.ditchoom.webrtc.ice.HostCandidateLookup
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceCandidateLine
 import com.ditchoom.webrtc.ice.IceCredentials
@@ -1124,8 +1125,11 @@ public class NativePeerConnection(
             is CandidateParse.Parsed -> wire.post { agent.addRemoteCandidate(parsed.candidate, trickled.generation) }
             is CandidateParse.MdnsHost ->
                 wire.helper({ report(SessionDiagnostic.NameLookupFailed(MdnsHostName(parsed.hostname), it)) }) {
-                    val resolved = config.mdnsResolver.resolveHostCandidate(parsed)
-                    if (resolved != null) wire.post { agent.addRemoteCandidate(resolved, trickled.generation) }
+                    when (val lookup = config.mdnsResolver.resolveHostCandidate(parsed)) {
+                        is HostCandidateLookup.Found -> wire.post { agent.addRemoteCandidate(lookup.candidate, trickled.generation) }
+                        is HostCandidateLookup.NotFound ->
+                            report(SessionDiagnostic.NameUnresolved(MdnsHostName(parsed.hostname), lookup.reason))
+                    }
                 }
             CandidateParse.Reject -> Unit
         }

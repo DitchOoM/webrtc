@@ -98,7 +98,7 @@ private fun MdnsResolver.logged(onResolved: () -> Unit): MdnsResolver =
                     println("[harness] mdns resolved $hostname -> ${res.address}")
                     onResolved()
                 }
-                is MdnsResolution.Unresolved -> println("[harness] mdns UNRESOLVED $hostname")
+                is MdnsResolution.Unresolved -> println("[harness] mdns UNRESOLVED $hostname (${res.reason})")
             }
         }
     }

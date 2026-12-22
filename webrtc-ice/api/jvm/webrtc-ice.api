@@ -294,6 +294,19 @@ public abstract interface class com/ditchoom/webrtc/ice/GatheringSink {
 	public abstract fun onRelayRefusal (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;)V
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/HostCandidateLookup {
+}
+
+public final class com/ditchoom/webrtc/ice/HostCandidateLookup$Found : com/ditchoom/webrtc/ice/HostCandidateLookup {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/IceCandidate;)V
+	public final fun getCandidate ()Lcom/ditchoom/webrtc/ice/IceCandidate;
+}
+
+public final class com/ditchoom/webrtc/ice/HostCandidateLookup$NotFound : com/ditchoom/webrtc/ice/HostCandidateLookup {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;)V
+	public final fun getReason ()Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+}
+
 public final class com/ditchoom/webrtc/ice/Ice {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/Ice;
 	public static final field MODULE Ljava/lang/String;
@@ -1378,8 +1391,9 @@ public final class com/ditchoom/webrtc/ice/MdnsResolution$Resolved : com/ditchoo
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsResolution$Unresolved : com/ditchoom/webrtc/ice/MdnsResolution {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsResolution$Unresolved;
+	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1465,6 +1479,17 @@ public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$UnsupportedType : c
 	public final fun getQType ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsUnresolvedReason : java/lang/Enum {
+	public static final field GroupUnavailable Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static final field NoAnswer Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static final field NoResolver Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static final field NotALocalName Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static final field ResolverClosed Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
+	public static fun values ()[Lcom/ditchoom/webrtc/ice/MdnsUnresolvedReason;
 }
 
 public final class com/ditchoom/webrtc/ice/NetworkBufferKt {

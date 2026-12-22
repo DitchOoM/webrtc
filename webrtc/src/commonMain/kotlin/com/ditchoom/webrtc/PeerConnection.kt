@@ -6,6 +6,7 @@ import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
+import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.Connection
@@ -94,8 +95,7 @@ public class PeerConnectionConfig private constructor(
     /**
      * Resolves a peer's `<uuid>.local` mDNS host candidate (RFC 8838 privacy) to an address before a
      * connectivity check is sent to it. The `commonMain` default is a **no-op** — it resolves nothing, so
-     * a `.local` candidate is simply dropped (the safe prior behaviour, and correct where no multicast
-     * responder exists). Tests inject a deterministic stub. Never a hardwired `224.0.0.251` socket in the
+     * a `.local` candidate is not used and [SessionDiagnostic.NameUnresolved] says so. Tests inject a deterministic stub. Never a hardwired `224.0.0.251` socket in the
      * session core.
      *
      * On a platform that ships one, build a real endpoint with `MdnsEndpoint(scope, network)` and pass it
@@ -194,7 +194,7 @@ public class PeerConnectionConfig private constructor(
                 iceConfig = IceConfig(),
                 sctpConfig = SctpConfig(),
                 dataChannelMid = Mid("0"),
-                mdnsResolver = MdnsResolver { MdnsResolution.Unresolved },
+                mdnsResolver = MdnsResolver { MdnsResolution.Unresolved(MdnsUnresolvedReason.NoResolver) },
                 gracefulShutdownTimeout = 2.seconds,
                 iceRestartPolicy = IceRestartPolicy.Manual,
                 trickleGeneration = TrickleGenerationPolicy.Tagged,

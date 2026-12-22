@@ -70,7 +70,7 @@ internal class MdnsMachine(
     ) {
         val group = groups[end]
         if (group == null) {
-            result.answered(MdnsResolution.Unresolved)
+            result.answered(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
             return
         }
         val type = if (end.toTransportAddress().ip is IpAddress.V4) MdnsMessage.TYPE_A else MdnsMessage.TYPE_AAAA
@@ -98,7 +98,7 @@ internal class MdnsMachine(
     /** Gives back what was never sent and answers what was still asked. Call once, after the host stopped calling. */
     public fun release() {
         while (sends.isNotEmpty()) sends.removeFirst().message.freeIfNeeded()
-        answer(queries.toList(), MdnsResolution.Unresolved)
+        answer(queries.toList(), MdnsResolution.Unresolved(MdnsUnresolvedReason.ResolverClosed))
     }
 
     private fun answer(
@@ -154,7 +154,7 @@ internal class MdnsMachine(
         now: Nanos,
     ) {
         groups.remove(on)
-        answer(queries.filter { it.on == on }, MdnsResolution.Unresolved)
+        answer(queries.filter { it.on == on }, MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
     }
 
     override fun onFlush(
@@ -165,7 +165,7 @@ internal class MdnsMachine(
             val s = sends.removeFirst()
             if (out.put(s.to, s.from, s.message) == Put.Full) sends.addLast(s) else s.message.freeIfNeeded()
         }
-        answer(queries.filter { it.until.raw <= now.raw }, MdnsResolution.Unresolved)
+        answer(queries.filter { it.until.raw <= now.raw }, MdnsResolution.Unresolved(MdnsUnresolvedReason.NoAnswer))
         var wake = DatagramWake.Idle
         for (q in queries) wake = wake.earlier(DatagramWake.at(q.until))
         return wake

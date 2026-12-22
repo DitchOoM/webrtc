@@ -11,8 +11,8 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.webrtc.testsupport.MS
-import com.ditchoom.webrtc.testsupport.run
+import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.run
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals

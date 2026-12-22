@@ -1,9 +1,8 @@
 @file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
 
-package com.ditchoom.webrtc.testsupport
+package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.readByteArray
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
@@ -79,7 +78,7 @@ class PayloadPeer(
             val next = queued.first()
             val buffer = out.buffer(local)
             if (buffer.remaining() < next.size) break
-            buffer.writeBytes(next)
+            buffer.writeBytes(next, 0, next.size)
             if (out.cut(peer) == Put.Full) break
             queued.removeFirst()
         }

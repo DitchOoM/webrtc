@@ -43,7 +43,7 @@ kotlin {
         // published their socket-udp targets and closed webrtc#127; the leaf list tracks webrtc-ice's,
         // which is where the full note lives.
         val socketMain by creating { dependsOn(commonMain.get()) }
-        val socketLeaves = mutableListOf("jvmMain", "androidMain", "linuxMain")
+        val socketLeaves = mutableListOf("jvmMain", "androidMain").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxMain") }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketLeaves += listOf("macosMain", "iosMain", "tvosMain", "watchosMain")
         }
@@ -69,7 +69,7 @@ kotlin {
         val socketTest by creating { dependsOn(commonTest.get()) }
         // androidDeviceTest joins for the reason spelled out in webrtc-ice's copy: an Android host test
         // is a host-JVM test, so only the instrumented compilation puts `RealUdpLoopbackTest` on ART.
-        val socketTestLeaves = mutableListOf("jvmTest", "linuxTest", "androidDeviceTest")
+        val socketTestLeaves = mutableListOf("jvmTest", "androidDeviceTest").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxTest") }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketTestLeaves += listOf("macosTest", "iosTest", "tvosTest", "watchosTest")
         }

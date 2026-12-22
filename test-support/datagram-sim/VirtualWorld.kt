@@ -1,6 +1,6 @@
 @file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
 
-package com.ditchoom.webrtc.testsupport
+package com.ditchoom.datagramsim
 
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost

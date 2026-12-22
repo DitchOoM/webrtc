@@ -10,12 +10,12 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.webrtc.testsupport.Fate
-import com.ditchoom.webrtc.testsupport.ImpairedLink
-import com.ditchoom.webrtc.testsupport.Impairment
-import com.ditchoom.webrtc.testsupport.MS
-import com.ditchoom.webrtc.testsupport.PayloadPeer
-import com.ditchoom.webrtc.testsupport.run
+import com.ditchoom.datagramsim.Fate
+import com.ditchoom.datagramsim.ImpairedLink
+import com.ditchoom.datagramsim.Impairment
+import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.run
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -108,11 +108,11 @@ class DtlsMachineOverVirtualNetTest {
         val chaos = Impairment { _, _, _, _ -> if (rnd.nextInt(3) == 0) Fate.Twice(rnd.nextLong(30) * MS, rnd.nextLong(30) * MS) else Fate.After(rnd.nextLong(30) * MS) }
         w.links.forEach { it.impairment = chaos }
         for (i in 0 until 40) w.client.upper.send(bytesOf(i))
-        assertTrue(w.net.run(w.hosts, impaired = w.links, limit = Nanos(5_000 * MS)) { w.server.upper.received.size >= 40 })
-        val got = w.server.upper.received.map { it.bytes.toList() }
-        assertEquals(40, got.size, "the anti-replay window drops the duplicates")
-        assertEquals((0 until 40).map { bytesOf(it).toList() }.toSet(), got.toSet())
-        assertNotEquals((0 until 40).map { bytesOf(it).toList() }, got, "the delays must have reordered something")
+        // Everything in flight lands within 30 ms, so a quiet network (nothing left to deliver) is the end of the run.
+        w.net.run(w.hosts, impaired = w.links, limit = Nanos(5_000 * MS)) { false }
+        val got = w.server.upper.received.map { it.bytes[0].toInt() }
+        assertEquals((0 until 40).toList(), got.sorted(), "each datagram once, the duplicates dropped by the replay window")
+        assertNotEquals((0 until 40).toList(), got, "the delays must have reordered something")
     }
 
     @Test

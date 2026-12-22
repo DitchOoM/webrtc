@@ -1,10 +1,9 @@
 @file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
 
-package com.ditchoom.webrtc.testsupport
+package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.wrap
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramOutbox
@@ -67,7 +66,7 @@ fun interface Impairment {
 class ImpairedLink(
     private val net: com.ditchoom.io.testkit.datagram.VirtualDatagramNet,
     val inner: VirtualDatagramLink,
-    factory: BufferFactory,
+    private val factory: BufferFactory,
     var impairment: Impairment = Impairment.Clean,
 ) : DatagramLink {
     private class Held(
@@ -142,7 +141,7 @@ class ImpairedLink(
         if (due.isEmpty()) return
         held.removeAll(due.toSet())
         for (h in due) {
-            val view = com.ditchoom.buffer.PlatformBuffer.wrap(h.bytes)
+            val view = factory.wrap(h.bytes)
             outbox.put(h.to, h.from, view)
             val took = (inner.send(outbox) as? SendResult.Took)?.count ?: 0
             outbox.consume(took)

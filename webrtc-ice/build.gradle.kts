@@ -56,7 +56,7 @@ kotlin {
         // JVM's NIO path a second time and prove nothing about the device. The instrumented compilation
         // runs on ART against the real network stack, which is the only place `udpDatagramBinder()` and
         // `systemIceGathering()` are exercised as an Android app would reach them.
-        val socketTestLeaves = mutableListOf("jvmTest", "linuxTest", "androidDeviceTest")
+        val socketTestLeaves = mutableListOf("jvmTest", "androidDeviceTest").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxTest") }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketTestLeaves += listOf("macosTest", "iosTest", "tvosTest", "watchosTest")
         }
@@ -104,7 +104,7 @@ kotlin {
                 implementation(libs.socket.udp)
             }
         }
-        val socketLeaves = mutableListOf("jvmMain", "androidMain", "linuxMain")
+        val socketLeaves = mutableListOf("jvmMain", "androidMain").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxMain") }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketLeaves += listOf("macosMain", "iosMain", "tvosMain", "watchosMain")
         }

@@ -175,7 +175,7 @@ public class DtlsMachine(
         private fun roomed(): Boolean = toWire.size < MAX_QUEUED_RECORDS
 
         override fun buffer(from: PeerKey): WriteBuffer {
-            scratch.clear()
+            scratch.resetForWrite()
             if (!roomed()) {
                 scratch.setLimit(0)
                 return scratch
@@ -194,7 +194,7 @@ public class DtlsMachine(
             scratch.setLimit(written)
             scratch.position(0)
             take(engine.send(scratch, now.toInstant()))
-            scratch.clear()
+            scratch.resetForWrite()
             return Put.Taken
         }
 

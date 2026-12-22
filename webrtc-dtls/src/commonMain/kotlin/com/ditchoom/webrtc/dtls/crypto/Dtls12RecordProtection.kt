@@ -71,6 +71,8 @@ internal class Dtls12RecordProtection private constructor(
      * fails to verify — a decrypt failure is a dropped record in DTLS (RFC 6347), never a fatal fault at
      * this layer.
      */
+    private val replay = ReplayWindow()
+
     fun open(
         fragment: ReadBuffer,
         epoch: Int,
@@ -87,7 +89,14 @@ internal class Dtls12RecordProtection private constructor(
         val plaintextLen = ctTag.remaining() - TAG_BYTES
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintextLen)
         return try {
-            ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+            val plaintext = ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+            // Only an authenticated record may move the window (RFC 6347 section 4.1.2.6); a replay is dropped like a bad tag.
+            if (replay.accept(sequenceNumber)) {
+                plaintext
+            } else {
+                plaintext.freeIfNeeded()
+                null
+            }
         } catch (_: VerificationFailed) {
             null
         } finally {

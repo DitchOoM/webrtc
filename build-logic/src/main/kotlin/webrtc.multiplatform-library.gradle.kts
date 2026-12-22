@@ -107,6 +107,8 @@ repositories {
     mavenCentral()
 }
 
+val withLinuxTargets = providers.gradleProperty("webrtc.linux").orNull != "false"
+
 kotlin {
     jvmToolchain(21)
 
@@ -196,12 +198,16 @@ kotlin {
         tvosArm64()
         tvosSimulatorArm64()
     }
-    linuxX64 {
-        compilations.create("benchmark") {
-            associateWith(this@linuxX64.compilations.getByName("main"))
+    // -Pwebrtc.linux=false leaves the Linux targets out. The socket 5 snapshot in mavenLocal is published per host, so its root
+    // metadata lists the targets of the host that published last; a Mac build that resolves Linux variants it does not list fails.
+    if (withLinuxTargets) {
+        linuxX64 {
+            compilations.create("benchmark") {
+                associateWith(this@linuxX64.compilations.getByName("main"))
+            }
         }
+        linuxArm64()
     }
-    linuxArm64()
 
     applyDefaultHierarchyTemplate()
 
@@ -221,10 +227,12 @@ kotlin {
                 implementation(benchmarkRuntime)
             }
         }
-        val linuxX64Benchmark by getting {
-            kotlin.srcDir("src/commonBenchmark/kotlin")
-            dependencies {
-                implementation(benchmarkRuntime)
+        if (withLinuxTargets) {
+            val linuxX64Benchmark by getting {
+                kotlin.srcDir("src/commonBenchmark/kotlin")
+                dependencies {
+                    implementation(benchmarkRuntime)
+                }
             }
         }
     }
@@ -235,7 +243,7 @@ kotlin {
 benchmark {
     targets {
         register("jvmBenchmark")
-        register("linuxX64Benchmark")
+        if (withLinuxTargets) register("linuxX64Benchmark")
     }
     configurations {
         named("main") {

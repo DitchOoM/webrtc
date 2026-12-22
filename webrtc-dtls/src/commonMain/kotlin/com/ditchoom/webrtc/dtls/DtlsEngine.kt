@@ -5,19 +5,14 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.crypto.secureRandom
+import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
+import com.ditchoom.webrtc.dtls.handshake.ClientHelloGate
 import com.ditchoom.webrtc.dtls.handshake.Dtls12Handshake
 import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
-import com.ditchoom.webrtc.dtls.wire.ClientHello
-import com.ditchoom.webrtc.dtls.wire.ContentType
-import com.ditchoom.webrtc.dtls.wire.DtlsRecord
-import com.ditchoom.webrtc.dtls.wire.ExtensionType
-import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
-import com.ditchoom.webrtc.dtls.wire.HandshakeType
-import com.ditchoom.webrtc.dtls.wire.Tls13Bodies
-import com.ditchoom.webrtc.dtls.wire.Tls13Bodies.KeyShareEntry
-import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
+import com.ditchoom.webrtc.dtls.handshake.GateResult
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -84,8 +79,8 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   the session forever; this is the liveness bound (ARCHITECTURE §5.3 #5: reach a state or a typed failure,
  *   never hang). Unused by the sans-io engine, which has no clock of its own — the driver enforces it.
  * @param random the injected entropy seam for the parts of the handshake the pure-Kotlin engine shapes
- *   itself — the `ClientHello`/`ServerHello` 32-byte `Random`, the cert serial, DTLS cookies. Seedable,
- *   so a fixture replays a handshake deterministically. (The ephemeral ECDHE keypair + the cert keypair
+ *   itself — the `ClientHello`/`ServerHello` 32-byte `Random` and the cert serial. The default is the
+ *   platform's CSPRNG; pass a seeded one only in a test that has to replay a handshake. (The ephemeral ECDHE keypair + the cert keypair
  *   still come from buffer-crypto's own CSPRNG, which is not seedable — the documented ±1-datagram
  *   Tier-B drift residue, not a `Random.Default`.)
  */
@@ -95,7 +90,7 @@ public class DtlsConfig(
     public val keyExchangeGroup: KeyExchangeGroup = KeyExchangeGroup.X25519,
     public val maxDatagramSize: Int = 1500,
     public val handshakeTimeout: Duration = 30.seconds,
-    @Suppress("UnseamedEntropy") public val random: Random = Random.Default,
+    public val random: Random = secureRandom,
 )
 
 /**
@@ -175,9 +170,32 @@ public class DtlsEngine(
     private val certificate: SelfSignedCertificate =
         SelfSignedCertificate.generate(config.bufferFactory, config.random)
 
-    private var handshake: DtlsHandshakeFsm? = null
-    private var role: DtlsRole? = null
+    /** Which part of the engine is at work. */
+    private sealed interface Stage {
+        data object Created : Stage
+
+        /** A server before its peer's ClientHello, which decides the version. */
+        class AwaitingHello(
+            val gate: ClientHelloGate,
+        ) : Stage
+
+        class Running(
+            val fsm: DtlsHandshakeFsm,
+        ) : Stage
+
+        class Ended(
+            val state: DtlsState,
+        ) : Stage
+    }
+
+    private var stage: Stage = Stage.Created
     private var closed = false
+
+    /** The last resort: no datagram may throw out of this engine into the caller's scope. */
+    private val guard =
+        FailureGuard { thrown ->
+            (thrown as? DtlsException)?.reason ?: DtlsFailureReason.Internal(thrown.message ?: thrown.toString())
+        }
 
     /**
      * Our own certificate's SHA-256 fingerprint — the `a=fingerprint` we advertise. Readable from
@@ -188,56 +206,119 @@ public class DtlsEngine(
     /**
      * Adopt [role] (from the negotiated `a=setup`) and begin the handshake. A [DtlsRole.Client] sends the
      * ClientHello immediately (its version FSM chosen from [DtlsConfig.enableDtls13]) and this returns its
-     * first flight. A [DtlsRole.Server] defers: it selects 1.3 or 1.2 by inspecting the peer's ClientHello
-     * `supported_versions` on the first [onDatagram] (real version negotiation), so this returns no records.
+     * first flight. A [DtlsRole.Server] defers: it selects 1.3 or 1.2 by the peer's ClientHello
+     * `supported_versions` once a whole one has arrived (real version negotiation), so this returns no records.
      * Call exactly once, before any [onDatagram].
      */
     public fun start(
         role: DtlsRole,
         now: Instant,
     ): DtlsStep {
-        check(this.role == null) { "DtlsEngine.start(role, now) called twice" }
-        this.role = role
-        return when (role) {
-            DtlsRole.Client -> newHandshake(useDtls13 = config.enableDtls13, role).also { handshake = it }.start(now)
-            DtlsRole.Server -> DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking) // FSM chosen on the ClientHello
+        check(stage == Stage.Created) { "DtlsEngine.start(role, now) called twice" }
+        return guarded {
+            when (role) {
+                DtlsRole.Client -> newHandshake(config.enableDtls13, role).also { stage = Stage.Running(it) }.start(now)
+                DtlsRole.Server -> {
+                    stage = Stage.AwaitingHello(ClientHelloGate(config.bufferFactory))
+                    idle(DtlsState.Handshaking)
+                }
+            }
         }
     }
+
+    private fun idle(state: DtlsState) = DtlsStep(emptyList(), emptyList(), state)
+
+    private inline fun guarded(step: () -> DtlsStep): DtlsStep = guard.run(onFailure = ::breakDown, step)
+
+    /** The engine is in no state it can go on from: free what it holds and stay failed. */
+    private fun breakDown(reason: DtlsFailureReason): DtlsStep {
+        val broken = stage
+        val failed = DtlsState.Failed(reason)
+        stage = Stage.Ended(failed)
+        guard.run(onFailure = {}) { broken.release() }
+        return idle(failed)
+    }
+
+    private fun Stage.release() =
+        when (this) {
+            is Stage.AwaitingHello -> gate.close()
+            is Stage.Running -> fsm.close()
+            Stage.Created, is Stage.Ended -> Unit
+        }
 
     /** Feed one inbound DTLS record datagram; drives the handshake or decrypts application data. */
     public fun onDatagram(
         record: ReadBuffer,
         now: Instant,
     ): DtlsStep {
-        val fsm =
-            handshake ?: run {
-                // Deferred server: pick the version from the ClientHello, then create + start + feed the FSM.
-                val serverRole = checkNotNull(role) { "DtlsEngine.start(role, now) must be called before driving the engine" }
-                val useDtls13 = config.enableDtls13 && clientHelloOffersDtls13(record)
-                newHandshake(useDtls13, serverRole).also {
-                    handshake = it
-                    it.start(now) // server start emits no records; it waits for this ClientHello
-                }
+        check(stage != Stage.Created) { "DtlsEngine.start(role, now) must be called before driving the engine" }
+        return guarded {
+            when (val current = stage) {
+                is Stage.Running -> current.fsm.onDatagram(record, now)
+                is Stage.AwaitingHello ->
+                    when (val hello = current.gate.offer(record)) {
+                        GateResult.Waiting -> idle(DtlsState.Handshaking)
+                        is GateResult.Opened -> onClientHello(current, hello, now)
+                    }
+                is Stage.Ended -> idle(current.state)
+                Stage.Created -> idle(DtlsState.Handshaking)
             }
-        return fsm.onDatagram(record, now)
+        }
     }
 
+    private fun onClientHello(
+        awaiting: Stage.AwaitingHello,
+        hello: GateResult.Opened,
+        now: Instant,
+    ): DtlsStep =
+        try {
+            val fsm = newHandshake(useDtls13 = config.enableDtls13 && hello is GateResult.OffersDtls13, DtlsRole.Server)
+            stage = Stage.Running(fsm)
+            awaiting.gate.close()
+            fsm.start(now) // a server sends nothing here; it answers the hello
+            fsm.onDatagram(hello.record, now)
+        } finally {
+            hello.record.freeIfNeeded()
+        }
+
     /** Fire an expired DTLS timer (retransmits the current flight). */
-    public fun onTimeout(now: Instant): DtlsStep = handshake?.onTimeout(now) ?: DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking)
+    public fun onTimeout(now: Instant): DtlsStep =
+        guarded {
+            when (val current = stage) {
+                is Stage.Running -> current.fsm.onTimeout(now)
+                is Stage.Ended -> idle(current.state)
+                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+            }
+        }
 
     /** Encrypt and enqueue application data once [DtlsState.Established]. */
     public fun send(
         applicationData: ReadBuffer,
         now: Instant,
     ): DtlsStep =
-        handshake?.sealApplicationData(applicationData, now)
-            ?: DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking)
+        guarded {
+            when (val current = stage) {
+                is Stage.Running -> current.fsm.sealApplicationData(applicationData, now)
+                is Stage.Ended -> idle(current.state)
+                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+            }
+        }
 
     /** Begin an orderly close (queues a close_notify to send). */
-    public fun beginClose(now: Instant): DtlsStep = handshake?.beginClose(now) ?: DtlsStep(emptyList(), emptyList(), DtlsState.Closed)
+    public fun beginClose(now: Instant): DtlsStep =
+        guarded {
+            when (val current = stage) {
+                is Stage.Running -> current.fsm.beginClose(now)
+                Stage.Created, is Stage.AwaitingHello, is Stage.Ended -> {
+                    current.release()
+                    stage = Stage.Ended(DtlsState.Closed)
+                    idle(DtlsState.Closed)
+                }
+            }
+        }
 
     /** Absolute epoch-micros at which [onTimeout] must next run, or null if no timer is armed. */
-    public fun nextDeadline(now: Instant): Instant? = handshake?.nextDeadline(now)
+    public fun nextDeadline(now: Instant): Instant? = (stage as? Stage.Running)?.fsm?.nextDeadline(now)
 
     /**
      * Export keying material once [DtlsState.Established] — the TLS exporter (RFC 5705 for DTLS 1.2,
@@ -251,13 +332,15 @@ public class DtlsEngine(
         label: String,
         context: ReadBuffer?,
         length: Int,
-    ): ReadBuffer? = handshake?.exportKeyingMaterial(label, context, length)
+    ): ReadBuffer? = (stage as? Stage.Running)?.fsm?.exportKeyingMaterial(label, context, length)
 
     /** Free the certificate identity and any handshake key material. Idempotent. */
     public fun close() {
         if (closed) return
         closed = true
-        handshake?.close()
+        val last = stage
+        stage = Stage.Ended((last as? Stage.Ended)?.state ?: DtlsState.Closed)
+        last.release()
         certificate.close()
     }
 
@@ -270,51 +353,4 @@ public class DtlsEngine(
         } else {
             Dtls12Handshake(config, role, certificate)
         }
-
-    /**
-     * True if [datagram] carries a complete ClientHello offering DTLS 1.3 (a `supported_versions` listing
-     * `0xFEFC`, the `TLS_AES_128_GCM_SHA256` suite, and a P-256 `key_share`). WebRTC ClientHellos are small
-     * and unfragmented, so the server can decide the version from the first datagram; anything it cannot
-     * parse as a 1.3-capable ClientHello falls back to the 1.2 FSM.
-     */
-    private fun clientHelloOffersDtls13(datagram: ReadBuffer): Boolean {
-        // A read-only peek that decodes three levels deep, so it takes three levels of views — and it runs
-        // exactly once per session, on the server, over a datagram it does not own. Every one of them is
-        // given back here: this function reads a version number and keeps nothing.
-        val records = DtlsRecord.decodeAll(datagram) ?: return false
-        return try {
-            records
-                .filter { it.contentType.value == ContentType.Handshake.value }
-                .any { recordOffersDtls13(it) }
-        } finally {
-            records.releaseDecodedViews()
-        }
-    }
-
-    private fun recordOffersDtls13(record: DtlsRecord): Boolean {
-        val fragments = HandshakeFragment.decodeAll(record.fragment) ?: return false
-        return try {
-            fragments.any { it.isCompleteClientHello() && helloOffersDtls13(it.fragmentBody) }
-        } finally {
-            fragments.releaseDecodedViews()
-        }
-    }
-
-    private fun HandshakeFragment.isCompleteClientHello(): Boolean =
-        msgType.value == HandshakeType.ClientHello.value && fragmentOffset == 0 && fragmentLength == length
-
-    private fun helloOffersDtls13(body: ReadBuffer): Boolean {
-        val ch = ClientHello.parse(body) ?: return false
-        return try {
-            ch.offers(ExtensionType.SupportedVersions) { Tls13Bodies.offersDtls13(it) } &&
-                ch.offers(ExtensionType.KeyShare) { Tls13Bodies.parseKeyShareClientHello(it)?.also(KeyShareEntry::releaseViews) != null }
-        } finally {
-            ch.releaseViews()
-        }
-    }
-
-    private fun ClientHello.offers(
-        type: ExtensionType,
-        predicate: (ReadBuffer) -> Boolean,
-    ): Boolean = extensions.firstOrNull { it.type.value == type.value }?.let { predicate(it.body) } ?: false
 }

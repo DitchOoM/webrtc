@@ -407,6 +407,19 @@ class DatagramAcceptanceTest {
             }
         }
 
+    /** A whole message under the number of the real one, but of another type: it is not the message, and its number is still to come. */
+    @Test
+    fun a_whole_message_of_another_type_does_not_use_up_the_number() =
+        bothVersions { dtls13 ->
+            for (type in listOf(0, 1, 2, 3, 4, 8, 11, 12, 13, 14, 15, 16, 20, 99)) {
+                fun before(real: ReadBuffer): List<ReadBuffer> {
+                    val f = plaintextMessage(real)?.takeIf { it.msgType.value != type } ?: return listOf(real)
+                    return listOf(record(ContentType.Handshake, fragment(type, f.messageSeq, f.length, 0, f.fragmentBody.toList())), real)
+                }
+                establish(dtls13, toServer = ::before, toClient = ::before).assertWorks("type $type before every message")
+            }
+        }
+
     // ── the first datagram a server sees ───────────────────────────────────────────────────────────
 
     @Test

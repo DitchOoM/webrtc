@@ -70,6 +70,7 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 	public static final field FOUNDATION_RADIX I
 	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/DatagramBinder;Lcom/ditchoom/webrtc/ice/IceGatheringPolicy;Lcom/ditchoom/webrtc/DtlsTransportFactory;Lcom/ditchoom/webrtc/PeerConnectionConfig;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/DatagramBinder;Lcom/ditchoom/webrtc/ice/IceGatheringPolicy;Lcom/ditchoom/webrtc/DtlsTransportFactory;Lcom/ditchoom/webrtc/PeerConnectionConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/DatagramBinder;Lcom/ditchoom/webrtc/ice/IceGatheringPolicy;Lcom/ditchoom/webrtc/DtlsTransportFactory;Lcom/ditchoom/webrtc/PeerConnectionConfig;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun addIceCandidate (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/CandidateGeneration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun addIceCandidate (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -91,6 +92,8 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
 	public static final fun nativePeerConnection (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/DatagramBinder;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/PeerConnectionConfig;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/RtcPeerConnection;
 	public static synthetic fun nativePeerConnection$default (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/DatagramBinder;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/PeerConnectionConfig;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/RtcPeerConnection;
+	public static final fun nativePeerConnection--XzGXFE (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/DatagramBinder;JLjava/util/List;Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/PeerConnectionConfig;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/RtcPeerConnection;
+	public static synthetic fun nativePeerConnection--XzGXFE$default (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/DatagramBinder;JLjava/util/List;Lcom/ditchoom/buffer/BufferFactory;ZLcom/ditchoom/webrtc/PeerConnectionConfig;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/RtcPeerConnection;
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {

@@ -37,7 +37,7 @@ import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -106,16 +106,17 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // One cancellable child scope for all long-lived machinery (pc, dtls, the gather/trickle/poll
         // loops) so the outer coroutineScope returns the moment the flow finishes and we cancel it.
         //
-        // The handler is a **backstop, not the fix**: `Job()` makes this a ROOT scope, so a throw escaping
+        // The handler is a **backstop, not the fix**: the Job of its own makes this a ROOT scope, so a throw escaping
         // any `bg.launch` goes to the unhandled-exception path rather than to the enclosing
         // `coroutineScope` — and on Kotlin/Native that terminates the process (`rc=139`), losing the
         // scenario verdict and every log line still buffered. Each loop is expected to guard its own I/O
         // (see `UdpSignaling.trySend`); this catches the one nobody thought of and leaves the peer alive
-        // long enough to report why. It deliberately does NOT cancel `bg`: the loops are independent, and
-        // one dead poll loop must not take a healthy data channel down with it.
+        // long enough to report why. It deliberately does NOT cancel `bg`, which takes a
+        // SupervisorJob: the loops are independent, and one dead loop must not stop the others. Under a plain Job the first
+        // uncaught throw cancels ICE's own drive loop too, and the session then hangs in Connecting without a reason.
         val bg =
             CoroutineScope(
-                coroutineContext + Job() +
+                coroutineContext + SupervisorJob() +
                     CoroutineExceptionHandler { ctx, e ->
                         println("[harness] BUG: unhandled exception in $ctx — absorbed to keep the peer alive: $e")
                         e.printStackTrace()

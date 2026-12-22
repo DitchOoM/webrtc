@@ -1136,7 +1136,7 @@ run_mdns_scenario() {
         #
         # What is deliberately NOT asserted, having been measured: a `remote-candidate: type=host` at our IP
         # in the browser's getStats(). It never appears on this topology, and correctly so — lan0 has no NAT,
-        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:40000, the SAME
+        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:20000, the SAME
         # transport address as the host candidate behind the name. libwebrtc prunes the redundant pair, so
         # the resolved host candidate is real but unobservable. `mdns answered` is the load-bearing proof:
         # the browser can only have queried a name it read out of OUR candidate line.

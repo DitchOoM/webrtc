@@ -6,6 +6,36 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — connecting over bad networks, and limits on what a peer can signal
+
+API: only additions, a constructor of `NativePeerConnection` and an overload of `nativePeerConnection` with `lostPathPatience`.
+
+- **Connecting under loss.** Records that arrive before their keys wait for them, a flight is repeated at intervals that
+  follow the measured round trip (100 ms to 1 s at first, at most 4 s), and a check from the peer repeats one of ours that
+  still waits for an answer. With 20 % drawn loss, about 40 of 6,001 establishments ran into the 30 s limit before and 1 does
+  now, over DTLS 1.2 as well as 1.3.
+- Two peers that have both finished the handshake no longer repeat their last flight to each other where the round trip is
+  above one second.
+- **At most 100 signaled candidates per ICE generation.** Candidates above that are ignored and reported as
+  `SessionDiagnostic.RemoteCandidateDiscarded`. At most 100 `.local` names are looked up at the same time.
+- **A pair that falls silent before its nomination does not hold up the others.** After 1.5 s the next best pair is nominated
+  beside it, and both sides use the best nominated pair that answers.
+- **A session that is over ends by itself.** When the peer has closed it, its sockets are given back and its flows end at once. When
+  it has `Failed`, that happens after 30 seconds without `restartIce()`; each request for a restart starts the time anew, and
+  `lostPathPatience` sets another time or `Duration.INFINITE`. Each side counts for itself. The state keeps its reason, and
+  `createOffer()` then throws `JsepStateException(SessionClosed)`, as after `close()`.
+- **`send()` during or after an SCTP shutdown fails** with `SctpClosedException`; the message is not dropped without an error.
+- **socket 4.30.1** (before: 4.5.0). On the JVM and Android, UDP sockets share a few threads instead of one each.
+- **A renegotiation that names another certificate** is refused with `DtlsFailureReason.NewAssociationRequested`, as a changed
+  `a=tls-id` already was.
+- **A session that refuses a renegotiation really ends.** After a changed certificate, `a=tls-id` or DTLS role the state said
+  `Failed` while open channels went on carrying data. Now the association is closed first: sends fail, `receive()` and
+  `incomingDataChannels` complete, and the peer is told. This takes at most
+  `gracefulShutdownTimeout`, whatever the peer sends, and a remote description that comes after the refused one throws
+  `JsepStateException(SessionClosed)`. A new `RtcPeerConnection` is needed, as the state already said.
+- Answers to connectivity checks count only with a valid MESSAGE-INTEGRITY (RFC 8489 section 9.1.4).
+- ICE credentials come from the platform's cryptographic random source by default.
+
 ### Changed — buffer 6.31.9 and Kotlin 2.4.21
 
 - **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the

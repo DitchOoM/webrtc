@@ -74,6 +74,9 @@ private fun DatagramSendError.toIceReason(): IceTransmitFailureReason =
         is DatagramSendError.TooLarge -> IceTransmitFailureReason.PayloadTooLarge(attempted, limit)
         is DatagramSendError.Unreachable -> IceTransmitFailureReason.DestinationUnreachable
         is DatagramSendError.NotPermitted -> IceTransmitFailureReason.DestinationUnreachable
+        DatagramSendError.PortUnreachable -> IceTransmitFailureReason.DestinationUnreachable
+        // Only a send that names its source address gets this, and ICE sends from the socket that has the address.
+        is DatagramSendError.SourceAddressUnavailable -> IceTransmitFailureReason.Unknown
         DatagramSendError.WouldBlock -> IceTransmitFailureReason.Transient
         is DatagramSendError.OsError -> IceTransmitFailureReason.Unknown
         is DatagramSendError.PlatformError -> IceTransmitFailureReason.Unknown

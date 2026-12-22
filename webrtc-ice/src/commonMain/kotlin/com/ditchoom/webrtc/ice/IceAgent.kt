@@ -159,11 +159,13 @@ public class IceAgent(
         }
         when (val selection = current.selection) {
             is Selection.Revoked -> return null
-            Selection.None ->
+            Selection.None -> {
                 // The liveness backstop keeps a deadline armed even when nothing else is (a wedged
                 // nomination, a peer that never nominates, or an empty checklist), so the driver always
                 // reaches a terminal.
                 if (current.state !is IceConnectionState.Failed) consider(current.establishmentDeadline)
+                if (current.nextToNominate() != null) consider(current.nominationOverdueAt())
+            }
             is Selection.Nominated -> {
                 // Consent has two independent deadlines and neither gates the other (RFC 7675 §4.1): the
                 // next check goes out on its own cadence whether or not an earlier one is still
@@ -172,6 +174,7 @@ public class IceAgent(
                 // forced — is what let one backoff chain span the whole window and leave it undefended.
                 consider(selection.consent.nextCheckAt)
                 consider(selection.consent.lastResponseAt + config.consentTimeout)
+                consider((selection.consent.doubt as? Doubt.Until)?.time)
             }
         }
         if (current.remote is RemotePeer.Signaled &&
@@ -230,6 +233,11 @@ public class IceAgent(
         out: MutableList<IceOutput>,
     ) {
         if (current.remoteCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
+        if (current.remoteCandidates.count { it !is IceCandidate.PeerReflexive } >= MAX_SIGNALED_CANDIDATES) {
+            val ufrag = current.signaledCredentials?.ufrag ?: current.localCredentials.ufrag
+            out += IceOutput.RemoteCandidateDiscarded(candidate, CandidateDiscardReason.UnappliedGenerationOverflow(ufrag))
+            return
+        }
         current.remoteCandidates += candidate
         formPairs(now, out)
     }
@@ -370,6 +378,9 @@ public class IceAgent(
         heldCandidates += HeldCandidate(ufrag, candidate)
     }
 
+    // The number of pairs has no limit of its own (RFC 8445 §6.1.2.5): the peer's candidates have one, and the others are ours. A
+    // limit here would give up pairs for good, on a host with many addresses perhaps the only one that works.
+    //
     // Pair every compatible (local, remote); RFC 8445 §6.1.2.2/§6.1.2.4. Runs on each intake so trickled
     // candidates extend the checklist incrementally.
     private fun formPairs(
@@ -378,11 +389,12 @@ public class IceAgent(
     ) {
         val generation = current
         if (generation.remote !is RemotePeer.Signaled) return
+        val known = generation.checklist.mapTo(HashSet()) { it.pair }
         for (local in generation.localCandidates) {
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
-                if (generation.checklist.any { it.pair.local == local && it.pair.remote == remote }) continue
-                generation.checklist += PairEntry(CandidatePair(local, remote))
+                val pair = CandidatePair(local, remote)
+                if (known.add(pair)) generation.checklist += PairEntry(pair)
             }
         }
         pruneRedundant()
@@ -406,14 +418,18 @@ public class IceAgent(
         val generation = current
         val keptKeys = HashSet<Pair<TransportAddress, TransportAddress>>()
         val kept = mutableListOf<PairEntry>()
+        val unstarted = mutableListOf<PairEntry>()
         for (entry in generation.checklist) {
             val started = entry.state != CheckState.Waiting && entry.state != CheckState.Frozen
             if (entry === generation.selected || started) {
                 kept += entry
                 keptKeys += entry.pair.local.base to entry.pair.remote.address
+            } else {
+                unstarted += entry
             }
         }
-        for (entry in generation.checklist.filter { it !in kept }.sortedByDescending { it.pair.priority(generation.role) }) {
+        unstarted.sortByDescending { it.pair.priority(generation.role) }
+        for (entry in unstarted) {
             if (keptKeys.add(entry.pair.local.base to entry.pair.remote.address)) kept += entry
         }
         generation.checklist.clear()
@@ -459,21 +475,8 @@ public class IceAgent(
             generation.nextPacingAt =
                 if (generation.checklist.any { it.state == CheckState.Waiting }) now + config.ta else null
         }
-        // 3. Nomination retry (controlling): if a nominating check failed and left no nomination in flight,
-        // nominate the best remaining valid pair — otherwise a valid-but-unnominated pair would hang.
-        // `is None`, not "selected == null": a revoked generation also has no selected pair, and this is
-        // the controlling-side door the resurrection came through — re-nominating some other Succeeded
-        // pair under credentials RFC 7675 §5.1 has already retired.
-        if (generation.role == IceRole.Controlling &&
-            generation.selection is Selection.None &&
-            !generation.nominationInFlight
-        ) {
-            val best =
-                generation.checklist
-                    .filter { it.state == CheckState.Succeeded }
-                    .maxByOrNull { it.pair.priority(generation.role) }
-            if (best != null) startCheck(best, CheckPurpose.Nomination, now, out)
-        }
+        // 3. Nomination (controlling): the best valid pair, and the next one when that does not answer in time.
+        nominate(now, out)
         // 4. Consent freshness on the selected pair (RFC 7675).
         driveConsent(now, out)
         // 5. Liveness backstop: never hang — fail with a typed reason if unselected by the deadline.
@@ -511,10 +514,78 @@ public class IceAgent(
             publishPath(out) // the pair is dead: app data has nowhere to go, and must not keep flowing there
             return
         }
+        val doubt = consent.doubt
+        if (doubt is Doubt.Until && now >= doubt.time && leaveSilentPair(nominated, now, out)) return
         if (now >= consent.nextCheckAt) {
             sendConsentCheck(nominated, out)
             consent.nextCheckAt = now + nextConsentDelay()
         }
+    }
+
+    /**
+     * The controlling agent's choice (RFC 8445 section 8.1.1): the best valid pair, with one nominating check at a time.
+     *
+     * A pair that answered its first check may fall silent before the check that nominates it, and that one takes 39.5 s to give up. So it
+     * has [nominationPatience], and then the best of the other valid pairs is nominated beside it, one that shares neither address with a
+     * silent one if there is any. The first to answer is used; when a better one answers after all, both agents go over to that
+     * ([selectPair]).
+     */
+    private fun nominate(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        // `is None`, not "selected == null": a revoked generation also has no selected pair, and re-nominating some other Succeeded pair
+        // of it would be under credentials RFC 7675 §5.1 has already retired.
+        if (generation.role != IceRole.Controlling || generation.selection !is Selection.None) return
+        val overdueAt = generation.nominationOverdueAt()
+        if (overdueAt != null && now < overdueAt) return
+        generation.nextToNominate()?.let { startCheck(it, CheckPurpose.Nomination, now, out) }
+    }
+
+    /** How long a nominating check may go unanswered before another pair is tried: until it goes out for the third time. */
+    private val nominationPatience: Duration = config.checkPolicy.rto * 3
+
+    /** When the last nominating check has had its time, or null when none is in flight. */
+    private fun Generation.nominationOverdueAt(): Instant? =
+        checklist
+            .mapNotNull { (it.state as? CheckState.InProgress)?.check }
+            .filter { it.purpose == CheckPurpose.Nomination }
+            .maxOfOrNull { it.startedAt + nominationPatience }
+
+    private fun Generation.nextToNominate(): PairEntry? {
+        if (role != IceRole.Controlling) return null
+        val silent = checklist.filter { it.inFlightPurpose == CheckPurpose.Nomination }.map { it.pair }
+        val apart =
+            compareBy<PairEntry> { e ->
+                silent.none {
+                    it.local.base == e.pair.local.base ||
+                        it.remote.address == e.pair.remote.address
+                }
+            }
+        return checklist.filter { it.state == CheckState.Succeeded }.maxWithOrNull(apart.then(bestLast(role)))
+    }
+
+    /**
+     * The peer has nominated another pair beside the selected one, which it does when that one does not answer it. If the selected one is
+     * silent for us too, the best other one the peer nominated takes its place. It comes back when it answers after all and the peer, which
+     * goes on asking for a while, nominates it again: then the peer goes back to it as well. Whether another one was there.
+     */
+    private fun leaveSilentPair(
+        nominated: Selection.Nominated,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ): Boolean {
+        val generation = current
+        nominated.consent.doubt = Doubt.None
+        val other =
+            generation.checklist
+                .filter { it !== nominated.entry && it.nominatedByPeer && it.state == CheckState.Succeeded }
+                .maxWithOrNull(bestLast(generation.role)) ?: return false
+        nominated.entry.nominatedByPeer = false
+        startCheck(nominated.entry, CheckPurpose.Connectivity, now, out)
+        use(other, now, out)
+        return true
     }
 
     /**
@@ -591,6 +662,7 @@ public class IceAgent(
         // outstanding, whose answers would tell us nothing this one has not already.
         consent.outstanding.clear()
         consent.lastResponseAt = now
+        consent.doubt = Doubt.None
         return true
     }
 
@@ -696,9 +768,11 @@ public class IceAgent(
 
         // A triggered check (RFC 8445 §7.3.1.4): (re)schedule this pair, promptly.
         if (nominatedByPeer && generation.role == IceRole.Controlled) entry.nominatedByPeer = true
-        when (entry.state) {
+        when (val state = entry.state) {
             CheckState.Succeeded -> if (entry.nominatedByPeer) selectPair(entry, now, out)
-            is CheckState.InProgress -> Unit
+            // The peer just reached us, so the path works now, while a check of ours that got no answer may be seconds away
+            // from its next try. The same request goes out once more; its transaction, and an answer still on its way, stay.
+            is CheckState.InProgress -> repeatCheck(entry, state.check, now, out)
             CheckState.Waiting, CheckState.Frozen, CheckState.Failed ->
                 startCheck(entry, CheckPurpose.Connectivity, now, out)
         }
@@ -742,12 +816,17 @@ public class IceAgent(
         if (onConsentResponse(message, source, now)) return
         val entry = generation.byTransaction[message.transactionId] ?: return
         val txn = entry.transaction ?: return
+        // RFC 8489 section 9.1.4: an answer whose MESSAGE-INTEGRITY is absent or wrong is discarded as if it had never come, an
+        // error as well as a success; the check goes on being sent. Peers sign their 487, and a role conflict is settled by the
+        // peer's own checks too, which carry its tie-breaker.
+        val remote = generation.signaledCredentials ?: return
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) return
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
         if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
 
         // The nomination "latch" is derived from the checklist, and driveTransaction already cleared this
-        // pair's in-flight check — so on any nominating-check outcome nominationInFlight is already false.
+        // pair's in-flight check — so on any nominating-check outcome it is not in flight any more.
         val wasNominating = purpose == CheckPurpose.Nomination
 
         if (message.messageType.stunClass == StunClass.ErrorResponse) {
@@ -765,12 +844,7 @@ public class IceAgent(
             }
             return
         }
-        // Success. Authenticate with the remote's password and require a symmetric transport address.
-        val remote = generation.signaledCredentials ?: return
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) {
-            failCheck(entry, out)
-            return
-        }
+        // Success: require a symmetric transport address.
         if (source != entry.pair.remote.address) {
             failCheck(entry, out)
             return
@@ -785,9 +859,7 @@ public class IceAgent(
             selectPair(entry, now, out)
             return
         }
-        if (generation.role == IceRole.Controlling && generation.selected == null && !generation.nominationInFlight) {
-            startCheck(entry, CheckPurpose.Nomination, now, out)
-        }
+        nominate(now, out)
         maybeComplete(out)
     }
 
@@ -804,7 +876,7 @@ public class IceAgent(
         val txid = TransactionId.random(random)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
         val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
-        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose))
+        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
         generation.byTransaction[txid] = entry
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
     }
@@ -847,6 +919,21 @@ public class IceAgent(
                 )
         if (nominate) builder.add(IceAttributes.useCandidate(config.bufferFactory))
         return withKey(remote.password) { builder.addMessageIntegrity(it).addFingerprint().encode(config.bufferFactory) }
+    }
+
+    /** At most once per RTO, so two agents cannot keep triggering each other. */
+    private fun repeatCheck(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        if (now - check.sentAgainAt < config.checkPolicy.rto) return
+        val remote = current.signaledCredentials ?: return
+        check.sentAgainAt = now
+        val nominate = check.purpose == CheckPurpose.Nomination && current.role == IceRole.Controlling
+        val request = bindingRequest(entry, check.transaction.transactionId, nominate, remote)
+        out += transmit(entry.pair.local.base, entry.pair.remote.address, request)
     }
 
     private fun driveTransaction(
@@ -931,11 +1018,49 @@ public class IceAgent(
         out: MutableList<IceOutput>,
     ) {
         val generation = current
-        // First nomination wins, and a revoked one is not a vacancy. Testing `is None` rather than
-        // `selected == null` is the whole of #75: expiry used to null the selected pair, which unlatched
-        // this guard and let the next inbound check re-nominate the pair whose consent had just died —
-        // and because the resurrection republished `path` as Nominated it erased its own evidence.
-        if (generation.selection !is Selection.None) return
+        when (val before = generation.selection) {
+            Selection.None -> use(entry, now, out)
+            // More than one can be nominated, when the controlling agent got no answer in time. Both agents then take the best of those
+            // that answer (as RFC 5245 section 8.1.1.2 has it), whatever order they come in.
+            is Selection.Nominated ->
+                when {
+                    entry === before.entry -> Unit
+                    bestLast(generation.role).compare(entry, before.entry) > 0 -> use(entry, now, out)
+                    generation.role == IceRole.Controlled && before.weighed.add(entry) -> before.consent.ask(now)
+                }
+            // A revoked nomination is not a vacancy. That is the whole of #75: expiry used to null the selected pair, which unlatched this
+            // guard and let the next inbound check re-nominate the pair whose consent had just died — and because the resurrection
+            // republished `path` as Nominated it erased its own evidence.
+            is Selection.Revoked -> Unit
+        }
+    }
+
+    /**
+     * By priority, and by their addresses where that is the same, the controlling agent's first: so the two agents, which both compare, never
+     * come to different pairs.
+     */
+    private fun bestLast(role: IceRole): Comparator<PairEntry> {
+        fun PairEntry.end(of: IceRole) = if (of == role) pair.local.address else pair.remote.address
+        return compareBy(
+            { it.pair.priority(role) },
+            { it.end(IceRole.Controlling).toString() },
+            { it.end(IceRole.Controlled).toString() },
+        )
+    }
+
+    /** Has the pair in use checked now, and gives it [nominationPatience] to answer. */
+    private fun Consent.ask(now: Instant) {
+        nextCheckAt = now
+        doubt = Doubt.Until(now + nominationPatience)
+    }
+
+    /** [entry] carries the data from now on. */
+    private fun use(
+        entry: PairEntry,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
         // The check that nominated this pair was answered, so the consent clock starts here with a real
         // round trip behind it (RFC 7675 §4.1) — which is why [Consent.lastResponseAt] need not be nullable.
         generation.selection =
@@ -976,9 +1101,29 @@ public class IceAgent(
                 priority = priorityHint ?: IceCandidate.computePriority(CandidateType.PeerReflexive, component),
                 relatedAddress = source,
             )
+        forgetOldestLearned()
         current.remoteCandidates += prflx
         formPairs(now, out)
         return prflx
+    }
+
+    /**
+     * A NAT may give the peer a new address again and again, so the oldest learned one makes room. Not the one in use, and not
+     * one with a check under way.
+     */
+    private fun forgetOldestLearned() {
+        val generation = current
+        val learned = generation.remoteCandidates.filterIsInstance<IceCandidate.PeerReflexive>()
+        if (learned.size < MAX_LEARNED_CANDIDATES) return
+        val oldest =
+            learned.firstOrNull { candidate ->
+                generation.checklist.none {
+                    it.pair.remote == candidate && (it === generation.selected || it.state is CheckState.InProgress)
+                }
+            } ?: learned.first { it != generation.selected?.pair?.remote }
+        for (entry in generation.checklist) if (entry.pair.remote == oldest) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.removeAll { it.pair.remote == oldest }
+        generation.remoteCandidates -= oldest
     }
 
     // ---- role, restart, state -----------------------------------------------------------------------
@@ -1175,6 +1320,9 @@ public class IceAgent(
     private class InFlightCheck(
         val transaction: StunTransaction,
         val purpose: CheckPurpose,
+        val startedAt: Instant,
+        /** When the peer last made us repeat it out of turn; its start before that. */
+        var sentAgainAt: Instant,
     )
 
     /**
@@ -1302,11 +1450,6 @@ public class IceAgent(
         var roleConflictResolved: Boolean = false
         var nextPacingAt: Instant? = null
         var establishmentDeadline: Instant? = null
-
-        // Derived, not a stored latch: a nominating check is in flight iff some pair currently holds one.
-        // Making it a projection of the checklist means it can never wedge stale (the bug a stored flag hit).
-        val nominationInFlight: Boolean
-            get() = checklist.any { it.inFlightPurpose == CheckPurpose.Nomination }
     }
 
     /**
@@ -1329,7 +1472,10 @@ public class IceAgent(
         class Nominated(
             val entry: PairEntry,
             val consent: Consent,
-        ) : Selection
+        ) : Selection {
+            /** What the peer nominated beside [entry], each a reason to ask once whether [entry] still answers. */
+            val weighed = HashSet<PairEntry>()
+        }
 
         /**
          * Consent on [entry] expired (RFC 7675 §4.1) — **terminal for the generation**. §5.1: *"After
@@ -1365,7 +1511,18 @@ public class IceAgent(
         var nextCheckAt: Instant,
         /** Transaction ids sent but not yet answered; insertion-ordered, bounded by the revocation window. */
         val outstanding: LinkedHashSet<TransactionId> = LinkedHashSet(),
+        /** Whether an answer is due before the clock itself asks for one. */
+        var doubt: Doubt = Doubt.None,
     )
+
+    private sealed interface Doubt {
+        data object None : Doubt
+
+        /** Another pair takes over when none has come by [time]. */
+        class Until(
+            val time: Instant,
+        ) : Doubt
+    }
 
     /**
      * Whether an ICE restart is in flight, and if so the generation still carrying application data. A
@@ -1462,3 +1619,11 @@ public class IceAgent(
         val MAX_RETIRED_REMOTE_GENERATIONS = 8
     }
 }
+
+// At file level, not in the companion: a constant in a private companion is a public field of the class on the JVM.
+
+/** Signaled candidates kept per generation. A host with eight interfaces, several IPv6 addresses each, and relays has about 50. */
+private const val MAX_SIGNALED_CANDIDATES = 100
+
+/** Addresses learned from the peer's checks, per generation. */
+private const val MAX_LEARNED_CANDIDATES = 100

@@ -76,6 +76,20 @@ internal class TestNet(
     /** Tear the endpoint at [local] down from *outside* the stack — an interface going away under it. */
     fun tearDown(local: SocketAddress) = unbind(local)
 
+    /** Nothing sent from the host [ip] arrives any more. It still hears everything. */
+    fun mute(ip: String) {
+        muted += ip
+    }
+
+    /** Puts [payload] on the wire as if the host at [from] had sent it. */
+    fun inject(
+        from: SocketAddress,
+        to: SocketAddress,
+        payload: ReadBuffer,
+    ) = route(from, to, payload)
+
+    private val muted = HashSet<String>()
+
     private fun route(
         from: SocketAddress,
         to: SocketAddress,
@@ -87,6 +101,7 @@ internal class TestNet(
             for (member in members) if (member != from) route(from, member, payload)
             return
         }
+        if (from.host in muted) return
         val inbound = endpoints[to] ?: return // into the void
         if (inbound.isClosedForSend) return
         // Draw one value per routed datagram regardless of outcome — a stable RNG stream (directive #2).

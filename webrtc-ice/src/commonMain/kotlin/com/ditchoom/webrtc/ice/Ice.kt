@@ -75,6 +75,9 @@ public sealed interface CandidateDiscardReason {
      * full — so the **oldest** held candidate was evicted to make room (see
      * [IceAgent][com.ditchoom.webrtc.ice.IceAgent]'s hold bound). A peer that trickles candidates for
      * generations it never signals is either broken or hostile; either way the hold must not grow.
+     *
+     * Also reported when a generation already has as many signaled candidates as the agent keeps for one (100): then the
+     * **new** candidate is the one that is dropped.
      */
     public data class UnappliedGenerationOverflow(
         public val ufrag: Ufrag,

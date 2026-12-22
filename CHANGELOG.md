@@ -58,6 +58,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
 - **Firefox 162 connects.** It takes no candidate whose foundation is not made of letters, digits, `+` and `/` (RFC 8839 section 5.1), and says nothing. Ours had
   colons and dots in it, unless `HostNames.Published` was set.
+- **`a=tls-id` is written with the characters RFC 8842 allows.** It could have a dot in it, and a peer's with a slash was not taken. No peer we test with
+  minds the dot.
 - **A phone without any network asks for restarts less and less.** `IceRestartPolicy.OnLostPath` asked again at once whenever a restart found no
   address, 2,670 times in 27 seconds on a phone, each time with an offer to signal. It now asks after 1, 2, 4 seconds and so on up to 30, for as long as
   `lostPathPatience`, and two requests are never closer than half a second.

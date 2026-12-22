@@ -232,17 +232,17 @@ public class NativePeerConnection(
                 channelsUp.complete(ChannelsUp.Open(channels))
             }
 
-            override fun onOver() = over()
+            override fun onOver(last: PeerConnectionState) = over(last)
         }
 
     /** Nothing more happens in this session: whoever waits for something from it is told. */
-    private fun over() {
+    private fun over(last: PeerConnectionState) {
         channelsUp.complete(ChannelsUp.Never)
         gathered.close()
         localCandidateChannel.close()
         pendingChannels.close()
         while (true) (pendingChannels.tryReceive().getOrNull() ?: break).fail(SctpClosedException(null))
-        _connectionState.value = PeerConnectionState.Closed
+        _connectionState.value = last
     }
 
     /** Runs [action] on the loop and waits for its answer. @throws SctpClosedException when the loop has ended. */
@@ -609,13 +609,14 @@ public class NativePeerConnection(
             when (val w = wire) {
                 Wire.NotStarted -> {
                     dtls.take().close()
-                    over()
+                    over(PeerConnectionState.Closed)
                 }
                 is Wire.Started -> {
                     w.loop.stop()
                     w.loop.join()
                 }
             }
+            _connectionState.value = PeerConnectionState.Closed
         }
 
     /**

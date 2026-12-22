@@ -1,13 +1,12 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.ice.DatagramBinder
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -57,18 +56,13 @@ class SessionSeamOwnershipTest {
             val bobIce = LeakTrackingFactory()
             val bobSctp = LeakTrackingFactory()
 
-            val net = TestNet()
-            val binder = DatagramBinder { net.bind(it) }
-            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+            val net = testNet()
 
             val alice =
                 NativePeerConnection(
                     scope = backgroundScope,
-                    clock = clock,
-                    random = Random(1),
-                    binder = binder,
-                    gathering = { it.gatherHost("10.0.0.1", 4000) },
-                    dtls = PlaintextDtls,
+                    network = net,
+                    gathering = hostAt("10.0.0.1", 4000),
                     config =
                         PeerConnectionConfig(
                             iceConfig = IceConfig(bufferFactory = aliceIce),
@@ -78,11 +72,8 @@ class SessionSeamOwnershipTest {
             val bob =
                 NativePeerConnection(
                     scope = backgroundScope,
-                    clock = clock,
-                    random = Random(2),
-                    binder = binder,
-                    gathering = { it.gatherHost("10.0.0.2", 5000) },
-                    dtls = PlaintextDtls,
+                    network = net,
+                    gathering = hostAt("10.0.0.2", 5000),
                     config =
                         PeerConnectionConfig(
                             iceConfig = IceConfig(bufferFactory = bobIce),
@@ -155,7 +146,7 @@ class SessionSeamOwnershipTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

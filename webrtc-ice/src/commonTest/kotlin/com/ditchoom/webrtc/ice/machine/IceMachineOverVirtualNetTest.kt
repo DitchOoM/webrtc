@@ -403,4 +403,51 @@ class IceMachineOverVirtualNetTest {
         assertTrue(connected, "alice ${machine.state} bob ${bob.machine.state} at ${net.now.raw / MS} ms")
         assertEquals(free, (machine.path as IcePath.Nominated).pair.local.base, "the free end carries")
     }
+
+    @Test
+    fun aPeerWhoseChecksOvertakeItsCredentialsAndItsCandidateIsStillNominatedOnBothSides() {
+        val a1 = v4(0, 1, 4000)
+        val b1 = v4(0, 2, 5000)
+        val net = VirtualDatagramNet(factory)
+        val alice = peer(net, IceRole.Controlling, 1, listOf(a1), upperA, upperB)
+        val bob = peer(net, IceRole.Controlled, 2, listOf(b1), upperB, upperA)
+        val w = World(net, alice, bob)
+        w.runFor(1) // both have their own candidate before anything arrives
+        // Alice has the whole answer; bob has heard nothing yet and learns her address from her first check.
+        alice.machine.setRemoteCredentials(bob.machine.localCredentials)
+        alice.machine.addRemoteCandidate(IceCandidate.host(b1))
+        // Her first check passes; the nominating one that follows its answer is lost and comes again after bob knows her.
+        var fromAlice = 0
+        net.dropRule = VirtualDatagramNet.DropRule { from, _, _ -> from == a1.toPeerKey() && fromAlice++ > 0 }
+        w.runFor(100)
+        assertTrue(fromAlice > 1, "the nominating check went out and was lost")
+        net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
+        // Then her description reaches him, which names the same address as a host candidate.
+        bob.machine.addRemoteCandidate(IceCandidate.host(a1))
+        bob.machine.setRemoteCredentials(alice.machine.localCredentials)
+        assertTrue(w.run { w.bothConnected() }, "alice ${alice.machine.state} bob ${bob.machine.state} at ${net.now.raw / MS} ms")
+        assertEquals(b1, bob.selected!!.local.base)
+        assertEquals(a1, bob.selected!!.remote.address)
+    }
+
+    @Test
+    fun aNominationThatArrivesBeforeThePeersCredentialsIsKeptUntilTheyDo() {
+        val a1 = v4(0, 1, 4000)
+        val b1 = v4(0, 2, 5000)
+        val net = VirtualDatagramNet(factory)
+        val alice = peer(net, IceRole.Controlling, 1, listOf(a1), upperA, upperB)
+        val bob = peer(net, IceRole.Controlled, 2, listOf(b1), upperB, upperA)
+        val w = World(net, alice, bob)
+        w.runFor(1)
+        // The network is faster than the signalling: alice checks and nominates before bob knows her credentials.
+        alice.machine.setRemoteCredentials(bob.machine.localCredentials)
+        alice.machine.addRemoteCandidate(IceCandidate.host(b1))
+        w.runFor(100)
+        assertTrue(alice.connected, "alice ${alice.machine.state}")
+        assertEquals(IcePath.Unnominated, bob.machine.path)
+        bob.machine.addRemoteCandidate(IceCandidate.host(a1))
+        bob.machine.setRemoteCredentials(alice.machine.localCredentials)
+        assertTrue(w.run { w.bothConnected() }, "bob ${bob.machine.state} at ${net.now.raw / MS} ms")
+        assertEquals(a1, bob.selected!!.remote.address)
+    }
 }

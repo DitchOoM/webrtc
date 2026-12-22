@@ -62,7 +62,7 @@ class DtlsSctpLossReproductionTest {
         sctpConfig: SctpConfig,
     ) {
         val dtls = DtlsEngine(DtlsConfig(random = Random(seed xor 0x0D71), enableDtls13 = enableDtls13))
-        val sctp = SctpAssociation(sctpConfig, Random(seed xor 0x5C79))
+        val sctp = SctpAssociation(sctpConfig)
         var dtlsState: DtlsState = DtlsState.Handshaking
         var sctpStarted = false
         var sctpAborted = false

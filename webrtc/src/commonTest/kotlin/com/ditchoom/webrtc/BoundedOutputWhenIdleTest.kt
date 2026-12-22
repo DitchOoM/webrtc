@@ -194,8 +194,8 @@ class BoundedOutputWhenIdleTest {
     }
 
     private fun establishSctp(seed: Long): Triple<SctpAssociation, SctpAssociation, Instant> {
-        val client = SctpAssociation(sctpConfig, Random(seed xor 0x1111))
-        val server = SctpAssociation(sctpConfig, Random(seed xor 0x2222))
+        val client = SctpAssociation(sctpConfig)
+        val server = SctpAssociation(sctpConfig)
         var now = epoch
         val toServer = ArrayDeque<ReadBuffer>()
         val toClient = ArrayDeque<ReadBuffer>()
@@ -248,13 +248,13 @@ class BoundedOutputWhenIdleTest {
         val a =
             StackPeer(
                 DtlsEngine(DtlsConfig(random = Random(seed xor 0x0D71))),
-                SctpAssociation(sctpConfig, Random(seed xor 0x5C79)),
+                SctpAssociation(sctpConfig),
                 isClient = true,
             )
         val b =
             StackPeer(
                 DtlsEngine(DtlsConfig(random = Random(seed xor 0x2A2A))),
-                SctpAssociation(sctpConfig, Random(seed xor 0x7B7B)),
+                SctpAssociation(sctpConfig),
                 isClient = false,
             )
         var now = epoch

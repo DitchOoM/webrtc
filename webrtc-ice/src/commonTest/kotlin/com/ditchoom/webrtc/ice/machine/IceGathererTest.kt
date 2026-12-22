@@ -8,6 +8,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
+import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -256,5 +257,37 @@ class IceGathererTest {
             assertEquals(before, a.ice.localCredentials)
             assertEquals(pair, a.ice.path)
             assertEquals(setOf(v4(1, 4000), v4(2, 5000)), network.openEnds)
+        }
+
+    @Test
+    fun aMachineThatThrowsEndsItsOwnLoopAndClosesItsEndsAndTheScopeGoesOn() =
+        runTest {
+            val network = network()
+            val port = network.enter()
+            val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
+            val heard = ArrayList<String>()
+            val upper = PayloadPeer(upperA, upperB)
+            val loop =
+                driveDatagrams(scope, port, factory) {
+                    Driven(
+                        upper,
+                        object : LoopEnding by LoopEnding.AtOnce {
+                            override fun failed(cause: Throwable) {
+                                heard += "failed ${cause.message}"
+                            }
+
+                            override fun release() {
+                                heard += "released"
+                            }
+                        },
+                    )
+                }
+            loop.post(LoopCommand { host, _ -> host.add(v4(1, 4000).toPeerKey(), (port.open(v4(1, 4000)) as EndOpened.Opened).link) })
+            loop.post(LoopCommand { _, _ -> error("broken") })
+            loop.join()
+            assertEquals(listOf("failed broken", "released"), heard)
+            assertTrue(network.openEnds.isEmpty())
+            assertTrue(scope.coroutineContext.job.isActive, "the application's scope is not cancelled")
+            scope.coroutineContext.job.cancelAndJoin()
         }
 }

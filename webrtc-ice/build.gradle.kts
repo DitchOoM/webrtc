@@ -234,7 +234,7 @@ kotlin {
                 "SocketReads",
                 "SocketSends",
                 "WireBufferRequirement",
-                "SystemNetworkMonitor",
+                "PlatformNetworkMonitor",
                 "TurnAllocation",
             )
         commonMain { kotlin.exclude(notYetPorted.map { "**/$it.kt" }) }

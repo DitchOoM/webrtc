@@ -1,22 +1,19 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.flow.AddressFamily
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
-import com.ditchoom.webrtc.ice.DatagramBinder
-import com.ditchoom.webrtc.ice.IceAgentDriver
-import com.ditchoom.webrtc.ice.MDNS_UDP_PORT
+import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IpFamily
+import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.MdnsEndpoint
-import com.ditchoom.webrtc.ice.MdnsGroupBinding
-import com.ditchoom.webrtc.ice.MdnsGroupSocket
-import com.ditchoom.webrtc.ice.MdnsMulticastBinder
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.sdp.SdpType
+import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -46,7 +43,7 @@ import kotlin.time.Instant
  * against the `mdns-*` interop lanes. So what is asserted is that the peer **resolved our name to our
  * address**, and that the address appears nowhere on the wire.
  *
- * Both halves are the production classes over the in-memory [TestNet]; only [MdnsMulticastBinder] — bind
+ * Both halves are the production classes over the virtual network; only the group end — bind
  * 5353, join the group — is substituted.
  */
 class PeerConnectionMdnsPrivacyTest {
@@ -64,7 +61,7 @@ class PeerConnectionMdnsPrivacyTest {
     @Test
     fun with_multicast_mdns_wires_the_resolver_and_the_advertiser_from_one_endpoint() =
         runTest {
-            val endpoint = MdnsEndpoint(scope = backgroundScope, binder = { MdnsGroupBinding.Unavailable })
+            val endpoint = MdnsEndpoint(backgroundScope, testNet())
 
             val config = PeerConnectionConfig().withMulticastMdns(endpoint)
 
@@ -92,7 +89,7 @@ class PeerConnectionMdnsPrivacyTest {
             // property this whole feature exists for, and it is asserted from BOB's side, over the wire.
             f.bob.addIceCandidate(line)
             val resolved = assertNotNull(withTimeoutOrNull(timeout) { f.bobResolutions.await() }, "bob resolved alice's name")
-            assertEquals(ALICE_IP, resolved.host, "…to alice's real address")
+            assertEquals(ALICE_IP, resolved.toString(), "…to alice's real address")
 
             assertNotNull(withTimeoutOrNull(timeout) { f.awaitConnected() }, "and the session still establishes")
         }
@@ -111,17 +108,27 @@ class PeerConnectionMdnsPrivacyTest {
         }
 
     @Test
-    fun an_advertising_session_whose_responder_is_unavailable_publishes_the_address_rather_than_a_dead_name() =
+    fun a_host_address_that_can_get_no_name_is_left_out_and_reported_and_never_published() =
         runTest {
-            // A container without the multicast capability. Privacy is lost; connectivity must not be —
-            // a name nothing answers would cost the peer the candidate outright.
             val f = peers(advertise = true, groupAvailable = false)
+            val signalled = mutableListOf<String>()
+            backgroundScope.launch { f.alice.localIceCandidates.collect { signalled += it } }
             f.negotiate()
 
-            val line = assertNotNull(withTimeoutOrNull(timeout) { f.alice.localIceCandidates.first() })
-            assertTrue(".local" !in line, "no name is published when nothing could answer for it: $line")
-            assertTrue("$ALICE_IP " in line, "the address goes out in the clear instead: $line")
-            assertNotNull(withTimeoutOrNull(timeout) { f.awaitConnected() }, "and the session establishes exactly as before")
+            val missing =
+                assertNotNull(
+                    withTimeoutOrNull(timeout) {
+                        f.alice.diagnostics
+                            .filterIsInstance<SessionDiagnostic.CandidateUnavailable>()
+                            .first()
+                    },
+                    "alice says which candidate is missing",
+                )
+            val notice = assertIs<IceGatheringNotice.HostNameUnavailable>(missing.notice)
+            assertEquals(addressOf(ALICE_IP, ALICE_PORT), notice.address)
+            assertEquals(MdnsDeclineReason.GroupUnavailable, notice.why)
+            assertNotNull(withTimeoutOrNull(timeout) { f.awaitConnected() }, "her own checks still find the way")
+            assertEquals(emptyList(), signalled, "and nothing with her address was signalled")
         }
 
     // ---- fixture plumbing ---------------------------------------------------------------------------
@@ -155,50 +162,31 @@ class PeerConnectionMdnsPrivacyTest {
     private class Resolutions(
         private val delegate: MdnsResolver,
     ) : MdnsResolver {
-        private val resolved = kotlinx.coroutines.CompletableDeferred<SocketAddress>()
+        private val resolved = kotlinx.coroutines.CompletableDeferred<IpAddress>()
 
         override suspend fun resolve(hostname: String): MdnsResolution =
             delegate.resolve(hostname).also { if (it is MdnsResolution.Resolved) resolved.complete(it.address) }
 
-        suspend fun await(): SocketAddress = resolved.await()
-    }
-
-    /** Binds `<ip>:5353` on the [TestNet] and joins the group — the [MdnsMulticastBinder] actual, in memory. */
-    private class TestNetBinder(
-        private val net: TestNet,
-        private val ip: String,
-        private val available: Boolean,
-    ) : MdnsMulticastBinder {
-        override suspend fun bind(family: AddressFamily): MdnsGroupBinding {
-            if (!available) return MdnsGroupBinding.Unavailable
-            val local = SocketAddress.ofLiteral(ip, MDNS_UDP_PORT)
-            val channel = net.bind(local)
-            net.join(GROUP, local)
-            return MdnsGroupBinding.Bound(MdnsGroupSocket(channel, GROUP))
-        }
+        suspend fun await(): IpAddress = resolved.await()
     }
 
     private fun TestScope.peers(
         advertise: Boolean,
         groupAvailable: Boolean = true,
     ): Peers {
-        val net = TestNet()
-        val binder = DatagramBinder { net.bind(it) }
-        val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+        val net = testNet()
+        net.refusesGroups = { it == addressOf(ALICE_IP, 0).ip && !groupAvailable }
         val scope: CoroutineScope = backgroundScope
 
-        val aliceMdns = endpoint(scope, net, ALICE_IP, seed = 11, available = groupAvailable)
-        val bobMdns = endpoint(scope, net, BOB_IP, seed = 12, available = true)
+        val aliceMdns = endpoint(scope, net, ALICE_IP)
+        val bobMdns = endpoint(scope, net, BOB_IP)
         val bobResolutions = Resolutions(bobMdns)
 
         val alice =
             NativePeerConnection(
                 scope = scope,
-                clock = clock,
-                random = Random(1),
-                binder = binder,
-                gathering = { d: IceAgentDriver -> d.gatherHost(ALICE_IP, ALICE_PORT) },
-                dtls = PlaintextDtls,
+                network = net,
+                gathering = hostAt(ALICE_IP, ALICE_PORT),
                 config =
                     PeerConnectionConfig(
                         mdnsAdvertising =
@@ -208,11 +196,8 @@ class PeerConnectionMdnsPrivacyTest {
         val bob =
             NativePeerConnection(
                 scope = scope,
-                clock = clock,
-                random = Random(2),
-                binder = binder,
-                gathering = { d: IceAgentDriver -> d.gatherHost(BOB_IP, BOB_PORT) },
-                dtls = PlaintextDtls,
+                network = net,
+                gathering = hostAt(BOB_IP, BOB_PORT),
                 config = PeerConnectionConfig(mdnsResolver = bobResolutions),
             )
         // Bob's candidates flow to alice unconditionally; alice's are fed to bob by each test, because the
@@ -223,23 +208,14 @@ class PeerConnectionMdnsPrivacyTest {
 
     private fun endpoint(
         scope: CoroutineScope,
-        net: TestNet,
+        net: VirtualIceNetwork,
         ip: String,
-        seed: Long,
-        available: Boolean,
-    ): MdnsEndpoint =
-        MdnsEndpoint(
-            scope = scope,
-            binder = TestNetBinder(net, ip, available),
-            families = listOf(AddressFamily.IPv4),
-            random = Random(seed),
-        )
+    ): MdnsEndpoint = MdnsEndpoint(scope, net.hostAt(addressOf(ip, 0).ip), listOf(IpFamily.V4))
 
     private companion object {
         const val ALICE_IP = "10.0.0.1"
         const val BOB_IP = "10.0.0.2"
         const val ALICE_PORT = 4000
         const val BOB_PORT = 5000
-        val GROUP: SocketAddress = SocketAddress.ofLiteral("224.0.0.251", MDNS_UDP_PORT)
     }
 }

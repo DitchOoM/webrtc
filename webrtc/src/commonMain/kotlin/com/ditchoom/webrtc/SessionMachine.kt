@@ -55,8 +55,8 @@ internal interface SessionEvents {
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: DataChannelMachine)
 
-    /** The loop has ended. */
-    fun onOver()
+    /** The loop has ended, and the session with it, in the state [last]. */
+    fun onOver(last: PeerConnectionState)
 }
 
 /**
@@ -316,10 +316,16 @@ internal class SessionMachine(
 
     override fun isOver(): Boolean = (farewell as? Farewell.Transport)?.flushed == true && gatherer.isOver
 
+    private var last: PeerConnectionState = PeerConnectionState.Closed
+
+    override fun failed(cause: Throwable) {
+        last = PeerConnectionState.Failed(PeerConnectionFailureReason.Unknown(cause.toString()))
+    }
+
     override fun release() {
         slot.release(network.now())
         gatherer.release()
-        events.onOver()
+        events.onOver(last)
     }
 
     private companion object {

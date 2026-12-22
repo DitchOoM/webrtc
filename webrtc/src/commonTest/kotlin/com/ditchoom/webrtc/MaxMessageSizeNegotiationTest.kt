@@ -1,9 +1,7 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.webrtc.ice.DatagramBinder
 import com.ditchoom.webrtc.sctp.association.ReceiveMessageLimit
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -17,6 +15,7 @@ import com.ditchoom.webrtc.sdp.dataChannelSection
 import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
@@ -46,16 +45,13 @@ import kotlin.time.Instant
 class MaxMessageSizeNegotiationTest {
     private val epoch = Instant.fromEpochSeconds(0)
 
-    private fun peer(
+    private fun TestScope.peer(
         scope: CoroutineScope,
         sctpConfig: SctpConfig = SctpConfig(),
     ) = NativePeerConnection(
         scope = scope,
-        clock = { epoch },
-        random = Random(11),
-        binder = DatagramBinder { TestNet().bind(it) },
-        gathering = { it.gatherHost("10.0.0.1", 4000) },
-        dtls = PlaintextDtls,
+        network = testNet(),
+        gathering = hostAt("10.0.0.1", 4000),
         config = PeerConnectionConfig(sctpConfig = sctpConfig),
     )
 

@@ -127,7 +127,7 @@ public object IceCandidateLine {
         if (isMdnsName(t[4])) {
             if (type != CandidateType.Host) return CandidateParse.Reject // only host candidates are obfuscated
             val port = t[5].toIntOrNull() ?: return CandidateParse.Reject
-            if (port !in 0..MAX_PORT) return CandidateParse.Reject
+            if (port !in 0..UShort.MAX_VALUE.toInt()) return CandidateParse.Reject
             return CandidateParse.MdnsHost(
                 hostname = t[4],
                 port = port,
@@ -232,31 +232,13 @@ public object IceCandidateLine {
         ip: String,
         port: String,
     ): TransportAddress? {
-        val p = port.toIntOrNull() ?: return null
-        if (p !in 0..MAX_PORT) return null
-        // A v6 connection-address is the only form carrying ':'; a v4 dotted-quad never does.
-        if (':' in ip) {
-            val v6 = IpAddress.V6.parse(ip) ?: return null
-            return TransportAddress(v6, p.toUShort())
-        }
-        val octets = ip.split('.')
-        if (octets.size != IPV4_OCTETS) return null
-        var bits = 0u
-        for (octet in octets) {
-            val v = octet.toUIntOrNull() ?: return null
-            if (v > MAX_OCTET) return null
-            bits = (bits shl Byte.SIZE_BITS) or v
-        }
-        return TransportAddress(IpAddress.V4(bits), p.toUShort())
+        return transportAddressOrNull(ip, port.toIntOrNull() ?: return null)
     }
 
     // "raddr <addr> rport <port>" — the four tokens that sit between the fixed part and the extension
     // attributes when a reflexive/relayed candidate carries a related address (RFC 8839 §5.1).
     private const val RELATED_TOKENS = 4
 
-    private const val IPV4_OCTETS = 4
-    private const val MAX_OCTET = 255u
-    private const val MAX_PORT = 65535
 }
 
 /**
@@ -334,4 +316,22 @@ public sealed interface CandidateParse {
 
     /** The line was malformed, or an unsupported/illegal candidate (e.g. non-UDP, or a `.local` non-host). */
     public data object Reject : CandidateParse
+}
+
+/** [ip] (an IPv4 or IPv6 address without brackets) and [port] as an address, or null when either cannot be read. */
+public fun transportAddressOrNull(
+    ip: String,
+    port: Int,
+): TransportAddress? {
+    if (port !in 0..UShort.MAX_VALUE.toInt()) return null
+    if (':' in ip) return IpAddress.V6.parse(ip)?.let { TransportAddress(it, port.toUShort()) }
+    val octets = ip.split('.')
+    if (octets.size != IpAddress.V4.SIZE_BYTES) return null
+    var bits = 0u
+    for (octet in octets) {
+        val v = octet.toUIntOrNull() ?: return null
+        if (v > UByte.MAX_VALUE) return null
+        bits = (bits shl Byte.SIZE_BITS) or v
+    }
+    return TransportAddress(IpAddress.V4(bits), port.toUShort())
 }

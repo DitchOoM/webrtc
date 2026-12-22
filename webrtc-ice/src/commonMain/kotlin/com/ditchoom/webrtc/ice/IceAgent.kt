@@ -379,7 +379,9 @@ public class IceAgent internal constructor(
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
                 if (generation.checklist.any { it.pair.local == local && it.pair.remote == remote }) continue
-                generation.checklist += PairEntry(CandidatePair(local, remote))
+                val entry = PairEntry(CandidatePair(local, remote))
+                if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
+                generation.checklist += entry
             }
         }
         pruneRedundant()
@@ -687,9 +689,17 @@ public class IceAgent internal constructor(
         // Reply with a success response echoing the mapped (source) address (RFC 8445 §7.3.1.2).
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, generation.localCredentials.password))
 
-        val entry = generation.checklist.firstOrNull { it.pair.local == localCandidate && it.pair.remote == remoteCandidate }
+        // By address, not by candidate: a check that overtook the peer's description made its address known as peer-reflexive, and the
+        // pair that is checked is the one with the host candidate the description then named for the same address.
+        val entry =
+            generation.checklist.firstOrNull { it.pair.local.base == localBase && it.pair.remote.address == remoteCandidate.address }
         val nominatedByPeer = covered.firstOrNull { it.type == IceAttributes.USE_CANDIDATE } != null
-        if (entry == null) return
+        if (entry == null) {
+            // Without the peer's credentials there is no pair to check yet, but its nomination holds for the one that is to come: the
+            // peer has its answer and does not nominate again.
+            if (nominatedByPeer && generation.role == IceRole.Controlled) generation.nominatedEarly += localBase to source
+            return
+        }
 
         // A triggered check (RFC 8445 §7.3.1.4): (re)schedule this pair, promptly.
         if (nominatedByPeer && generation.role == IceRole.Controlled) entry.nominatedByPeer = true
@@ -1266,6 +1276,9 @@ public class IceAgent internal constructor(
         val remoteCandidates: MutableList<IceCandidate> = mutableListOf()
         val checklist: MutableList<PairEntry> = mutableListOf()
         val byTransaction: HashMap<TransactionId, PairEntry> = HashMap()
+
+        /** Local bases and peer addresses the peer nominated before there was a pair for them. */
+        val nominatedEarly = HashSet<Pair<TransportAddress, TransportAddress>>()
 
         /**
          * Abandon every check still in flight, releasing the request buffer each one holds.

@@ -1,16 +1,15 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
+import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.buffer.managed
+import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.webrtc.ice.CandidatePair
-import com.ditchoom.webrtc.ice.DatagramBinder
-import com.ditchoom.webrtc.ice.IceAgentDriver
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -214,41 +213,21 @@ class PeerConnectionTrickleGenerationTest {
         }
     }
 
-    /** Gathers one host candidate per ICE generation, on a fresh port — what an interface change looks like. */
-    private class GenerationalGathering(
-        private val ip: String,
-        firstPort: Int,
-    ) : IceGatheringPolicy {
-        private var nextPort = firstPort
-
-        override suspend fun gather(driver: IceAgentDriver) {
-            driver.gatherHost(ip, nextPort++)
-        }
-    }
-
     private suspend fun TestScope.connectedPeers(policy: TrickleGenerationPolicy): Peers {
-        val net = TestNet()
-        val binder = DatagramBinder { net.bind(it) }
-        val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+        val net = testNet()
         val config = PeerConnectionConfig(trickleGeneration = policy)
         val alice =
             NativePeerConnection(
                 scope = backgroundScope,
-                clock = clock,
-                random = Random(1),
-                binder = binder,
+                network = net,
                 gathering = GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT),
-                dtls = PlaintextDtls,
                 config = config,
             )
         val bob =
             NativePeerConnection(
                 scope = backgroundScope,
-                clock = clock,
-                random = Random(2),
-                binder = binder,
+                network = net,
                 gathering = GenerationalGathering(BOB_IP, BOB_FIRST_PORT),
-                dtls = PlaintextDtls,
                 config = config,
             )
         val aliceToBob = TrickleGate(backgroundScope, from = alice, to = bob)
@@ -307,7 +286,7 @@ class PeerConnectionTrickleGenerationTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

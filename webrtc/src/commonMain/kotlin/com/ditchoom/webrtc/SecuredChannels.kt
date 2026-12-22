@@ -1,13 +1,20 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
@@ -151,6 +158,7 @@ internal class SecuredSlot(
         data object Waiting : Stage
 
         class Running(
+            val role: DtlsRole,
             val dtls: DtlsMachine,
             val gate: VerifiedPeerGate,
         ) : Stage {
@@ -182,9 +190,19 @@ internal class SecuredSlot(
                 lateinit var dtls: DtlsMachine
                 val gate = VerifiedPeerGate(promised.digest, { dtls.state }) { open(it, role) }
                 dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
-                stage = Stage.Running(dtls, gate)
+                stage = Stage.Running(role, dtls, gate)
             }
         }
+    }
+
+    /** Starts the handshake and its clock. */
+    private fun begin(
+        s: Stage.Running,
+        now: Nanos,
+    ) {
+        s.flushed = true
+        s.until = Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds)
+        s.dtls.onFlush(NoRoom, now)
     }
 
     /** Ends the secured half for [reason]; the channels, if there are any, are told their link is lost. */
@@ -222,7 +240,12 @@ internal class SecuredSlot(
         mark: Ecn,
         now: Nanos,
     ) {
-        (stage as? Stage.Running)?.dtls?.onDatagram(from, on, payload, mark, now)
+        val s = stage as? Stage.Running ?: return
+        // The peer's first flight can come in the same turn as the answer that nominated the pair, before this side's first flush.
+        // A server starts by listening, so it starts now; a client has asked nothing yet that this could answer.
+        // Stays here until DtlsMachine starts itself on its first call.
+        if (!s.flushed) if (s.role == DtlsRole.Server) begin(s, now) else return
+        s.dtls.onDatagram(from, on, payload, mark, now)
     }
 
     override fun onPeerRefused(
@@ -247,10 +270,7 @@ internal class SecuredSlot(
         now: Nanos,
     ): DatagramWake {
         val s = stage as? Stage.Running ?: return DatagramWake.Idle
-        if (!s.flushed) {
-            s.flushed = true
-            s.until = Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds)
-        }
+        if (!s.flushed) begin(s, now)
         val wake = s.dtls.onFlush(out, now)
         when (val state = s.dtls.state) {
             DtlsState.Handshaking ->
@@ -263,4 +283,32 @@ internal class SecuredSlot(
         }
         return DatagramWake.Idle
     }
+}
+
+/** Nothing can be written now. */
+private object NoRoom : DatagramOutlet {
+    private val none = BufferFactory.Default.allocate(1.bytes).also { it.setLimit(0) }
+
+    override fun buffer(from: PeerKey): WriteBuffer = none
+
+    override fun cut(
+        to: PeerKey,
+        mark: Ecn,
+    ): Put = Put.Full
+
+    override fun put(
+        to: PeerKey,
+        from: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+    ): Put = Put.Full
+
+    override fun maxPayload(
+        to: PeerKey,
+        from: PeerKey,
+    ): PayloadLimit = PayloadLimit.Unknown
+
+    override fun pathEpoch(from: PeerKey): PathEpoch = PathEpoch.First
+
+    override fun routeChanged(from: PeerKey) = Unit
 }

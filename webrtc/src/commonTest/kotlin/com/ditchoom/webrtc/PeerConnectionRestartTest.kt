@@ -1,19 +1,17 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
+import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.buffer.managed
+import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
-import com.ditchoom.webrtc.ice.DatagramBinder
-import com.ditchoom.webrtc.ice.IceAgentDriver
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceDataPath
@@ -272,7 +270,7 @@ class PeerConnectionRestartTest {
             val offer = f.alice.createOffer()
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
 
             val answer = f.bob.createAnswer()
             f.bob.setLocalDescription(SdpType.Answer, answer)
@@ -742,11 +740,9 @@ class PeerConnectionRestartTest {
             // negotiation (a glare re-offer, a signaling retry) is asking for nothing we are not already
             // doing. Refusing there would invent a failure out of a description that harms nothing — and
             // this is the boundary that keeps the fixture above from being "any change ever fails".
-            val net = TestNet()
-            val binder = DatagramBinder { net.bind(it) }
-            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
-            val alice = peer(Random(1), binder, clock, GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT))
-            val bob = peer(Random(2), binder, clock, GenerationalGathering(BOB_IP, BOB_FIRST_PORT))
+            val net = testNet()
+            val alice = peer(net, GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT))
+            val bob = peer(net, GenerationalGathering(BOB_IP, BOB_FIRST_PORT))
 
             // Two offers, same ICE credentials (so this is not a restart), different tls-id — and bob has
             // not answered yet, so he has resolved no role and holds no association.
@@ -786,7 +782,7 @@ class PeerConnectionRestartTest {
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "consent/terminal"))
             assertEquals("before", echo(channel, "before"))
 
-            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
 
             assertEquals(
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
@@ -814,7 +810,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
 
-            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
             awaitFailed(f.alice)
             awaitFailed(f.bob)
 
@@ -855,7 +851,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(channel, "before"))
             val bobPairBefore = knownPair(f.bob.connectionState.value)
 
-            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
             awaitFailed(f.alice)
             // Waiting for BOB's terminal too is load-bearing: restarting while he is still Connected would
             // exercise the ordinary restart path and prove nothing about recovery.
@@ -915,11 +911,9 @@ class PeerConnectionRestartTest {
             // has to run the WHOLE establishment — handshake and association included — rather than re-ride
             // one. Both halves of that branch are worth a fixture, because only one of them is on the path a
             // healthy session takes.
-            val net = TestNet()
-            val binder = DatagramBinder { net.bind(it) }
-            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
-            val alice = peer(Random(1), binder, clock, GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT))
-            val bob = peer(Random(2), binder, clock, GenerationalGathering(BOB_IP, BOB_FIRST_PORT))
+            val net = testNet()
+            val alice = peer(net, GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT))
+            val bob = peer(net, GenerationalGathering(BOB_IP, BOB_FIRST_PORT))
             // Trickle is WITHHELD for the first round — a signaling path that carries the offer/answer and
             // then drops the candidates. It has to be withheld in BOTH directions: one-way is not enough,
             // because the peer that does receive candidates checks against them, and the first such check
@@ -959,7 +953,7 @@ class PeerConnectionRestartTest {
             val f = connectedPeers(aliceRestartPolicy = IceRestartPolicy.OnNetworkChange(monitor), iceConfig = FAST_CONSENT)
             assertEquals("before", echo(f.alice.createDataChannel(DataChannelConfig(label = "consent/auto")), "before"))
 
-            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
             awaitFailed(f.alice)
 
             // Deliberately an interface set that still CONTAINS alice's address: `pathRidesOneOf` would say
@@ -980,26 +974,10 @@ class PeerConnectionRestartTest {
     // ---- fixture plumbing ---------------------------------------------------------------------------
 
     private class Peers(
-        val net: TestNet,
+        val net: VirtualIceNetwork,
         val alice: NativePeerConnection,
         val bob: NativePeerConnection,
     )
-
-    /**
-     * Gathers one host candidate per ICE generation, on a **fresh port each time**. That is what a real
-     * interface change looks like, and it is forced anyway: the network — like an OS — refuses to re-bind an
-     * address that is still open, and across a restart the outgoing generation's socket deliberately is.
-     */
-    private class GenerationalGathering(
-        private val ip: String,
-        firstPort: Int,
-    ) : IceGatheringPolicy {
-        private var nextPort = firstPort
-
-        override suspend fun gather(driver: IceAgentDriver) {
-            driver.gatherHost(ip, nextPort++)
-        }
-    }
 
     /** A [NetworkMonitor] whose interface set is driven by the fixture — a scripted Wi-Fi↔cellular flip. */
     private class ScriptedMonitor(
@@ -1069,25 +1047,21 @@ class PeerConnectionRestartTest {
     private fun iface(
         id: String,
         ip: String,
-    ) = LocalInterface(NetworkId(id), SocketAddress.ofLiteral(ip, NO_PORT))
+    ) = LocalInterface(NetworkId(id), addressOf(ip, NO_PORT))
 
     private suspend fun TestScope.connectedPeers(
         aliceRestartPolicy: IceRestartPolicy = IceRestartPolicy.Manual,
         iceConfig: IceConfig = IceConfig(),
         signal: (String) -> String = { it },
     ): Peers {
-        val net = TestNet()
-        val binder = DatagramBinder { net.bind(it) }
-        val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+        val net = testNet()
         val alice =
             peer(
-                Random(1),
-                binder,
-                clock,
+                net,
                 GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT),
                 PeerConnectionConfig(iceConfig = iceConfig, iceRestartPolicy = aliceRestartPolicy),
             )
-        val bob = peer(Random(2), binder, clock, GenerationalGathering(BOB_IP, BOB_FIRST_PORT), PeerConnectionConfig(iceConfig = iceConfig))
+        val bob = peer(net, GenerationalGathering(BOB_IP, BOB_FIRST_PORT), PeerConnectionConfig(iceConfig = iceConfig))
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
 
@@ -1107,18 +1081,13 @@ class PeerConnectionRestartTest {
 
     /** One peer of the pair — the production composition, with only the seams (clock/entropy/net) injected. */
     private fun TestScope.peer(
-        random: Random,
-        binder: DatagramBinder,
-        clock: () -> Instant,
+        net: VirtualIceNetwork,
         gathering: IceGatheringPolicy,
         config: PeerConnectionConfig = PeerConnectionConfig(),
     ) = NativePeerConnection(
         scope = backgroundScope,
-        clock = clock,
-        random = random,
-        binder = binder,
+        network = net,
         gathering = gathering,
-        dtls = PlaintextDtls,
         config = config,
     )
 
@@ -1207,7 +1176,7 @@ class PeerConnectionRestartTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

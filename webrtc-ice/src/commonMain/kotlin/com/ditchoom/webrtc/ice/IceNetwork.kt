@@ -9,6 +9,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -103,6 +104,9 @@ public interface LoopEnding {
     /** Whether nothing is left to say. */
     public fun isOver(): Boolean
 
+    /** The machine threw [cause] and is not turned again: no goodbye, only [release]. The loop's scope does not hear of it. */
+    public fun failed(cause: Throwable) {}
+
     /** The links are closed and the machine is not called again. */
     public fun release()
 
@@ -163,12 +167,27 @@ private class DrivenLoop(
         ending: LoopEnding,
     ) {
         try {
+            live(host, ending)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            ending.failed(threw)
+        } finally {
+            close(host, ending)
+        }
+    }
+
+    private suspend fun live(
+        host: DatagramHost,
+        ending: LoopEnding,
+    ) {
+        try {
             while (true) {
                 currentCoroutineContext().ensureActive()
                 network.park(turn(host))
             }
-        } finally {
-            withContext(NonCancellable) { finish(host, ending) }
+        } catch (_: CancellationException) {
+            withContext(NonCancellable) { goodbye(host, ending) }
         }
     }
 
@@ -177,7 +196,7 @@ private class DrivenLoop(
         return host.turn(network.now())
     }
 
-    private suspend fun finish(
+    private suspend fun goodbye(
         host: DatagramHost,
         ending: LoopEnding,
     ) {
@@ -189,6 +208,12 @@ private class DrivenLoop(
             if (ending.isOver() || network.now().raw >= until.raw) break
             network.park(wake.earlier(DatagramWake.at(until)))
         }
+    }
+
+    private fun close(
+        host: DatagramHost,
+        ending: LoopEnding,
+    ) {
         host.close(network.now())
         ending.release()
         commands.close()

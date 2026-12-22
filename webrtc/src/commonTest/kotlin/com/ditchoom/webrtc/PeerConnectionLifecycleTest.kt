@@ -1,19 +1,19 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.ice.DatagramBinder
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,29 +36,22 @@ import kotlin.time.Instant
 class PeerConnectionLifecycleTest {
     private val epoch = Instant.fromEpochSeconds(0)
 
-    private fun peer(scope: kotlinx.coroutines.CoroutineScope) =
+    private fun TestScope.peer(scope: kotlinx.coroutines.CoroutineScope) =
         NativePeerConnection(
             scope = scope,
-            clock = { epoch },
-            random = Random(7),
-            binder = DatagramBinder { TestNet().bind(it) },
-            gathering = { it.gatherHost("10.0.0.1", 4000) },
-            dtls = PlaintextDtls,
+            network = testNet(),
+            gathering = hostAt("10.0.0.1", 4000),
         )
 
     @Test
     fun close_before_connect_terminates_and_fails_pending_sends() =
         runTest {
-            val net = TestNet()
-            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+            val net = testNet()
             val pc =
                 NativePeerConnection(
                     scope = backgroundScope,
-                    clock = clock,
-                    random = Random(7),
-                    binder = DatagramBinder { net.bind(it) },
-                    gathering = { it.gatherHost("10.0.0.9", 4000) },
-                    dtls = PlaintextDtls,
+                    network = net,
+                    gathering = hostAt("10.0.0.9", 4000),
                 )
             val channel = pc.createDataChannel(DataChannelConfig(label = "early"))
             pc.createOffer() // starts ICE; never connected (no peer)
@@ -97,7 +90,7 @@ class PeerConnectionLifecycleTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

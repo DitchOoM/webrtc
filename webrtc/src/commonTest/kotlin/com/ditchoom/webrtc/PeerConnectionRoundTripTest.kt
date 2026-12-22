@@ -1,14 +1,13 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
+import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.ice.DatagramBinder
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.send
@@ -45,27 +44,19 @@ class PeerConnectionRoundTripTest {
     @Test
     fun full_offer_answer_data_channel_round_trip() =
         runTest {
-            val net = TestNet()
-            val binder = DatagramBinder { net.bind(it) }
-            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+            val net = testNet()
 
             val alice =
                 NativePeerConnection(
                     scope = backgroundScope,
-                    clock = clock,
-                    random = Random(1),
-                    binder = binder,
-                    gathering = { it.gatherHost("10.0.0.1", 4000) },
-                    dtls = PlaintextDtls,
+                    network = net,
+                    gathering = hostAt("10.0.0.1", 4000),
                 )
             val bob =
                 NativePeerConnection(
                     scope = backgroundScope,
-                    clock = clock,
-                    random = Random(2),
-                    binder = binder,
-                    gathering = { it.gatherHost("10.0.0.2", 5000) },
-                    dtls = PlaintextDtls,
+                    network = net,
+                    gathering = hostAt("10.0.0.2", 5000),
                 )
 
             // Trickle: pipe each peer's local candidates into the other (the app's signaling channel).
@@ -161,26 +152,18 @@ class PeerConnectionRoundTripTest {
 
     /** Two peers, negotiated over scripted signaling and both [PeerConnectionState.Connected], on the vnet. */
     private suspend fun TestScope.connectedPeers(): Pair<NativePeerConnection, NativePeerConnection> {
-        val net = TestNet()
-        val binder = DatagramBinder { net.bind(it) }
-        val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+        val net = testNet()
         val alice =
             NativePeerConnection(
                 scope = backgroundScope,
-                clock = clock,
-                random = Random(1),
-                binder = binder,
-                gathering = { it.gatherHost("10.0.0.1", 4000) },
-                dtls = PlaintextDtls,
+                network = net,
+                gathering = hostAt("10.0.0.1", 4000),
             )
         val bob =
             NativePeerConnection(
                 scope = backgroundScope,
-                clock = clock,
-                random = Random(2),
-                binder = binder,
-                gathering = { it.gatherHost("10.0.0.2", 5000) },
-                dtls = PlaintextDtls,
+                network = net,
+                gathering = hostAt("10.0.0.2", 5000),
             )
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
@@ -218,7 +201,7 @@ class PeerConnectionRoundTripTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

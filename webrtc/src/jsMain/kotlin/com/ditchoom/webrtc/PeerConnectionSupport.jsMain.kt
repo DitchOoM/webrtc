@@ -10,7 +10,9 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.datachannel.ChannelStream
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -250,7 +252,8 @@ private class BrowserDataChannel(
     private val inbound = Channel<DataChannelPayload>(Channel.UNLIMITED)
     private val opened = CompletableDeferred<Unit>()
 
-    override val id: Long get() = (dc.id.unsafeCast<Int?>())?.toLong() ?: -1L
+    override val stream: ChannelStream
+        get() = dc.id.unsafeCast<Int?>()?.let { ChannelStream.Open(StreamId(it)) } ?: ChannelStream.None
 
     init {
         dc.binaryType = "arraybuffer"

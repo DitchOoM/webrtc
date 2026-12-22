@@ -196,7 +196,7 @@ class TurnServerMachine(
     ) {
         val expiry = a.permissions[ip(peer)] ?: return
         if (expiry <= now) return
-        val data = payload.readByteArray(payload.remaining())
+        val data = payload.readByteArray(payload.remaining()).copyOf() // on js the array is the lent memory itself
         val number = a.numbers[peer]
         if (number != null) {
             val buf = factory.allocate((CHANNEL_HEADER + data.size).bytes)
@@ -326,7 +326,14 @@ class TurnServerMachine(
                         allocationsMade++
                         created
                     }
-                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, live.relayEnd.toTransportAddress(), m.transactionId, factory))
+                ok.add(
+                    RawAttribute.ofXorAddress(
+                        StunAttributeType.XorRelayedAddress,
+                        live.relayEnd.toTransportAddress(),
+                        m.transactionId,
+                        factory,
+                    ),
+                )
                 ok.add(RawAttribute.ofLifetime(lifetime.inWholeSeconds.toUInt(), factory))
                 ok.add(RawAttribute.ofXorMappedAddress(client.toTransportAddress(), m.transactionId, factory))
             }

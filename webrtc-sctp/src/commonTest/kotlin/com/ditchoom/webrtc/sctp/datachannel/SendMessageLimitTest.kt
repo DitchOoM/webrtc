@@ -251,7 +251,7 @@ class SendMessageLimitTest {
             val label = "a-label-longer-than-the-one-byte-ceiling"
             val channel = p.client.open(DataChannelConfig(label = label))
             val peer = withTimeout(60.seconds) { p.server.acceptBidirectional() }
-            assertEquals(channel.id, peer.id, "the DCEP OPEN crossed and registered the peer's channel")
+            assertEquals(channel.stream, peer.stream, "the DCEP OPEN crossed and registered the peer's channel")
 
             // …while a one-byte USER message is still refused, which is what makes the above a carve-out
             // for control traffic rather than a gate that was never armed.

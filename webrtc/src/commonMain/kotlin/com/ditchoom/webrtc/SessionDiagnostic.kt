@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
+import com.ditchoom.webrtc.ice.MdnsHostName
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -126,6 +127,38 @@ public sealed interface SessionDiagnostic {
         public val cause: Throwable,
     ) : SessionDiagnostic {
         override fun toString(): String = "GatheringFailed($cause)"
+    }
+
+    /**
+     * The peer's offer met our own, which had no answer yet (glare), and ours was rolled back in favour of it, as a browser does. What our
+     * offer wanted is still to be had: [RtcPeerConnection.renegotiationNeeded] says when.
+     */
+    public data object LocalOfferRolledBack : SessionDiagnostic
+
+    /** The application's resolver threw instead of answering for [name], so the peer's candidate of that name is not used. */
+    public class NameLookupFailed(
+        public val name: MdnsHostName,
+        public val cause: Throwable,
+    ) : SessionDiagnostic {
+        override fun toString(): String = "NameLookupFailed($name, $cause)"
+    }
+
+    /**
+     * The application's advertiser threw instead of naming [address]. The candidate is left out, and its address is not told in place of
+     * the name.
+     */
+    public class NameAdvertisingFailed(
+        public val address: TransportAddress,
+        public val cause: Throwable,
+    ) : SessionDiagnostic {
+        override fun toString(): String = "NameAdvertisingFailed($address, $cause)"
+    }
+
+    /** Something inside threw where the session could go on without it, such as one step of closing it. The other steps were taken. */
+    public class InternalFailure(
+        public val cause: Throwable,
+    ) : SessionDiagnostic {
+        override fun toString(): String = "InternalFailure($cause)"
     }
 
     /**

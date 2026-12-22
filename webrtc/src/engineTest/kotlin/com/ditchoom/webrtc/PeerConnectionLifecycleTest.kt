@@ -52,7 +52,7 @@ class PeerConnectionLifecycleTest {
                     gathering = hostAt("10.0.0.9", 4000),
                 )
             val channel = pc.createDataChannel(DataChannelConfig(label = "early"))
-            pc.createOffer() // starts ICE; never connected (no peer)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer()) // starts ICE; never connected (no peer)
             pc.close()
 
             // Liveness: connectionState reaches Closed (does not hang at Connecting) — DEF-4.

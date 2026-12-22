@@ -5,6 +5,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.SystemEntropy
+import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidateGeneration
@@ -20,16 +21,18 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceCandidateLine
 import com.ditchoom.webrtc.ice.IceCredentials
 import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGeneration
 import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.IcePassword
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
+import com.ditchoom.webrtc.ice.MdnsHostName
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.ice.resolveHostCandidate
+import com.ditchoom.webrtc.sctp.datachannel.ChannelStream
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
@@ -38,44 +41,54 @@ import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
-import com.ditchoom.webrtc.sdp.DataChannelSection
+import com.ditchoom.webrtc.sdp.DescriptionEndpoint
+import com.ditchoom.webrtc.sdp.Fingerprint
+import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.JsepEvent
 import com.ditchoom.webrtc.sdp.JsepOutput
 import com.ditchoom.webrtc.sdp.JsepSession
-import com.ditchoom.webrtc.sdp.MediaDescription
 import com.ditchoom.webrtc.sdp.SdpParseResult
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SessionDescription
 import com.ditchoom.webrtc.sdp.SetupRole
 import com.ditchoom.webrtc.sdp.SignalingState
 import com.ditchoom.webrtc.sdp.TlsId
-import com.ditchoom.webrtc.sdp.TlsIdAttribute
 import com.ditchoom.webrtc.sdp.dataChannelSection
 import com.ditchoom.webrtc.sdp.fingerprints
 import com.ditchoom.webrtc.sdp.icePwd
 import com.ditchoom.webrtc.sdp.iceUfrag
-import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -87,13 +100,16 @@ import kotlin.time.Instant
  * session's only coroutine of any length; the others wait for something outside it (a gathering plan, a name lookup, the
  * application's network monitor).
  *
+ * [createOffer] and [createAnswer] write text and change nothing. Applying one of our descriptions begins what it announces, and a
+ * rollback undoes exactly that: see [Agreed], [Proposal] and [Announced], which between them hold all there is to a negotiation.
+ *
  * The offerer is ICE-controlling (RFC 8445 section 6.1.1). The DTLS role, and with it the SCTP role, follows `a=setup` (RFC 8842).
  *
  * Cancelling [scope] ends the session as [close] does: the peer is told, within [PeerConnectionConfig.gracefulShutdownTimeout].
  *
  * @param network where ends are opened and what the session waits on; also its clock.
  * @param gathering which ends, asked once per ICE generation.
- * @param dtls the certificate this session presents. One per connection.
+ * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  */
 @OptIn(ExternalRtcPeerConnectionImplementation::class)
 public class NativePeerConnection(
@@ -101,18 +117,8 @@ public class NativePeerConnection(
     private val network: IceNetwork,
     private val gathering: IceGatheringPolicy,
     private val dtls: PureKotlinDtls = PureKotlinDtls(),
-    private val config: PeerConnectionConfig = PeerConnectionConfig(),
+    private val config: PeerConnectionConfig = PeerConnectionConfig.Default,
 ) : RtcPeerConnection {
-    /** The part of the session that is on the wire. */
-    private sealed interface Wire {
-        data object NotStarted : Wire
-
-        class Started(
-            val machine: SessionMachine,
-            val loop: DatagramLoop,
-        ) : Wire
-    }
-
     /** What became of the data channels. */
     private sealed interface ChannelsUp {
         class Open(
@@ -123,20 +129,98 @@ public class NativePeerConnection(
         data object Never : ChannelsUp
     }
 
-    /** The DTLS role, once a description has settled it; it holds for the association's life (RFC 8842 section 5.5). */
-    private sealed interface Role {
-        data object Open : Role
+    /**
+     * Who we are to the peer: the certificate, and the `a=tls-id` (RFC 8842 section 5.3) of the one association a connection has. They are
+     * the same in every description, also after a rollback.
+     */
+    private class Identity(
+        val fingerprint: Fingerprint,
+        val tlsId: TlsId,
+    )
 
-        class Pinned(
+    /** Where the certificate's engine is. It has one owner at a time, who closes it. */
+    private sealed interface Certificate {
+        /** Made when the first description is written, because its fingerprint is in it. */
+        data object NotMade : Certificate
+
+        class AtHand(
+            val identity: Identity,
+            val engine: DtlsEngine,
+        ) : Certificate
+
+        class WithTheSession(
+            val identity: Identity,
+        ) : Certificate
+    }
+
+    /** A session on the wire: one machine on one loop, and the coroutines that wait for something outside it. */
+    private class Wire(
+        val machine: SessionMachine,
+        val loop: DatagramLoop,
+        val listener: Listener,
+    )
+
+    /** What the last completed exchange settled. A rollback leads back here. */
+    private sealed interface Agreed {
+        data object Nothing : Agreed
+
+        class Session(
+            val wire: Wire,
+            /** Our current ICE generation. */
+            val generation: IceGeneration,
             val role: DtlsRole,
-        ) : Role
+            val peer: PeerTerms,
+        ) : Agreed
+    }
+
+    /** What applying one of our descriptions began, and so what [undo] has to take back. */
+    private sealed interface Announced {
+        /** What was announced as ours. */
+        val generation: IceGeneration
+
+        /** What was agreed already: it began nothing. */
+        class Same(
+            session: Agreed.Session,
+        ) : Announced {
+            override val generation: IceGeneration = session.generation
+        }
+
+        /** The session itself. */
+        class FirstSession(
+            val wire: Wire,
+            override val generation: IceGeneration,
+        ) : Announced
+
+        /** One ICE generation beside the current one, for which [plan] is being made. */
+        class Restart(
+            val session: Agreed.Session,
+            override val generation: IceGeneration,
+            val plan: Job,
+        ) : Announced
+    }
+
+    /** The exchange in progress. */
+    private sealed interface Proposal {
+        data object None : Proposal
+
+        class OurOffer(
+            val announced: Announced,
+        ) : Proposal
+
+        /** It has begun nothing: its [peer] and the candidates [heard] for it wait for our answer. */
+        class TheirOffer(
+            val peer: PeerTerms,
+            val heard: List<TrickledCandidate>,
+        ) : Proposal
+
+        /** A provisional answer has settled the exchange, and [by] whoever gave it the final one is still to come. */
+        class Provisional(
+            val by: DescriptionEndpoint,
+        ) : Proposal
     }
 
     private val jsep = JsepSession()
     private val negotiationLock = Mutex()
-
-    /** This session's `a=tls-id` (RFC 8842 section 5.3), the same in every description: a changed one asks for a new association. */
-    private val localTlsId: TlsId = TlsId.fresh()
 
     private val _connectionState = MutableStateFlow<PeerConnectionState>(PeerConnectionState.New)
     override val connectionState: StateFlow<PeerConnectionState> get() = _connectionState
@@ -164,15 +248,23 @@ public class NativePeerConnection(
      */
     public val peerMessageLimit: StateFlow<PeerMessageLimit> get() = _peerMessageLimit
 
-    private val gathered = Channel<GatheredCandidate>(Channel.UNLIMITED)
-    private val localCandidateChannel = Channel<String>(Channel.UNLIMITED)
-    override val localIceCandidates: Flow<String> get() = localCandidateChannel.receiveAsFlow()
+    private class LocalCandidate(
+        val ufrag: Ufrag,
+        val line: String,
+    )
+
+    private val localCandidateChannel = Channel<LocalCandidate>(Channel.UNLIMITED)
+
+    /** The generations of ours that an applied description announces. A candidate of any other is not told, however long it waited. */
+    private val announcedUfrags = MutableStateFlow<Set<Ufrag>>(emptySet())
+
+    override val localIceCandidates: Flow<String>
+        get() = localCandidateChannel.receiveAsFlow().filter { it.ufrag in announcedUfrags.value }.map { it.line }
 
     // The opaque foundations a session with names publishes (see [publishedFoundationFor]).
     private val publishedFoundations = HashMap<Foundation, Foundation>()
 
     private val channelsUp = CompletableDeferred<ChannelsUp>()
-    private val ended = CompletableDeferred<Remaining>()
 
     override val incomingDataChannels: Flow<Connection<DataChannelPayload>> =
         flow {
@@ -192,7 +284,17 @@ public class NativePeerConnection(
         }
 
     private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
-    override val renegotiationNeeded: Flow<Unit> get() = renegotiationChannel.receiveAsFlow()
+    private val owed = MutableStateFlow(Owed.Nothing)
+
+    /** An offer can only be made in stable, so that is when it is asked for, if nothing has settled it by then. */
+    override val renegotiationNeeded: Flow<Unit>
+        get() =
+            renegotiationChannel.receiveAsFlow().filter {
+                signalingState.first { it == SignalingState.Stable || it == SignalingState.Closed } == SignalingState.Stable &&
+                    owed.value == Owed.Restart
+            }
+
+    private enum class Owed { Nothing, Restart }
 
     // Buffered from the start, so that nothing said during the first negotiation is missed; bounded, because the peer can cause them.
     private val diagnosticChannel = Channel<SessionDiagnostic>(DIAGNOSTIC_BUFFER, BufferOverflow.DROP_OLDEST)
@@ -206,55 +308,80 @@ public class NativePeerConnection(
     private val pendingChannels = Channel<PendingChannel>(Channel.UNLIMITED)
 
     // Negotiation state: touched only under [negotiationLock].
-    private var wire: Wire = Wire.NotStarted
-    private var role: Role = Role.Open
-    private val pendingRemoteCandidates = mutableListOf<TrickledCandidate>()
-    private var closed = false
-    private var negotiationIntent: NegotiationIntent = NegotiationIntent.Fresh
-    private var remoteSetup: RemoteSetup = RemoteSetup.NotDeclared
-    private var remoteFingerprint: PromisedFingerprint = PromisedFingerprint.Missing
-    private var remoteIceCredentials: RemoteIceCredentials = RemoteIceCredentials.NotReceived
-    private var remoteTlsId: RemoteTlsId = RemoteTlsId.NotDeclared
+    private var agreed: Agreed = Agreed.Nothing
+    private var proposal: Proposal = Proposal.None
+    private var certificate: Certificate = Certificate.NotMade
+
+    /** What the next description that begins something will announce: until it is applied, a draft in as many texts as were written. */
+    private var nextGeneration: IceGeneration = IceGeneration.fresh()
+
+    /** The generations [restartIce] wants replaced; an offer that announces one of them restarts instead. */
+    private var unwanted: Set<Ufrag> = emptySet()
+
+    /** Candidates of the peer's that came before any description of its was settled. */
+    private val early = mutableListOf<TrickledCandidate>()
 
     // ------------------------------------------------------------------------------------------------ the wire
 
-    private val events =
-        object : SessionEvents {
-            override fun onState(state: PeerConnectionState) {
-                _connectionState.value = state
-            }
+    /** Hears one [SessionMachine], on its loop. */
+    private inner class Listener(
+        /** Parent of the coroutines beside the loop. What fails in one of them does not touch the others or the application's scope. */
+        val helpers: CompletableJob,
+    ) : SessionEvents {
+        private var voice = Voice.Heard
 
-            override fun onGathered(candidate: GatheredCandidate) {
-                gathered.trySend(candidate)
-            }
+        val ended = CompletableDeferred<Remaining>()
+        val gathered = Channel<GatheredCandidate>(Channel.UNLIMITED)
 
-            override fun onDiagnostic(diagnostic: SessionDiagnostic) = report(diagnostic)
-
-            override fun onChannels(channels: DataChannelMachine) {
-                channelsUp.complete(ChannelsUp.Open(channels))
-            }
-
-            override fun onOver(
-                last: PeerConnectionState,
-                remaining: Remaining,
-            ) {
-                over(last)
-                ended.complete(remaining)
-            }
+        /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
+        fun silence() {
+            voice = Voice.Silenced
         }
 
-    /** Nothing more happens in this session: whoever waits for something from it is told. */
+        override fun onState(state: PeerConnectionState) {
+            if (voice == Voice.Heard) _connectionState.value = state
+        }
+
+        override fun onGathered(candidate: GatheredCandidate) {
+            gathered.trySend(candidate)
+        }
+
+        override fun onDiagnostic(diagnostic: SessionDiagnostic) {
+            if (voice == Voice.Heard) report(diagnostic)
+        }
+
+        override fun onChannels(channels: DataChannelMachine) {
+            channelsUp.complete(ChannelsUp.Open(channels))
+        }
+
+        override fun onOver(
+            last: PeerConnectionState,
+            remaining: Remaining,
+        ) {
+            helpers.cancel()
+            if (voice == Voice.Heard) over(last)
+            ended.complete(remaining)
+        }
+    }
+
+    private enum class Voice { Heard, Silenced }
+
+    private val finished = CompletableDeferred<Unit>()
+
+    /** Nothing more happens in this connection: whoever waits for something from it is told. */
     private fun over(last: PeerConnectionState) {
+        finished.complete(Unit)
         channelsUp.complete(ChannelsUp.Never)
-        gathered.close()
         localCandidateChannel.close()
+        renegotiationChannel.close()
         pendingChannels.close()
         while (true) (pendingChannels.tryReceive().getOrNull() ?: break).fail(SctpClosedException(null))
         _connectionState.value = last
+        _signalingState.value = SignalingState.Closed
     }
 
-    /** Runs [action] on the loop and waits for its answer. @throws SctpClosedException when the loop has ended. */
-    private suspend fun <T> Wire.Started.onLoop(action: SessionMachine.(DatagramHost, Nanos) -> T): T {
+    /** Runs [action] on the loop and waits for its answer. @throws JsepStateException ([JsepError.SessionClosed]) when the loop has ended. */
+    private suspend fun <T> Wire.onLoop(action: SessionMachine.(DatagramHost, Nanos) -> T): T {
         val done = CompletableDeferred<T>()
         loop.post(
             object : LoopCommand {
@@ -267,7 +394,7 @@ public class NativePeerConnection(
                 }
 
                 override fun ended() {
-                    done.completeExceptionally(SctpClosedException(null))
+                    done.completeExceptionally(JsepStateException(JsepError.SessionClosed))
                 }
             },
         )
@@ -275,57 +402,118 @@ public class NativePeerConnection(
     }
 
     /** Runs [action] on the loop after what was posted before it; nothing when the loop has ended. */
-    private fun Wire.Started.post(action: SessionMachine.() -> Unit) = loop.post(LoopCommand { _, _ -> machine.action() })
+    private fun Wire.post(action: SessionMachine.() -> Unit) = loop.post(LoopCommand { _, _ -> machine.action() })
 
-    private fun start(role: IceRole): Wire.Started {
-        when (val w = wire) {
-            is Wire.Started -> return w
-            Wire.NotStarted -> Unit
+    /**
+     * Runs [block] beside the loop, until it is done or the session is over. What the application's code throws in it goes to [failed]. Its
+     * own time limits are among that: only a cancellation of the session's is one.
+     */
+    private fun Wire.helper(
+        failed: (Throwable) -> Unit,
+        block: suspend () -> Unit,
+    ): Job =
+        CoroutineScope(scope.coroutineContext + listener.helpers).launch {
+            guarded(failed) { block() }
         }
-        if (closed) throw SctpClosedException(null)
+
+    private suspend inline fun guarded(
+        failed: (Throwable) -> Unit,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            currentCoroutineContext().ensureActive()
+            failed(threw)
+        }
+    }
+
+    /** Puts the session on the wire, with [nextGeneration] as its first. */
+    private suspend fun begin(role: IceRole): Announced.FirstSession {
+        val own = certificate as? Certificate.AtHand ?: throw JsepStateException(JsepError.NotOurDescription)
+        val generation = nextGeneration
         val port = network.enter()
+        val listener = Listener(SupervisorJob(scope.coroutineContext[Job]))
         lateinit var machine: SessionMachine
         _connectionState.value = PeerConnectionState.Connecting
         val loop =
-            driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
-                machine = SessionMachine(port, loop, role, config, dtls, events)
-                Driven(machine, machine)
+            try {
+                driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
+                    machine = SessionMachine(port, loop, role, generation, config, own.engine, dtls.config, listener)
+                    Driven(machine, machine)
+                }
+            } catch (
+                @Suppress("TooGenericExceptionCaught") threw: Throwable,
+            ) {
+                listener.helpers.cancel()
+                _connectionState.value = PeerConnectionState.New
+                throw threw
             }
-        val started = Wire.Started(machine, loop)
-        wire = started
-        gather(started)
-        scope.launch { for (candidate in gathered) signal(candidate) }
-        scope.launch { bindPendingChannels() }
+        certificate = Certificate.WithTheSession(own.identity)
+        nextGeneration = IceGeneration.fresh()
+        val wire = Wire(machine, loop, listener)
+        announcedUfrags.update { it + generation.credentials.ufrag }
+        wire.helper(::report) { for (candidate in listener.gathered) signal(candidate) }
+        wire.helper(::report) { bindPendingChannels() }
         when (val policy = config.iceRestartPolicy) {
             IceRestartPolicy.Manual -> Unit
-            is IceRestartPolicy.OnNetworkChange -> scope.launch { watchNetwork(started, policy.monitor) }
+            is IceRestartPolicy.OnNetworkChange ->
+                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor) }
         }
-        for (trickled in pendingRemoteCandidates) addRemoteCandidateLine(started, trickled)
-        pendingRemoteCandidates.clear()
-        return started
+        gather(wire, wire.onLoop { _, _ -> gathering.round })
+        return Announced.FirstSession(wire, generation)
     }
 
-    /** Asks for a plan and has it carried out, for the ICE generation that is current when this is called. */
-    private fun gather(session: Wire.Started) {
-        val round = CompletableDeferred<GatheringRound>()
-        session.post { round.complete(gathering.round) }
-        scope.launch {
-            val plan =
-                try {
-                    gathering.plan()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (
-                    @Suppress("TooGenericExceptionCaught") e: Exception,
-                ) {
-                    // The application's code: its failure is this generation's candidates, not the application's scope.
-                    report(SessionDiagnostic.GatheringFailed(e))
-                    val unanswered = round.await()
-                    session.post { gathering.gatherNothing(unanswered) }
-                    return@launch
-                }
-            val asked = round.await()
-            session.loop.post(LoopCommand { host, _ -> session.machine.gathering.gather(plan, asked, host) })
+    private fun report(threw: Throwable) = report(SessionDiagnostic.InternalFailure(threw))
+
+    /** Asks for a plan and has it carried out for the generation of [round]. */
+    private fun gather(
+        wire: Wire,
+        round: GatheringRound,
+    ): Job =
+        wire.helper(
+            // The application's code: its failure is this generation's candidates, not the application's scope.
+            failed = {
+                report(SessionDiagnostic.GatheringFailed(it))
+                wire.post { gathering.gatherNothing(round) }
+            },
+        ) {
+            val plan = gathering.plan()
+            wire.loop.post(LoopCommand { host, _ -> wire.machine.gathering.gather(plan, round, host) })
+        }
+
+    /** Takes back what applying the description of [announced] began, and nothing else. */
+    private suspend fun undo(announced: Announced) {
+        when (announced) {
+            is Announced.Same -> Unit
+            is Announced.FirstSession -> {
+                val wire = announced.wire
+                val engine =
+                    wire.onLoop { _, _ ->
+                        wire.listener.silence()
+                        giveBackEngine()
+                    }
+                certificate = Certificate.AtHand(identity(), engine)
+                wire.end()
+                _connectionState.value = PeerConnectionState.New
+            }
+            is Announced.Restart -> {
+                announced.plan.cancel()
+                announced.session.wire.onLoop { host, now -> withdrawRestart(host, now) }
+            }
+        }
+        if (announced !is Announced.Same) announcedUfrags.update { it - announced.generation.credentials.ufrag }
+    }
+
+    /** Ends the session and returns when its peer has been told and its host ends are closed. */
+    private suspend fun Wire.end() {
+        loop.stop()
+        // Relays a server is slow to take back are not the application's to wait for.
+        when (listener.ended.await()) {
+            Remaining.Nothing -> loop.join()
+            Remaining.RelaysReturning -> Unit
         }
     }
 
@@ -336,133 +524,361 @@ public class NativePeerConnection(
         }
     }
 
+    // ------------------------------------------------------------------------------------------------ what a description says
+
+    /** What the session is by the descriptions applied so far. */
+    private val announced: Announced?
+        get() =
+            when (val p = proposal) {
+                is Proposal.OurOffer -> p.announced
+                Proposal.None, is Proposal.TheirOffer, is Proposal.Provisional ->
+                    when (val a = agreed) {
+                        Agreed.Nothing -> null
+                        is Agreed.Session -> Announced.Same(a)
+                    }
+            }
+
+    private fun identity(): Identity =
+        when (val c = certificate) {
+            Certificate.NotMade -> {
+                val engine = dtls.newEngine()
+                val identity = Identity(Fingerprint("sha-256", engine.localFingerprint.sdpValue), TlsId.fresh())
+                certificate = Certificate.AtHand(identity, engine)
+                identity
+            }
+            is Certificate.AtHand -> c.identity
+            is Certificate.WithTheSession -> c.identity
+        }
+
+    /** What an offer written now announces, whether it has begun or not. */
+    private fun offered(): IceGeneration {
+        val current = announced?.generation
+        return if (current != null && current.credentials.ufrag !in unwanted) current else nextGeneration
+    }
+
+    /** What the answer to [offer] announces: a new generation exactly when the peer restarted (RFC 9429 section 5.3.1). */
+    private fun answered(offer: PeerTerms): IceGeneration =
+        when (val a = agreed) {
+            Agreed.Nothing -> nextGeneration
+            is Agreed.Session -> if (offer.restartSince(a.peer)) nextGeneration else a.generation
+        }
+
+    /** Begins what one of our descriptions announces with [credentials], if it is anything new. */
+    private suspend fun announce(
+        credentials: IceCredentials,
+        role: IceRole,
+    ): Announced =
+        when (val a = agreed) {
+            Agreed.Nothing -> begin(role)
+            is Agreed.Session ->
+                when (credentials) {
+                    a.generation.credentials -> Announced.Same(a)
+                    nextGeneration.credentials -> {
+                        val generation = nextGeneration
+                        nextGeneration = IceGeneration.fresh()
+                        announcedUfrags.update { it + generation.credentials.ufrag }
+                        val round = a.wire.onLoop { host, now -> restart(generation, host, now) }
+                        Announced.Restart(a, generation, gather(a.wire, round))
+                    }
+                    else -> throw JsepStateException(JsepError.NotOurDescription)
+                }
+        }
+
     // ------------------------------------------------------------------------------------------------ RtcPeerConnection
 
-    override suspend fun createOffer(): String =
+    /**
+     * One step of the negotiation. It is not left half done: a caller that is cancelled is cancelled before it or after it.
+     *
+     * @throws JsepStateException ([JsepError.SessionClosed]) when the connection is closed, by whoever.
+     */
+    private suspend fun <T> negotiate(step: suspend () -> T): T =
         negotiationLock.withLock {
-            val session = start(IceRole.Controlling)
-            val credentials =
-                when (negotiationIntent) {
-                    NegotiationIntent.Fresh -> session.onLoop { _, _ -> agent.localCredentials }
-                    NegotiationIntent.IceRestart -> restart(session)
-                }
+            if (finished.isCompleted) jsep.handle(JsepEvent.Close, JSEP_TIME)
+            if (jsep.signalingState == SignalingState.Closed) throw JsepStateException(JsepError.SessionClosed)
+            withContext(NonCancellable) { step() }
+        }
+
+    private fun refusedIn(type: SdpType): Nothing =
+        throw JsepStateException(JsepError.InvalidTransition(jsep.signalingState, DescriptionEndpoint.Local, type))
+
+    override suspend fun createOffer(): String =
+        negotiate {
+            when (proposal) {
+                Proposal.None, is Proposal.OurOffer -> Unit
+                is Proposal.TheirOffer, is Proposal.Provisional -> refusedIn(SdpType.Offer)
+            }
             // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
-            jsep.createOffer(localParams(credentials, SetupRole.ActPass)).toText()
+            jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
         }
 
     override suspend fun createAnswer(): String =
-        negotiationLock.withLock {
-            val session = start(IceRole.Controlled)
-            // The answerer chooses the a=setup that complements the offer's (RFC 8842 §5.1.2): an
-            // actpass/passive offer → we are active (DTLS/SCTP client); an active offer → we are passive
-            // (server). The chosen setup goes into the answer AND fixes our role.
-            //
-            // …with one exception, which only a SUBSEQUENT offer can reach: `actpass` leaves the choice to
-            // the answerer, and once this association has pinned a role there is no choice left to make.
-            // RFC 8842 §5.5 has an offerer that wants to keep its DTLS association re-offer `actpass` —
-            // continuity is signaled by the UNCHANGED fingerprint, not by the setup value (it is exactly
-            // what our own [createOffer] does) — so re-running the initial-offer rule on one would answer
-            // `active` and claim a role the association already gave away, which [resolveRole] then
-            // (correctly) refuses as a role change. RFC 8445 §9 is explicit that an ICE restart does not
-            // redetermine roles; keeping ours is what makes a PEER-INITIATED restart answerable at all.
-            // An offer that explicitly declares `active`/`passive` is untouched by this — that peer is
-            // asking for a specific role rather than leaving it open, and a flip there is still refused.
-            val ourSetup =
-                when (val declared = remoteSetup) {
-                    is RemoteSetup.Declared ->
-                        when (declared.role) {
-                            SetupRole.Active -> SetupRole.Passive
-                            SetupRole.Passive -> SetupRole.Active
-                            SetupRole.ActPass -> pinnedSetup() ?: SetupRole.Active
-                            // `holdconn` names an offerer that has not chosen yet (RFC 4145 §4); there is
-                            // nothing to complement, so it falls to the same default an undeclared setup does.
-                            SetupRole.HoldConn -> SetupRole.Active
-                        }
-                    RemoteSetup.NotDeclared -> SetupRole.Active
+        negotiate {
+            val text =
+                when (val p = proposal) {
+                    is Proposal.TheirOffer -> localParams(answered(p.peer), setupFor(p.peer))
+                    is Proposal.Provisional -> {
+                        val session = agreed as? Agreed.Session
+                        if (p.by == DescriptionEndpoint.Remote || session == null) refusedIn(SdpType.Answer)
+                        localParams(session.generation, session.role.asSetup())
+                    }
+                    Proposal.None, is Proposal.OurOffer -> refusedIn(SdpType.Answer)
                 }
-            val credentials = session.onLoop { _, _ -> agent.localCredentials }
-            val answer = jsep.createAnswer(localParams(credentials, ourSetup)).toText()
-            pinRole(if (ourSetup == SetupRole.Active) DtlsRole.Client else DtlsRole.Server)
-            answer
+            jsep.createAnswer(text).toText()
         }
 
-    override suspend fun restartIce(): Unit = negotiationLock.withLock { requestIceRestart() }
-
     /**
-     * Swaps the ICE generation and gathers for the new one; the answer is its credentials, for the description about to be made.
-     * Both ways into a restart come here: our own [restartIce] and an offer in which the peer has restarted.
+     * The `a=setup` that complements the offer's (RFC 8842 section 5.3): passive to an active peer, active to any other. An association
+     * that exists keeps its roles, and an offer of `actpass` leaves them to us, so then the answer repeats ours; it is what an offerer
+     * that wants to keep the association sends (section 5.5), and what makes a restart of the peer's answerable. A peer that insists on
+     * the other role gets the complement, and its description is refused when it settles.
      */
-    private suspend fun restart(session: Wire.Started): IceCredentials {
-        negotiationIntent = NegotiationIntent.Fresh
-        val credentials = session.onLoop { host, now -> restart(host, now) }
-        gather(session)
-        return credentials
+    private fun setupFor(offer: PeerTerms): SetupRole {
+        val declared = offer.setup
+        val session = agreed
+        return when {
+            declared is PeerTerms.Declared.As && declared.value == SetupRole.Active -> SetupRole.Passive
+            declared is PeerTerms.Declared.As && declared.value == SetupRole.Passive -> SetupRole.Active
+            session is Agreed.Session -> session.role.asSetup()
+            else -> SetupRole.Active
+        }
     }
+
+    private fun DtlsRole.asSetup(): SetupRole = if (this == DtlsRole.Client) SetupRole.Active else SetupRole.Passive
+
+    override suspend fun restartIce(): Unit = negotiationLock.withLock { requestIceRestart() }
 
     override suspend fun setLocalDescription(
         type: SdpType,
         sdp: String,
     ): Unit =
-        negotiationLock.withLock {
-            val applied = AppliedSdpType.of(type)
-            if (applied == null) {
-                applyJsep(JsepEvent.SetLocalDescription.Rollback)
-                // The offer that is rolled back may have advertised a new ICE generation, which goes with it.
-                (wire as? Wire.Started)?.onLoop { host, now -> gathering.rollback(host, now) }
-            } else {
-                applyJsep(JsepEvent.SetLocalDescription.Apply(applied, parseOrThrow(sdp)))
+        negotiate {
+            when (val applied = AppliedSdpType.of(type)) {
+                null -> rollBack(JsepEvent.SetLocalDescription.Rollback)
+                else -> {
+                    val description = parseOrThrow(sdp)
+                    val event = JsepEvent.SetLocalDescription.Apply(applied, description)
+                    val credentials = description.iceCredentials()
+                    when (applied) {
+                        AppliedSdpType.Offer -> applyOurOffer(credentials, event)
+                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer -> applyOurAnswer(credentials, description.transportSetup(), event)
+                    }
+                }
             }
         }
+
+    private suspend fun applyOurOffer(
+        credentials: IceCredentials?,
+        event: JsepEvent.SetLocalDescription.Apply,
+    ) {
+        val pending =
+            when (val p = proposal) {
+                Proposal.None -> null
+                is Proposal.OurOffer -> p.announced
+                is Proposal.TheirOffer, is Proposal.Provisional -> return applyJsep(event)
+            }
+        if (credentials == null) throw JsepStateException(JsepError.NotOurDescription)
+        if (pending != null && pending.generation.credentials == credentials) return applyJsep(event)
+        if (!mayAnnounce(credentials)) throw JsepStateException(JsepError.NotOurDescription)
+        if (pending != null) rollBack(JsepEvent.SetLocalDescription.Rollback)
+        proposal = Proposal.OurOffer(announce(credentials, IceRole.Controlling))
+        applyJsep(event)
+    }
+
+    /** Whether [credentials] are those of a generation that has begun or can begin now. */
+    private fun mayAnnounce(credentials: IceCredentials): Boolean =
+        credentials == nextGeneration.credentials || credentials == (agreed as? Agreed.Session)?.generation?.credentials
+
+    private suspend fun applyOurAnswer(
+        credentials: IceCredentials?,
+        setup: SetupRole?,
+        event: JsepEvent.SetLocalDescription.Apply,
+    ) {
+        val role =
+            when (setup) {
+                SetupRole.Active -> DtlsRole.Client
+                SetupRole.Passive -> DtlsRole.Server
+                SetupRole.ActPass, SetupRole.HoldConn, null -> null
+            }
+        when (val p = proposal) {
+            is Proposal.TheirOffer -> {
+                // The answer to an offer that was rolled back, or that another one replaced, can be told by these two.
+                val expected = answered(p.peer).credentials
+                if (role == null || credentials != expected || !complements(role, p.peer)) {
+                    throw JsepStateException(JsepError.NotOurDescription)
+                }
+                settle(announce(expected, IceRole.Controlled), p.peer, p.heard, role)
+            }
+            is Proposal.Provisional -> {
+                val session = agreed as? Agreed.Session
+                if (p.by == DescriptionEndpoint.Remote || session == null) return applyJsep(event)
+                if (role != session.role || credentials != session.generation.credentials) {
+                    throw JsepStateException(JsepError.NotOurDescription)
+                }
+            }
+            Proposal.None, is Proposal.OurOffer -> return applyJsep(event)
+        }
+        answeredWith(event.type, DescriptionEndpoint.Local)
+        applyJsep(event)
+        askWhenOwed()
+    }
+
+    private fun complements(
+        ours: DtlsRole,
+        offer: PeerTerms,
+    ): Boolean =
+        when (val declared = offer.setup) {
+            PeerTerms.Declared.Not -> true
+            is PeerTerms.Declared.As ->
+                when (declared.value) {
+                    SetupRole.Active -> ours == DtlsRole.Server
+                    SetupRole.Passive -> ours == DtlsRole.Client
+                    SetupRole.ActPass, SetupRole.HoldConn -> true
+                }
+        }
+
+    private fun answeredWith(
+        type: AppliedSdpType,
+        by: DescriptionEndpoint,
+    ) {
+        proposal = if (type == AppliedSdpType.PrAnswer) Proposal.Provisional(by) else Proposal.None
+    }
 
     override suspend fun setRemoteDescription(
         type: SdpType,
         sdp: String,
     ): Unit =
-        negotiationLock.withLock {
-            val applied = AppliedSdpType.of(type)
-            if (applied == null) {
-                applyJsep(JsepEvent.SetRemoteDescription.Rollback)
-            } else {
-                val description = parseOrThrow(sdp) // before anything is started
-                if (applied == AppliedSdpType.Offer) start(IceRole.Controlled)
-                applyJsep(JsepEvent.SetRemoteDescription.Apply(applied, description))
-                ingestRemote(applied, description)
-                // The answer names the peer's role, and ours is the other one.
-                if (applied == AppliedSdpType.Answer) pinRole(if (remoteSetupIsActive()) DtlsRole.Server else DtlsRole.Client)
+        negotiate {
+            when (val applied = AppliedSdpType.of(type)) {
+                null -> rollBack(JsepEvent.SetRemoteDescription.Rollback)
+                else -> {
+                    val description = parseOrThrow(sdp)
+                    val peer = PeerTerms.of(description)
+                    val event = JsepEvent.SetRemoteDescription.Apply(applied, description)
+                    when (applied) {
+                        AppliedSdpType.Offer -> applyTheirOffer(peer, event)
+                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer -> applyTheirAnswer(peer, event)
+                    }
+                }
             }
         }
 
-    private fun remoteSetupIsActive(): Boolean =
-        when (val declared = remoteSetup) {
-            is RemoteSetup.Declared -> declared.role == SetupRole.Active
-            RemoteSetup.NotDeclared -> false
-        }
-
-    /** The `a=setup` value of the role this association already has; none before the first negotiation. */
-    private fun pinnedSetup(): SetupRole? =
-        when (val r = role) {
-            Role.Open -> null
-            is Role.Pinned -> if (r.role == DtlsRole.Client) SetupRole.Active else SetupRole.Passive
-        }
-
-    /**
-     * Settles our DTLS role, and with it starts the secured half of the session. The first role stands: a later description that
-     * implies the other one asks for a new association, which this session refuses (RFC 8842 section 5.5).
-     */
-    private suspend fun pinRole(wanted: DtlsRole) {
-        val session = wire as? Wire.Started ?: return
-        when (val r = role) {
-            Role.Open -> {
-                role = Role.Pinned(wanted)
-                val promised = remoteFingerprint
-                session.post { secure(wanted, promised) }
+    /** Keeps the peer's offer until our answer is applied. An offer of ours that has no answer yet gives way to it, as in a browser. */
+    private suspend fun applyTheirOffer(
+        peer: PeerTerms,
+        event: JsepEvent.SetRemoteDescription.Apply,
+    ) {
+        val heard =
+            when (val p = proposal) {
+                Proposal.None -> emptyList()
+                // The same offer again keeps what was heard for it; another one replaces it.
+                is Proposal.TheirOffer -> if (p.peer.credentials == peer.credentials) p.heard else emptyList()
+                is Proposal.OurOffer -> {
+                    undo(p.announced)
+                    emptyList()
+                }
+                is Proposal.Provisional -> return applyJsep(event)
             }
-            is Role.Pinned -> if (r.role != wanted) refuse(DtlsFailureReason.RoleChangeOnRenegotiation)
+        proposal = Proposal.TheirOffer(peer, heard)
+        applyJsep(event)
+    }
+
+    private suspend fun applyTheirAnswer(
+        peer: PeerTerms,
+        event: JsepEvent.SetRemoteDescription.Apply,
+    ) {
+        val announced =
+            when (val p = proposal) {
+                is Proposal.OurOffer -> p.announced
+                is Proposal.Provisional -> if (p.by == DescriptionEndpoint.Remote) this.announced else null
+                Proposal.None, is Proposal.TheirOffer -> null
+            } ?: return applyJsep(event)
+        settle(announced, peer, heard = emptyList(), ourRoleAgainst(peer))
+        answeredWith(event.type, DescriptionEndpoint.Remote)
+        applyJsep(event)
+        askWhenOwed()
+    }
+
+    /** The answer names the peer's role, and ours is the other one. One that says nothing keeps the roles there are. */
+    private fun ourRoleAgainst(answer: PeerTerms): DtlsRole {
+        val session = agreed
+        return when (val declared = answer.setup) {
+            is PeerTerms.Declared.As -> if (declared.value == SetupRole.Active) DtlsRole.Server else DtlsRole.Client
+            PeerTerms.Declared.Not -> if (session is Agreed.Session) session.role else DtlsRole.Client
         }
     }
 
-    private suspend fun refuse(reason: DtlsFailureReason) {
-        (wire as? Wire.Started)?.onLoop { _, _ -> fail(PeerConnectionFailureReason.Dtls(reason)) }
+    private suspend fun rollBack(event: JsepEvent) {
+        when (val p = proposal) {
+            is Proposal.OurOffer -> undo(p.announced)
+            is Proposal.TheirOffer -> Unit
+            Proposal.None, is Proposal.Provisional -> return applyJsep(event)
+        }
+        proposal = Proposal.None
+        applyJsep(event)
+        askWhenOwed()
+    }
+
+    /**
+     * An offer has its answer: what our description [announced] is the session's now, and what the peer said reaches it. The first
+     * association starts its handshake; a later exchange that asks for another one is refused, and fails the session (RFC 8842).
+     */
+    private suspend fun settle(
+        announced: Announced,
+        peer: PeerTerms,
+        heard: List<TrickledCandidate>,
+        role: DtlsRole,
+    ) {
+        val before =
+            when (announced) {
+                is Announced.Same -> agreed
+                is Announced.FirstSession -> Agreed.Nothing
+                is Announced.Restart -> announced.session
+            }
+        val session =
+            when (before) {
+                Agreed.Nothing -> Agreed.Session((announced as Announced.FirstSession).wire, announced.generation, role, peer)
+                is Agreed.Session -> Agreed.Session(before.wire, announced.generation, before.role, peer.after(before.peer))
+            }
+        val wire = session.wire
+        agreed = session
+        announcedUfrags.value = setOf(session.generation.credentials.ufrag)
+        wire.post { agent.setRemoteCredentials(peer.credentials) }
+        when (before) {
+            Agreed.Nothing -> wire.post { secure(role, peer.fingerprints.promised) }
+            is Agreed.Session ->
+                contradiction(before, role, session.peer)?.let { reason ->
+                    wire.post { fail(PeerConnectionFailureReason.Dtls(reason)) }
+                }
+        }
+        when (val limit = peer.messageLimit) {
+            // A description without a data channel section says nothing about the association and changes nothing.
+            PeerTerms.Declared.Not -> Unit
+            is PeerTerms.Declared.As -> {
+                _peerMessageLimit.value = limit.value
+                wire.post { setPeerMessageLimit(limit.value) }
+            }
+        }
+        for (line in peer.candidates) addRemoteCandidate(wire, trickled(line, CandidateGeneration.Tagged(peer.credentials.ufrag)))
+        for (candidate in early + heard) addRemoteCandidate(wire, candidate)
+        early.clear()
+    }
+
+    /** What in these terms cannot be had from the association there is. */
+    private fun contradiction(
+        before: Agreed.Session,
+        role: DtlsRole,
+        peer: PeerTerms,
+    ): DtlsFailureReason? {
+        val had = before.peer.tlsId
+        val has = peer.tlsId
+        return when {
+            had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value ->
+                DtlsFailureReason.NewAssociationRequested
+            peer.fingerprints.promised == PromisedFingerprint.Missing -> DtlsFailureReason.FingerprintMissing
+            peer.fingerprints != before.peer.fingerprints -> DtlsFailureReason.NewAssociationRequested
+            role != before.role -> DtlsFailureReason.RoleChangeOnRenegotiation
+            else -> null
+        }
     }
 
     override suspend fun addIceCandidate(
@@ -470,29 +886,52 @@ public class NativePeerConnection(
         generation: CandidateGeneration,
     ): Unit =
         negotiationLock.withLock {
-            val trickled = TrickledCandidate(candidate, generation)
-            when (val w = wire) {
-                Wire.NotStarted -> pendingRemoteCandidates += trickled
-                is Wire.Started -> addRemoteCandidateLine(w, trickled)
+            val trickled = trickled(candidate, generation)
+            val p = proposal
+            // A candidate for the offer that waits for our answer goes the way of that offer.
+            val forTheirOffer = p is Proposal.TheirOffer && trickled.mayBelongTo(p.peer.credentials.ufrag)
+            when (val a = agreed) {
+                Agreed.Nothing ->
+                    when {
+                        finished.isCompleted -> Unit // late, and of no use to anyone
+                        p is Proposal.TheirOffer && forTheirOffer -> proposal = Proposal.TheirOffer(p.peer, p.heard + trickled)
+                        else -> early += trickled
+                    }
+                is Agreed.Session -> {
+                    val waits = p is Proposal.TheirOffer && forTheirOffer && p.peer.restartSince(a.peer)
+                    if (waits) proposal = Proposal.TheirOffer((p as Proposal.TheirOffer).peer, p.heard + trickled)
+                    // One that names no generation may as well be a late one of the current.
+                    if (!waits || trickled.generation == CandidateGeneration.Untagged) addRemoteCandidate(a.wire, trickled)
+                }
             }
         }
 
+    private fun trickled(
+        line: String,
+        explicit: CandidateGeneration,
+    ): TrickledCandidate {
+        val parsed = IceCandidateLine.parseLine(line)
+        val onTheLine =
+            when (parsed) {
+                is CandidateParse.Parsed -> parsed.generation
+                is CandidateParse.MdnsHost -> parsed.generation
+                CandidateParse.Reject -> CandidateGeneration.Untagged
+            }
+        return TrickledCandidate(parsed, generationOf(explicit, onTheLine))
+    }
+
     /** Gives the agent a remote candidate, after looking its name up if it has one. A line that cannot be read is ignored. */
-    private fun addRemoteCandidateLine(
-        session: Wire.Started,
+    private fun addRemoteCandidate(
+        wire: Wire,
         trickled: TrickledCandidate,
     ) {
-        when (val parsed = IceCandidateLine.parseLine(trickled.line)) {
-            is CandidateParse.Parsed -> {
-                val generation = generationOf(trickled.generation, parsed.generation)
-                session.post { agent.addRemoteCandidate(parsed.candidate, generation) }
-            }
-            is CandidateParse.MdnsHost -> {
-                val generation = generationOf(trickled.generation, parsed.generation)
-                scope.launch {
-                    config.mdnsResolver.resolveHostCandidate(parsed)?.let { session.post { agent.addRemoteCandidate(it, generation) } }
+        when (val parsed = trickled.parsed) {
+            is CandidateParse.Parsed -> wire.post { agent.addRemoteCandidate(parsed.candidate, trickled.generation) }
+            is CandidateParse.MdnsHost ->
+                wire.helper({ report(SessionDiagnostic.NameLookupFailed(MdnsHostName(parsed.hostname), it)) }) {
+                    val resolved = config.mdnsResolver.resolveHostCandidate(parsed)
+                    if (resolved != null) wire.post { agent.addRemoteCandidate(resolved, trickled.generation) }
                 }
-            }
             CandidateParse.Reject -> Unit
         }
     }
@@ -533,11 +972,14 @@ public class NativePeerConnection(
         ) : Publication
     }
 
-    private suspend fun signal(gathered: GatheredCandidate) {
+    private suspend fun signal(gathered: GatheredCandidate) =
+        guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered) }
+
+    private suspend fun publish(gathered: GatheredCandidate) {
         when (val publication = publicationOf(gathered)) {
             is Publication.Send -> {
                 val line = IceCandidateLine.format(gathered.candidate, localGenerationOf(gathered.ufrag), publication.privacy)
-                localCandidateChannel.trySend(line)
+                localCandidateChannel.trySend(LocalCandidate(gathered.ufrag, line))
             }
             is Publication.Withhold -> {
                 val notice = IceGatheringNotice.HostNameUnavailable(gathered.candidate.address, publication.why)
@@ -620,24 +1062,18 @@ public class NativePeerConnection(
 
     override suspend fun close(): Unit =
         negotiationLock.withLock {
-            if (closed) return@withLock
-            closed = true
-            jsep.handle(JsepEvent.Close, JSEP_TIME)
-            when (val w = wire) {
-                Wire.NotStarted -> {
-                    dtls.take().close()
-                    over(PeerConnectionState.Closed)
+            withContext(NonCancellable) {
+                jsep.handle(JsepEvent.Close, JSEP_TIME)
+                when (val current = announced) {
+                    null -> Unit
+                    is Announced.Same -> (agreed as Agreed.Session).wire.end()
+                    is Announced.FirstSession -> current.wire.end()
+                    is Announced.Restart -> current.session.wire.end()
                 }
-                is Wire.Started -> {
-                    w.loop.stop()
-                    // Relays a server is slow to take back are not the application's to wait for.
-                    when (ended.await()) {
-                        Remaining.Nothing -> w.loop.join()
-                        Remaining.RelaysReturning -> Unit
-                    }
-                }
+                (certificate as? Certificate.AtHand)?.engine?.close()
+                certificate = Certificate.NotMade
+                over(PeerConnectionState.Closed)
             }
-            _connectionState.value = PeerConnectionState.Closed
         }
 
     /**
@@ -647,37 +1083,37 @@ public class NativePeerConnection(
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
      */
     private suspend fun watchNetwork(
-        session: Wire.Started,
+        wire: Wire,
         monitor: NetworkMonitor,
     ) {
-        try {
-            coroutineScope {
-                launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
-                monitor.changes.collect { interfaces ->
-                    val wanted =
-                        session.onLoop { _, _ ->
-                            agent.hintNetworkChanged()
-                            wantsRestart(interfaces)
-                        }
-                    if (wanted) negotiationLock.withLock { requestIceRestart() }
-                }
-                coroutineContext.cancelChildren()
+        coroutineScope {
+            launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
+            monitor.changes.collect { interfaces ->
+                val wanted =
+                    wire.onLoop { _, _ ->
+                        agent.hintNetworkChanged()
+                        wantsRestart(interfaces)
+                    }
+                if (wanted) negotiationLock.withLock { requestIceRestart() }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: SctpClosedException) {
-            return // the session is over
-        } catch (
-            @Suppress("TooGenericExceptionCaught") failure: Throwable,
-        ) {
-            report(SessionDiagnostic.NetworkWatcherStopped(failure))
+            coroutineContext.cancelChildren()
         }
     }
 
-    /** The next offer restarts ICE, and the application is told that one is owed: only it can carry the descriptions. */
+    /**
+     * The next offer restarts ICE, and the application is told that one is owed: only it can carry the descriptions. Whatever replaces the
+     * generations there are now settles it, a restart of the peer's as well. Before the first description there is nothing to restart.
+     */
     private fun requestIceRestart() {
-        negotiationIntent = NegotiationIntent.IceRestart
-        renegotiationChannel.trySend(Unit)
+        val now = listOfNotNull(announced?.generation, (agreed as? Agreed.Session)?.generation)
+        unwanted = now.map { it.credentials.ufrag }.toSet()
+        askWhenOwed()
+    }
+
+    private fun askWhenOwed() {
+        val current = announced?.generation?.credentials?.ufrag
+        owed.value = if (current != null && current in unwanted) Owed.Restart else Owed.Nothing
+        if (owed.value == Owed.Restart) renegotiationChannel.trySend(Unit)
     }
 
     // ------------------------------------------------------------------------------------------------ descriptions
@@ -690,115 +1126,27 @@ public class NativePeerConnection(
             when (output) {
                 is JsepOutput.Rejected -> throw JsepStateException(output.error)
                 is JsepOutput.SignalingStateChanged -> _signalingState.value = output.to
+                JsepOutput.LocalOfferRolledBack -> report(SessionDiagnostic.LocalOfferRolledBack)
                 is JsepOutput.DescriptionApplied -> Unit
             }
         }
+        if (finished.isCompleted) _signalingState.value = SignalingState.Closed
     }
-
-    /** Takes the peer's credentials, role, fingerprint, limits and candidates out of its description. */
-    private suspend fun ingestRemote(
-        type: AppliedSdpType,
-        description: SessionDescription,
-    ) {
-        val session = start(IceRole.Controlling)
-        val media = description.mediaDescriptions.firstOrNull()
-        val ufrag = media?.iceUfrag() ?: description.iceUfrag()
-        val pwd = media?.icePwd() ?: description.icePwd()
-        if (ufrag != null && pwd != null) {
-            val incoming = IceCredentials(Ufrag(ufrag), IcePassword(pwd))
-            // The peer restarted ICE (RFC 8445 section 9), and so do we: our answer carries new credentials.
-            if (type == AppliedSdpType.Offer && peerRestarted(incoming)) restart(session)
-            remoteIceCredentials = RemoteIceCredentials.Received(incoming)
-            session.post { agent.setRemoteCredentials(incoming) }
-        }
-        val setup = media?.setup() ?: description.setup()
-        if (setup != null) remoteSetup = RemoteSetup.Declared(setup)
-        // From the media section or inherited from the session (RFC 8122 section 5). A peer has one certificate; its first line counts.
-        val fingerprint =
-            (media?.fingerprints() ?: emptyList()).firstOrNull() ?: description.fingerprints().firstOrNull()
-        if (fingerprint != null) remoteFingerprint = PromisedFingerprint.of(fingerprint)
-        honorTlsId(media, description)
-        honorPeerMessageLimit(description, session)
-        // A candidate inside a description belongs to that description's generation, whatever its line says.
-        val generation = if (ufrag == null) CandidateGeneration.Untagged else CandidateGeneration.Tagged(Ufrag(ufrag))
-        media?.candidates()?.forEach { line -> addRemoteCandidateLine(session, TrickledCandidate(line, generation)) }
-    }
-
-    /**
-     * Reads the peer's `a=max-message-size` (RFC 8841 section 6) from the data channel section, which is not always the first one. A
-     * description without such a section says nothing about the association and changes nothing.
-     */
-    private fun honorPeerMessageLimit(
-        description: SessionDescription,
-        session: Wire.Started,
-    ) {
-        when (val section = description.dataChannelSection()) {
-            DataChannelSection.Absent -> Unit
-            is DataChannelSection.Present -> {
-                val limit = section.media.maxMessageSizeAttribute().asPeerMessageLimit()
-                _peerMessageLimit.value = limit
-                session.post { setPeerMessageLimit(limit) }
-            }
-        }
-    }
-
-    /**
-     * Compares the peer's `a=tls-id` (RFC 8842 section 5.3) with the one it gave before. A changed one asks for a new DTLS association
-     * and is refused once this one has begun. An absent or unreadable one says nothing, and the unchanged fingerprint speaks.
-     */
-    private suspend fun honorTlsId(
-        media: MediaDescription?,
-        description: SessionDescription,
-    ) {
-        val declared =
-            when (val inMedia = media?.tlsId()) {
-                null, TlsIdAttribute.Absent -> description.tlsId()
-                is TlsIdAttribute.Present, is TlsIdAttribute.Malformed -> inMedia
-            }
-        val incoming =
-            when (declared) {
-                TlsIdAttribute.Absent, is TlsIdAttribute.Malformed -> return
-                is TlsIdAttribute.Present -> declared.tlsId
-            }
-        val known = remoteTlsId
-        when {
-            known is RemoteTlsId.Declared && known.tlsId == incoming -> Unit
-            known is RemoteTlsId.Declared && role is Role.Pinned -> refuse(DtlsFailureReason.NewAssociationRequested)
-            else -> remoteTlsId = RemoteTlsId.Declared(incoming)
-        }
-    }
-
-    /**
-     * Whether [incoming] announces the peer's own ICE restart. RFC 8445 §9 requires a restarting agent to
-     * change **both** the ufrag and the password, so both changing is the signal — and requiring both is
-     * what keeps a re-signaled description that merely repeats one of them from being mistaken for one.
-     * Nothing to compare against before the first description, which is a first negotiation, not a restart.
-     *
-     * Only ever asked of a remote **offer**. An answer to *our* restart offer necessarily carries new
-     * credentials — that is how the peer completes the restart we asked for — so treating that as an
-     * independent peer-initiated restart makes the two sides restart each other forever, each new
-     * generation provoking the next.
-     */
-    private fun peerRestarted(incoming: IceCredentials): Boolean =
-        when (val known = remoteIceCredentials) {
-            RemoteIceCredentials.NotReceived -> false
-            is RemoteIceCredentials.Received ->
-                known.credentials.ufrag != incoming.ufrag && known.credentials.password != incoming.password
-        }
 
     private fun localParams(
-        credentials: IceCredentials,
+        generation: IceGeneration,
         setup: SetupRole,
     ): DataChannelParameters =
         DataChannelParameters(
-            iceUfrag = credentials.ufrag.value,
-            icePwd = credentials.password.value,
-            fingerprint = dtls.localFingerprint,
+            iceUfrag = generation.credentials.ufrag.value,
+            icePwd = generation.credentials.password.value,
+            fingerprint = identity().fingerprint,
             setup = setup,
             mid = config.dataChannelMid,
             // The limit advertised is the one reassembly enforces (RFC 8841 section 6).
             maxMessageSize = advertisedMaxMessageSize(config.sctpConfig.receiveMessageLimit),
-            tlsId = localTlsId,
+            // The same in every description of one association: a changed one asks for a new one (RFC 8842 section 5.5).
+            tlsId = identity().tlsId,
         )
 
     private fun parseOrThrow(sdp: String): SessionDescription =
@@ -807,56 +1155,19 @@ public class NativePeerConnection(
             is SdpParseResult.Reject -> throw SdpFormatException(result.reason)
         }
 
-    /** The peer's `a=setup` (RFC 8842), once it has actually declared one. */
-    private sealed interface RemoteSetup {
-        data object NotDeclared : RemoteSetup
-
-        data class Declared(
-            val role: SetupRole,
-        ) : RemoteSetup
-    }
-
     /**
-     * The peer's `a=tls-id` (RFC 8842 §5.3) as last signaled — the baseline a new-association request is
-     * detected against. Not-declared is a *different fact* from any particular value (it means the peer
-     * says nothing about association identity and we infer from the fingerprint), so it is a case, not a
-     * null that every read site would have to remember to mean that.
+     * A signalled candidate of the peer's and the ICE generation it is for (RFC 8838 section 3.1). One that waits is replayed with the
+     * generation it came with, not with whichever is current by then.
      */
-    private sealed interface RemoteTlsId {
-        data object NotDeclared : RemoteTlsId
-
-        data class Declared(
-            val tlsId: TlsId,
-        ) : RemoteTlsId
-    }
-
-    /**
-     * A trickled `candidate:` line and the ICE generation the *caller* named for it (RFC 8838 §3.1) —
-     * kept together because a candidate parked before ICE starts must be replayed with the generation it
-     * arrived with, not with whichever one has become current by the time the queue is flushed. That is
-     * the same class of mistake as reading the tag from the wrong end of a restart.
-     */
-    private data class TrickledCandidate(
-        val line: String,
+    private class TrickledCandidate(
+        val parsed: CandidateParse,
         val generation: CandidateGeneration,
-    )
-
-    /** The peer's ICE credentials as last signaled — the baseline a peer-initiated restart is detected against. */
-    private sealed interface RemoteIceCredentials {
-        data object NotReceived : RemoteIceCredentials
-
-        data class Received(
-            val credentials: IceCredentials,
-        ) : RemoteIceCredentials
-    }
-
-    /** What the next [createOffer] must carry. */
-    private sealed interface NegotiationIntent {
-        /** An ordinary offer on the current ICE generation. */
-        data object Fresh : NegotiationIntent
-
-        /** An offer carrying a new ICE generation (RFC 8445 §9) — see [RtcPeerConnection.restartIce]. */
-        data object IceRestart : NegotiationIntent
+    ) {
+        fun mayBelongTo(ufrag: Ufrag): Boolean =
+            when (generation) {
+                CandidateGeneration.Untagged -> true
+                is CandidateGeneration.Tagged -> generation.ufrag == ufrag
+            }
     }
 
     /** A data channel asked for before the peer was verified: it becomes the real one when [bind] succeeds. */
@@ -865,7 +1176,8 @@ public class NativePeerConnection(
     ) : Connection<DataChannelPayload> {
         private val real = CompletableDeferred<Connection<DataChannelPayload>>()
 
-        override val id: Long get() = if (real.isCompleted && !real.isCancelled) real.getCompleted().id else -1L
+        override val stream: ChannelStream
+            get() = if (real.isCompleted && !real.isCancelled) real.getCompleted().stream else ChannelStream.None
 
         override suspend fun send(message: DataChannelPayload) = real.await().send(message)
 

@@ -51,7 +51,7 @@ class MaxMessageSizeNegotiationTest {
         scope = scope,
         network = testNet(),
         gathering = hostAt("10.0.0.1", 4000),
-        config = PeerConnectionConfig(sctpConfig = sctpConfig),
+        config = PeerConnectionConfig.Default.withSctp(sctpConfig),
     )
 
     private fun advertisedIn(sdp: String): MaxMessageSizeAttribute {
@@ -196,7 +196,7 @@ class MaxMessageSizeNegotiationTest {
 
     private fun audioFirstAnswer(): String =
         buildString {
-            append("v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n")
+            append("v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n")
             append("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n")
             append("a=ice-ufrag:remoteufrag\r\n")
             append("a=ice-pwd:remotepasswordremotepassword\r\n")

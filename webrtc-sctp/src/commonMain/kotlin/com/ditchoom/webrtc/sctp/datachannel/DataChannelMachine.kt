@@ -1518,7 +1518,10 @@ public class DataChannelConnection internal constructor(
     private var open = true
     private val _bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
 
-    override val id: Long = streamId.value.toLong()
+    override val stream: ChannelStream get() = ChannelStream.Open(streamId)
+
+    /** The number of its stream; this channel always has one. */
+    public val id: Long = streamId.value.toLong()
 
     override val bufferedAmount: StateFlow<BufferedAmount> get() = _bufferedAmount
 

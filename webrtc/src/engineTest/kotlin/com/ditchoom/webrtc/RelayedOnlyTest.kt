@@ -141,7 +141,7 @@ class RelayedOnlyTest {
             val alice = NativePeerConnection(backgroundScope, scene.net, relayedOnly(withTurn = false))
             val lines = ArrayList<String>()
             backgroundScope.launch { alice.localIceCandidates.collect { lines += it } }
-            alice.createOffer()
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer())
             val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } }
             assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)
             assertTrue(lines.isEmpty(), "no candidate: $lines")

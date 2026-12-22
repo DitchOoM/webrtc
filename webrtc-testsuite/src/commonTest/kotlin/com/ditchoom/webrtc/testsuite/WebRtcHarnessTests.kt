@@ -56,7 +56,12 @@ class WebRtcHarnessTests {
                 val pair = assertNotNull(establish().selectedPair, "full-cone should select a candidate pair")
                 assertEquals(CandidateType.Host, pair.local.type, "a local server-reflexive candidate pairs as its base (RFC 8445 6.1.2.2)")
                 assertEquals(CandidateType.ServerReflexive, pair.remote.type)
-                assertEquals("203.0.113.20", pair.remote.address.ip.toString(), "the answerer's NAT address, not the relay's")
+                assertEquals(
+                    "203.0.113.20",
+                    pair.remote.address.ip
+                        .toString(),
+                    "the answerer's NAT address, not the relay's",
+                )
             }
         }
 

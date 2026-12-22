@@ -123,6 +123,9 @@ public interface LoopEnding {
     /** The machine threw [cause] and is not turned again: no goodbye, only [release]. The loop's scope does not hear of it. */
     public fun failed(cause: Throwable) {}
 
+    /** A step of the end itself threw [cause]: a link, [release], a waiter. The other steps are still taken. */
+    public fun closingFailed(cause: Throwable) {}
+
     /** The links are closed and the machine is not called again. */
     public fun release()
 
@@ -159,7 +162,15 @@ public fun driveDatagrams(
     build: (DatagramLoop) -> Driven,
 ): DatagramLoop {
     val loop = DrivenLoop(network)
-    val driven = build(loop)
+    val driven =
+        try {
+            build(loop)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            network.close()
+            throw threw
+        }
     val host = DatagramHost(driven.machine, factory)
     // Atomic: a scope cancelled before the first turn still ends the machine and gives its memory back.
     loop.job = scope.launch(network.context, CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
@@ -189,7 +200,7 @@ private class DrivenLoop(
         } catch (
             @Suppress("TooGenericExceptionCaught") threw: Throwable,
         ) {
-            ending.failed(threw)
+            attempt({}) { ending.failed(threw) }
         } finally {
             close(host, ending)
         }
@@ -232,10 +243,28 @@ private class DrivenLoop(
         host: DatagramHost,
         ending: LoopEnding,
     ) {
-        host.close(network.now())
-        ending.release()
+        val tell: (Throwable) -> Unit = { threw -> attempt({}) { ending.closingFailed(threw) } }
+        attempt(tell) { host.close(network.now()) }
+        attempt(tell) { ending.release() }
         commands.close()
-        while (true) commands.tryReceive().getOrNull()?.ended() ?: break
-        network.close()
+        while (true) {
+            val unanswered = commands.tryReceive().getOrNull() ?: break
+            attempt(tell) { unanswered.ended() }
+        }
+        attempt(tell) { network.close() }
+    }
+
+    /** One step of the end. Whatever it throws goes to [tell], and the next step is taken. */
+    private inline fun attempt(
+        tell: (Throwable) -> Unit,
+        step: () -> Unit,
+    ) {
+        try {
+            step()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            tell(threw)
+        }
     }
 }

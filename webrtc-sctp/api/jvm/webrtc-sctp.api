@@ -2281,9 +2281,33 @@ public final class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity$Negotiat
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelStream$None : com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream$None;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelStream$Open : com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
+	public static final synthetic fun box-impl (I)Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream$Open;
+	public static fun constructor-impl (I)I
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (ILjava/lang/Object;)Z
+	public static final fun equals-impl0 (II)Z
+	public final fun getId-cFBZvdc ()I
+	public fun hashCode ()I
+	public static fun hashCode-impl (I)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (I)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()I
+}
+
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Connection : com/ditchoom/webrtc/sctp/datachannel/Receiver, com/ditchoom/webrtc/sctp/datachannel/Sender {
 	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun getId ()J
+	public abstract fun getStream ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
@@ -2314,7 +2338,8 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConnection : 
 	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getBufferedAmount ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getConfig ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;
-	public fun getId ()J
+	public final fun getId ()J
+	public fun getStream ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream;
 	public fun receive ()Lkotlinx/coroutines/flow/Flow;
 	public fun send (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelPayload;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public synthetic fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -2549,13 +2574,11 @@ public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enu
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Sender {
 	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun getId ()J
 	public abstract fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/Sender$DefaultImpls {
 	public static fun close (Lcom/ditchoom/webrtc/sctp/datachannel/Sender;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static fun getId (Lcom/ditchoom/webrtc/sctp/datachannel/Sender;)J
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/StreamMux {

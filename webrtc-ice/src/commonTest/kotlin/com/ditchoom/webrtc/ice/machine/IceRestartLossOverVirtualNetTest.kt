@@ -57,7 +57,12 @@ class IceRestartLossOverVirtualNetTest : IceWorlds() {
         val moved = w.run { (w.alice.machine.path as? IcePath.Nominated)?.pair?.local?.base == newA && w.bob.connected }
         assertTrue(moved, "$label: alice re-nominates on the new interface: ${w.alice.machine.state} ${w.alice.machine.path}")
         assertNotEquals(before, w.alice.machine.localCredentials, "$label: restart regenerates local credentials")
-        assertEquals(newB, w.alice.selected!!.remote.address, "$label: the remote end of the pair is the new interface too")
+        assertEquals(
+            newB,
+            w.alice.selected!!
+                .remote.address,
+            "$label: the remote end of the pair is the new interface too",
+        )
     }
 
     @Test

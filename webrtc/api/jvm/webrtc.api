@@ -680,12 +680,12 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$RemoteCandidateDiscarde
 }
 
 public final class com/ditchoom/webrtc/SessionDiagnostic$TransmitFailed : com/ditchoom/webrtc/SessionDiagnostic {
-	public fun <init> (Lcom/ditchoom/io/datagram/DatagramRefusal;)V
-	public final fun component1 ()Lcom/ditchoom/io/datagram/DatagramRefusal;
-	public final fun copy (Lcom/ditchoom/io/datagram/DatagramRefusal;)Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;Lcom/ditchoom/io/datagram/DatagramRefusal;ILjava/lang/Object;)Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;
+	public fun <init> (Lcom/ditchoom/webrtc/ice/NetworkRefusal;)V
+	public final fun component1 ()Lcom/ditchoom/webrtc/ice/NetworkRefusal;
+	public final fun copy (Lcom/ditchoom/webrtc/ice/NetworkRefusal;)Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;Lcom/ditchoom/webrtc/ice/NetworkRefusal;ILjava/lang/Object;)Lcom/ditchoom/webrtc/SessionDiagnostic$TransmitFailed;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/NetworkRefusal;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

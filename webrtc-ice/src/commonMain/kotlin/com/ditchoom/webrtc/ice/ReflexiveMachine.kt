@@ -170,7 +170,7 @@ internal class ReflexiveMachine internal constructor(
             for (q in asked) {
                 q.tx.abandon()
                 questions.remove(q)
-                answers += ReflexiveAnswer.Missing(on, peer, ReflexiveFailure.Refused(why))
+                answers += ReflexiveAnswer.Missing(on, peer, ReflexiveFailure.Refused(why.asNetworkRefusal()))
             }
         }
         upper.onPeerRefused(peer, on, why, now)

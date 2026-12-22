@@ -34,6 +34,7 @@ import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
+import com.ditchoom.webrtc.ice.asNetworkRefusal
 import com.ditchoom.webrtc.ice.carrier
 import com.ditchoom.webrtc.ice.ridesOneOf
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
@@ -312,7 +313,7 @@ internal class SessionMachine(
         why: DatagramRefusal,
         now: Nanos,
     ) {
-        events.onDiagnostic(SessionDiagnostic.TransmitFailed(why))
+        events.onDiagnostic(SessionDiagnostic.TransmitFailed(why.asNetworkRefusal()))
         gatherer.onPeerRefused(peer, on, why, now)
     }
 

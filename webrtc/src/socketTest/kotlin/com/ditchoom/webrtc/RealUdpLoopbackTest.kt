@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.NetworkRefusal
 import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -105,7 +106,7 @@ class RealUdpLoopbackTest {
                     .first()
             val notice = assertIs<IceGatheringNotice.AddressUnusable>(missing.notice)
             assertEquals(held.local, notice.address)
-            assertEquals("InUse", notice.why.toString())
+            assertEquals(NetworkRefusal.AddressInUse, notice.why)
             assertEquals(
                 PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)),
                 pc.connectionState.first { it is PeerConnectionState.Failed },

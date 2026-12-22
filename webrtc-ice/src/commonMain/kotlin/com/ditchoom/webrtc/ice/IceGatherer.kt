@@ -283,7 +283,7 @@ public class IceGatherer(
                 opened.local
             }
             is EndOpened.Refused -> {
-                sink.onNotice(IceGatheringNotice.AddressUnusable(address, opened.why))
+                sink.onNotice(IceGatheringNotice.AddressUnusable(address, opened.why.asNetworkRefusal()))
                 null
             }
         }

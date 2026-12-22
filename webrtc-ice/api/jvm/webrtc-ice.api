@@ -703,9 +703,9 @@ public abstract interface class com/ditchoom/webrtc/ice/IceGatheringNotice {
 }
 
 public final class com/ditchoom/webrtc/ice/IceGatheringNotice$AddressUnusable : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/io/datagram/DatagramRefusal;)V
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/NetworkRefusal;)V
 	public final fun getAddress ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/NetworkRefusal;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1541,6 +1541,117 @@ public final class com/ditchoom/webrtc/ice/NetworkMonitorSupport$Watching : com/
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/NetworkRefusal {
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$AddressInUse : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$AddressInUse;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$AddressNotLocal : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$AddressNotLocal;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$Closed : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$Closed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$Exhausted : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/SystemResource;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhat ()Lcom/ditchoom/webrtc/ice/SystemResource;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$FamilyUnsupported : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$FamilyUnsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$InputOutput : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$InputOutput;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$InvalidRequest : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$InvalidRequest;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$NoRoute : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$NoRoute;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$NotPermitted : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$NotPermitted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$PeerNotListening : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$PeerNotListening;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/NetworkRefusal$TooLarge : com/ditchoom/webrtc/ice/NetworkRefusal {
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$TooLarge$LimitUnknown : com/ditchoom/webrtc/ice/NetworkRefusal$TooLarge {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$TooLarge$LimitUnknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$TooLarge$Over : com/ditchoom/webrtc/ice/NetworkRefusal$TooLarge {
+	public fun <init> (J)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$Unmapped : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/SystemErrorCode;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Lcom/ditchoom/webrtc/ice/SystemErrorCode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$Unsupported : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusalKt {
+	public static final fun asNetworkRefusal (Lcom/ditchoom/io/datagram/DatagramRefusal;)Lcom/ditchoom/webrtc/ice/NetworkRefusal;
+}
+
 public final class com/ditchoom/webrtc/ice/PlatformNetworkMonitorKt {
 	public static final fun systemNetworkMonitor-LRDsOJo (J)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport;
 	public static synthetic fun systemNetworkMonitor-LRDsOJo$default (JILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport;
@@ -1588,14 +1699,41 @@ public final class com/ditchoom/webrtc/ice/ReflexiveFailure$NoResponse : com/dit
 }
 
 public final class com/ditchoom/webrtc/ice/ReflexiveFailure$Refused : com/ditchoom/webrtc/ice/ReflexiveFailure {
-	public fun <init> (Lcom/ditchoom/io/datagram/DatagramRefusal;)V
-	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+	public fun <init> (Lcom/ditchoom/webrtc/ice/NetworkRefusal;)V
+	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/NetworkRefusal;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/ice/ReflexiveFailure$Rejected : com/ditchoom/webrtc/ice/ReflexiveFailure {
 	public fun <init> (Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
 	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/SystemErrorCode {
+}
+
+public final class com/ditchoom/webrtc/ice/SystemErrorCode$Errno : com/ditchoom/webrtc/ice/SystemErrorCode {
+	public fun <init> (I)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/SystemErrorCode$Framework : com/ditchoom/webrtc/ice/SystemErrorCode {
+	public fun <init> (Ljava/lang/String;I)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDomain ()Ljava/lang/String;
+	public final fun getValue ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/SystemErrorCode$NotGiven : com/ditchoom/webrtc/ice/SystemErrorCode {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/SystemErrorCode$NotGiven;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1622,6 +1760,16 @@ public final class com/ditchoom/webrtc/ice/SystemNetworkMonitorKt {
 
 public final class com/ditchoom/webrtc/ice/SystemNetworkMonitor_javaMainKt {
 	public static final fun systemInterfaceEnumerator ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;
+}
+
+public final class com/ditchoom/webrtc/ice/SystemResource : java/lang/Enum {
+	public static final field Memory Lcom/ditchoom/webrtc/ice/SystemResource;
+	public static final field ProcessDescriptors Lcom/ditchoom/webrtc/ice/SystemResource;
+	public static final field SendBuffers Lcom/ditchoom/webrtc/ice/SystemResource;
+	public static final field SystemDescriptors Lcom/ditchoom/webrtc/ice/SystemResource;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/SystemResource;
+	public static fun values ()[Lcom/ditchoom/webrtc/ice/SystemResource;
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/TurnFailure {

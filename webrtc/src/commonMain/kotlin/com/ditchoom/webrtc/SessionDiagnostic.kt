@@ -1,11 +1,11 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
 import com.ditchoom.webrtc.ice.MdnsHostName
+import com.ditchoom.webrtc.ice.NetworkRefusal
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -109,7 +109,7 @@ public sealed interface SessionDiagnostic {
      */
     public data class TransmitFailed(
         /** What the network answered. */
-        public val why: DatagramRefusal,
+        public val why: NetworkRefusal,
     ) : SessionDiagnostic
 
     /** Gathering did not get a candidate it was asked for. The others stand. */

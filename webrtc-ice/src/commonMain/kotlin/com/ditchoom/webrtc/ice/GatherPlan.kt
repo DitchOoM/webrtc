@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -62,7 +61,7 @@ public sealed interface ReflexiveFailure {
 
     /** The network refuses the request for good: it is larger than the end can ever send ([why]). */
     public class Refused(
-        public val why: DatagramRefusal,
+        public val why: NetworkRefusal,
     ) : ReflexiveFailure {
         override fun toString(): String = "Refused($why)"
     }
@@ -105,7 +104,7 @@ public sealed interface IceGatheringNotice {
     /** No end could be opened at [address]. */
     public class AddressUnusable(
         public val address: TransportAddress,
-        public val why: DatagramRefusal,
+        public val why: NetworkRefusal,
     ) : IceGatheringNotice {
         override fun toString(): String = "AddressUnusable($address, $why)"
     }

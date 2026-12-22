@@ -114,8 +114,8 @@ published `-sources.jar` rather than the version order.
   are re-installed (§9), every request retransmits, and the long-term-credential key is the RFC 8489
   §9.2.2 `MD5(user:realm:pass)` — pure-Kotlin MD5 in `webrtc-stun`, pinned by the RFC 5769 §2.4 vector.
 - **The native entry point exists**: `nativePeerConnection()` in `webrtc`'s `socketMain` over
-  `systemIceGathering()` in `webrtc-ice`'s. Both take the `DatagramBinder` as a **required** parameter,
-  so neither can own a socket (ARCHITECTURE §11.6). `IceGatheringPolicy`, `IceServer` and
+  `systemIceGathering()` in `webrtc-ice`'s. Sockets are its `network` parameter, `UdpIceNetwork()` by default
+  (ARCHITECTURE §11.6). `IceGatheringPolicy`, `IceServer` and
   `IceServerCredentials` live in `webrtc-ice`; `com.ditchoom.webrtc` keeps typealiases, but Kotlin cannot
   reach a *nested* classifier through one, so `IceServerCredentials.LongTerm` must be imported from the
   new package. mDNS defaults **on** in the factory only; a hand-built `NativePeerConnection` is

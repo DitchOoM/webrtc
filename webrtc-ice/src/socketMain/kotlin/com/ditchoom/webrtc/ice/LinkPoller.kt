@@ -7,8 +7,8 @@ import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.InternalDatagramLoopApi
-import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.time.Duration
 
 /**
  * One loop's blocking wait on its sockets: a `Selector` on the JVM and Android, `poll(2)` elsewhere. The loop calls every member, one

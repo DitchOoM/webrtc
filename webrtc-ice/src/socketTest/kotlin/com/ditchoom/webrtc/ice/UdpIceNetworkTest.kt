@@ -24,15 +24,6 @@ import com.ditchoom.webrtc.stun.StunResult
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.nanoseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
-import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +35,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 /**
  * [UdpIceNetwork] on this platform's own sockets and its own way of waiting. Every order of a wake and a wait is forced: the poller
@@ -282,7 +282,13 @@ class UdpIceNetworkTest {
     @Test
     fun aHostWithoutAnythingToWaitWithRefusesEveryEndAndCanStillBeWoken() =
         check {
-            val network = UdpIceNetwork(udpEngine(factory), { PollerOpened.Refused(DatagramRefusal.Descriptors.Process) }, blockingThreads, TimeSource.Monotonic)
+            val network =
+                UdpIceNetwork(
+                    udpEngine(factory),
+                    { PollerOpened.Refused(DatagramRefusal.Descriptors.Process) },
+                    blockingThreads,
+                    TimeSource.Monotonic,
+                )
             val loop = network.enter()
             assertEquals(DatagramRefusal.Descriptors.Process, assertIs<EndOpened.Refused>(loop.open(loopback)).why)
             loop.wake()

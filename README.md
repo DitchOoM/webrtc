@@ -38,8 +38,8 @@ fun peerConnection(
     // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
     // credential, a name that does not resolve) is reported, never dropped in silence.
     iceServers = iceServers,
-    // The peer is told this host's addresses. `HostNames.Published` tells it `<uuid>.local` names
-    // instead, as a browser does; `CandidateOffer.RelayedOnly` tells it a TURN server's address only.
+    // Inside a local network without a STUN server, until names work over real sockets: tell the
+    // peer this host's addresses. The default hides them behind `<uuid>.local` names.
     names = HostNames.ResolvedOnly,
 )
 ```
@@ -140,9 +140,10 @@ where the handshake depends on a native library being present.
   freshness (RFC 7675), and **ICE restart** — including the part most stacks skip: the session *survives*
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
-- **mDNS candidate privacy** (RFC 8828), both directions: a peer's `<uuid>.local` is resolved, and with
-  `HostNames.Published` your own addresses are told as names. By default the peer is told your addresses.
-  Real sockets have no multicast groups yet, so no name is published or resolved over them today.
+- **mDNS candidate privacy** (RFC 8828), both directions: your addresses are told as `<uuid>.local` names and
+  a peer's names are resolved, **by default** in `nativePeerConnection`. Real sockets have no multicast groups
+  yet, so today no address gets a name and none is told: use a STUN or TURN server, or inside a local network
+  `names = HostNames.ResolvedOnly`, which tells your addresses.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a
@@ -232,7 +233,7 @@ Requires **JDK 21** (via toolchain). Apple targets build on macOS only.
 | `webrtc` | `PeerConnection`, the JSEP state machine, data channels — the consumer API |
 | `webrtc-sdp` | SDP parse/serialize — no I/O |
 | `webrtc-stun` | STUN/TURN wire codec (RFC 8489/8656) + sans-io client machines |
-| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering seams, `udpDatagramBinder()` |
+| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering, `UdpIceNetwork` |
 | `webrtc-dtls` | DTLS 1.2/1.3 + the DTLS-SRTP exporter |
 | `webrtc-sctp` | SCTP (RFC 8831) + DCEP (RFC 8832) |
 | `webrtc-testsuite` | The published harness above |

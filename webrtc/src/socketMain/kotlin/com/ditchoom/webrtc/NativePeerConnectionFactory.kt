@@ -21,10 +21,12 @@ import kotlinx.coroutines.CoroutineScope
  *
  * ## What the peer learns
  *
- * By default, every address of this host, as other native stacks tell them: a connection on a local network then works without a
- * server. Whoever reads the signalling reads them too. [names] and [offer] change that:
- * - [HostNames.Published]: names in place of the addresses, as in a browser. STUN still tells the address the outside sees.
- * - [CandidateOffer.RelayedOnly]: no address of this host at all. Everything goes through a TURN server, which is then required.
+ * By default, `<uuid>.local` names in place of this host's addresses, as in a browser, and the address the outside sees when there is a
+ * STUN server. **Sockets have no multicast groups yet, so today no address gets a name, and none is told instead**: each is reported in
+ * [RtcPeerConnection.diagnostics]. To connect inside a local network without a STUN server until then, pass [HostNames.ResolvedOnly],
+ * which tells the addresses themselves to the peer and to whoever reads the signalling.
+ *
+ * [CandidateOffer.RelayedOnly] tells no address of this host at all. Everything goes through a TURN server, which is then required.
  *
  * ## What it costs
  *
@@ -43,7 +45,7 @@ public fun nativePeerConnection(
     scope: CoroutineScope,
     iceServers: List<IceServer> = emptyList(),
     offer: CandidateOffer = CandidateOffer.All,
-    names: HostNames = HostNames.ResolvedOnly,
+    names: HostNames = HostNames.Published,
     config: PeerConnectionConfig = PeerConnectionConfig(),
     bufferFactory: BufferFactory = networkBuffer(),
     network: IceNetwork = UdpIceNetwork(bufferFactory),

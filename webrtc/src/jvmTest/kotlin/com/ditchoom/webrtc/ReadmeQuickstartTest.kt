@@ -36,8 +36,8 @@ class ReadmeQuickstartTest {
         // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
         // credential, a name that does not resolve) is reported, never dropped in silence.
         iceServers = iceServers,
-        // The peer is told this host's addresses. `HostNames.Published` tells it `<uuid>.local` names
-        // instead, as a browser does; `CandidateOffer.RelayedOnly` tells it a TURN server's address only.
+        // Inside a local network without a STUN server, until names work over real sockets: tell the
+        // peer this host's addresses. The default hides them behind `<uuid>.local` names.
         names = HostNames.ResolvedOnly,
     )
 

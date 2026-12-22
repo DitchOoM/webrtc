@@ -11,12 +11,12 @@ import com.ditchoom.io.datagram.SendWait
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.JdkDatagramEngine
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.IOException
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import kotlin.time.Duration
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 
 /** The JDK's `DatagramChannel`: no native library, and its channel is what a selector waits on. */
 internal actual fun udpEngine(factory: BufferFactory): DatagramEngine = JdkDatagramEngine(factory)

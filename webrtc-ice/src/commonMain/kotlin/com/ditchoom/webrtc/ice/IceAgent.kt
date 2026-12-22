@@ -211,8 +211,24 @@ public class IceAgent internal constructor(
     /** Of the pair that carries the data. */
     public val roundTrip: RoundTrip
         get() =
-            (current.selected ?: (retained as? RetainedGeneration.Retained)?.generation?.selected)?.roundTrip
+            (current.selected ?: (retained as? RetainedGeneration.Retained)?.generation?.selected ?: beforeNomination())?.roundTrip
                 ?: RoundTrip.NotMeasured
+
+    /**
+     * Where data goes now. Before a pair is nominated that is the first one that has answered a check of ours: "An ICE agent MAY send data on any
+     * valid pair before selected pairs have been produced" (RFC 8445 section 12.1). It stays that one until it fails or a pair is nominated. The
+     * connection state and [IcePath] do not speak of it.
+     */
+    internal fun carrier(): DataCarrier {
+        val path = pathNow().carrier
+        return if (path == DataCarrier.None) beforeNomination()?.let { DataCarrier.Riding(it.pair) } ?: DataCarrier.None else path
+    }
+
+    private fun beforeNomination(): PairEntry? {
+        val generation = current
+        if (generation.selection != Selection.None || generation.state is IceConnectionState.Failed) return null
+        return (generation.first as? FirstPair.On)?.entry
+    }
 
     /** The connection state (RFC 8445 §6.1.2.6): the current generation's, and [IceConnectionState.New] while a restart is proposed. */
     public val state: IceConnectionState get() = stateNow()
@@ -475,7 +491,9 @@ public class IceAgent internal constructor(
             if (entry.state == CheckState.Succeeded) entry.nominatedByPeer = false
             clearTransaction(entry, becomes = CheckState.Waiting)
             entry.state = CheckState.Waiting
+            entry.answered = Answered.NotYet
         }
+        generation.first = FirstPair.None
         generation.selection = Selection.None
         generation.roleConflictResolved = false
         generation.nextPacingAt = null
@@ -1132,6 +1150,8 @@ public class IceAgent internal constructor(
             return
         }
         entry.state = CheckState.Succeeded
+        entry.answered = Answered.Yes
+        if (generation.first == FirstPair.None) generation.first = FirstPair.On(entry)
 
         if (wasNominating && generation.role == IceRole.Controlling) {
             selectPair(entry, now, out)
@@ -1310,6 +1330,11 @@ public class IceAgent internal constructor(
     ) {
         val generation = current
         entry.state = CheckState.Failed
+        entry.answered = Answered.NotYet
+        if ((generation.first as? FirstPair.On)?.entry === entry) {
+            val other = generation.checklist.filter { it.answered == Answered.Yes }.maxWithOrNull(bestLast(generation.role))
+            generation.first = if (other == null) FirstPair.None else FirstPair.On(other)
+        }
         val allDone =
             generation.checklist.none {
                 it.state == CheckState.Waiting ||
@@ -1711,22 +1736,32 @@ public class IceAgent internal constructor(
         data object Failed : CheckState
     }
 
+    /** Whether a pair has answered a check of ours, which makes it valid; it stays so while it is asked again for the nomination. */
+    private enum class Answered { NotYet, Yes }
+
+    /** The pair that carries data until one is nominated. */
+    private sealed interface FirstPair {
+        data object None : FirstPair
+
+        class On(
+            val entry: PairEntry,
+        ) : FirstPair
+    }
+
     /**
      * Mutable checklist state for a pair. Kept separate from the immutable [CandidatePair] identity so the
      * identity stays a clean map key and a diffable fixture value.
      *
-     * [nominatedByPeer] is the one genuine boolean here — the peer sent USE-CANDIDATE, a fact orthogonal
-     * to where the pair sits on the checklist. A second `valid` flag used to sit alongside it and has been
-     * deleted: it was written only in lockstep with [state] and read only from [failCheck] under
-     * `allDone`, where every pair is by definition [CheckState.Succeeded] or [CheckState.Failed] — so it
-     * could never disagree with the state at the one place it was consulted, while still having to be
-     * kept in sync by hand.
+     * [nominatedByPeer] is the one genuine boolean here: the peer sent USE-CANDIDATE, a fact orthogonal
+     * to where the pair sits on the checklist. So is [answered], which [state] cannot say: a valid pair that is asked again for the
+     * nomination is [CheckState.InProgress].
      */
     private class PairEntry(
         var pair: CandidatePair,
     ) {
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false
+        var answered: Answered = Answered.NotYet
 
         var roundTrip: RoundTrip = RoundTrip.NotMeasured
 
@@ -1835,8 +1870,9 @@ public class IceAgent internal constructor(
 
         /** What this generation has nominated, and — for [Selection.Nominated] — its consent clock. */
         var selection: Selection = Selection.None
+        var first: FirstPair = FirstPair.None
 
-        /** The pair currently carrying application data, or null when none is — never nominated, or
+        /** The nominated pair application data, or null when none is — never nominated, or
          *  consent revoked. Callers that may still *make* a selection must test [Selection.None]
          *  instead: a null here is also what a revoked generation looks like, and the two must not act
          *  alike (that conflation is precisely the resurrection). */

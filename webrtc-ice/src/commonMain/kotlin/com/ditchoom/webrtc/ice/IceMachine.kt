@@ -40,8 +40,8 @@ import kotlin.time.ExperimentalTime
  *   with its own, in this generation or in the one a restart keeps; RFC 8445 section 12) goes to [upper], as a datagram from [upperPeer] to
  *   [upperLocal]: two fixed names, so a point-to-point machine above (DTLS) never sees an address change. Which local end and which remote address it really
  *   came from is kept for the call in [arrivedOn] and [arrivedFrom]; the layer above is never denied it.
- * - [upper] writes through an outlet that sends over whatever pair is selected now. It is flushed only while a pair carries data
- *   ([IcePath.Nominated] or [IcePath.Restarting]). Its [DatagramOutlet.pathEpoch] moves when the selected pair changes and when the
+ * - [upper] writes through an outlet that sends over whatever pair carries data now: the first one that answered a check of ours, and the
+ *   nominated one from then on (RFC 8445 section 12.1). It is flushed only while there is one. Its [DatagramOutlet.pathEpoch] moves when the selected pair changes and when the
  *   link under the selected end changes its own, so a layer above that sized datagrams or timed round trips over the old route
  *   starts again (RFC 8261 section 6.1 for SCTP, RFC 9147 section 4 for DTLS PMTU).
  *
@@ -74,6 +74,9 @@ public class IceMachine(
     /** Where the pair carrying data is now; [IcePath.Unnominated] before the first nomination. */
     public var path: IcePath = IcePath.Unnominated
         private set
+
+    /** Where data goes now, which is a pair before [path] is one ([IceAgent.carrier]). */
+    public val carrier: DataCarrier get() = agent.carrier()
 
     /** The agent's connection state. */
     public val state: IceConnectionState get() = agent.state
@@ -206,34 +209,19 @@ public class IceMachine(
                 is IceOutput.PathChanged -> {
                     path = o.path
                     notices.addLast(o)
-                    select(o.path, now)
                 }
                 else -> notices.addLast(o)
             }
         }
+        follow(now)
     }
 
-    private fun select(
-        path: IcePath,
-        now: Nanos,
-    ) {
+    /** Data goes where [IceAgent.carrier] says, from the next flush on. */
+    private fun follow(now: Nanos) {
         val next =
-            when (path) {
-                IcePath.Unnominated -> Selected.None
-                is IcePath.Nominated ->
-                    Selected.Pair(
-                        path.pair.local.base
-                            .toPeerKey(),
-                        path.pair.remote.address
-                            .toPeerKey(),
-                    )
-                is IcePath.Restarting ->
-                    Selected.Pair(
-                        path.previous.local.base
-                            .toPeerKey(),
-                        path.previous.remote.address
-                            .toPeerKey(),
-                    )
+            when (val carrier = agent.carrier()) {
+                DataCarrier.None -> Selected.None
+                is DataCarrier.Riding -> Selected.Pair(carrier.path.fromBase.toPeerKey(), carrier.path.to.toPeerKey())
             }
         if (next == selected) return
         if (selected is Selected.Pair) {
@@ -392,7 +380,7 @@ public class IceMachine(
         forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
-        if (path != IcePath.Unnominated) {
+        if (selected is Selected.Pair) {
             outlet.observeLinkEpoch()
             wake = upper.onFlush(outlet, now)
         }

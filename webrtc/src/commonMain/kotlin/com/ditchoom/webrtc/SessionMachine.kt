@@ -198,7 +198,7 @@ internal class SessionMachine(
                 LOCAL,
                 PEER,
                 path = {
-                    when (val carrier = ice.path.carrier) {
+                    when (val carrier = ice.carrier) {
                         DataCarrier.None -> UNKNOWN_PATH
                         is DataCarrier.Riding -> pathShapeOf(carrier.pair)
                     }
@@ -552,7 +552,7 @@ internal class SessionMachine(
 
     /** Whether the association has a goodbye to finish and a path to say it on. */
     private fun shuttingDown(): Boolean {
-        if (ice.path == IcePath.Unnominated) return false
+        if (ice.carrier == DataCarrier.None) return false
         return when (slot.channels?.state?.value) {
             SctpAssociationState.Established,
             SctpAssociationState.ShutdownPending,

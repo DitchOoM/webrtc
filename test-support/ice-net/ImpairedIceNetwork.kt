@@ -40,6 +40,9 @@ internal class ImpairedIceNetwork(
     var lost: Int = 0
         private set
 
+    /** Sees each datagram as it leaves its end at a time in nanoseconds, before its fate; one it answers false for is lost. */
+    var passes: (end: TransportAddress, to: PeerKey, bytes: ByteArray, at: Long) -> Boolean = { _, _, _, _ -> true }
+
     /** Datagrams the impairment delivered twice. */
     var duplicated: Int = 0
         private set
@@ -70,7 +73,7 @@ internal class ImpairedIceNetwork(
             fragmentation: EndFragmentation,
         ): EndOpened =
             when (val opened = inner.open(at, fragmentation)) {
-                is EndOpened.Opened -> EndOpened.Opened(opened.local, ImpairedEnd(opened.link).also { links += it })
+                is EndOpened.Opened -> EndOpened.Opened(opened.local, ImpairedEnd(opened.local, opened.link).also { links += it })
                 is EndOpened.Refused -> opened
             }
 
@@ -86,6 +89,7 @@ internal class ImpairedIceNetwork(
     }
 
     private inner class ImpairedEnd(
+        private val local: TransportAddress,
         private val link: DatagramLink,
     ) : DatagramLink by link {
         private val held = ArrayList<Held>()
@@ -108,7 +112,7 @@ internal class ImpairedIceNetwork(
                 val bytes = memory.readByteArray(length).copyOf() // on js the array is the lent memory itself
                 memory.setLimit(memory.capacity)
                 val index = taken++
-                val fate = impairment.of(index, from, to, length)
+                val fate = if (passes(local, to, bytes, now)) impairment.of(index, from, to, length) else Fate.Lost
                 if (fate == Fate.Lost) lost++
                 if (fate is Fate.Twice) duplicated++
                 for ((delay, arriving) in fate.arrivals(bytes)) held += Held(now + delay, arrivalOrder++, to, from, arriving)

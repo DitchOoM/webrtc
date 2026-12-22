@@ -45,7 +45,7 @@ class FirstMessageTimeTest {
     fun theAnswerersMessage() = assertEquals(ANSWERERS to ANSWERERS + 50, arrivals(Side.Peer))
 
     private companion object {
-        const val OFFERERS = 450L
-        const val ANSWERERS = 400L
+        const val OFFERERS = 400L
+        const val ANSWERERS = 350L
     }
 }

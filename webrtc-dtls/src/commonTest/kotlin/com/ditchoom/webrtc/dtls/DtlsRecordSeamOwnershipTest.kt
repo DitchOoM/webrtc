@@ -63,7 +63,13 @@ class DtlsRecordSeamOwnershipTest {
     @Test
     fun a_dtls12_session_returns_every_chunk_of_both_seams() = sessionDrains(enableDtls13 = false)
 
-    private fun sessionDrains(enableDtls13: Boolean) {
+    @Test
+    fun a_session_that_falls_back_returns_every_chunk_of_both_seams() = sessionDrains(enableDtls13 = true, serverHasDtls13 = false)
+
+    private fun sessionDrains(
+        enableDtls13: Boolean,
+        serverHasDtls13: Boolean = enableDtls13,
+    ) {
         if (!engineCryptoAvailable()) return // browsers delegate; the engine's blocking crypto isn't here
         val version = if (enableDtls13) "DTLS 1.3" else "DTLS 1.2"
         val clientRecords = LeakTrackingFactory()
@@ -71,7 +77,7 @@ class DtlsRecordSeamOwnershipTest {
         val wire = LeakTrackingFactory()
 
         val client = DtlsEngine(config(clientRecords, enableDtls13))
-        val server = DtlsEngine(config(serverRecords, enableDtls13))
+        val server = DtlsEngine(config(serverRecords, serverHasDtls13))
         val net = Wire(wire)
         try {
             val (c, s) = net.handshake(client, server)

@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.sctp.InternalSctpApi
+import kotlin.time.Duration
 
 /**
  * An input to the sans-io [SctpAssociation] (ARCHITECTURE §5.1). The driver owns I/O and the clock; it feeds
@@ -136,6 +137,16 @@ public sealed interface SctpEvent {
     @InternalSctpApi
     public data class PathChanged(
         public val path: SctpPathProfile.Assessed,
+    ) : SctpEvent
+
+    /**
+     * Something below has asked the peer over this path and got its answer after [roundTrip]. When the retransmission timer has run out since the
+     * peer last acknowledged anything, the path was silent and is back, so the oldest chunk goes at once instead of at the end of a time that has
+     * doubled again and again.
+     */
+    @InternalSctpApi
+    public data class PathAnswered(
+        public val roundTrip: Duration,
     ) : SctpEvent
 
     /**

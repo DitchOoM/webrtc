@@ -33,6 +33,7 @@ import com.ditchoom.webrtc.dtls.wire.ExtensionType
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.HelloVerifyRequest
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.ServerHello
@@ -52,7 +53,7 @@ internal abstract class ScriptedPeer(
 ) {
     protected val factory: BufferFactory = BufferFactory.managed()
     protected val transcript = TranscriptHash(factory, dtls13)
-    private var messageSeq = 0
+    protected var messageSeq = 0
     private var epoch0Seq = 0L
 
     protected fun next(
@@ -167,6 +168,23 @@ internal class ScriptedPeer13(
                 ).bodyInto(it)
             },
         )
+
+    /** Asks for [cookie] and nothing else, after [receiveClientHello]. */
+    fun helloRetryRequest(cookie: ReadBuffer): ReadBuffer {
+        transcript.collapseToMessageHash()
+        return plain(
+            HandshakeType.ServerHello,
+            body {
+                ServerHello(
+                    ProtocolVersion.Dtls12,
+                    Tls13Bodies.helloRetryRandom(factory),
+                    bytes(),
+                    CipherSuiteId.TlsAes128GcmSha256,
+                    listOf(Tls13Bodies.supportedVersionsServerHello(factory), Extension(ExtensionType.Cookie, cookie)),
+                ).bodyInto(it)
+            },
+        )
+    }
 
     /** Take the endpoint's ClientHello into the transcript; answer with [serverHello], then call [deriveFrom]. */
     fun receiveClientHello(datagram: ReadBuffer): ReadBuffer {
@@ -292,9 +310,10 @@ internal class ScriptedPeer13(
 internal class ScriptedPeer12(
     private val role: DtlsRole,
     identity: SelfSignedCertificate,
+    private val group: NamedGroup = NamedGroup.Secp256r1,
 ) : ScriptedPeer(dtls13 = false, identity) {
     private val schedule = Tls12KeySchedule(factory)
-    private val ecdhe = EcdheKeyExchange.generate(KeyAgreementCurve.P256)
+    private val ecdhe = EcdheKeyExchange.generate(if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256)
     private var epoch1Seq = 0L
     private var clientRandom = random(1)
     private var serverRandom = random(2)
@@ -368,6 +387,22 @@ internal class ScriptedPeer12(
             factory,
         )
 
+    /** Asks for [cookie]. It takes the number 0, and is no part of the transcript (RFC 6347 section 4.2.1). */
+    fun helloVerifyRequest(cookie: ReadBuffer): ReadBuffer {
+        val message =
+            HandshakeMessage(HandshakeType.HelloVerifyRequest, 0, body(HelloVerifyRequest(ProtocolVersion(0xFEFF), cookie)::bodyInto))
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
+        message.encodeInto(wire)
+        wire.resetForRead()
+        messageSeq = 1
+        return plainRecord(ContentType.Handshake, wire)
+    }
+
+    /** As a server that speaks DTLS 1.3 has to do it in 1.2 (RFC 8446 section 4.1.3). */
+    fun stampRandom() {
+        serverRandom = bytes(*IntArray(24) { it }, 0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
+    }
+
     fun serverHello(): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
@@ -387,7 +422,7 @@ internal class ScriptedPeer12(
 
     fun serverKeyExchange(): ReadBuffer {
         val unsigned =
-            ServerKeyExchange(NamedGroup.Secp256r1, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, bytes())
+            ServerKeyExchange(group, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, bytes())
         val signed =
             body {
                 it.write(copyOf(clientRandom))
@@ -395,7 +430,7 @@ internal class ScriptedPeer12(
                 unsigned.serverEcdhParamsInto(it)
             }
         val signedExchange =
-            ServerKeyExchange(NamedGroup.Secp256r1, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, sign(signed))
+            ServerKeyExchange(group, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, sign(signed))
         return plain(HandshakeType.ServerKeyExchange, body(signedExchange::bodyInto))
     }
 

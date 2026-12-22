@@ -42,6 +42,7 @@ import com.ditchoom.webrtc.sctp.asZeroChecksumAcceptable
 import com.ditchoom.webrtc.sctp.emissionTo
 import com.ditchoom.webrtc.sctp.u32
 import kotlin.random.Random
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -641,6 +642,7 @@ public class SctpAssociation internal constructor(
             is SctpEvent.SendMessage -> onSendMessage(event, now, out)
             is SctpEvent.ResetStreams -> onResetStreams(event.scope, now, out)
             is SctpEvent.PathChanged -> onPathChanged(event.path, now, out)
+            is SctpEvent.PathAnswered -> onPathAnswered(event.roundTrip, now, out)
             is SctpEvent.PacketLimit -> onPacketLimit(event.limit, now, out)
             is SctpEvent.RequestMoreOutgoingStreams -> onRequestMoreOutgoingStreams(event.count, now, out)
             is SctpEvent.MessageConsumed -> onMessageConsumed(event.receipt, out)
@@ -2667,6 +2669,27 @@ public class SctpAssociation internal constructor(
         }
         trySend(now, out)
         deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto), probe = pathMtu.deadline)
+    }
+
+    /**
+     * [SctpEvent.PathAnswered]. One packet with the oldest chunk, and the timer from the round trip that was measured now, which RFC 9260 section
+     * 6.3.3 allows after a back-off. The congestion window stays as the timeouts have left it (section 7.2.3); what else is lost goes with
+     * the acknowledgements, as after any timeout.
+     */
+    private fun onPathAnswered(
+        roundTrip: Duration,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val rq = tcb.liveOrElse { return }.retransmission
+        if (deadlines.t3 is Deadline.Unarmed || !ride.takeEarlyTry()) return
+        rq.onT3Timeout()
+        abandonExpired(now, out)
+        ride.rtt.observe(roundTrip)
+        val oldest = rq.retransmittable().firstOrNull() ?: return
+        rq.markRetransmitted(oldest)
+        out += SctpOutput.Transmit.Retained(oldest.wirePacket())
+        deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
     }
 
     /**

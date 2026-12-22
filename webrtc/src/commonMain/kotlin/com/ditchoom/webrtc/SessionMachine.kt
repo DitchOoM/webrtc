@@ -40,7 +40,7 @@ import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.asNetworkRefusal
 import com.ditchoom.webrtc.ice.carrier
-import com.ditchoom.webrtc.ice.ridesOneOf
+import com.ditchoom.webrtc.ice.isGatherable
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
@@ -226,6 +226,8 @@ internal class SessionMachine(
     /** Whether the handshake with the peer has completed. */
     val hasAssociation: Boolean get() = slot.hasAssociation
 
+    val handshake: HandshakeResult get() = slot.handshake
+
     /** See [SecuredSlot.changeRole]. */
     fun changeRole(role: DtlsRole): SecuredSlot.RoleChange = slot.changeRole(role)
 
@@ -263,9 +265,13 @@ internal class SessionMachine(
         derive()
     }
 
-    /** Whether a restart would help now that the host has [interfaces]: the pair stands on none of them, or ICE has failed. */
+    /**
+     * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them.
+     */
     fun wantsRestart(interfaces: List<LocalInterface>): Boolean =
-        verdict == Verdict.None && (ice.state is IceConnectionState.Failed || !ice.path.ridesOneOf(interfaces))
+        verdict == Verdict.None &&
+            interfaces.any { it.isGatherable } &&
+            (ice.state is IceConnectionState.Failed || !ice.standsOn(interfaces))
 
     /**
      * A description asks for another association than there is. The one there is is closed as [begin] closes it, within the same time, and

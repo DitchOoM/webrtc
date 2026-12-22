@@ -46,6 +46,7 @@ import com.ditchoom.webrtc.dtls.wire.ServerHello
 import com.ditchoom.webrtc.dtls.wire.SignatureSchemeId
 import com.ditchoom.webrtc.dtls.wire.Tls13Bodies
 import com.ditchoom.webrtc.dtls.wire.TlsAlert
+import com.ditchoom.webrtc.dtls.wire.copyOf
 import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
 import com.ditchoom.webrtc.dtls.wire.sliceOf
 import com.ditchoom.webrtc.dtls.wire.u16
@@ -86,6 +87,7 @@ internal class Dtls13Handshake(
     private val role: DtlsRole,
     private val certificate: SelfSignedCertificate,
     private val trials: Trials = Trials(),
+    private val numbers: ClearTextNumbers = ClearTextNumbers(),
     private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
@@ -109,10 +111,13 @@ internal class Dtls13Handshake(
         config.keyExchangeGroup.takeIf { it in availableGroups } ?: availableGroups.firstOrNull()
 
     private var phase: Dtls13Phase = Dtls13Phase.NotStarted
+
+    /** What we said first, for a server that answers it in DTLS 1.2. */
+    var hello: OurHello = OurHello.NotSent
+        private set
     private val localRandom: ReadBuffer = randomBytes(RANDOM_BYTES)
 
     // Record send state: monotonic per epoch, one count for all candidates. Epoch 0 = plaintext, 2 = handshake keys, 3 = app keys.
-    private var epoch0Seq = 0L
     private var epoch2Seq = 0L
     private var epoch3Seq = 0L
 
@@ -308,6 +313,7 @@ internal class Dtls13Handshake(
         if (closed) return
         closed = true
         end(DtlsState.Closed)
+        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
         localRandom.freeIfNeeded()
         schedule.close()
     }
@@ -795,6 +801,7 @@ internal class Dtls13Handshake(
             Cookie.None -> Unit
             is Cookie.Echo -> extensions += Extension(ExtensionType.Cookie, cookie.value)
         }
+        extensions += HelloForDtls12(factory).extensions() // `supported_versions` names 1.2 as well, and the server chooses
         val legacySessionId = empty()
         val legacyCookie = empty() // DTLS 1.3 carries no legacy cookie; return-routability is the extension
         val ch =
@@ -804,7 +811,7 @@ internal class Dtls13Handshake(
                     localRandom,
                     legacySessionId,
                     legacyCookie,
-                    listOf(CipherSuiteId.TlsAes128GcmSha256),
+                    listOf(CipherSuiteId.TlsAes128GcmSha256, HelloForDtls12.CIPHER_SUITE),
                     extensions,
                 ).bodyInto(it)
             }
@@ -815,6 +822,7 @@ internal class Dtls13Handshake(
         for (extension in extensions) {
             if (extension.type.value != ExtensionType.Cookie.value) extension.body.freeIfNeeded()
         }
+        if (hello == OurHello.NotSent) hello = OurHello.Sent(copyOf(ch, factory))
         return emitFlight(listOf(plain(conversation, HandshakeType.ClientHello, ch)), out, now)
     }
 
@@ -851,19 +859,27 @@ internal class Dtls13Handshake(
         if (step.retry == RetryAllowance.Used) return unusable(at) // a second HRR is illegal
         val versionExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.SupportedVersions.value } ?: return unusable(at)
         if (Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) return unusable(at)
-        val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
-        val requested = Tls13Bodies.parseKeyShareSelectedGroup(ksExt.body)?.toKeyExchangeGroupOrNull() ?: return unusable(at)
-        // The requested group must be one we advertised, which is what this runtime can do, and MUST differ from the one
-        // we already key-shared (RFC 8446 §4.1.4).
-        if (requested == step.offer.group || requested !in availableGroups) return unusable(at)
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // a pair
+        val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value }
         val cookieExt = sh.extensions.firstOrNull { it.type == ExtensionType.Cookie }
         if (cookieExt != null && cookieExt.body.remaining() > MAX_COOKIE_BYTES) return unusable(at)
-        // Adopt the requested group and make an ephemeral key for its curve.
         val offer =
-            when (val made = keyOffer(requested)) {
-                is Check.Passed -> made.value
-                Check.Refused -> return unusable(at, DtlsFailureReason.BackendUnavailable)
+            if (ksExt == null) {
+                // It only wants to see that we get what it sends to our address: the same hello again with its cookie. One that would
+                // change nothing is illegal (RFC 8446 section 4.1.4).
+                if (cookieExt == null) return unusable(at)
+                if (!trials.takeOperations(1)) return Reaction.OutOfWork // it is an answer to anybody
+                step.offer.lent()
+            } else {
+                val requested = Tls13Bodies.parseKeyShareSelectedGroup(ksExt.body)?.toKeyExchangeGroupOrNull() ?: return unusable(at)
+                // The requested group must be one we advertised, which is what this runtime can do, and MUST differ from the one
+                // we already key-shared (RFC 8446 §4.1.4).
+                if (requested == step.offer.group || requested !in availableGroups) return unusable(at)
+                if (!trials.takeOperations(1)) return Reaction.OutOfWork // a pair
+                // Adopt the requested group and make an ephemeral key for its curve.
+                when (val made = keyOffer(requested)) {
+                    is Check.Passed -> made.value
+                    Check.Refused -> return unusable(at, DtlsFailureReason.BackendUnavailable)
+                }
             }
         // Transcript: message_hash(ClientHello1) ‖ HelloRetryRequest ‖ ClientHello2 ‖ … (RFC 8446 §4.4.1).
         val conversation = at.conversation.fork()
@@ -1256,7 +1272,10 @@ internal class Dtls13Handshake(
 
     private fun emit(item: FlightItem13): ReadBuffer =
         when (item) {
-            is FlightItem13.Plain -> encode(DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, EPOCH_0, epoch0Seq++, item.payload))
+            is FlightItem13.Plain ->
+                encode(
+                    DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, EPOCH_0, numbers.take(), item.payload),
+                )
             is FlightItem13.Protected ->
                 item.protection.seal(item.payload, ContentType.Handshake.value, EPOCH_HANDSHAKE, epoch2Seq++)
         }
@@ -1305,17 +1324,6 @@ internal class Dtls13Handshake(
     ): DtlsStep = DtlsStep(records, appData, stateNow())
 
     // ── downgrade protection (RFC 8446 §4.1.3) ─────────────────────────────────────────────────────
-
-    /** True if the last 8 bytes of a ServerHello [random] are a TLS-1.3 downgrade sentinel (`DOWNGRD\x01`/`\x00`). */
-    private fun carriesDowngradeSentinel(random: ReadBuffer): Boolean {
-        if (random.remaining() != RANDOM_BYTES) return false
-        val base = random.position() + RANDOM_BYTES - DOWNGRADE_SENTINEL_PREFIX.size - 1
-        for (i in DOWNGRADE_SENTINEL_PREFIX.indices) {
-            if (random.u8(base + i) != DOWNGRADE_SENTINEL_PREFIX[i]) return false
-        }
-        val last = random.u8(base + DOWNGRADE_SENTINEL_PREFIX.size)
-        return last == 0x01 || last == 0x00
-    }
 
     // ── (EC)DHE group ⇄ wire NamedGroup / buffer-crypto curve mapping ──────────────────────────────
 
@@ -1417,10 +1425,6 @@ internal class Dtls13Handshake(
         // Every (EC)DHE group this stack offers, in preference order (X25519 first, browser-matching). The
         // client lists all of these in supported_groups; the key_share carries only the configured group.
         val ALL_GROUPS: List<NamedGroup> = listOf(NamedGroup.X25519, NamedGroup.Secp256r1)
-
-        // "DOWNGRD" — the fixed prefix of the RFC 8446 §4.1.3 downgrade sentinel; the final byte is 0x01
-        // (server negotiated TLS/DTLS 1.2) or 0x00 (≤ 1.1). Modelled as a List (no primitive array, directive #1).
-        val DOWNGRADE_SENTINEL_PREFIX: List<Int> = listOf(0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44)
     }
 }
 

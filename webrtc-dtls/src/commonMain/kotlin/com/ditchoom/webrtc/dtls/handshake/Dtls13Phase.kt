@@ -170,8 +170,16 @@ internal enum class RetryAllowance { OneLeft, Used }
 internal class KeyOffer(
     val group: KeyExchangeGroup,
     val ecdhe: EcdheKeyExchange,
+    private val ownership: Ownership = Ownership.Own,
 ) {
-    fun release() = ecdhe.close()
+    enum class Ownership { Own, Lent }
+
+    /** The same for a step that comes from the one that has this. That one is released last. */
+    fun lent() = KeyOffer(group, ecdhe, Ownership.Lent)
+
+    fun release() {
+        if (ownership == Ownership.Own) ecdhe.close()
+    }
 }
 
 /** Epoch 2. [master] stays to derive the application secrets, the two traffic secrets for the Finished values. */

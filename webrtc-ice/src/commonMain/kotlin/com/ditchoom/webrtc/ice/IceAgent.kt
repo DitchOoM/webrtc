@@ -237,6 +237,18 @@ public class IceAgent internal constructor(
     public val path: IcePath get() = pathNow()
 
     /**
+     * Whether one of [interfaces] is left of what this agent stands on: the pair in use, or, before one is nominated and while a restart is in
+     * flight, any end of the newest generation. One that is still being gathered stands on what it will find. Compares addresses without their
+     * ports, and by the local socket ([localSocket]), which for a relay is the end that faces its server.
+     */
+    public fun standsOn(interfaces: List<LocalInterface>): Boolean {
+        fun IceCandidate.isLeft() = interfaces.any { it.address.ip == localSocket.ip }
+        val newest = (proposal as? Proposal.Made)?.generation ?: current
+        newest.selected?.let { return it.pair.local.isLeft() }
+        return if (newest.localCandidates.isEmpty()) newest.supply == LocalSupply.Open else newest.localCandidates.any { it.isLeft() }
+    }
+
+    /**
      * The earliest instant the driver must call `handle(TimerFired)` — the min of the pacing tick, every
      * in-flight check's retransmit deadline, and the consent refresh/expiry. Null means no timer armed.
      *

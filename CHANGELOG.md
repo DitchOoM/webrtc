@@ -56,6 +56,19 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   machine are all open after 2.3 seconds instead of 17.7. The threads end with the `WebRtc`.
   `close()` needs nothing of the thread of the scope, so `runBlocking { webRtc.close() }` on a main thread returns.
 - **A message with `maxRetransmits = 0` is sent once.** After a loss it went a second time, and a higher bound was passed by one as well. The repeats
+- **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
+  DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
+  chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
+  for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
+- **A phone without any network asks for restarts less and less.** `IceRestartPolicy.OnLostPath` asked again at once whenever a restart found no
+  address, 2,670 times in 27 seconds on a phone, each time with an offer to signal. It now asks after 1, 2, 4 seconds and so on up to 30, for as long as
+  `lostPathPatience`, and two requests are never closer than half a second.
+- **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
+  when Wi-Fi was back, so the connection returned half a minute later.
+- **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
+  timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
+- **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No
+  message arrived twice, but one that was to be given up could still arrive, a retransmission timeout late. The repeats
   that the handshake and a close make on their own count among them, and none is made of a message whose lifetime is over.
 - **A shutdown ends, whatever the peer goes on sending.** After five times `rtoMax` it is given up with an ABORT and `SctpFailureReason.ShutdownTimeout`
   (RFC 9260 section 9.2).

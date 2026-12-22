@@ -12,9 +12,7 @@
 // DTLS: werift speaks DTLS **1.2 only** — confirmed in werift-dtls: its record-layer ProtocolVersion is
 // `{ major: 254, minor: 253 }` (= 0xFEFD = DTLS 1.2) in packages/dtls/src/context/dtls.ts, and it ships
 // only the classic 6-flight 1.2 handshake (client flights 1/3/5, server flights 2/4/6) with no DTLS 1.3
-// flights. So — exactly like the Pion lane — the native/JVM offerer runs this lane with
-// `WEBRTC_DTLS13=false` (its 1.2 fallback), and version negotiation meets at 1.2. (Even were that ever to
-// change, pinning 1.2 is the conservative choice and matches the Pion precedent.)
+// flights. Our side offers both versions, as an application's does, and the lane fails when the two do not meet at 1.2.
 //
 // Exit 0 = ICE/DTLS connected AND a "ping" was received and a "pong" echoed back; non-zero = the
 // watchdog fired first (never established, or no ping) — mirroring the native peer's exit contract so
@@ -48,6 +46,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
   const cfg = configFromEnv();
+  if (env("WEBRTC_ROLE", "answerer").toLowerCase() === "offerer") return runOfferer(cfg);
   console.log(
     `[node] role=answerer session=${cfg.session} policy=${cfg.icePolicy} local=${cfg.localIP} dtls=1.2(werift)`,
   );
@@ -343,6 +342,59 @@ const PEER_RESTART_REPORT = "peer-initiated restart: re-offered round";
 // werift's createOffer({ iceRestart: true }) calls secureManager.restartIce(), which restarts each ICE
 // transport — so the offer carries an ufrag AND pwd the far side has never seen, which is what it has to
 // detect.
+// This peer as the OFFERER: it makes the channel and the offer, sends one "ping" and waits for the "pong". The far side is then the DTLS client and
+// the controlled ICE agent (RFC 8842 section 5.2, RFC 8445 section 6.1.1). Exit 0 = the pong came back.
+async function runOfferer(cfg) {
+  console.log(`[node] role=offerer session=${cfg.session} policy=${cfg.icePolicy} local=${cfg.localIP} dtls=1.2(werift)`);
+  const deadline = Date.now() + cfg.timeoutMs;
+  const pc = newPeerConnection(cfg);
+  pc.connectionStateChange.subscribe((state) => console.log(`[node] connection state: ${state}`));
+  const sigOut = await openSignaling(cfg.rendezvousHost, cfg.rendezvousPort, cfg.session);
+  const sigIn = await openSignaling(cfg.rendezvousHost, cfg.rendezvousPort, cfg.session);
+  let ponged = false;
+  const dc = pc.createDataChannel("harness");
+  dc.stateChanged.subscribe((state) => {
+    if (state === "open") dc.send("ping");
+  });
+  dc.onMessage.subscribe((data) => {
+    console.log(`[node] received: ${data.toString()}`);
+    if (data.toString().trim() === "pong") ponged = true;
+  });
+  // The offer goes before the candidates, and one PUT waits for the one before it.
+  const lines = [];
+  pc.onIceCandidate.subscribe((c) => {
+    const line = c && toCandidateLine(c);
+    if (line) lines.push(line);
+  });
+  await pc.setLocalDescription(await pc.createOffer());
+  if (!(await sigOut.put("offer", 0, pc.localDescription.sdp))) {
+    console.log("[node] FAILED to publish offer to rendezvous");
+    process.exit(1);
+  }
+  let sent = 0;
+  let seen = 0;
+  let answered = false;
+  while (Date.now() < deadline && !ponged) {
+    while (sent < lines.length) await sigOut.put("cand/offerer", sent, lines[sent++]);
+    if (!answered) {
+      const answers = await sigIn.poll("answer", 0);
+      if (answers.length > 0) {
+        await pc.setRemoteDescription({ type: "answer", sdp: answers[0] });
+        answered = true;
+      }
+    } else {
+      for (const candidate of await sigIn.poll("cand/answerer", seen)) {
+        seen++;
+        await pc.addIceCandidate({ candidate, sdpMLineIndex: 0, sdpMid: "0" }).catch((e) => console.log(`[node] addIceCandidate: ${e.message}`));
+      }
+    }
+    await sleep(100);
+  }
+  console.log(ponged ? "[node] exit=0 (offered, established, pong received)" : "[node] TIMEOUT waiting for the pong");
+  if (ponged) await sleep(2000); // our side still reads what was negotiated
+  process.exit(ponged ? 0 : 1);
+}
+
 async function originateRestart(pc, outbox, round) {
   try {
     const offer = await pc.createOffer({ iceRestart: true });

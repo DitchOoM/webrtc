@@ -13,12 +13,14 @@ import com.ditchoom.webrtc.MdnsAdvertisePolicy
 import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.MediaSection
+import com.ditchoom.webrtc.HandshakeResult
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionState
 import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
@@ -862,6 +864,14 @@ private suspend fun awaitEstablished(pc: NativePeerConnection): Boolean {
         return false
     }
     println("[harness] CONNECTED")
+    // run-interop.sh reads this line and holds it against what the lane is about.
+    val (version, role) =
+        when (val result = pc.handshake()) {
+            is HandshakeResult.Agreed -> result.version to result.ourRole
+            HandshakeResult.NotThere -> return false.also { println("[harness] FAILED: connected without a handshake") }
+        }
+    val suite = if (version == DtlsVersion.Dtls13) "TLS_AES_128_GCM_SHA256" else "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    println("[harness] negotiated: dtls=$version suite=$suite we-are=$role")
     return true
 }
 

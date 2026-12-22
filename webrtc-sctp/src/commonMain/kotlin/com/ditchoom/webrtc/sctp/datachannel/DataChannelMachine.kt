@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
@@ -336,6 +337,21 @@ public class DataChannelMachine internal constructor(
         wake()
     }
 
+    /** The path below has answered a check, which took [roundTrip]. It takes effect with the next flush. */
+    public fun pathAnswered(roundTrip: Duration) {
+        answered = PathAnswer.After(roundTrip)
+    }
+
+    private sealed interface PathAnswer {
+        data object None : PathAnswer
+
+        class After(
+            val roundTrip: Duration,
+        ) : PathAnswer
+    }
+
+    private var answered: PathAnswer = PathAnswer.None
+
     override fun onDatagram(
         d: Arrived,
         now: Nanos,
@@ -395,6 +411,10 @@ public class DataChannelMachine internal constructor(
                     this.now,
                 ),
             )
+        }
+        (answered as? PathAnswer.After)?.let {
+            answered = PathAnswer.None
+            apply(association.handle(SctpEvent.PathAnswered(it.roundTrip), this.now))
         }
         out.maxPayload(peer, local).fold(
             known = { apply(association.handle(SctpEvent.PacketLimit(SctpPacketLimit.Bytes(it.toIntOrThrow())), this.now)) },

@@ -9,11 +9,13 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.EcdsaSignatureEncoding
+import com.ditchoom.buffer.crypto.KeyAgreementCurve
 import com.ditchoom.buffer.crypto.SignatureScheme
 import com.ditchoom.buffer.crypto.ecdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.ecdsaSignatureToDer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsException
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
@@ -40,6 +42,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
 import com.ditchoom.webrtc.dtls.wire.HeldRecords
+import com.ditchoom.webrtc.dtls.wire.HelloVerifyRequest
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.Said
@@ -62,10 +65,12 @@ import kotlin.time.Instant
  * a virtual clock and puts the returned records on the wire.
  *
  * WebRTC is **mutually authenticated** (RFC 8827: each peer presents a certificate and both fingerprints
- * are in the SDP), so both sides send a Certificate + CertificateVerify. Flights (the server skips the
- * optional stateless-cookie HelloVerifyRequest, and the client does not answer one: no WebRTC peer asks for it):
+ * are in the SDP), so both sides send a Certificate + CertificateVerify. Our server asks for no cookie; our client answers one that does,
+ * as Pion's does (RFC 6347 section 4.2.1):
  * ```
  *   client → ClientHello
+ *  [server → HelloVerifyRequest
+ *   client → ClientHello with the cookie]
  *   server → ServerHello, Certificate, ServerKeyExchange, CertificateRequest, ServerHelloDone
  *   client → Certificate, ClientKeyExchange, CertificateVerify, [ChangeCipherSpec], Finished
  *   server → [ChangeCipherSpec], Finished
@@ -83,6 +88,8 @@ internal class Dtls12Handshake(
     // engine owns its lifecycle, so this class never closes it.
     private val certificate: SelfSignedCertificate,
     private val trials: Trials = Trials(),
+    private val beginning: Beginning = Beginning.OwnHello,
+    private val numbers: ClearTextNumbers = ClearTextNumbers(),
     private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
@@ -92,7 +99,25 @@ internal class Dtls12Handshake(
     /** A Finished that overtook the message its keys come from. */
     private val held = HeldRecords(factory)
 
-    private val ecdhe: EcdheKeyExchange = EcdheKeyExchange.generate()
+    /** Our pairs, made when they are needed: the server chooses the group. One for each, so that a way that comes again says what it said before. */
+    private val pairs = HashMap<NamedGroup, EcdheKeyExchange>()
+
+    /** The groups that our hello names. */
+    private val groups: List<NamedGroup> =
+        when (beginning) {
+            Beginning.OwnHello -> listOf(NamedGroup.Secp256r1)
+            is Beginning.HelloForBoth ->
+                listOf(NamedGroup.Secp256r1, NamedGroup.X25519).filter { EcdheKeyExchange.isAvailable(curveOf(it)) }
+        }
+
+    private fun pair(group: NamedGroup): EcdheKeyExchange =
+        pairs.getOrPut(group) {
+            EcdheKeyExchange.generateOrNull(curveOf(group)) ?: throw DtlsException(DtlsFailureReason.BackendUnavailable)
+        }
+
+    private fun curveOf(group: NamedGroup) = if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256
+
+    private var hello: OurHello = OurHello.NotSent
 
     private var phase: Dtls12Phase = Dtls12Phase.NotStarted
 
@@ -102,17 +127,20 @@ internal class Dtls12Handshake(
      * attacker who stripped that offer.
      */
     private val localRandom: ReadBuffer =
-        randomBytes(RANDOM_BYTES).let { random ->
-            if (role == DtlsRole.Server && config.enableDtls13) {
-                stampDowngradeSentinel(random).also { random.freeIfNeeded() }
-            } else {
-                random
-            }
+        when (beginning) {
+            is Beginning.HelloForBoth -> ClientHello.randomOf(beginning.hello, factory)
+            Beginning.OwnHello ->
+                randomBytes(RANDOM_BYTES).let { random ->
+                    if (role == DtlsRole.Server && config.enableDtls13) {
+                        stampDowngradeSentinel(random).also { random.freeIfNeeded() }
+                    } else {
+                        random
+                    }
+                }
         }
 
     // ── record send state: monotonic seq per epoch (retransmits reuse epochs, get fresh seqs). One count for all candidates, because
     //    two of them can have the same keys and no key may seal two records under one number. ─────
-    private var epoch0Seq = 0L
     private var epoch1Seq = 0L
 
     private var closed = false
@@ -147,7 +175,10 @@ internal class Dtls12Handshake(
                     Candidate12(
                         conversation,
                         Dtls12Step.AwaitServerHello,
-                        clientHelloFlight(conversation, out, now),
+                        when (beginning) {
+                            Beginning.OwnHello -> clientHelloFlight(conversation, out, now)
+                            is Beginning.HelloForBoth -> sentAlready(conversation, beginning.hello, now)
+                        },
                         Candidate.Origin.Beginning,
                     )
                 DtlsRole.Server -> Candidate12(conversation, Dtls12Step.AwaitClientHello, SILENCE, Candidate.Origin.Beginning)
@@ -281,6 +312,17 @@ internal class Dtls12Handshake(
         return step(out, emptyList())
     }
 
+    /** Whether we have said anything but the first hello: until then it is the same that [Beginning.HelloForBoth] repeats. */
+    val hasSpoken: Boolean
+        get() =
+            when (val p = phase) {
+                is Dtls12Phase.InClearText -> p.candidates.likeliest.hasSpoken()
+                Dtls12Phase.NotStarted -> false
+                is Dtls12Phase.AwaitFinished, is Dtls12Phase.Established, is Dtls12Phase.Ended -> true
+            }
+
+    private fun Candidate12.hasSpoken() = path.any { it.hasAnswered }
+
     /** What the timer is for: nothing once the handshake is over. */
     private fun toRepeat(): List<FlightItem12> =
         when (val p = phase) {
@@ -374,7 +416,8 @@ internal class Dtls12Handshake(
         if (closed) return
         closed = true
         end(DtlsState.Closed)
-        ecdhe.close()
+        for (pair in pairs.values) pair.close()
+        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
         localRandom.freeIfNeeded()
     }
 
@@ -436,14 +479,22 @@ internal class Dtls12Handshake(
      * is an echo, or was damaged on the way, and must not use up the number.
      */
     private fun isExpected(fragment: HandshakeFragment): Boolean {
-        val expected = if (role == DtlsRole.Client) SERVER_MESSAGES else CLIENT_MESSAGES
-        return expected.getOrNull(fragment.messageSeq) == fragment.msgType
+        val number = fragment.messageSeq
+        val type = fragment.msgType
+        return when (role) {
+            DtlsRole.Server -> CLIENT_MESSAGES.getOrNull(number) == type
+            // A HelloVerifyRequest comes before all of them, and then each has the next number.
+            DtlsRole.Client ->
+                SERVER_MESSAGES.getOrNull(number) == type ||
+                    if (number == 0) type == HandshakeType.HelloVerifyRequest else SERVER_MESSAGES.getOrNull(number - 1) == type
+        }
     }
 
     private fun parses(message: HandshakeMessage): Boolean {
         val body = message.body
         return when (message.msgType) {
             HandshakeType.ClientHello -> ClientHello.isWellFormed(body)
+            HandshakeType.HelloVerifyRequest -> HelloVerifyRequest.parse(body)?.also { it.releaseViews() } != null
             HandshakeType.ServerHello -> ServerHello.isWellFormed(body)
             HandshakeType.Certificate -> CertificateMessage.parse(body)?.also { it.releaseViews() } != null
             HandshakeType.ServerKeyExchange -> ServerKeyExchange.parse(body)?.also { it.releaseViews() } != null
@@ -461,9 +512,42 @@ internal class Dtls12Handshake(
         said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
+    ): Reaction<Dtls12Step, Flight12> {
+        val type = said.message.msgType
+        return when (val step = at.step) {
+            Dtls12Step.AwaitServerHello ->
+                when (type) {
+                    HandshakeType.HelloVerifyRequest -> onHelloVerifyRequest(at, said, out, now)
+                    HandshakeType.ServerHello -> onServerHello(at, said)
+                    else -> misfit()
+                }
+            else -> if (type == typeFor(step)) reactTo(at, step, said, out, now) else misfit()
+        }
+    }
+
+    /** The same number can hold two types, because the numbers move by one behind a HelloVerifyRequest. */
+    private fun typeFor(step: Dtls12Step): HandshakeType =
+        when (step) {
+            Dtls12Step.AwaitServerHello -> HandshakeType.ServerHello
+            is Dtls12Step.AwaitServerCertificate, is Dtls12Step.AwaitClientCertificate -> HandshakeType.Certificate
+            is Dtls12Step.AwaitServerKeyExchange -> HandshakeType.ServerKeyExchange
+            is Dtls12Step.AwaitCertificateRequest -> HandshakeType.CertificateRequest
+            is Dtls12Step.AwaitServerHelloDone -> HandshakeType.ServerHelloDone
+            Dtls12Step.AwaitClientHello -> HandshakeType.ClientHello
+            is Dtls12Step.AwaitClientKeyExchange -> HandshakeType.ClientKeyExchange
+            is Dtls12Step.AwaitCertificateVerify -> HandshakeType.CertificateVerify
+            is Dtls12Step.AwaitServerFinished -> HandshakeType.Finished
+        }
+
+    private fun reactTo(
+        at: Candidate12,
+        step: Dtls12Step,
+        said: Said,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
     ): Reaction<Dtls12Step, Flight12> =
-        when (val step = at.step) {
-            Dtls12Step.AwaitServerHello -> onServerHello(at, said)
+        when (step) {
+            Dtls12Step.AwaitServerHello -> misfit() // two messages may come there ([react])
             is Dtls12Step.AwaitServerCertificate ->
                 onCertificate(at, said) { Dtls12Step.AwaitServerKeyExchange(step.hellos.fork(factory), it) }
             is Dtls12Step.AwaitServerKeyExchange -> onServerKeyExchange(at, step, said)
@@ -673,6 +757,37 @@ internal class Dtls12Handshake(
 
     // ── client role ──────────────────────────────────────────────────────────────────────────────
 
+    /**
+     * The server wants to see that we get what it sends to our address: our hello again, the same but for the cookie. The first hello and the
+     * request are not part of what the handshake proves (RFC 6347 section 4.2.1), so what is heard begins anew.
+     *
+     * Anybody can send this, so each answer is paid for from [Trials], which bounds how many there are for a while. One that says the same again
+     * gets none, and there is none to a request that comes for the second hello, or when a server has proven its whole first flight.
+     */
+    private fun onHelloVerifyRequest(
+        at: Candidate12,
+        said: Said,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Reaction<Dtls12Step, Flight12> {
+        val sent = hello as? OurHello.Sent ?: return misfit()
+        val request = HelloVerifyRequest.parse(said.message.body) ?: return misfit()
+        return try {
+            if (serverHasSpoken()) return misfit()
+            if (!trials.takeOperations(COOKIE_COSTS)) return Reaction.OutOfWork
+            val conversation = Conversation(TranscriptHash(factory), ownNumber = 1, peerNumber = 1)
+            val again = plain(conversation, HandshakeType.ClientHello, ClientHello.withCookie(sent.body, request.cookie, factory))
+            Reaction.Taken(
+                Candidate(conversation, Dtls12Step.AwaitServerHello, emitFlight(listOf(again), out, now), Candidate.Origin.Took(said, at)),
+            )
+        } finally {
+            request.releaseViews()
+        }
+    }
+
+    private fun serverHasSpoken(): Boolean =
+        (phase as? Dtls12Phase.InClearText)?.candidates?.all?.any { it.step is Dtls12Step.AwaitServerFinished } == true
+
     private fun onServerHello(
         at: Candidate12,
         said: Said,
@@ -680,6 +795,10 @@ internal class Dtls12Handshake(
         val sh = ServerHello.parse(said.message.body) ?: return unusable()
         // Every field is a view over `said.message.body`; what survives this handler is copied.
         return try {
+            // We offered DTLS 1.3. A server that speaks it and answers in 1.2 did not get that offer (RFC 8446 section 4.1.3).
+            if (beginning is Beginning.HelloForBoth && carriesDowngradeSentinel(sh.random)) {
+                return unusable(DtlsFailureReason.DowngradeDetected)
+            }
             if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unusable()
             at.take(said, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory), masterSecretKind(sh.extensions))))
         } finally {
@@ -698,7 +817,7 @@ internal class Dtls12Handshake(
     ): Reaction<Dtls12Step, Flight12> {
         val ske = ServerKeyExchange.parse(said.message.body) ?: return misfit()
         try {
-            if (ske.curve != NamedGroup.Secp256r1) return unusable()
+            if (ske.curve !in groups) return unusable()
             if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
             val signed = signedParamsBytes(ske, step.hellos.peerRandom)
             val proven =
@@ -710,7 +829,7 @@ internal class Dtls12Handshake(
             if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
             return when (proven) {
                 is Check.Passed -> {
-                    val exchange = ServerExchange(step.hellos.fork(factory), proven.value, copyOf(ske.publicPoint, factory))
+                    val exchange = ServerExchange(step.hellos.fork(factory), proven.value, ske.curve, copyOf(ske.publicPoint, factory))
                     at.take(said, Dtls12Step.AwaitCertificateRequest(exchange))
                 }
                 Check.Refused -> misfit()
@@ -728,9 +847,10 @@ internal class Dtls12Handshake(
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls12Step, Flight12> {
-        if (!trials.takeOperations(2)) return Reaction.OutOfWork // agree, sign
+        if (!trials.takeOperations(3)) return Reaction.OutOfWork // a pair, agree, sign
+        val pair = pair(exchange.group)
         val premaster =
-            when (val agreed = ecdhe.agree(exchange.serverPoint)) {
+            when (val agreed = pair.agree(exchange.serverPoint)) {
                 is Check.Passed -> agreed.value
                 Check.Refused -> return misfit()
             }
@@ -739,7 +859,7 @@ internal class Dtls12Handshake(
         // Certificate (our own — WebRTC mutual auth), then ClientKeyExchange.
         items +=
             plain(conversation, HandshakeType.Certificate, buildBody { CertificateMessage(listOf(certificate.derEncoded)).bodyInto(it) })
-        items += plain(conversation, HandshakeType.ClientKeyExchange, buildBody { ClientKeyExchange(ecdhe.localPublicPoint).bodyInto(it) })
+        items += plain(conversation, HandshakeType.ClientKeyExchange, buildBody { ClientKeyExchange(pair.localPublicPoint).bodyInto(it) })
         // Derive keys now that both points are known — session_hash (RFC 7627) is the transcript through
         // ClientKeyExchange, so this MUST run before CertificateVerify is appended.
         val keys = deriveKeys(conversation, exchange.hellos.fork(factory), premaster)
@@ -802,7 +922,7 @@ internal class Dtls12Handshake(
         val ch = ClientHello.parse(said.message.body) ?: return misfit()
         return try {
             if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unusable()
-            if (!trials.takeOperations(2)) return Reaction.OutOfWork // the pair this was made with, sign
+            if (!trials.takeOperations(2)) return Reaction.OutOfWork // a pair, sign
             val hellos = Hellos(copyOf(ch.random, factory), masterSecretKind(ch.extensions))
             val conversation = at.conversation.fork().also { it.heard(said.message) }
             val flight = serverHelloFlight(conversation, ch, hellos, out, now)
@@ -823,7 +943,7 @@ internal class Dtls12Handshake(
         if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
         val premaster =
             try {
-                ecdhe.agree(cke.publicPoint)
+                pair(NamedGroup.Secp256r1).agree(cke.publicPoint)
             } finally {
                 cke.releaseViews()
             }
@@ -930,7 +1050,7 @@ internal class Dtls12Handshake(
         )
 
     private fun serverKeyExchange(hellos: Hellos): ServerKeyExchange {
-        val point = copyOf(ecdhe.localPublicPoint, factory)
+        val point = copyOf(pair(NamedGroup.Secp256r1).localPublicPoint, factory)
         // `unsigned` exists only so `signServerParams` can serialize the params it signs over; its
         // placeholder signature is a real buffer and its `point` is shared with the result below, so only
         // the placeholder is released here.
@@ -1045,19 +1165,7 @@ internal class Dtls12Handshake(
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Flight12 {
-        val extensions =
-            listOf(
-                supportedGroupsExtension(),
-                ecPointFormatsExtension(),
-                signatureAlgorithmsExtension(),
-                Extension(ExtensionType.ExtendedMasterSecret, empty()),
-                // RFC 5746: advertise secure-renegotiation support so servers that require it (OpenSSL)
-                // accept our initial handshake. Empty renegotiated_connection = initial handshake.
-                renegotiationInfoExtension(),
-                // RFC 5764: offer use_srtp — every WebRTC peer negotiates DTLS-SRTP, and a strict server
-                // expects it. Our server (below) echoes the selected profile back.
-                useSrtpClientExtension(),
-            )
+        val extensions = listOf(supportedGroupsExtension(), signatureAlgorithmsExtension()) + HelloForDtls12(factory).extensions()
         val legacySessionId = empty()
         val legacyCookie = empty() // no cookie on the initial hello
         val ch =
@@ -1067,7 +1175,7 @@ internal class Dtls12Handshake(
                     localRandom,
                     legacySessionId,
                     legacyCookie,
-                    listOf(CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256),
+                    listOf(HelloForDtls12.CIPHER_SUITE),
                     extensions,
                 ).bodyInto(it)
             }
@@ -1076,7 +1184,20 @@ internal class Dtls12Handshake(
         legacySessionId.freeIfNeeded()
         legacyCookie.freeIfNeeded()
         for (extension in extensions) extension.body.freeIfNeeded()
+        hello = OurHello.Sent(copyOf(ch, factory))
         return emitFlight(listOf(plain(conversation, HandshakeType.ClientHello, ch)), out, now)
+    }
+
+    /** The flight of a [body] that somebody else has sent; from here on it is ours to repeat. */
+    private fun sentAlready(
+        conversation: Conversation,
+        body: ReadBuffer,
+        now: Instant,
+    ): Flight12 {
+        hello = OurHello.Sent(copyOf(body, factory))
+        val item = plain(conversation, HandshakeType.ClientHello, copyOf(body, factory))
+        timer.sent(now)
+        return Flight12(listOf(item)).also { flights += it }
     }
 
     /** Frame [body] as one handshake message, hash it into the transcript, and return its wire form. **Consumes [body].** */
@@ -1112,7 +1233,7 @@ internal class Dtls12Handshake(
 
     private fun emit(item: FlightItem12): ReadBuffer =
         when (item) {
-            is FlightItem12.Plain -> encode(DtlsRecord(item.contentType, ProtocolVersion.Dtls12, EPOCH_0, epoch0Seq++, item.payload))
+            is FlightItem12.Plain -> encode(DtlsRecord(item.contentType, ProtocolVersion.Dtls12, EPOCH_0, numbers.take(), item.payload))
             is FlightItem12.Protected -> {
                 val seq = epoch1Seq++
                 val sealed = item.protection.seal(item.payload, EPOCH_1, seq, ContentType.Handshake.value, DTLS12)
@@ -1243,14 +1364,6 @@ internal class Dtls12Handshake(
         return Extension(ExtensionType.SupportedGroups, body)
     }
 
-    private fun ecPointFormatsExtension(): Extension {
-        val body = factory.allocate(2.bytes, ByteOrder.BIG_ENDIAN)
-        body.writeByte(1) // list length
-        body.writeByte(0) // uncompressed
-        body.resetForRead()
-        return Extension(ExtensionType.EcPointFormats, body)
-    }
-
     private fun signatureAlgorithmsExtension(): Extension {
         val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // list length
@@ -1265,16 +1378,6 @@ internal class Dtls12Handshake(
         body.writeByte(0) // renegotiated_connection length = 0
         body.resetForRead()
         return Extension(ExtensionType.RenegotiationInfo, body)
-    }
-
-    /** ClientHello `use_srtp` (RFC 5764 §4.1.2): our supported profiles, most-preferred first, empty MKI. */
-    private fun useSrtpClientExtension(): Extension {
-        val body = factory.allocate((2 + SUPPORTED_SRTP_PROFILES.size * 2 + 1).bytes, ByteOrder.BIG_ENDIAN)
-        body.writeShort((SUPPORTED_SRTP_PROFILES.size * 2).toShort()) // SRTPProtectionProfiles length
-        for (p in SUPPORTED_SRTP_PROFILES) body.writeShort(p.toShort())
-        body.writeByte(0) // srtp_mki<0..255> = empty
-        body.resetForRead()
-        return Extension(ExtensionType.UseSrtp, body)
     }
 
     /** ServerHello `use_srtp` (RFC 5764 §4.1.2): the single selected [profile], empty MKI. */
@@ -1300,7 +1403,7 @@ internal class Dtls12Handshake(
         var off = 2
         while (off + 2 <= 2 + profilesLen) {
             val id = body.u16(off)
-            if (id in SUPPORTED_SRTP_PROFILES) return SrtpProtectionProfile(id)
+            if (id in HelloForDtls12.SRTP_PROFILES) return SrtpProtectionProfile(id)
             off += 2
         }
         return null
@@ -1397,6 +1500,9 @@ internal class Dtls12Handshake(
             )
 
         const val RANDOM_BYTES = 32
+
+        /** What answering a HelloVerifyRequest costs of [Trials]: six at once, then one for every second time our timer fires. */
+        const val COOKIE_COSTS = 4
         const val EPOCH_0 = 0
         const val EPOCH_1 = 1
         const val DTLS12 = 0xFEFD
@@ -1406,15 +1512,6 @@ internal class Dtls12Handshake(
         // "DOWNGRD\x01" — the RFC 8446 §4.1.3 sentinel a 1.3-capable server stamps into its ServerHello
         // Random when negotiating DTLS 1.2 (List, not a primitive array — directive #1).
         val DOWNGRADE_SENTINEL: List<Int> = listOf(0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
-
-        // DTLS-SRTP profiles we negotiate (RFC 5764), most-preferred first — mirrors the BoringSSL oracle's
-        // "SRTP_AEAD_AES_128_GCM:SRTP_AES128_CM_SHA1_80". We negotiate the extension for interop; SRTP key
-        // export is Phase-2 media.
-        val SUPPORTED_SRTP_PROFILES =
-            listOf(
-                SrtpProtectionProfile.AeadAes128Gcm.value,
-                SrtpProtectionProfile.Aes128CmHmacSha1_80.value,
-            )
     }
 }
 

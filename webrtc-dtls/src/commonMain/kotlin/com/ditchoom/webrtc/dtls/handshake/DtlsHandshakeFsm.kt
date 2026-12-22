@@ -10,8 +10,8 @@ import kotlin.time.Instant
 
 /**
  * The sans-io surface shared by the per-version handshake state machines ([Dtls12Handshake],
- * [Dtls13Handshake]). [com.ditchoom.webrtc.dtls.DtlsEngine] selects one at [start] time (the client from
- * its configured max version, the server by peeking the ClientHello) and then drives it through this one
+ * [Dtls13Handshake]), and by [EitherVersion], which is a client's while the server has not chosen between them.
+ * [com.ditchoom.webrtc.dtls.DtlsEngine] drives them through this one
  * interface — so the engine holds no version-specific branching past the initial choice.
  *
  * Every method is caller-clocked ([now], the driver's injected [Instant]); there is no coroutine, no wall

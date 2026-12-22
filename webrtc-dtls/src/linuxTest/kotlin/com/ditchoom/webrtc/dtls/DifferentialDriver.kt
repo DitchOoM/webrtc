@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.ExperimentalTime
@@ -169,7 +170,7 @@ internal class DtlsConductor {
 
 /** A managed (GC-heap) datagram of the given bytes. */
 internal fun bytesOf(vararg values: Int): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(values.size, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(values.size.bytes, ByteOrder.BIG_ENDIAN)
     values.forEach { buf.writeByte(it.toByte()) }
     buf.resetForRead()
     return buf

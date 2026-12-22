@@ -80,6 +80,17 @@ public sealed interface IceEvent {
     public data object PathHint : IceEvent
 
     /**
+     * The system did not let what we gave it for [remote] leave [localBase]. It does so for good (a firewall, a privacy setting) and it does so once:
+     * Linux refuses one of two first datagrams that cross on the same host. So a check among it is sent once more after the check interval, and
+     * after that it waits for its repetitions like any other.
+     */
+    @InternalIceApi
+    public data class CheckNotPermitted(
+        public val localBase: TransportAddress,
+        public val remote: TransportAddress,
+    ) : IceEvent
+
+    /**
      * The local ends of the current generation whose base is not in [kept] are closed, because the agent does not need them any more
      * ([IceAgent.neededEnds]). Their candidates and pairs are gone.
      */

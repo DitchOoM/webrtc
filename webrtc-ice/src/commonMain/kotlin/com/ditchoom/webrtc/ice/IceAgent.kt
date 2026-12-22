@@ -263,7 +263,11 @@ public class IceAgent internal constructor(
         ) {
             consider(current.nextPacingAt)
         }
-        for (entry in current.checklist) consider(entry.transaction?.nextDeadline())
+        for (entry in current.checklist) {
+            val check = (entry.state as? CheckState.InProgress)?.check ?: continue
+            consider(check.transaction.nextDeadline())
+            consider((check.refusal as? SendRefusal.AgainAt)?.time)
+        }
         return earliest
     }
 
@@ -279,6 +283,7 @@ public class IceAgent internal constructor(
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now)
+            is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
             is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, out)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
             is IceEvent.Restart -> onRestart(event.generation, out)
@@ -351,6 +356,16 @@ public class IceAgent internal constructor(
             generation.checklist.remove(entry)
         }
         maybeComplete(out)
+    }
+
+    private fun onCheckNotPermitted(
+        event: IceEvent.CheckNotPermitted,
+        now: Instant,
+    ) {
+        val peer = current.remote as? RemotePeer.Signaled ?: return
+        val entry = current.checklist.firstOrNull { it.pair.local.base == event.localBase && it.pair.remote.address == event.remote }
+        val check = (entry?.state as? CheckState.InProgress)?.check ?: return
+        if (check.refusal == SendRefusal.None) check.refusal = SendRefusal.AgainAt(now + peer.ta)
     }
 
     /** A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. */
@@ -681,6 +696,13 @@ public class IceAgent internal constructor(
             val txn = entry.transaction ?: continue
             val deadline = txn.nextDeadline() ?: continue
             if (deadline <= now) driveTransaction(entry, txn.handle(StunTransactionEvent.TimerExpired, now), now, out)
+        }
+        for (entry in generation.checklist.toList()) {
+            val check = (entry.state as? CheckState.InProgress)?.check ?: continue
+            val again = check.refusal as? SendRefusal.AgainAt ?: continue
+            if (again.time > now) continue
+            check.refusal = SendRefusal.SentAgain
+            sendAgain(entry, check, now, out)
         }
         // 2. Pace one new ordinary check per Ta (RFC 8445 §6.1.4.2).
         val pacingAt = generation.nextPacingAt
@@ -1184,6 +1206,15 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         if (now - check.sentAgainAt < config.checkPolicy.rto) return
+        sendAgain(entry, check, now, out)
+    }
+
+    private fun sendAgain(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
         val remote = current.signaledCredentials ?: return
         check.sentAgainAt = now
         val nominate = check.purpose == CheckPurpose.Nomination && current.role == IceRole.Controlling
@@ -1635,7 +1666,20 @@ public class IceAgent internal constructor(
         val startedAt: Instant,
         /** When the peer last made us repeat it out of turn; its start before that. */
         var sentAgainAt: Instant,
+        var refusal: SendRefusal = SendRefusal.None,
     )
+
+    /** What became of a check the system did not let out. */
+    private sealed interface SendRefusal {
+        data object None : SendRefusal
+
+        class AgainAt(
+            val time: Instant,
+        ) : SendRefusal
+
+        /** Refused again, it waits for its transaction, whose own repetitions were never touched (RFC 8489 section 6.2.1). */
+        data object SentAgain : SendRefusal
+    }
 
     /**
      * Where a pair stands on the checklist (RFC 8445 §6.1.2.6).

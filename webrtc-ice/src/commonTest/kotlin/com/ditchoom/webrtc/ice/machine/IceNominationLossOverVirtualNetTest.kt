@@ -61,7 +61,7 @@ class IceNominationLossOverVirtualNetTest : IceWorlds() {
         silent: IntRange,
         dead: Dead,
     ): World {
-        val w = world(listOf(a, v4(1, 1, 4000)), listOf(b, v4(1, 2, 5000)), latencyMillis = 1)
+        val w = world(listOf(a, otherA), listOf(b, otherB), latencyMillis = 1)
         var seen = 0
         w.net.dropRule =
             VirtualDatagramNet.DropRule { from, to, _ ->
@@ -82,8 +82,11 @@ class IceNominationLossOverVirtualNetTest : IceWorlds() {
         return w
     }
 
-    private val a = v4(0, 1, 4000)
-    private val b = v4(0, 2, 5000)
+    // Of equal priority, so the higher addresses make the better pair.
+    private val a = v4(1, 1, 4000)
+    private val b = v4(1, 2, 5000)
+    private val otherA = v4(0, 1, 4000)
+    private val otherB = v4(0, 2, 5000)
 
     /**
      * Wherever in its check and its nomination the best pair dies, the agents meet on the other one, and stay there. When both have it in
@@ -109,13 +112,13 @@ class IceNominationLossOverVirtualNetTest : IceWorlds() {
                 w.runFor(90_000)
                 assertTrue(w.bothConnected(), "$label, later: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
                 assertEquals(
-                    v4(1, 1, 4000),
+                    otherA,
                     w.alice.selected!!
                         .local.base,
                     label,
                 )
                 assertEquals(
-                    v4(1, 2, 5000),
+                    otherB,
                     w.bob.selected!!
                         .local.base,
                     label,

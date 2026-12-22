@@ -685,8 +685,8 @@ public class IceAgent internal constructor(
 
     /**
      * The peer has nominated another pair beside the selected one, which it does when that one does not answer it. If the selected one is
-     * silent for us too, the best other one the peer nominated takes its place, and it is checked anew: when it answers after all it comes
-     * back. Whether another one was there.
+     * silent for us too, the best other one the peer nominated takes its place. It comes back when it answers after all and the peer, which
+     * goes on asking for a while, nominates it again: then the peer goes back to it as well. Whether another one was there.
      */
     private fun leaveSilentPair(
         nominated: Selection.Nominated,
@@ -699,6 +699,7 @@ public class IceAgent internal constructor(
             generation.checklist
                 .filter { it !== nominated.entry && it.nominatedByPeer && it.state == CheckState.Succeeded }
                 .maxWithOrNull(bestLast(generation.role)) ?: return false
+        nominated.entry.nominatedByPeer = false
         startCheck(nominated.entry, CheckPurpose.Connectivity, now, out)
         use(other, now, out)
         return true

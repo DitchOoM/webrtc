@@ -79,6 +79,38 @@ class PromptAcknowledgementTest {
         assertEquals(listOf(listOf("ShutdownAck")), names(sim.b.packets(arrived())))
     }
 
+    /** The copy is one packet more on the way, so it needs the room of a new one. */
+    @Test
+    fun withoutRoomInTheCongestionWindowTheLastChunkIsNotRepeated() {
+        val ceiling = sim.a.fragmentCeiling
+        val fits = sim.a.congestionWindowBytes / ceiling
+        val sent = sim.a.packets(say(fits * ceiling)).size
+        assertEquals(fits, sent, "all of it is on the way, and less than one more has room")
+        assertEquals(emptyList(), sim.a.packets(SctpEvent.Shutdown))
+    }
+
+    @Test
+    fun withoutRoomInThePeersWindowTheLastChunkIsNotRepeated() {
+        val small = SctpSim(configB = SctpConfig(receiveWindowBytes = 1_500u, receiveMessageLimit = ReceiveMessageLimit.Bytes(1_000)))
+        small.associateA()
+        small.run()
+
+        fun send(event: SctpEvent) =
+            small.a
+                .handle(event, small.now)
+                .filterIsInstance<SctpOutput.Transmit>()
+                .size
+        assertEquals(1, send(say(1_000)))
+        assertEquals(0, send(SctpEvent.Shutdown), "500 are left, and it has 1,000")
+    }
+
+    @Test
+    fun aSecondShutdownRepeatsNothing() {
+        sim.a.packets(say(10))
+        assertEquals(1, sim.a.packets(SctpEvent.Shutdown).size)
+        assertEquals(emptyList(), sim.a.packets(SctpEvent.Shutdown))
+    }
+
     @Test
     fun whatStillWaitsWhenTheShutdownIsAskedForAsksItself() {
         val window = sim.a.congestionWindowBytes

@@ -2442,13 +2442,15 @@ public class SctpAssociation internal constructor(
 
     /**
      * The shutdown waits until everything is acknowledged, and the peer may sit on the last SACK for 200 ms or more. A duplicate it has to
-     * acknowledge at once (RFC 9260 section 6.2), so the last chunk goes out once more; if it had been lost, this is it. When more waits to be sent,
-     * the last of that asks instead ([packetOf]).
+     * acknowledge at once (RFC 9260 section 6.2), so the last chunk goes out once more; if it had been lost, this is it. It is one more packet on
+     * the way, so it goes only where our congestion window and the peer's receive window have room for a new one, and once: a shutdown is asked for
+     * once. When more waits to be sent, the last of that asks instead ([packetOf]).
      */
     private fun askForTheLastSack(out: MutableList<SctpOutput>) {
         if (_state != SctpAssociationState.ShutdownPending || pendingSend.isNotEmpty()) return
         val rq = tcb.liveOrElse { return }.retransmission
         val last = rq.inFlight().lastOrNull() ?: return
+        if (rq.outstandingBytes + last.bytes > minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())) return
         val packet = withData(listOf(last)) { chunks -> encodePacket(chunks.map(::askingForSack), peerVerificationTag) }
         rq.markSentAgain(last)
         out += SctpOutput.Transmit.Owned(packet)

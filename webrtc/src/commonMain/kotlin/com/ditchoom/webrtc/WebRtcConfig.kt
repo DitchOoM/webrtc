@@ -21,6 +21,16 @@ public class WebRtcConfig private constructor(
     public val iceServers: List<IceServer>,
     /** [CandidateOffer.RelayedOnly] tells the peer no address of this host at all. Everything goes through a TURN server, which is then required. */
     public val candidates: CandidateOffer,
+    /**
+     * How long a connection whose path is [lost][PeerConnectionState.Lost] may come back before it is over, as [PeerConnectionState.Failed], and
+     * gives back what it holds. Each attempt to bring it back has the whole time. 30 seconds.
+     *
+     * That is as long again as it takes to notice (RFC 7675), so a peer that says nothing for a minute has gone. It is time for a phone to find
+     * another network and to reach its signalling again. A server whose clients open a new connection anyway may take
+     * [Duration.ZERO]; an application that would rather wait through a tunnel, a few minutes. With [Duration.INFINITE] a peer that disappears
+     * holds its connection until the application closes it.
+     */
+    public val lostPathPatience: Duration,
     public val ownStack: OwnStackConfig,
 ) {
     public class Builder internal constructor() {
@@ -30,12 +40,22 @@ public class WebRtcConfig private constructor(
         /** @see WebRtcConfig.candidates */
         public var candidates: CandidateOffer = CandidateOffer.All
 
+        /** @see WebRtcConfig.lostPathPatience */
+        public var lostPathPatience: Duration = LOST_PATH_PATIENCE
+
         private val ownStack = OwnStackConfig.Builder()
 
         /** Settings for the platforms on which this library is the stack. A page's connections are the browser's, and these are not used there. */
         public fun ownStack(configure: OwnStackConfig.Builder.() -> Unit): Unit = ownStack.configure()
 
-        internal fun build(): WebRtcConfig = WebRtcConfig(iceServers, candidates, ownStack.build())
+        internal fun build(): WebRtcConfig {
+            require(!lostPathPatience.isNegative()) { "a lost path cannot be waited for $lostPathPatience" }
+            return WebRtcConfig(iceServers, candidates, lostPathPatience, ownStack.build())
+        }
+    }
+
+    internal companion object {
+        val LOST_PATH_PATIENCE: Duration = 30.seconds
     }
 }
 
@@ -50,7 +70,7 @@ public class OwnStackConfig private constructor(
     public val bufferFactory: BufferFactory,
     public val ice: IceConfig,
     public val sctp: SctpConfig,
-    /** Whether a connection restarts ICE by itself when the network moves under it. A browser's asks for it with `negotiationNeeded`. */
+    /** When a connection asks for an ICE restart by itself. */
     public val iceRestart: IceRestartPolicy,
     /**
      * How long a close waits for the peer to hear of it and for what was sent to arrive (RFC 4960 §9.2), before the sockets go. It ends as soon

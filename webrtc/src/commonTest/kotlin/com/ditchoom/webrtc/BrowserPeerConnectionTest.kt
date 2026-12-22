@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a connection of ours and a browser's have in common is made in [BrowserPeerConnection], and shown here with a browser that does as it is
@@ -135,7 +136,7 @@ class BrowserPeerConnectionTest {
         }
     }
 
-    private fun TestScope.world(): World = FakePeer().let { World(it, BrowserPeerConnection(backgroundScope, it)) }
+    private fun TestScope.world(): World = FakePeer().let { World(it, BrowserPeerConnection(backgroundScope, it, 30.seconds)) }
 
     @Test
     fun itsErrorsAreThisLibrarys() =
@@ -170,6 +171,36 @@ class BrowserPeerConnectionTest {
             w.peer.events.onIceCandidate("", "0", 0, "new")
             val offer = w.pc.setLocalDescriptionAndGather()
             assertEquals(sdp + "a=candidate:2\r\na=end-of-candidates\r\n", offer.sdp)
+        }
+
+    /** A browser leaves it at "failed" for ever. */
+    @Test
+    fun aPathThatStaysLostEndsTheConnectionAndOneThatComesBackDoesNot() =
+        runTest {
+            val w = world()
+            val (channel, _) = w.openChannel()
+            val why = PeerConnectionFailureReason.BrowserFailed
+            w.peer.events.onConnectionState("connected")
+            w.peer.events.onConnectionState("failed")
+            assertEquals<PeerConnectionState>(PeerConnectionState.Lost(why), w.pc.connectionState.value)
+            testScheduler.advanceTimeBy(29.seconds)
+            w.peer.events.onConnectionState("connecting")
+            w.peer.events.onConnectionState("connected")
+            testScheduler.advanceTimeBy(60.seconds)
+            channel.send("still there")
+            w.peer.events.onConnectionState("failed")
+            testScheduler.advanceTimeBy(31.seconds)
+            assertEquals<PeerConnectionState>(PeerConnectionState.Failed(why), w.pc.connectionState.value)
+            assertTrue(
+                w.pc.incomingDataChannels
+                    .receiveCatching()
+                    .isClosed,
+            )
+            w.peer.channels
+                .single()
+                .events
+                .onClose()
+            assertEquals<ChannelEnd>(ChannelEnd.Failed(WebRtcErrorKind.Network(why)), channel.receiveEach { })
         }
 
     @Test
@@ -320,7 +351,7 @@ class BrowserPeerConnectionTest {
         runTest {
             val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val peer = FakePeer()
-            val pc = BrowserPeerConnection(scope, peer)
+            val pc = BrowserPeerConnection(scope, peer, 30.seconds)
             scope.cancel()
             testScheduler.runCurrent()
             assertEquals<PeerConnectionState>(PeerConnectionState.Closed.Here, pc.connectionState.value)
@@ -331,7 +362,7 @@ class BrowserPeerConnectionTest {
     fun aClosedConnectionLeavesItsScopeFree() =
         runTest {
             val job = Job(coroutineContext.job)
-            val pc = BrowserPeerConnection(CoroutineScope(coroutineContext + job), FakePeer())
+            val pc = BrowserPeerConnection(CoroutineScope(coroutineContext + job), FakePeer(), 30.seconds)
             pc.close()
             job.complete()
             job.join()

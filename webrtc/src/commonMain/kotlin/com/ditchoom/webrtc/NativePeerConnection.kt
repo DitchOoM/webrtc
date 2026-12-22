@@ -81,6 +81,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -496,8 +497,11 @@ public class NativePeerConnection(
         wire.helper(::report) { bindWaitingChannels() }
         when (val policy = config.iceRestartPolicy) {
             IceRestartPolicy.Manual -> Unit
-            is IceRestartPolicy.OnNetworkChange ->
+            IceRestartPolicy.OnLostPath -> wire.helper(::report) { askWhenLost() }
+            is IceRestartPolicy.OnNetworkChange -> {
+                wire.helper(::report) { askWhenLost() }
                 wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor) }
+            }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
         return Announced.FirstSession(wire, generation)
@@ -1343,6 +1347,13 @@ public class NativePeerConnection(
                 if (wanted) negotiationLock.withLock { requestIceRestart() }
             }
             coroutineContext.cancelChildren()
+        }
+    }
+
+    /** Once per loss: the same loss is one state. */
+    private suspend fun askWhenLost() {
+        connectionState.filterIsInstance<PeerConnectionState.Lost>().collect { lost ->
+            negotiationLock.withLock { if (connectionState.value == lost) requestIceRestart() }
         }
     }
 

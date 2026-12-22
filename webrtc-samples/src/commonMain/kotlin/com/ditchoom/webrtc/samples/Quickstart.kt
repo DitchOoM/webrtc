@@ -25,6 +25,7 @@ import com.ditchoom.webrtc.setLocalDescriptionAndGather
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 // The blocks of the README, each in a function that compiles.
@@ -116,10 +117,23 @@ suspend fun errors(
     } catch (e: WebRtcException) {
         when (val kind = e.kind) {
             is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program, or a text that is no description
-            is WebRtcErrorKind.Network -> pc.restartIce() // and send the peer the offer negotiationNeeded asks for
+            is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
             is WebRtcErrorKind.Peer -> show("the other side: $kind")
             WebRtcErrorKind.ClosedHere -> Unit
             is WebRtcErrorKind.Internal -> throw e
+        }
+    }
+}
+
+suspend fun lostPath(
+    pc: RtcPeerConnection,
+    show: (String) -> Unit,
+) {
+    pc.connectionState.collect { state ->
+        when (state) {
+            is PeerConnectionState.Lost -> pc.restartIce() // it may come back; negotiationNeeded asks for the offer
+            is PeerConnectionState.Failed -> show("over: ${state.why}")
+            else -> Unit
         }
     }
 }
@@ -131,6 +145,7 @@ fun settings(scope: CoroutineScope): WebRtcSupport =
                 IceServer("stun:stun.example.org"),
                 IceServer("turn:turn.example.org", IceServerCredentials.LongTerm("user", "secret")),
             )
+        lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
         ownStack {
             hostNames = HostNames.ResolvedOnly // tell the peer this host's addresses as they are
             gracefulShutdownTimeout = 1.seconds

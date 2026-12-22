@@ -282,7 +282,7 @@ the clear would make a page using this library strictly less private than the sa
 What a session does is a choice with three names, `HostNames` in `ownStack { }`:
 
 - **`Published`, the default**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
-  without a name is left out and reported, never told instead; a session that failed with none told says that (`AddressesNotTold`).
+  without a name is left out and reported, never told instead; a session that failed with none told says that (`HostAddressesWithheld`).
 - **`ResolvedOnly`**: the peer is told this host's addresses; its own names are looked up.
 - **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
 

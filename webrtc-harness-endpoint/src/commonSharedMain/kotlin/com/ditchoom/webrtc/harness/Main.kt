@@ -777,7 +777,7 @@ private suspend fun runAnswerer(
     // nothing at all. Observable state + watchdog (directive #4), never a fixed sleep.
     val terminal =
         withTimeoutOrNull(CLOSE_OBSERVE_WAIT) {
-            pc.connectionState.first { it is PeerConnectionState.Closed || it is PeerConnectionState.Failed }
+            pc.connectionState.first { it is PeerConnectionState.Closed || it is PeerConnectionState.Lost || it is PeerConnectionState.Failed }
         }
     println("[harness] close-summary: observed=${terminal ?: "<nothing within $CLOSE_OBSERVE_WAIT>"} clean=${terminal is PeerConnectionState.Closed}")
     return true
@@ -854,10 +854,10 @@ private const val REVERSE_PAYLOAD = "rev#0"
 private suspend fun awaitEstablished(pc: NativePeerConnection): Boolean {
     val terminal =
         pc.connectionState.first {
-            it is PeerConnectionState.Connected || it is PeerConnectionState.Failed
+            it is PeerConnectionState.Connected || it is PeerConnectionState.Lost || it is PeerConnectionState.Failed
         }
-    if (terminal is PeerConnectionState.Failed) {
-        println("[harness] FAILED: ${terminal.reason}")
+    if (terminal !is PeerConnectionState.Connected) {
+        println("[harness] FAILED: $terminal")
         return false
     }
     println("[harness] CONNECTED")

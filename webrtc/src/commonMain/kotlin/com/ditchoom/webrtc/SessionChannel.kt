@@ -73,7 +73,7 @@ internal class SessionChannel(
     override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
 
     private suspend fun send(message: DataChannelPayload) {
-        if (_state.value == DataChannelState.Connecting) awaitUnlessFailed { it != DataChannelState.Connecting }
+        if (_state.value == DataChannelState.Connecting) awaitUnlessLost { it != DataChannelState.Connecting }
         val over = _state.value as? DataChannelState.Closed
         if (over != null) throw WebRtcException(over.end.kind())
         try {
@@ -93,19 +93,19 @@ internal class SessionChannel(
                 e.cause as? WebRtcException ?: WebRtcException(WebRtcErrorKind.ClosedHere, e)
         }
 
-    /** Waits for [ready], and throws when the connection fails first: nobody but the application can bring it back. */
-    private suspend fun awaitUnlessFailed(ready: (DataChannelState) -> Boolean) {
-        val failed =
-            combine(_state, connection) { s, c -> if (ready(s)) Waited.Ready else (c as? PeerConnectionState.Failed)?.let(Waited::Failed) }
+    /** Waits for [ready], and throws when the path is lost first: nobody but the application can bring it back. */
+    private suspend fun awaitUnlessLost(ready: (DataChannelState) -> Boolean) {
+        val waited =
+            combine(_state, connection) { s, c -> if (ready(s)) Waited.Ready else (c as? PeerConnectionState.Lost)?.let(Waited::Lost) }
                 .first { it != null }
-        if (failed is Waited.Failed) throw WebRtcException(failed.state.reason.kind())
+        if (waited is Waited.Lost) throw WebRtcException(waited.state.why.kind())
     }
 
     private sealed interface Waited {
         data object Ready : Waited
 
-        class Failed(
-            val state: PeerConnectionState.Failed,
+        class Lost(
+            val state: PeerConnectionState.Lost,
         ) : Waited
     }
 
@@ -115,12 +115,12 @@ internal class SessionChannel(
                 when {
                     s is DataChannelState.Closed -> s
                     amount <= threshold -> Waited.Ready
-                    else -> (c as? PeerConnectionState.Failed)?.let(Waited::Failed)
+                    else -> (c as? PeerConnectionState.Lost)?.let(Waited::Lost)
                 }
             }.first { it != null }
         when (outcome) {
             is DataChannelState.Closed -> outcome.end.unlessInOrder()
-            is Waited.Failed -> throw WebRtcException(outcome.state.reason.kind())
+            is Waited.Lost -> throw WebRtcException(outcome.state.why.kind())
         }
     }
 

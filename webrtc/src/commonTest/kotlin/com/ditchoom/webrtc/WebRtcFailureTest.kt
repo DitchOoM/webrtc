@@ -19,8 +19,8 @@ class WebRtcFailureTest {
     fun webrtc_exception_preserves_the_typed_ice_cause() {
         val e = WebRtcException(PeerConnectionFailureReason.Ice(IceFailureReason.AllPairsFailed(3)).kind())
         val network = assertIs<WebRtcErrorKind.Network>(e.kind)
-        val ice = assertIs<PeerConnectionFailureReason.Ice>(network.reason) // rich cause preserved, not flattened
-        assertIs<IceFailureReason.AllPairsFailed>(ice.reason)
+        val ice = assertIs<PeerConnectionFailureReason.Ice>(network.why) // rich cause preserved, not flattened
+        assertIs<IceFailureReason.AllPairsFailed>(ice.why)
         assertTrue(e.message!!.contains("AllPairsFailed"))
     }
 
@@ -30,7 +30,7 @@ class WebRtcFailureTest {
             listOf(
                 PeerConnectionFailureReason.Ice(IceFailureReason.NoCandidatePairs),
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
-                PeerConnectionFailureReason.AddressesNotTold(MdnsDeclineReason.GroupUnavailable, IceFailureReason.NoCandidatePairs),
+                PeerConnectionFailureReason.HostAddressesWithheld(MdnsDeclineReason.GroupUnavailable, IceFailureReason.NoCandidatePairs),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeFailure),
                 PeerConnectionFailureReason.Sctp(SctpFailureReason.HandshakeTimeout),
@@ -43,7 +43,7 @@ class WebRtcFailureTest {
             val label =
                 when (r) {
                     is PeerConnectionFailureReason.Ice -> "ice"
-                    is PeerConnectionFailureReason.AddressesNotTold -> "not told"
+                    is PeerConnectionFailureReason.HostAddressesWithheld -> "not told"
                     is PeerConnectionFailureReason.Dtls -> "dtls"
                     is PeerConnectionFailureReason.Sctp -> "sctp"
                     PeerConnectionFailureReason.BrowserFailed -> "browser"

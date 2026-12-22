@@ -23,10 +23,10 @@ import kotlin.test.assertTrue
 
 /** A session with no local end left, and none to come, says so instead of staying in Connecting. */
 class GatheringNothingTest {
-    private val noEnds = PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates))
+    private val noEnds = PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates))
 
     private suspend fun outcome(pc: NativePeerConnection): PeerConnectionState =
-        withTimeout(120_000) { pc.connectionState.first { it is PeerConnectionState.Failed || it is PeerConnectionState.Connected } }
+        withTimeout(120_000) { pc.connectionState.first { it is PeerConnectionState.Lost || it is PeerConnectionState.Connected } }
 
     @Test
     fun aPolicyThatThrowsFailsTheSessionAndNotTheApplicationsScope() =
@@ -127,7 +127,7 @@ class GatheringNothingTest {
             alice.connectionState.first { it is PeerConnectionState.Restarting }
             channel.send("during")
             assertEquals("during", channel.nextText(), "the old pair still carries data")
-            assertEquals(noEnds, withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } })
+            assertEquals(noEnds, withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Lost } })
             assertEquals(
                 com.ditchoom.webrtc.ice
                     .IceConfig()

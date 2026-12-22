@@ -104,7 +104,7 @@ class PeerConnectionLossRoundTripTest {
         connectionState.first {
             when (it) {
                 is PeerConnectionState.Connected -> true
-                is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.reason}")
+                is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.why}")
                 else -> false
             }
         }

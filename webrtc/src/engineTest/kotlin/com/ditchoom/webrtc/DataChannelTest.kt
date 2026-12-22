@@ -168,7 +168,7 @@ class DataChannelTest {
 
     /** Only the application can bring the connection back, so whoever sends is told, before the first connection and after. */
     @Test
-    fun aSendOnAConnectionThatFailedThrowsAndWorksAgainAfterARestart() =
+    fun aSendOnAConnectionThatIsLostThrowsAndWorksAgainAfterARestart() =
         runTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
@@ -178,8 +178,8 @@ class DataChannelTest {
             val received = ArrayList<String>()
             backgroundScope.launch { for (c in p.bob.incomingDataChannels) c.receiveEach { received += it.contentAsString() } }
             p.negotiate()
-            val failure = TwoPeers.failed(p.alice)
-            assertIs<IceFailureReason>(assertIs<PeerConnectionFailureReason.Ice>(failure).reason)
+            val failure = TwoPeers.lost(p.alice)
+            assertIs<IceFailureReason>(assertIs<PeerConnectionFailureReason.Ice>(failure).why)
             assertEquals(WebRtcErrorKind.Network(failure), early.await())
             assertEquals(WebRtcErrorKind.Network(failure), kindOf { ours.send("early") })
             assertEquals(DataChannelState.Connecting, ours.state.value, "the channel is not over")
@@ -194,7 +194,7 @@ class DataChannelTest {
             ours.send("first")
             p.net.net.dropRule = lost
             val waiting = List(40) { async { runCatching { ours.send("m".repeat(60_000)) } } }
-            val again = WebRtcErrorKind.Network(TwoPeers.failed(p.alice))
+            val again = WebRtcErrorKind.Network(TwoPeers.lost(p.alice))
             val outcomes = waiting.map { it.await() }
             val notSent = outcomes.mapNotNull { it.exceptionOrNull() }.map { (it as WebRtcException).kind }
             assertTrue(notSent.isNotEmpty(), "there was no room for all")
@@ -238,7 +238,7 @@ class DataChannelTest {
             p.negotiate()
             val limit = (p.alice.peerMessageLimit.value as com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit.Advertised).bytes
             val kind = kindOf { ours.send("m".repeat(limit.toInt() + 1)) }
-            val reason = assertIs<WebRtcErrorKind.UsedWrongly.MessageTooLarge>(kind).reason
+            val reason = assertIs<WebRtcErrorKind.UsedWrongly.MessageTooLarge>(kind).why
             assertEquals<MessageRefusedReason>(MessageRefusedReason.ExceedsAdvertisedLimit(limit + 1, limit), reason)
             ours.send("small")
             assertEquals(

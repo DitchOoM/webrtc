@@ -179,7 +179,7 @@ internal class SessionMachine(
         val crash = last
         return when {
             ended is Verdict.Final -> ended.end
-            crash is PeerConnectionState.Failed -> ConnectionEnd.Failed(crash.reason)
+            crash is PeerConnectionState.Failed -> ConnectionEnd.Failed(crash.why)
             stage is SecuredSlot.Stage.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(stage.reason))
             refused is Refusal.Closing -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
@@ -244,6 +244,7 @@ internal class SessionMachine(
         now: Nanos,
     ): GatheringRound {
         gatherer.restart(host, now, generation)
+        patience = Patience.NotAsked // a new attempt has all of it
         candidatesTold = 0
         tellings = Tellings.Something
         derive()
@@ -313,10 +314,10 @@ internal class SessionMachine(
             val why: MdnsDeclineReason,
         ) : Tellings
 
-        fun reasonOf(ice: IceFailureReason): PeerConnectionFailureReason =
+        fun reasonOf(ice: IceFailureReason): PeerConnectionFailureReason.NoPath =
             when (this) {
                 Something -> PeerConnectionFailureReason.Ice(ice)
-                is Nothing -> PeerConnectionFailureReason.AddressesNotTold(why, ice)
+                is Nothing -> PeerConnectionFailureReason.HostAddressesWithheld(why, ice)
             }
     }
 
@@ -379,7 +380,57 @@ internal class SessionMachine(
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
         derive()
-        return if (sayGoodbye(now)) DatagramWake.at(now) else wake.earlier(refused)
+        val over = endLost(now)
+        return if (sayGoodbye(now)) DatagramWake.at(now) else wake.earlier(refused).earlier(over)
+    }
+
+    /** How long a lost path may still come back. */
+    private sealed interface Patience {
+        data object NotAsked : Patience
+
+        class Until(
+            val end: Nanos,
+        ) : Patience
+
+        data object Endless : Patience
+    }
+
+    private var patience: Patience = Patience.NotAsked
+
+    /** What the path was lost for last, until there is one again. */
+    private sealed interface Loss {
+        data object None : Loss
+
+        class Of(
+            val why: PeerConnectionFailureReason.NoPath,
+        ) : Loss
+    }
+
+    private var loss: Loss = Loss.None
+
+    /**
+     * Ends a session whose path has been lost for as long as the application waits; when it must be looked at again. A restart that waits for
+     * the peer's answer is waited for as well, because the answer may never come; one that has it ends by itself.
+     */
+    private fun endLost(now: Nanos): DatagramWake {
+        when (val state = published) {
+            is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
+            is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
+            else -> Unit
+        }
+        val lost = loss
+        if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {
+            patience = Patience.NotAsked
+            return DatagramWake.Idle
+        }
+        if (patience == Patience.NotAsked) {
+            val given = config.lostPathPatience
+            patience = if (given.isInfinite()) Patience.Endless else Patience.Until(Nanos(now.raw + given.inWholeNanoseconds))
+        }
+        val until = patience as? Patience.Until ?: return DatagramWake.Idle
+        if (now.raw < until.end.raw) return DatagramWake.at(until.end)
+        conclude(ConnectionEnd.Failed(lost.why))
+        return DatagramWake.Idle
     }
 
     private fun onIce(output: IceOutput) {
@@ -416,8 +467,8 @@ internal class SessionMachine(
             else -> if (association == Association.NotUp) association = Association.Handshaking
         }
         channels.ending(running = Unit) { how ->
-            // A session that had failed before stays failed, for the reason it had.
-            conclude((published as? PeerConnectionState.Failed)?.end() ?: endOf(how))
+            // An association that dies while there is no path dies of that.
+            conclude((published as? PeerConnectionState.Lost)?.let { ConnectionEnd.Failed(it.why) } ?: endOf(how))
         }
     }
 
@@ -430,7 +481,7 @@ internal class SessionMachine(
         val state =
             when {
                 ended is Verdict.Final -> ended.end.state()
-                iceState is IceConnectionState.Failed -> PeerConnectionState.Failed(tellings.reasonOf(iceState.reason))
+                iceState is IceConnectionState.Failed -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
                 association != Association.Up -> PeerConnectionState.Connecting
                 path is IcePath.Nominated -> PeerConnectionState.Connected(SelectedPath.Known(path.pair))
                 path is IcePath.Restarting -> PeerConnectionState.Restarting(SelectedPath.Known(path.previous))
@@ -441,9 +492,9 @@ internal class SessionMachine(
             published = state
             events.onState(state)
             // Whoever sends is told, because only the application can bring the connection back.
-            if (state is PeerConnectionState.Failed) {
-                slot.channels?.stall(WebRtcException(state.reason.kind()))
-            } else if (before is PeerConnectionState.Failed) {
+            if (state is PeerConnectionState.Lost) {
+                slot.channels?.stall(WebRtcException(state.why.kind()))
+            } else if (before is PeerConnectionState.Lost) {
                 slot.channels?.resume()
             }
         }

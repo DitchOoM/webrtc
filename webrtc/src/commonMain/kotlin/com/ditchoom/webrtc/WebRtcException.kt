@@ -37,69 +37,72 @@ public sealed interface WebRtcErrorKind {
     public sealed interface UsedWrongly : WebRtcErrorKind {
         /** Not in this state of the negotiation (W3C `InvalidStateError`), or a local description that is not the last one written. */
         public class WrongState(
-            public val error: JsepError,
+            public val why: JsepError,
         ) : UsedWrongly {
-            override fun equals(other: Any?): Boolean = other is WrongState && other.error == error
+            override fun equals(other: Any?): Boolean = other is WrongState && other.why == why
 
-            override fun hashCode(): Int = error.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "WrongState(error=$error)"
+            override fun toString(): String = "WrongState(why=$why)"
         }
 
         /** The text of a description is no SDP, or no session can come of it. */
         public class UnusableDescription(
-            public val reason: SdpRejectReason,
+            public val why: SdpRejectReason,
         ) : UsedWrongly {
-            override fun equals(other: Any?): Boolean = other is UnusableDescription && other.reason == reason
+            override fun equals(other: Any?): Boolean = other is UnusableDescription && other.why == why
 
-            override fun hashCode(): Int = reason.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "UnusableDescription(reason=$reason)"
+            override fun toString(): String = "UnusableDescription(why=$why)"
         }
 
         /** The peer takes no message of this size ([RtcPeerConnection.peerMessageLimit]). */
         public class MessageTooLarge(
-            public val reason: MessageRefusedReason,
+            public val why: MessageRefusedReason,
         ) : UsedWrongly {
-            override fun equals(other: Any?): Boolean = other is MessageTooLarge && other.reason == reason
+            override fun equals(other: Any?): Boolean = other is MessageTooLarge && other.why == why
 
-            override fun hashCode(): Int = reason.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "MessageTooLarge(reason=$reason)"
+            override fun toString(): String = "MessageTooLarge(why=$why)"
         }
 
         /** The data channel could not be opened: its id is taken, or there are none left. */
         public class ChannelRefused(
-            public val refusal: DataChannelOpenRefusal,
+            public val why: DataChannelOpenRefusal,
         ) : UsedWrongly {
-            override fun equals(other: Any?): Boolean = other is ChannelRefused && other.refusal == refusal
+            override fun equals(other: Any?): Boolean = other is ChannelRefused && other.why == why
 
-            override fun hashCode(): Int = refusal.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "ChannelRefused(refusal=$refusal)"
+            override fun toString(): String = "ChannelRefused(why=$why)"
         }
 
         /** The browser would not do it, for a reason that has no case of its own here. */
         public class RefusedByBrowser(
-            public val error: BrowserError,
+            public val why: BrowserError,
         ) : UsedWrongly {
-            override fun equals(other: Any?): Boolean = other is RefusedByBrowser && other.error == error
+            override fun equals(other: Any?): Boolean = other is RefusedByBrowser && other.why == why
 
-            override fun hashCode(): Int = error.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "RefusedByBrowser(error=$error)"
+            override fun toString(): String = "RefusedByBrowser(why=$why)"
         }
     }
 
-    /** There is no way to the peer. When [reason] is [PeerConnectionFailureReason.Ice], [RtcPeerConnection.restartIce] may bring one. */
+    /**
+     * There is no way to the peer, or none that carries a session. When [why] is a [PeerConnectionFailureReason.NoPath], the connection may be
+     * [PeerConnectionState.Lost] and not over: [RtcPeerConnection.restartIce] may bring it back.
+     */
     public class Network(
-        public val reason: PeerConnectionFailureReason,
+        public val why: PeerConnectionFailureReason,
     ) : WebRtcErrorKind {
-        override fun equals(other: Any?): Boolean = other is Network && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Network && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Network(reason=$reason)"
+        override fun toString(): String = "Network(why=$why)"
     }
 
     /** It comes from the other side. */
@@ -109,13 +112,13 @@ public sealed interface WebRtcErrorKind {
 
         /** The peer broke off, or said or did something that no session can go on with. */
         public class Failed(
-            public val reason: PeerConnectionFailureReason,
+            public val why: PeerConnectionFailureReason,
         ) : Peer {
-            override fun equals(other: Any?): Boolean = other is Failed && other.reason == reason
+            override fun equals(other: Any?): Boolean = other is Failed && other.why == why
 
-            override fun hashCode(): Int = reason.hashCode()
+            override fun hashCode(): Int = why.hashCode()
 
-            override fun toString(): String = "Failed(reason=$reason)"
+            override fun toString(): String = "Failed(why=$why)"
         }
     }
 
@@ -124,13 +127,13 @@ public sealed interface WebRtcErrorKind {
 
     /** It is this platform or this library that could not go on. */
     public class Internal(
-        public val reason: PeerConnectionFailureReason,
+        public val why: PeerConnectionFailureReason,
     ) : WebRtcErrorKind {
-        override fun equals(other: Any?): Boolean = other is Internal && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Internal && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Internal(reason=$reason)"
+        override fun toString(): String = "Internal(why=$why)"
     }
 }
 
@@ -158,18 +161,18 @@ internal fun ConnectionEnd.kind(): WebRtcErrorKind =
     when (this) {
         ConnectionEnd.ClosedHere -> WebRtcErrorKind.ClosedHere
         ConnectionEnd.ClosedByPeer -> WebRtcErrorKind.Peer.ClosedIt
-        is ConnectionEnd.Failed -> reason.kind()
+        is ConnectionEnd.Failed -> why.kind()
     }
 
 internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
     when (this) {
         is PeerConnectionFailureReason.Ice,
-        is PeerConnectionFailureReason.AddressesNotTold,
+        is PeerConnectionFailureReason.HostAddressesWithheld,
         PeerConnectionFailureReason.BrowserFailed,
         -> WebRtcErrorKind.Network(this)
         is PeerConnectionFailureReason.Internal -> WebRtcErrorKind.Internal(this)
         is PeerConnectionFailureReason.Dtls ->
-            when (reason) {
+            when (why) {
                 DtlsFailureReason.HandshakeTimeout -> WebRtcErrorKind.Network(this)
                 DtlsFailureReason.BackendUnavailable, is DtlsFailureReason.Internal -> WebRtcErrorKind.Internal(this)
                 DtlsFailureReason.HandshakeFailure,
@@ -182,7 +185,7 @@ internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
                 -> WebRtcErrorKind.Peer.Failed(this)
             }
         is PeerConnectionFailureReason.Sctp ->
-            when (reason) {
+            when (why) {
                 SctpFailureReason.RetransmissionLimitReached, SctpFailureReason.HandshakeTimeout -> WebRtcErrorKind.Network(this)
                 SctpFailureReason.AbortReceived,
                 SctpFailureReason.PeerRestarted,

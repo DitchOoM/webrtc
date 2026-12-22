@@ -13,6 +13,7 @@ class WebRtcTest {
                 is PeerConnectionState.Connecting -> "connecting"
                 is PeerConnectionState.Connected -> "connected"
                 is PeerConnectionState.Restarting -> "restarting"
+                is PeerConnectionState.Lost -> "lost"
                 is PeerConnectionState.Failed -> "failed"
                 is PeerConnectionState.Closed -> "closed"
             }

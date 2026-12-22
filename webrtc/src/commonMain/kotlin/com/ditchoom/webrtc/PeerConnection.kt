@@ -19,39 +19,29 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * When a connection restarts ICE by itself (RFC 8445 §9). A sealed choice rather than a
- * `Boolean` plus a nullable monitor, which could encode "automatic restarts enabled, nothing to watch".
- *
- * The monitor is the **webrtc-owned** [NetworkMonitor] seam rather than socket's, and for a reason that
- * survives scrutiny: socket's monitor answers *"is the network up, and what link am I on"*
- * (one sealed `NetworkState` carrying a `NetworkId` of `Link(kind, handle)`), and carries **no
- * addresses at all** — while the question this policy asks is *"does the selected pair's local IP still exist"*. So
- * the two are complements, not alternatives. `webrtc-ice`'s `systemNetworkMonitor()` composes them: it
- * takes the *reactivity* from `com.ditchoom:network-monitor` (and, at the two K/N leaves only, socket
- * core) and supplies the *address enumeration* itself. Neither `webrtc` nor `webrtc-ice` `commonMain`
- * depends on socket, so the cores stay all-platform including browsers.
- *
- * A note for anyone who remembers the old reason, because it was wrong for long enough to mislead an
- * implementation: socket core no longer "vendors a second BoringSSL". Since 3.15.1 its `LinuxSockets`
- * cinterop klib embeds only `liburing.a`, and socket and `buffer-crypto` both resolve to the *same*
- * `com.ditchoom.boringssl:boringssl-canonical`, which Gradle dedupes — one BoringSSL on the link line,
- * not two. Verified by linking the production native peer on linuxX64 and linuxArm64. See #69.
+ * When a connection asks for an ICE restart by itself (RFC 8445 section 9). It asks through [RtcPeerConnection.negotiationNeeded] and no more:
+ * a restart takes an exchange of descriptions, and only the application can carry one. So one that does not follow `negotiationNeeded` gets
+ * nothing from any case but [Manual].
  */
 public sealed interface IceRestartPolicy {
-    /** Only an explicit [RtcPeerConnection.restartIce] restarts. The default, and the browser's behaviour. */
+    /**
+     * Only [RtcPeerConnection.restartIce] asks. The default. It is what a server wants: the client is the one whose network changes, and a client
+     * that has gone would be asked in vain.
+     */
     public data object Manual : IceRestartPolicy
 
     /**
-     * Watch [monitor] and restart automatically when the interface carrying the **selected pair's base**
-     * leaves the set — deliberately narrow. A blanket restart on *any* change would churn a perfectly
-     * healthy session every time a VPN or virtual adapter appears.
+     * Asks once each time the path is [lost][PeerConnectionState.Lost]. For an application whose users move but which watches no network: it
+     * takes until consent has expired, half a minute, to be noticed.
+     */
+    public data object OnLostPath : IceRestartPolicy
+
+    /**
+     * What an application on a phone wants: asks as soon as the address the connection uses is gone from this host, as [monitor] tells it, and
+     * when the path is lost, as [OnLostPath]. Any other change of the network asks for nothing, or every virtual adapter that comes would
+     * disturb a healthy connection.
      *
-     * Automatic and manual restarts route through the same intent path, and the monitor is injected, so
-     * a Wi-Fi→cellular flip is a scripted timeline event under `runTest` rather than a real radio.
-     *
-     * The production monitor is `webrtc-ice`'s `systemNetworkMonitor()` — a `getifaddrs` /
-     * `NetworkInterface` poll on every non-browser target — and it hands back a **sealed** result, so a
-     * platform that cannot see interfaces at all says so instead of handing you a monitor that never fires.
+     * [systemNetworkMonitor][com.ditchoom.webrtc.ice.systemNetworkMonitor] is the monitor of this platform, or says why it has none.
      */
     public class OnNetworkChange(
         public val monitor: NetworkMonitor,
@@ -127,6 +117,8 @@ public class PeerConnectionConfig private constructor(
      * ```
      */
     public val iceRestartPolicy: IceRestartPolicy,
+    /** [WebRtcConfig.lostPathPatience]. */
+    public val lostPathPatience: Duration,
     /**
      * Whether trickled candidates carry their ICE generation (RFC 8838 §3.1). Defaults to
      * [TrickleGenerationPolicy.Tagged].
@@ -152,6 +144,8 @@ public class PeerConnectionConfig private constructor(
 
     public fun withIceRestartPolicy(iceRestartPolicy: IceRestartPolicy): PeerConnectionConfig = with(iceRestartPolicy = iceRestartPolicy)
 
+    public fun withLostPathPatience(lostPathPatience: Duration): PeerConnectionConfig = with(lostPathPatience = lostPathPatience)
+
     public fun withTrickleGeneration(trickleGeneration: TrickleGenerationPolicy): PeerConnectionConfig =
         with(trickleGeneration = trickleGeneration)
 
@@ -164,6 +158,7 @@ public class PeerConnectionConfig private constructor(
         mdnsResolver: MdnsResolver = this.mdnsResolver,
         gracefulShutdownTimeout: Duration = this.gracefulShutdownTimeout,
         iceRestartPolicy: IceRestartPolicy = this.iceRestartPolicy,
+        lostPathPatience: Duration = this.lostPathPatience,
         trickleGeneration: TrickleGenerationPolicy = this.trickleGeneration,
         mdnsAdvertising: MdnsAdvertisePolicy = this.mdnsAdvertising,
     ): PeerConnectionConfig =
@@ -174,6 +169,7 @@ public class PeerConnectionConfig private constructor(
             mdnsResolver,
             gracefulShutdownTimeout,
             iceRestartPolicy,
+            lostPathPatience,
             trickleGeneration,
             mdnsAdvertising,
         )
@@ -189,6 +185,7 @@ public class PeerConnectionConfig private constructor(
                 mdnsResolver = MdnsResolver { MdnsResolution.Unresolved(MdnsUnresolvedReason.NoResolver) },
                 gracefulShutdownTimeout = 2.seconds,
                 iceRestartPolicy = IceRestartPolicy.Manual,
+                lostPathPatience = WebRtcConfig.LOST_PATH_PATIENCE,
                 trickleGeneration = TrickleGenerationPolicy.Tagged,
                 mdnsAdvertising = MdnsAdvertisePolicy.Disabled,
             )
@@ -449,8 +446,8 @@ public interface RtcPeerConnection {
      * [PeerConnectionState.Restarting] and back to [PeerConnectionState.Connected] on the new pair.
      *
      * **It is also the way back from a lost path.** RFC 7675 §5.1 says of revoked consent that *"a new
-     * session, or an ICE restart, is needed"*, and this is that restart: called on a session sitting in
-     * [PeerConnectionState.Failed] with an [PeerConnectionFailureReason.Ice] cause, it re-runs
+     * session, or an ICE restart, is needed"*, and this is that restart: called on a session that is
+     * [PeerConnectionState.Lost], it re-runs
      * establishment on the new generation — through [PeerConnectionState.Connecting], since there is no
      * surviving pair to ride — and **the association comes with it**. RFC 8842 §5.5: a restart
      * renegotiates ICE and nothing else, so DTLS is not re-handshaken, SCTP is not rebuilt, and every open
@@ -488,6 +485,9 @@ public suspend fun RtcPeerConnection.createDataChannel(
 
 /**
  * Waits until the connection is up. Waiting for the state alone would wait for ever for one that has failed.
+ *
+ * A [lost][PeerConnectionState.Lost] path can come back, so it is waited for, and no longer than [WebRtcConfig.lostPathPatience]. A peer that
+ * is never found takes half a minute to be lost and then that time; `withTimeout` is the way to give up sooner.
  *
  * @throws WebRtcException when it fails or ends instead, with the reason.
  */

@@ -82,7 +82,7 @@ class SessionHelpersTest {
             val app = App(this)
             val pc = NativePeerConnection(app.scope, testNet(), IceGatheringPolicy { withTimeout(50) { awaitCancellation() } })
             pc.start()
-            assertEquals(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates), TwoPeers.failed(pc))
+            assertEquals(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates), TwoPeers.lost(pc))
             pc.close()
             testScheduler.runCurrent()
             app.assertUntouched()

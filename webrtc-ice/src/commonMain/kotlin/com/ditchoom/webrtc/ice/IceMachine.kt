@@ -78,7 +78,7 @@ public class IceMachine(
     internal fun drawGeneration(): IceGeneration = agent.drawGeneration()
 
     /** Whether a [restart] waits for the peer's credentials. */
-    internal val hasProposal: Boolean get() = agent.hasProposal
+    public val hasProposal: Boolean get() = agent.hasProposal
 
     /** How many times the pair under [upper] changed, or the link under it changed its own route. */
     public val routeMoves: Int get() = outlet.moves

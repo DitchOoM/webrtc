@@ -142,8 +142,8 @@ class PeerConnectionMdnsPrivacyTest {
             val f = peers(advertise = true, groupAvailable = false)
             val offer = f.alice.setLocalDescription() // and nobody ever answers from an address she knows
             f.alice.setRemoteDescription(answerTo(offer))
-            val failed = f.alice.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed
-            val reason = assertIs<PeerConnectionFailureReason.AddressesNotTold>(failed.reason)
+            val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
+            val reason = assertIs<PeerConnectionFailureReason.HostAddressesWithheld>(failed.why)
             assertEquals(MdnsDeclineReason.GroupUnavailable, reason.why)
             assertTrue("HostNames.ResolvedOnly" in reason.description, reason.description)
             assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { f.alice.awaitConnected() }.kind)
@@ -155,8 +155,8 @@ class PeerConnectionMdnsPrivacyTest {
         runTest {
             val f = peers(advertise = false)
             f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
-            val failed = f.alice.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed
-            assertIs<PeerConnectionFailureReason.Ice>(failed.reason)
+            val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
+            assertIs<PeerConnectionFailureReason.Ice>(failed.why)
         }
 
     /** The answer of a peer on another net, which nothing reaches. */
@@ -223,7 +223,7 @@ class PeerConnectionMdnsPrivacyTest {
             alice.connectionState.first {
                 when (it) {
                     is PeerConnectionState.Connected -> true
-                    is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.reason}")
+                    is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.why}")
                     else -> false
                 }
             }

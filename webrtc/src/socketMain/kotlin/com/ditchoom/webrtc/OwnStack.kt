@@ -27,6 +27,7 @@ internal class OwnStack(
             .withIce(own.ice)
             .withSctp(own.sctp)
             .withIceRestartPolicy(own.iceRestart)
+            .withLostPathPatience(config.lostPathPatience)
             .withGracefulShutdownTimeout(own.gracefulShutdownTimeout)
 
     override fun peerConnection(

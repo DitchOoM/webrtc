@@ -8,13 +8,16 @@ import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
 
 /**
  * The [RtcPeerConnection] of a browser: its own does the work, and this gives it the shapes of this library. Like all of a page it runs on one
@@ -24,8 +27,9 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExternalRtcPeerConnectionImplementation::class)
 internal class BrowserPeerConnection(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val peer: BrowserPeer,
+    private val lostPathPatience: Duration,
 ) : RtcPeerConnection {
     private sealed interface Life {
         data object Running : Life
@@ -112,14 +116,30 @@ internal class BrowserPeerConnection(
         )
     }
 
+    /** Ends the connection when the path stays lost. */
+    private var patience: Job = Job()
+
+    /** A browser leaves a connection that has failed as it is for ever; here it ends as one of ours does. */
+    private fun lost() {
+        val why = PeerConnectionFailureReason.BrowserFailed
+        _connectionState.value = PeerConnectionState.Lost(why)
+        if (lostPathPatience.isInfinite()) return
+        patience =
+            scope.launch {
+                delay(lostPathPatience)
+                over(ConnectionEnd.Failed(why))
+            }
+    }
+
     private fun became(state: String) {
         if (life != Life.Running) return
+        patience.cancel()
         when (state) {
             "new" -> _connectionState.value = PeerConnectionState.New
             // The browser selects the pair internally and does not show it.
             "connected" -> _connectionState.value = PeerConnectionState.Connected(SelectedPath.Opaque)
             // A restart of ICE can bring it back, as with ours.
-            "failed" -> _connectionState.value = PeerConnectionState.Failed(PeerConnectionFailureReason.BrowserFailed)
+            "failed" -> lost()
             "closed" -> over(ConnectionEnd.ClosedHere)
             // "disconnected" routinely recovers to "connected", so it is no end.
             else -> _connectionState.value = PeerConnectionState.Connecting
@@ -155,7 +175,7 @@ internal class BrowserPeerConnection(
         (life as? Life.Over)?.let { return it.end }
         if (peer.sctpState != "closed") return null
         val state = _connectionState.value
-        over(if (state is PeerConnectionState.Failed) ConnectionEnd.Failed(state.reason) else ConnectionEnd.ClosedByPeer)
+        over(if (state is PeerConnectionState.Lost) ConnectionEnd.Failed(state.why) else ConnectionEnd.ClosedByPeer)
         return (life as? Life.Over)?.end
     }
 
@@ -164,6 +184,7 @@ internal class BrowserPeerConnection(
         if (life != Life.Running) return
         life = Life.Over(end)
         inScope.cancel()
+        patience.cancel()
         candidates.close()
         arrived.close()
         _negotiationNeeded.value = NegotiationNeed.NotNeeded
@@ -276,10 +297,11 @@ internal class BrowserPeerConnection(
 /** @throws WebRtcException when the browser does not make the peer it is asked for, because of an ICE server it cannot read for example. */
 internal fun browserPeerConnection(
     scope: CoroutineScope,
+    lostPathPatience: Duration,
     peer: () -> BrowserPeer,
 ): RtcPeerConnection =
     try {
-        BrowserPeerConnection(scope, peer())
+        BrowserPeerConnection(scope, peer(), lostPathPatience)
     } catch (e: BrowserRefusal) {
         throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(e.answer.name)), e)
     }

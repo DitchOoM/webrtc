@@ -16,12 +16,17 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`receiveEach { message -> }` returns how the channel ended**: `InOrder`, `ConnectionEnded(by)` or `Failed(kind)`. Only the first means that
   everything arrived. A message is lent for the block, and nothing has to be released.
 - **A connection says which side closed it**: `PeerConnectionState.Closed.Here` or `.ByPeer`.
+- **`PeerConnectionState.Lost` and `Failed` are two states.** `Lost(why)`: there is no way to the peer at the moment, and an ICE restart can bring
+  the connection back with its channels. `Failed(why)`: it is over. A connection that stays lost for `lostPathPatience` (30 seconds unless set)
+  fails by itself, gives everything back and ends `receiveEach` and `incomingDataChannels`; before, it stayed until it was closed.
+- **`IceRestartPolicy.OnLostPath`** asks for a restart when the path is lost, once each time. `OnNetworkChange` does so too.
+- **`why`** is the property with the reason, in every state, end and error.
 - **One exception, `WebRtcException`**, with a sealed `kind`: `UsedWrongly`, `Network`, `Peer`, `ClosedHere`, `Internal`. A browser's errors are
   in it as well.
 - **A send that throws was not sent**, also when it was cancelled.
 - **`setLocalDescriptionAndGather()`** for signalling without trickle: the description with its candidates in it.
 - **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.
-- **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.AddressesNotTold`, and the
+- **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.HostAddressesWithheld`, and the
   setting that changes it.
 - **`diagnostics` is a `SharedFlow`** of the last 64, and says how many a slow reader missed.
 - **What an application does not need takes an opt-in** (`InternalIceApi`, `InternalSctpApi`, …) and is no longer part of the ABI that is kept: 377
@@ -38,6 +43,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `DataChannelPayload.Binary(bytes)`, `.Text(text)` to send | `channel.send(bytes)`, `channel.send(text)` |
 | `Connection<DataChannelPayload>`, `BufferedDataChannel`, `StreamMux` | `DataChannel` |
 | `PeerConnectionState.Closed` | `Closed.Here`, `Closed.ByPeer` |
+| `PeerConnectionState.Failed(Ice(…))`, then `restartIce()` | `PeerConnectionState.Lost(Ice(…))`, then `restartIce()` |
 | `JsepStateException`, `SdpFormatException`, `SctpClosedException`, `MessageRefusedException`, … | `WebRtcException` and its `kind` |
 | `pc.signalingState` | `pc.negotiation.value.state` |
 | `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |

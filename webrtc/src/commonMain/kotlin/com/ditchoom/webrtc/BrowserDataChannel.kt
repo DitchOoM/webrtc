@@ -66,20 +66,20 @@ internal class BrowserDataChannel(
         _bufferedAmount.value = BufferedAmount(amount.toLong())
     }
 
-    /** Waits for [ready], and throws when the connection fails first: nobody but the application can bring it back. */
-    private suspend fun awaitUnlessFailed(ready: (BufferedAmount, DataChannelState) -> Boolean) {
+    /** Waits for [ready], and throws when the path is lost first: nobody but the application can bring it back. */
+    private suspend fun awaitUnlessLost(ready: (BufferedAmount, DataChannelState) -> Boolean) {
         val state =
             combine(_bufferedAmount, _state, owner.connectionState) { amount, s, c -> Triple(ready(amount, s), s, c) }
-                .first { (isReady, s, c) -> isReady || s is DataChannelState.Closed || c is PeerConnectionState.Failed }
+                .first { (isReady, s, c) -> isReady || s is DataChannelState.Closed || c is PeerConnectionState.Lost }
         val (isReady, now, connection) = state
-        if (!isReady && now !is DataChannelState.Closed) throw WebRtcException((connection as PeerConnectionState.Failed).reason.kind())
+        if (!isReady && now !is DataChannelState.Closed) throw WebRtcException((connection as PeerConnectionState.Lost).why.kind())
     }
 
     override suspend fun awaitBufferedAmountLow(threshold: BufferedAmount) {
         // The state flow is told at two marks only, so what lies between them is looked at here.
         readBufferedAmount()
         if (_bufferedAmount.value > threshold) channel.tellWhenBufferedAmountIs(threshold.bytes.toDouble())
-        awaitUnlessFailed { amount, _ -> amount <= threshold }
+        awaitUnlessLost { amount, _ -> amount <= threshold }
         (_state.value as? DataChannelState.Closed)?.end?.unlessInOrder()
     }
 
@@ -89,10 +89,10 @@ internal class BrowserDataChannel(
 
     private suspend fun send(message: DataChannelPayload) {
         // The browser queues without bound and then throws, so the waiting is here. It resumes at the low mark, as the native one does.
-        if (_state.value == DataChannelState.Connecting) awaitUnlessFailed { _, s -> s != DataChannelState.Connecting }
-        if (_bufferedAmount.value.bytes > HIGH_WATER) awaitUnlessFailed { amount, _ -> amount.bytes <= LOW_WATER }
+        if (_state.value == DataChannelState.Connecting) awaitUnlessLost { _, s -> s != DataChannelState.Connecting }
+        if (_bufferedAmount.value.bytes > HIGH_WATER) awaitUnlessLost { amount, _ -> amount.bytes <= LOW_WATER }
         (_state.value as? DataChannelState.Closed)?.let { throw WebRtcException(it.end.kind()) }
-        (owner.connectionState.value as? PeerConnectionState.Failed)?.let { throw WebRtcException(it.reason.kind()) }
+        (owner.connectionState.value as? PeerConnectionState.Lost)?.let { throw WebRtcException(it.why.kind()) }
         tooLarge(message.wireByteCount)?.let { throw WebRtcException(WebRtcErrorKind.UsedWrongly.MessageTooLarge(it)) }
         val answer =
             when (message) {

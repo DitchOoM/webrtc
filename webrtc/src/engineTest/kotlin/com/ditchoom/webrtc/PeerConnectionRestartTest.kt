@@ -62,7 +62,7 @@ import kotlin.time.Instant
  * The second half of the file is the same API used for the *other* thing RFC 8445 §9 is for: **recovery**.
  * RFC 7675 §5.1 says a pair whose consent is revoked needs *"a new session, or an ICE restart"*, and until
  * now only the first of those worked here — the agent restarted fine (`IceConsentTerminalTest`) while the
- * session above it latched [PeerConnectionState.Failed] and stayed there, so a consumer whose path died had
+ * session above it latched [PeerConnectionState.Lost] and stayed there, so a consumer whose path died had
  * to build a whole new [NativePeerConnection]. These fixtures pin the restart as the way back, and pin the
  * limit of it: a failure ICE cannot mend does not come back.
  *
@@ -601,9 +601,9 @@ class PeerConnectionRestartTest {
                     withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Failed } },
                     "a role flip on renegotiation is refused, not ignored",
                 )
-            assertEquals(
+            assertEquals<PeerConnectionFailureReason>(
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation),
-                (failed as PeerConnectionState.Failed).reason,
+                (failed as PeerConnectionState.Failed).why,
             )
         }
 
@@ -662,9 +662,9 @@ class PeerConnectionRestartTest {
                     withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Failed } },
                     "a tls-id that changed under a live association is refused, not ignored",
                 )
-            assertEquals(
+            assertEquals<PeerConnectionFailureReason>(
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested),
-                (failed as PeerConnectionState.Failed).reason,
+                (failed as PeerConnectionState.Failed).why,
                 "…and it is named for what it is, not relabelled as the role-flip heuristic",
             )
         }
@@ -689,7 +689,7 @@ class PeerConnectionRestartTest {
             f.alice.setRemoteDescription(SdpType.Answer, withTlsId(answer, declared)) // …re-stated verbatim
 
             assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.connectionState.first { it is PeerConnectionState.Failed } },
+                withTimeoutOrNull(QUIET) { f.alice.connectionState.first { it is PeerConnectionState.Lost } },
                 "repeating a tls-id is a request to KEEP the association, which is what we already do",
             )
             assertEquals("after", echo(channel, "after"), "and the channel never noticed the renegotiation")
@@ -784,9 +784,9 @@ class PeerConnectionRestartTest {
                     withTimeoutOrNull(timeout) { bob.connectionState.first { it is PeerConnectionState.Failed } },
                     "past role resolution the association is real, and replacing it is refused",
                 )
-            assertEquals(
+            assertEquals<PeerConnectionFailureReason>(
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested),
-                (failed as PeerConnectionState.Failed).reason,
+                (failed as PeerConnectionState.Failed).why,
             )
         }
 
@@ -807,11 +807,11 @@ class PeerConnectionRestartTest {
 
             assertEquals(
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
-                (awaitFailed(f.alice) as PeerConnectionState.Failed).reason,
+                (awaitLost(f.alice) as PeerConnectionState.Lost).why,
                 "the selected pair going silent revokes consent and fails the session (RFC 7675 §4.1)",
             )
             assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.connectionState.first { it !is PeerConnectionState.Failed } },
+                withTimeoutOrNull(QUIET) { f.alice.connectionState.first { it !is PeerConnectionState.Lost } },
                 "and nothing self-heals it — a revoked generation may never be used again (RFC 7675 §5.1)",
             )
         }
@@ -832,8 +832,8 @@ class PeerConnectionRestartTest {
             val pairBefore = knownPair(f.alice.connectionState.value)
 
             f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
-            awaitFailed(f.alice)
-            awaitFailed(f.bob)
+            awaitLost(f.alice)
+            awaitLost(f.bob)
 
             f.alice.restartIce()
             renegotiate(f.alice, f.bob)
@@ -852,9 +852,9 @@ class PeerConnectionRestartTest {
             // that fails AGAIN on the new generation can say so instead of still reporting the old cause.
             // `Restarting` would be the other wrong answer: it promises data still flowing on a retained
             // pair, and a revoked generation is never retained (RFC 7675 §5.1).
-            val recovery = states.subList(states.indexOfLast { it is PeerConnectionState.Failed }, states.size)
+            val recovery = states.subList(states.indexOfLast { it is PeerConnectionState.Lost }, states.size)
             assertEquals(
-                listOf(PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired))) +
+                listOf(PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired))) +
                     PeerConnectionState.Connecting + connected,
                 recovery,
                 "the recovery is failed → connecting → connected, with nothing else in between",
@@ -873,10 +873,10 @@ class PeerConnectionRestartTest {
             val bobPairBefore = knownPair(f.bob.connectionState.value)
 
             f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
-            awaitFailed(f.alice)
+            awaitLost(f.alice)
             // Waiting for BOB's terminal too is load-bearing: restarting while he is still Connected would
             // exercise the ordinary restart path and prove nothing about recovery.
-            awaitFailed(f.bob)
+            awaitLost(f.bob)
 
             f.alice.restartIce()
             renegotiate(f.alice, f.bob)
@@ -919,7 +919,7 @@ class PeerConnectionRestartTest {
             )
             assertEquals(
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation),
-                (f.alice.connectionState.value as PeerConnectionState.Failed).reason,
+                (f.alice.connectionState.value as PeerConnectionState.Failed).why,
                 "…with the cause it already had, un-relabelled",
             )
         }
@@ -949,8 +949,8 @@ class PeerConnectionRestartTest {
             val channel = alice.createDataChannel(DataChannelConfig(label = "consent/cold"))
             renegotiate(alice, bob)
 
-            val failed = assertNotNull(withTimeoutOrNull(timeout) { awaitFailed(alice) }) as PeerConnectionState.Failed
-            assertIs<PeerConnectionFailureReason.Ice>(failed.reason, "a session with nothing to pair fails at ICE, before DTLS")
+            val failed = assertNotNull(withTimeoutOrNull(timeout) { awaitLost(alice) }) as PeerConnectionState.Lost
+            assertIs<PeerConnectionFailureReason.Ice>(failed.why, "a session with nothing to pair fails at ICE, before DTLS")
 
             delivering = true
             alice.restartIce()
@@ -975,7 +975,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(f.alice.createDataChannel(DataChannelConfig(label = "consent/auto")), "before"))
 
             f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
-            awaitFailed(f.alice)
+            awaitLost(f.alice)
 
             // Deliberately an interface set that still CONTAINS alice's address: `pathRidesOneOf` would say
             // "nothing to do" on its own, so the only reason left to restart is the failure itself.
@@ -1113,8 +1113,8 @@ class PeerConnectionRestartTest {
     )
 
     /** Suspend until [pc] reports a terminal failure, and return it. */
-    private suspend fun awaitFailed(pc: NativePeerConnection): PeerConnectionState =
-        pc.connectionState.first { it is PeerConnectionState.Failed }
+    private suspend fun awaitLost(pc: NativePeerConnection): PeerConnectionState =
+        pc.connectionState.first { it is PeerConnectionState.Lost }
 
     /**
      * One full offer/answer round over the app's signaling seam — the round a restart needs to be carried.
@@ -1186,7 +1186,7 @@ class PeerConnectionRestartTest {
         connectionState.first {
             when (it) {
                 is PeerConnectionState.Connected -> true
-                is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.reason}")
+                is PeerConnectionState.Failed -> error("expected a connection, but PeerConnection failed: ${it.why}")
                 else -> false
             }
         }

@@ -29,6 +29,8 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The programs, over this machine's own sockets. The watchdog only ends a program that hangs. */
@@ -93,6 +95,49 @@ class ProgramsTest {
                         }
                     }.awaitAll()
             assertEquals((1..CLIENTS).map { "echo: client $it" }, answers)
+        }
+
+    /** It says nothing, as a phone that is switched off. Nobody closes anything on this side, and the server's code comes to its end. */
+    @Test
+    fun aClientThatDisappearsEndsItsPartOfTheServer() =
+        runBlocking {
+            withTimeout(60.seconds) {
+                fun make(scope: CoroutineScope): WebRtc {
+                    val support =
+                        webRtc(scope) {
+                            lostPathPatience = 1.seconds
+                            ownStack {
+                                hostNames = HostNames.ResolvedOnly
+                                gracefulShutdownTimeout = Duration.ZERO
+                                ice {
+                                    consentInterval = 200.milliseconds
+                                    consentTimeout = 2.seconds
+                                }
+                            }
+                        }
+                    return assertIs<WebRtcSupport.Available>(support).webRtc
+                }
+                val server = make(this)
+                val (here, there) = Signaling.pair()
+                val serving = launch { EchoServer(server).serve(there) }
+                val client = this + Job(coroutineContext.job)
+                val pc = make(client).peerConnection()
+                val channel = pc.createDataChannel("question")
+                client.launch { for (candidate in pc.localIceCandidates) here.send(candidate) }
+                client.launch {
+                    here.receiveEach { signal ->
+                        when (signal) {
+                            is Signal.Describe -> pc.setRemoteDescription(signal.description)
+                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+                        }
+                    }
+                }
+                here.send(pc.setLocalDescription())
+                channel.send("hello")
+                client.cancel()
+                serving.join()
+                server.close()
+            }
         }
 
     /** One question and its answer; hanging up is what ends the server's side. */

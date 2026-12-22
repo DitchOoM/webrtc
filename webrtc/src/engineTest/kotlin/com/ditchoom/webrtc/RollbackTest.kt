@@ -88,19 +88,19 @@ class RollbackTest {
         }
 
     @Test
-    fun aRestartRolledBackAfterThePathWasLostIsFailedAgainAndTheRestartIsStillOwed() =
+    fun aRestartRolledBackAfterThePathWasLostIsLostAgainAndTheRestartIsStillOwed() =
         runTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val channel = p.connect()
             net.takeDown(addressOf(BOB, 5000))
-            val why = TwoPeers.failed(p.alice)
+            val why = TwoPeers.lost(p.alice)
             p.alice.restartIce()
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
             assertEquals(PeerConnectionState.Connecting, p.alice.connectionState.value)
             p.alice.rollback()
-            assertEquals(PeerConnectionState.Failed(why), p.alice.connectionState.value)
+            assertEquals(PeerConnectionState.Lost(why), p.alice.connectionState.value)
             delay(1)
             p.negotiate()
             TwoPeers.connected(p.alice)

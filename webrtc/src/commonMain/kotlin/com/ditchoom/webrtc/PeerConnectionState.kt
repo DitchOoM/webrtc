@@ -66,22 +66,35 @@ public sealed interface PeerConnectionState {
     }
 
     /**
-     * Establishment failed or the session was lost with a typed cause (W3C `failed`).
+     * There is no way to the peer at the moment, for [why]: none was found, or the one there was stopped answering (RFC 7675). The session is
+     * not over: its data channels are still there, a send says that it cannot be sent, and [DataChannel.receiveEach] waits.
      *
-     * Terminal for the *ICE generation*, not always for the session. Where [reason] is
-     * [PeerConnectionFailureReason.Ice] — chiefly RFC 7675 §5.1 consent revocation on the selected pair —
-     * [RtcPeerConnection.restartIce] is that RFC's own remedy and brings the session back through
-     * [Connecting], association and open data channels intact. Any other [reason] is a genuine end: a
-     * fresh candidate pair cannot mend a DTLS, SCTP or unattributed failure, and the session stays here.
+     * [RtcPeerConnection.restartIce] and an exchange of descriptions bring it back; [IceRestartPolicy] can ask for that by itself. Without
+     * either it is over after [WebRtcConfig.lostPathPatience], as [Failed]. A server that answers clients has nothing to do here: a client that
+     * has gone ends by itself.
+     */
+    public class Lost(
+        public val why: PeerConnectionFailureReason.NoPath,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Lost && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "Lost(why=$why)"
+    }
+
+    /**
+     * The session is over, for [why], and nothing brings it back: what it had is closed, and a new one is needed. A way to the peer that was
+     * not found, or not found again, is here only after it was [Lost] for [WebRtcConfig.lostPathPatience].
      */
     public class Failed(
-        public val reason: PeerConnectionFailureReason,
+        public val why: PeerConnectionFailureReason,
     ) : PeerConnectionState {
-        override fun equals(other: Any?): Boolean = other is Failed && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Failed && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Failed(reason=$reason)"
+        override fun toString(): String = "Failed(why=$why)"
     }
 
     /** The session was closed in order (W3C `closed`). It says nothing of a session that failed first: that one stays [Failed]. */

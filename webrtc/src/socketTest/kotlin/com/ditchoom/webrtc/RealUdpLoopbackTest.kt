@@ -108,8 +108,8 @@ class RealUdpLoopbackTest {
             assertEquals(held.local, notice.address)
             assertEquals(NetworkRefusal.AddressInUse, notice.why)
             assertEquals(
-                PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)),
-                pc.connectionState.first { it is PeerConnectionState.Failed },
+                PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)),
+                pc.connectionState.first { it is PeerConnectionState.Lost },
             )
 
             pc.close()

@@ -910,7 +910,7 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
  * **Why it is a real assertion and not a sleep.** During the hold the association is silent — the dcSCTP
  * subset has no HEARTBEAT on purpose (ARCHITECTURE §11.2), because ICE consent freshness owns path liveness — so the
  * only thing keeping the pair alive is the consent exchange itself. If the peer does not answer, our agent
- * revokes at [consentTimeout] and the session goes [PeerConnectionState.Failed], which this phase sees and
+ * revokes at [consentTimeout] and the session goes [PeerConnectionState.Lost], which this phase sees and
  * reports. It also proves the NAT mapping survives on nothing but consent traffic, which is the same
  * property from the middlebox's side.
  *
@@ -1282,7 +1282,7 @@ private fun livePair(state: PeerConnectionState): CandidatePair? =
         is PeerConnectionState.Connected -> knownPair(state.path)
         is PeerConnectionState.Restarting -> knownPair(state.path)
         PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Closed -> null
-        is PeerConnectionState.Failed -> null
+        is PeerConnectionState.Lost, is PeerConnectionState.Failed -> null
     }
 
 private fun knownPair(path: SelectedPath): CandidatePair? =

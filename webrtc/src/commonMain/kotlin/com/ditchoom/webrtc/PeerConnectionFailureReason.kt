@@ -15,17 +15,20 @@ public sealed interface PeerConnectionFailureReason {
     /** One-line summary for the exception message; the sealed value is the API surface. */
     public val description: String
 
+    /** There is no way to the peer. It is no end yet: see [PeerConnectionState.Lost]. */
+    public sealed interface NoPath : PeerConnectionFailureReason
+
     /** ICE never produced (or lost) a usable candidate pair (RFC 8445 / RFC 7675). */
     public class Ice(
-        public val reason: IceFailureReason,
-    ) : PeerConnectionFailureReason {
-        override val description: String get() = "ICE failed: $reason"
+        public val why: IceFailureReason,
+    ) : NoPath {
+        override val description: String get() = "ICE failed: $why"
 
-        override fun equals(other: Any?): Boolean = other is Ice && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Ice && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Ice(reason=$reason)"
+        override fun toString(): String = "Ice(why=$why)"
     }
 
     /**
@@ -34,18 +37,18 @@ public sealed interface PeerConnectionFailureReason {
      * addresses themselves are told; a STUN or TURN server helps as well. [ice] is what came of it. As with [Ice],
      * [RtcPeerConnection.restartIce] tries again.
      */
-    public class AddressesNotTold(
+    public class HostAddressesWithheld(
         public val why: MdnsDeclineReason,
         public val ice: IceFailureReason,
-    ) : PeerConnectionFailureReason {
+    ) : NoPath {
         override val description: String
             get() = "no address of this host was told, because it can get no name ($why); HostNames.ResolvedOnly tells the addresses"
 
-        override fun equals(other: Any?): Boolean = other is AddressesNotTold && other.why == why && other.ice == ice
+        override fun equals(other: Any?): Boolean = other is HostAddressesWithheld && other.why == why && other.ice == ice
 
         override fun hashCode(): Int = why.hashCode() * 31 + ice.hashCode()
 
-        override fun toString(): String = "AddressesNotTold(why=$why, ice=$ice)"
+        override fun toString(): String = "HostAddressesWithheld(why=$why, ice=$ice)"
     }
 
     /**
@@ -54,33 +57,33 @@ public sealed interface PeerConnectionFailureReason {
      * session driver makes because the sans-io engine is signaling-agnostic (see [DtlsFailureReason]).
      */
     public class Dtls(
-        public val reason: DtlsFailureReason,
+        public val why: DtlsFailureReason,
     ) : PeerConnectionFailureReason {
-        override val description: String get() = "DTLS failed: $reason"
+        override val description: String get() = "DTLS failed: $why"
 
-        override fun equals(other: Any?): Boolean = other is Dtls && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Dtls && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Dtls(reason=$reason)"
+        override fun toString(): String = "Dtls(why=$why)"
     }
 
     /** The SCTP association aborted or never established (RFC 4960 / RFC 3758). */
     public class Sctp(
-        public val reason: SctpFailureReason,
+        public val why: SctpFailureReason,
     ) : PeerConnectionFailureReason {
-        override val description: String get() = "SCTP failed: $reason"
+        override val description: String get() = "SCTP failed: $why"
 
-        override fun equals(other: Any?): Boolean = other is Sctp && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Sctp && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Sctp(reason=$reason)"
+        override fun toString(): String = "Sctp(why=$why)"
     }
 
-    /** A browser's connection failed, and a browser does not say why. */
-    public data object BrowserFailed : PeerConnectionFailureReason {
-        override val description: String get() = "the browser's connection failed"
+    /** A browser has given up on the way to the peer, and does not say why. */
+    public data object BrowserFailed : NoPath {
+        override val description: String get() = "the browser found no way to the peer"
     }
 
     /** Something in this library or in memory it was given threw [cause], and the session could not go on. */

@@ -121,13 +121,30 @@ try {
 } catch (e: WebRtcException) {
     when (val kind = e.kind) {
         is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program, or a text that is no description
-        is WebRtcErrorKind.Network -> pc.restartIce() // and send the peer the offer negotiationNeeded asks for
+        is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
         is WebRtcErrorKind.Peer -> show("the other side: $kind")
         WebRtcErrorKind.ClosedHere -> Unit
         is WebRtcErrorKind.Internal -> throw e
     }
 }
 ```
+
+A connection whose peer stops answering is `Lost`, not over: its channels stay, and an ICE restart brings them back on another path. After
+`lostPathPatience` (30 seconds) it is `Failed`, everything it held is given back, and `receiveEach` ends with `ChannelEnd.Failed`. So a server
+needs no code for clients that disappear.
+
+```kotlin
+pc.connectionState.collect { state ->
+    when (state) {
+        is PeerConnectionState.Lost -> pc.restartIce() // it may come back; negotiationNeeded asks for the offer
+        is PeerConnectionState.Failed -> show("over: ${state.why}")
+        else -> Unit
+    }
+}
+```
+
+`ownStack { iceRestart = IceRestartPolicy.OnNetworkChange(monitor) }` calls `restartIce()` for you. On a phone that is the one to have, because it
+does not wait for the loss.
 
 What happens without being an error (a STUN server that did not answer, a candidate that could not be used) is in `pc.diagnostics`.
 
@@ -143,6 +160,7 @@ webRtc(scope) {
             IceServer("stun:stun.example.org"),
             IceServer("turn:turn.example.org", IceServerCredentials.LongTerm("user", "secret")),
         )
+    lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
     ownStack {
         hostNames = HostNames.ResolvedOnly // tell the peer this host's addresses as they are
         gracefulShutdownTimeout = 1.seconds
@@ -158,7 +176,7 @@ webRtc(scope) {
 **Two peers that do not connect on one network** are most often `hostNames`. By default a connection tells the peer names
 (`<uuid>.local`) in place of this host's addresses, as a browser does, and both hosts need multicast to resolve them. On Android the
 application must hold a `WifiManager.MulticastLock`; on iOS, tvOS and watchOS it needs the multicast networking entitlement. An address that
-can get no name is not told at all: the connection reports it, and fails with `PeerConnectionFailureReason.AddressesNotTold` when nothing
+can get no name is not told at all: the connection reports it, and fails with `PeerConnectionFailureReason.HostAddressesWithheld` when nothing
 else worked. `HostNames.ResolvedOnly` tells the addresses. That is a decision about privacy, so the library never takes it for you.
 
 These blocks are compiled, and the programs they come from run, on every build: [`webrtc-samples`](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples).

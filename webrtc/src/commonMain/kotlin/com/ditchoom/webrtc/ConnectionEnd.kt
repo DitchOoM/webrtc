@@ -1,22 +1,22 @@
 package com.ditchoom.webrtc
 
 /** How a connection came to its end. The first end stands: closing one that has failed or that the peer has closed does not change it. */
-public sealed interface ConnectionEnd {
+internal sealed interface ConnectionEnd {
     /** This side closed it: [RtcPeerConnection.close], or the end of its scope. */
-    public data object ClosedHere : ConnectionEnd
+    data object ClosedHere : ConnectionEnd
 
     /** The peer closed it in order, after everything it had sent arrived. */
-    public data object ClosedByPeer : ConnectionEnd
+    data object ClosedByPeer : ConnectionEnd
 
     /** It failed for good, for [reason]. */
-    public class Failed(
-        public val reason: PeerConnectionFailureReason,
+    class Failed(
+        val why: PeerConnectionFailureReason,
     ) : ConnectionEnd {
-        override fun equals(other: Any?): Boolean = other is Failed && other.reason == reason
+        override fun equals(other: Any?): Boolean = other is Failed && other.why == why
 
-        override fun hashCode(): Int = reason.hashCode()
+        override fun hashCode(): Int = why.hashCode()
 
-        override fun toString(): String = "Failed(reason=$reason)"
+        override fun toString(): String = "Failed(why=$why)"
     }
 }
 
@@ -24,7 +24,7 @@ public sealed interface ConnectionEnd {
 internal fun PeerConnectionState.end(): ConnectionEnd =
     when (this) {
         PeerConnectionState.Closed.ByPeer -> ConnectionEnd.ClosedByPeer
-        is PeerConnectionState.Failed -> ConnectionEnd.Failed(reason)
+        is PeerConnectionState.Failed -> ConnectionEnd.Failed(why)
         else -> ConnectionEnd.ClosedHere
     }
 
@@ -32,5 +32,5 @@ internal fun ConnectionEnd.state(): PeerConnectionState =
     when (this) {
         ConnectionEnd.ClosedHere -> PeerConnectionState.Closed.Here
         ConnectionEnd.ClosedByPeer -> PeerConnectionState.Closed.ByPeer
-        is ConnectionEnd.Failed -> PeerConnectionState.Failed(reason)
+        is ConnectionEnd.Failed -> PeerConnectionState.Failed(why)
     }

@@ -14,9 +14,9 @@ internal inline fun kindOf(
 internal inline fun wrongStateOf(
     message: String? = null,
     block: () -> Unit,
-): JsepError = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kindOf(message, block), message).error
+): JsepError = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kindOf(message, block), message).why
 
 internal inline fun unusableOf(
     message: String? = null,
     block: () -> Unit,
-): SdpRejectReason = assertIs<WebRtcErrorKind.UsedWrongly.UnusableDescription>(kindOf(message, block), message).reason
+): SdpRejectReason = assertIs<WebRtcErrorKind.UsedWrongly.UnusableDescription>(kindOf(message, block), message).why

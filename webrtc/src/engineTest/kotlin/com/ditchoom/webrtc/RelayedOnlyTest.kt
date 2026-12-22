@@ -132,7 +132,7 @@ class RelayedOnlyTest {
             delay(5_000)
 
             assertTrue(prober.received.isEmpty(), "a STUN request sent straight to the relay's end gets no answer")
-            assertTrue(alice.connectionState.value !is PeerConnectionState.Failed)
+            assertTrue(alice.connectionState.value !is PeerConnectionState.Lost)
         }
 
     @Test
@@ -143,8 +143,8 @@ class RelayedOnlyTest {
             val lines = ArrayList<String>()
             backgroundScope.launch { alice.candidateLines.collect { lines += it } }
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
-            val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } }
-            assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)
+            val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Lost } }
+            assertEquals(PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)
             assertTrue(lines.isEmpty(), "no candidate: $lines")
             assertTrue(scene.net.everOpened.none { it.ip == local.ip }, "no end: ${scene.net.everOpened}")
             assertEquals(0, scene.stunServer.served)

@@ -115,7 +115,7 @@ class BrowserSignallingRulesTest {
                             if (state == SignalingState.Closed) {
                                 assertEquals(WebRtcErrorKind.ClosedHere, kind, what)
                             } else {
-                                val error = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kind, what).error
+                                val error = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kind, what).why
                                 assertEquals(state, assertIs<JsepError.InvalidTransition>(error).from, what)
                             }
                             assertEquals(before, at.pc.negotiation.value, "$what changes nothing")

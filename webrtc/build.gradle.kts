@@ -79,6 +79,21 @@ kotlin {
     }
 }
 
+// Waiting for the real UDP network (webrtc-ice's own list has the rest): these lists only shrink.
+kotlin {
+    compilerOptions {
+        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+    }
+    sourceSets {
+        commonTest {
+            kotlin.srcDir(rootProject.file("test-support/ice-net"))
+            dependencies { implementation(libs.socket.io.testkit) }
+        }
+        for (name in listOf("socketMain", "socketTest")) findByName(name)?.kotlin?.exclude("**")
+        jvmTest { kotlin.exclude("**/ReadmeQuickstartTest.kt") }
+    }
+}
+
 // ReadmeQuickstartTest reads README.md and fails if the documented wiring has drifted from the code it
 // runs. Declaring the file as a task input is what makes that guard honest: without it, editing only the
 // README leaves `jvmTest` UP-TO-DATE and the check silently does not run — which is precisely the failure

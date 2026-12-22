@@ -75,11 +75,9 @@ public class MdnsEndpoint internal constructor(
     private val names = HashMap<IpAddress, MdnsHostName>()
 
     private val loop =
-        driveDatagrams(
-            scope,
-            port,
-            machine,
-            factory,
+        driveDatagrams(scope, port, factory) { Driven(machine, goodbye()) }
+
+    private fun goodbye() =
             object : LoopEnding {
                 override val budget: Duration get() = GOODBYE_BUDGET
 
@@ -90,8 +88,7 @@ public class MdnsEndpoint internal constructor(
                 override fun isOver(): Boolean = machine.isQuiet
 
                 override fun release() = machine.release()
-            },
-        )
+            }
 
     private suspend fun <T> onLoop(
         otherwise: T,

@@ -1,7 +1,9 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.IceDataPath
+import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -107,15 +109,26 @@ public sealed interface SessionDiagnostic {
      * a closed or unbound socket, a payload past the interface MTU, a route that went away.
      */
     public data class TransmitFailed(
-        /**
-         * What the socket raised. Diagnostic payload — never a discriminant; see the type KDoc.
-         *
-         * It stays a `Throwable` for the same reason [NetworkWatcherStopped.cause] does: it crosses an
-         * API boundary from socket, so its type is socket's to define. Once DitchOoM/socket#278 releases
-         * a sealed `DatagramSendError`, this is the field that gains a typed sibling — `TooLarge` is
-         * permanent for that payload, where a transport failure is worth another attempt.
-         */
+        /** What the network answered. */
+        public val why: DatagramRefusal,
+    ) : SessionDiagnostic
+
+    /** Gathering did not get a candidate it was asked for. The others stand. */
+    public class CandidateUnavailable(
+        public val notice: IceGatheringNotice,
+    ) : SessionDiagnostic
+
+    /** The gathering policy threw instead of answering with a plan: this ICE generation has no candidates of ours. */
+    public class GatheringFailed(
         public val cause: Throwable,
+    ) : SessionDiagnostic
+
+    /**
+     * The local end [base] is gone: its socket closed under the session, or a TURN server gave its relay up. Pairs that use it fail
+     * by their own checks; the connection ends only if no other pair answers.
+     */
+    public class LocalEndLost(
+        public val base: TransportAddress,
     ) : SessionDiagnostic
 
     /**

@@ -118,28 +118,34 @@ public interface LoopEnding {
     }
 }
 
+/** What a loop drives: [machine], and how it says goodbye. */
+public class Driven(
+    public val machine: DatagramMachine,
+    public val ending: LoopEnding = LoopEnding.AtOnce,
+)
+
 /**
- * Starts the one coroutine that drives [machine]: run what was posted, turn the host, wait. When [scope] is cancelled or
- * [DatagramLoop.stop] is called, the loop goes on, bounded by [LoopEnding.budget], until [ending] is over, and then closes its links.
+ * Starts the one coroutine that drives what [build] makes: run what was posted, turn the host, wait. [build] is given the loop it
+ * will run on, and is called before the first turn. When [scope] is cancelled or [DatagramLoop.stop] is called, the loop goes on,
+ * bounded by [LoopEnding.budget], until the ending is over, and then closes its links.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 public fun driveDatagrams(
     scope: CoroutineScope,
     network: LoopNetwork,
-    machine: DatagramMachine,
     factory: BufferFactory,
-    ending: LoopEnding = LoopEnding.AtOnce,
+    build: (DatagramLoop) -> Driven,
 ): DatagramLoop {
-    val driven = DrivenLoop(network, DatagramHost(machine, factory), ending)
+    val loop = DrivenLoop(network)
+    val driven = build(loop)
+    val host = DatagramHost(driven.machine, factory)
     // Atomic: a scope cancelled before the first turn still ends the machine and gives its memory back.
-    driven.job = scope.launch(start = CoroutineStart.ATOMIC) { driven.run() }
-    return driven
+    loop.job = scope.launch(start = CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
+    return loop
 }
 
 private class DrivenLoop(
     private val network: LoopNetwork,
-    private val host: DatagramHost,
-    private val ending: LoopEnding,
 ) : DatagramLoop {
     lateinit var job: Job
     private val commands = Channel<LoopCommand>(Channel.UNLIMITED)
@@ -152,28 +158,34 @@ private class DrivenLoop(
 
     override suspend fun join() = job.join()
 
-    suspend fun run() {
+    suspend fun run(
+        host: DatagramHost,
+        ending: LoopEnding,
+    ) {
         try {
             while (true) {
                 currentCoroutineContext().ensureActive()
-                network.park(turn())
+                network.park(turn(host))
             }
         } finally {
-            withContext(NonCancellable) { finish() }
+            withContext(NonCancellable) { finish(host, ending) }
         }
     }
 
-    private fun turn(): DatagramWake {
+    private fun turn(host: DatagramHost): DatagramWake {
         while (true) commands.tryReceive().getOrNull()?.run(host, network.now()) ?: break
         return host.turn(network.now())
     }
 
-    private suspend fun finish() {
+    private suspend fun finish(
+        host: DatagramHost,
+        ending: LoopEnding,
+    ) {
         val start = network.now()
         val until = Nanos(start.raw + ending.budget.inWholeNanoseconds)
         ending.begin(start)
         while (true) {
-            val wake = turn()
+            val wake = turn(host)
             if (ending.isOver() || network.now().raw >= until.raw) break
             network.park(wake.earlier(DatagramWake.at(until)))
         }

@@ -37,6 +37,9 @@ public interface GatheringSink {
 
     public fun onNotice(notice: IceGatheringNotice)
 
+    /** A TURN server will not relay to a peer. */
+    public fun onRelayRefusal(refusal: TurnPermissionRefusal)
+
     /** Runs [command] between two turns: ends are added and removed only there. */
     public fun later(command: LoopCommand)
 }
@@ -108,6 +111,7 @@ public class IceGatherer(
         val turn: TurnMachine,
     ) {
         var stage: RelayStage = RelayStage.Asked
+        var refusalsTold = 0
     }
 
     private class Generation {
@@ -359,6 +363,8 @@ public class IceGatherer(
     }
 
     private fun onRelay(relay: Relay) {
+        val refusals = relay.turn.refusals
+        while (relay.refusalsTold < refusals.size) sink.onRelayRefusal(refusals[relay.refusalsTold++])
         val state = relay.turn.state
         val stage = relay.stage
         if (stage == RelayStage.Asked && state is TurnState.Allocated) {

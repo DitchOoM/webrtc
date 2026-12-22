@@ -14,6 +14,7 @@ import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
@@ -62,7 +63,7 @@ class VirtualIceNetwork(
         vararg ends: TransportAddress,
     ): DatagramLoop {
         val loop = enter()
-        val driven = driveDatagrams(scope, loop, machine, factory)
+        val driven = driveDatagrams(scope, loop, factory) { Driven(machine) }
         for (end in ends) {
             val opened = loop.open(end) as EndOpened.Opened
             driven.post(LoopCommand { host, _ -> host.add(end.toPeerKey(), opened.link) })

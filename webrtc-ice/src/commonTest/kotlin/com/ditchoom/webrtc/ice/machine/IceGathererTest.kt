@@ -7,6 +7,7 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -21,6 +22,7 @@ import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.ReflexiveFailure
+import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.stun.IpAddress
@@ -74,12 +76,8 @@ class IceGathererTest {
         private val port = network.enter()
         val gatherer = IceGatherer(port, ice, factory, this)
         val loop: DatagramLoop =
-            driveDatagrams(
-                scope,
-                port,
-                gatherer,
-                factory,
-                object : LoopEnding {
+            driveDatagrams(scope, port, factory) {
+                Driven(gatherer, object : LoopEnding {
                     override val budget: Duration = 2.seconds
 
                     override fun begin(now: com.ditchoom.sansio.Nanos) = gatherer.beginClose()
@@ -87,12 +85,14 @@ class IceGathererTest {
                     override fun isOver() = gatherer.isOver
 
                     override fun release() = gatherer.release()
-                },
-            )
+                })
+            }
 
         override fun onGathered(gathered: GatheredCandidate) {
             this.gathered += gathered
         }
+
+        override fun onRelayRefusal(refusal: TurnPermissionRefusal) = Unit
 
         override fun onNotice(notice: IceGatheringNotice) {
             notices += notice

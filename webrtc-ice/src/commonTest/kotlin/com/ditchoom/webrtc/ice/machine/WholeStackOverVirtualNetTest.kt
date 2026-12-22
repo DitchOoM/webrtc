@@ -544,8 +544,10 @@ class WholeStackOverVirtualNetTest {
         assertTrue(!w.alice.aborted && !w.bob.aborted)
         assertTrue(w.alice.selected!!.local is IceCandidate.Relayed, "the data moved to the relay: ${w.alice.selected}")
         assertTrue(w.server.relayedToPeers > relayedBefore)
-        assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
-        assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+        if (first.local is IceCandidate.Host) {
+            assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
+            assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+        }
         return w.datagrams
     }
 

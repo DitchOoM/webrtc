@@ -67,7 +67,7 @@ class MdnsOverRealUdpTest {
             assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
             // On Android this host's own answer comes back without a lock as well, and nobody else speaks on its loopback interface.
             val check = a.check(name)
-            if (check is MdnsNameCheck.Doubtful) assertEquals(MdnsDoubt.AndroidMulticastLock, check.doubt)
+            if (check is MdnsNameCheck.Doubtful) assertEquals(MdnsDoubt.NoMulticastLockOrNoNeighbour, check.doubt)
         }
     }
 

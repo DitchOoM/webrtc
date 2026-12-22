@@ -137,7 +137,7 @@ class MdnsEndpointOverVirtualNetTest {
             val network = network()
             network.groupsNeed = LinkGroupReach.NeedsMulticastLock
             val a = endpoint(network, alice)
-            assertEquals(MdnsDoubt.AndroidMulticastLock, assertIs<MdnsNameCheck.Doubtful>(a.checkOf(alice)).doubt)
+            assertEquals(MdnsDoubt.NoMulticastLockOrNoNeighbour, assertIs<MdnsNameCheck.Doubtful>(a.checkOf(alice)).doubt)
             assertEquals(2_000, currentTime)
 
             val again = async { a.checkOf(alice) }

@@ -1343,9 +1343,9 @@ public final class com/ditchoom/webrtc/ice/MdnsDestination$Unicast : com/ditchoo
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsDoubt : java/lang/Enum {
-	public static final field AndroidMulticastLock Lcom/ditchoom/webrtc/ice/MdnsDoubt;
 	public static final field AppleMulticastEntitlement Lcom/ditchoom/webrtc/ice/MdnsDoubt;
 	public static final field NoMulticast Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static final field NoMulticastLockOrNoNeighbour Lcom/ditchoom/webrtc/ice/MdnsDoubt;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsDoubt;
 	public static fun values ()[Lcom/ditchoom/webrtc/ice/MdnsDoubt;

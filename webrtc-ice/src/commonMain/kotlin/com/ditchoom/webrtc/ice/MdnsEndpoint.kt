@@ -173,7 +173,7 @@ public class MdnsEndpoint internal constructor(
                     !answered && end.needs == LinkGroupReach.NeedsEntitlement -> MdnsNameCheck.Doubtful(MdnsDoubt.AppleMulticastEntitlement)
                     !answered -> MdnsNameCheck.Doubtful(MdnsDoubt.NoMulticast)
                     end.needs != LinkGroupReach.NeedsMulticastLock || hearsOthers(end) -> MdnsNameCheck.Answered
-                    else -> MdnsNameCheck.Doubtful(MdnsDoubt.AndroidMulticastLock)
+                    else -> MdnsNameCheck.Doubtful(MdnsDoubt.NoMulticastLockOrNoNeighbour)
                 }
             }
         }

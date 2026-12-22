@@ -124,11 +124,11 @@ public enum class MdnsDoubt {
     AppleMulticastEntitlement,
 
     /**
-     * The question came back inside this host, and nothing of any other host was heard. On Android the Wi-Fi driver drops what others send
-     * to the group unless the application holds a `WifiManager.MulticastLock`; the system does not say whether it does. A network where
-     * nobody else uses mDNS looks the same.
+     * The question came back inside this host, and no other host was heard. That has one of two reasons, and Android does not say which:
+     * the application holds no `WifiManager.MulticastLock`, without which the Wi-Fi driver drops what others send to the group; or it holds
+     * one, and nobody else on this network uses mDNS just now. In the second case the name may well be of use.
      */
-    AndroidMulticastLock,
+    NoMulticastLockOrNoNeighbour,
 }
 
 /**

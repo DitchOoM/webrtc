@@ -151,6 +151,27 @@ class IceApplicationDataSourceTest {
         assertEquals(0, w.net.now.raw / MS, "it waits for the check and for nothing else")
     }
 
+    /** Strangers fill the room, and the peer's first datagram is still faster than its check. */
+    @Test
+    fun aPlaceThePeerHasNamedFindsRoomAmongStrangers() {
+        val w = World()
+        w.alice.open(a1)
+        w.bob.open(b1)
+        w.exchange()
+        w.alice.ice.addRemoteCandidate(IceCandidate.host(b1))
+        w.bob.ice.addRemoteCandidate(IceCandidate.host(a1))
+        w.bob.host.turn(w.net.now)
+        for (source in 1..3) {
+            repeat(8) { w.bob.ice.onDatagram(arrived(v4(66, source).toPeerKey(), b1.toPeerKey(), payload(0x16, 6)), w.net.now) }
+        }
+        assertEquals(IceMachine.MOST_WAITING, w.bob.ice.waiting)
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 9)), w.net.now)
+        w.bob.ice.onDatagram(arrived(v4(66, 4).toPeerKey(), b1.toPeerKey(), payload(0x16, 6)), w.net.now)
+        assertEquals(IceMachine.MOST_WAITING, w.bob.ice.waiting)
+        assertTrue(w.run { w.bob.got.isNotEmpty() })
+        assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
+    }
+
     @Test
     fun aStrangersDatagramsTakeABoundedRoomAndAreForgotten() {
         val w = World().connect()
@@ -235,5 +256,8 @@ class IceApplicationDataSourceTest {
         assertTrue(w.run { (w.bob.ice.path as? IcePath.Nominated)?.pair?.local?.base == b2 })
         w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 9)), w.net.now)
         assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
+        w.runFor(20_000)
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 10)), w.net.now)
+        assertEquals(1, w.bob.got.size, "long after, the old address is nobody's")
     }
 }

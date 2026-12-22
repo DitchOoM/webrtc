@@ -338,6 +338,14 @@ public class IceAgent internal constructor(
             (proposal as? Proposal.Made)?.generation?.verified?.contains(address) == true ||
             (retained as? RetainedGeneration.Retained)?.generation?.verified?.contains(address) == true
 
+    /** Whether the peer's signalling names [address], in any generation there is. */
+    internal fun isSignaled(address: TransportAddress): Boolean =
+        listOfNotNull(
+            current,
+            (proposal as? Proposal.Made)?.generation,
+            (retained as? RetainedGeneration.Retained)?.generation,
+        ).any { it.names(address) }
+
     // ---- candidate + credential intake --------------------------------------------------------------
 
     private fun onAddLocalCandidate(
@@ -1328,7 +1336,7 @@ public class IceAgent internal constructor(
         generation.checklist.removeAll { it.pair.remote == oldest }
         generation.nominatedEarly.removeAll { it.second == oldest.address }
         generation.remoteCandidates -= oldest
-        generation.verified -= oldest.address
+        if (!generation.names(oldest.address)) generation.verified -= oldest.address
         generation.turns.forget(oldest.address)
     }
 
@@ -1650,20 +1658,25 @@ public class IceAgent internal constructor(
         val turns = Turns()
 
         /**
-         * The waiting pair to check next: one whose addresses have not been tried, both before one of them, then the one whose addresses have
-         * had the fewest turns, and by priority among equals. The order of RFC 8445 section 6.1.4.2 alone tries the best address with each of
-         * the peer's before it comes to the last one, which with 24 on each side takes 26 seconds of the 30 there are.
+         * The waiting pair to check next ([Turn]), then the one whose addresses have had the fewest turns, and by priority among equals. The
+         * order of RFC 8445 section 6.1.4.2 alone tries the best address with each of the peer's before it comes to the last one, which with 24
+         * on each side takes 26 seconds of the 30 there are.
          */
         fun nextToCheck(): PairEntry? =
             checklist
                 .filter { it.state == CheckState.Waiting }
-                .minWithOrNull(compareBy({ -turns.untriedEnds(it) }, { turns.of(it) })) // the first of equals, and the list is by priority
+                .minWithOrNull(compareBy({ turns.next(it) }, { turns.of(it) })) // the first of equals, and the list is by priority
 
         /** Where the peer is: the addresses a check or an answer of its came from and verified, the latest last. */
         val verified = LinkedHashSet<TransportAddress>()
 
+        /** Whether a candidate the peer signaled has [address]; one that was learned from a check does not count. */
+        fun names(address: TransportAddress): Boolean = remoteCandidates.any { it.address == address && it !is IceCandidate.PeerReflexive }
+
         fun verify(address: TransportAddress) {
-            if (!verified.add(address) || verified.size <= MAX_VERIFIED) return
+            verified -= address // it becomes the latest
+            verified += address
+            if (verified.size <= MAX_VERIFIED) return
             verified.first { it != selected?.pair?.remote?.address }.let { verified -= it }
         }
 
@@ -1719,12 +1732,27 @@ public class IceAgent internal constructor(
             get() = checklist.count { it.state == CheckState.Succeeded || it.inFlightPurpose == CheckPurpose.Nomination }
     }
 
+    /**
+     * What a check of a pair would tell. Every address has its first turn before any has another one, the relays after those that need none: a check
+     * over a relay is answered at once, and one that has to open a way through a translator is not.
+     */
+    private enum class Turn { BothNew, OneNew, NewByRelay, Again }
+
     /** How often each address was checked, ours and the peer's. */
     private class Turns {
         private val ours = HashMap<TransportAddress, Int>()
         private val theirs = HashMap<TransportAddress, Int>()
 
-        fun untriedEnds(entry: PairEntry): Int = (if (ofOurs(entry) == 0) 1 else 0) + (if (ofTheirs(entry) == 0) 1 else 0)
+        fun next(entry: PairEntry): Turn {
+            val relays = listOf(entry.pair.local, entry.pair.remote).count { it is IceCandidate.Relayed }
+            val untried = listOf(ofOurs(entry), ofTheirs(entry)).count { it == 0 }
+            return when {
+                relays == 0 && untried == 2 -> Turn.BothNew
+                relays == 0 && untried == 1 -> Turn.OneNew
+                relays == 1 && untried > 0 -> Turn.NewByRelay
+                else -> Turn.Again
+            }
+        }
 
         fun of(entry: PairEntry): Int = ofOurs(entry) + ofTheirs(entry)
 

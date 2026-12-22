@@ -100,6 +100,7 @@ open class WholeStackScenarios {
             }
         }
 
+    /** How many datagrams the network has drawn for. Each [World] begins again, so what happens in one does not depend on those before it. */
     internal var counter = 0
 
     internal val aliceTurnEnd = v4(1, 1, 4100)
@@ -239,6 +240,7 @@ open class WholeStackScenarios {
         val links get() = alice.links + bob.links
 
         init {
+            counter = 0
             rule()
             if (!relay) exchange()
         }

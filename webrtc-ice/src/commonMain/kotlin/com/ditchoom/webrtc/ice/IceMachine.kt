@@ -98,6 +98,7 @@ public class IceMachine(
 
     private var selected: Selected = Selected.None
     private var previous: Selected = Selected.None
+    private var previousUntil = Nanos(0)
 
     /** [generation] is the one of ours that gathered it; untagged means the newest. */
     public fun addLocalCandidate(
@@ -136,14 +137,14 @@ public class IceMachine(
         now: Nanos,
     ): IceCredentials {
         applyCommands(now)
-        apply(agent.handle(event, now.toInstant()))
+        apply(agent.handle(event, now.toInstant()), now)
         return agent.localCredentials
     }
 
     /** Applies the commands given so far now, instead of at the next flush. */
     internal fun applyCommands(now: Nanos) {
         val instant = now.toInstant()
-        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
+        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant), now)
     }
 
     /** [generation] of ours has no local end and none is coming ([IceEvent.NoLocalEnds]). */
@@ -179,21 +180,27 @@ public class IceMachine(
         while (notices.isNotEmpty()) sink(notices.removeFirst())
     }
 
-    private fun apply(outputs: List<IceOutput>) {
+    private fun apply(
+        outputs: List<IceOutput>,
+        now: Nanos,
+    ) {
         for (o in outputs) {
             when (o) {
                 is IceOutput.Transmit -> transmits.addLast(o)
                 is IceOutput.PathChanged -> {
                     path = o.path
                     notices.addLast(o)
-                    select(o.path)
+                    select(o.path, now)
                 }
                 else -> notices.addLast(o)
             }
         }
     }
 
-    private fun select(path: IcePath) {
+    private fun select(
+        path: IcePath,
+        now: Nanos,
+    ) {
         val next =
             when (path) {
                 IcePath.Unnominated -> Selected.None
@@ -213,7 +220,10 @@ public class IceMachine(
                     )
             }
         if (next == selected) return
-        if (selected is Selected.Pair) previous = selected
+        if (selected is Selected.Pair) {
+            previous = selected
+            previousUntil = Nanos(now.raw + IN_FLIGHT.inWholeNanoseconds)
+        }
         selected = next
         outlet.moved()
     }
@@ -227,9 +237,12 @@ public class IceMachine(
         if (payload.remaining() == 0) return
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
-            apply(agent.handle(IceEvent.DatagramReceived(d.on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()))
+            apply(
+                agent.handle(IceEvent.DatagramReceived(d.on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()),
+                now,
+            )
             deliverVouched(now)
-        } else if (isPeers(from)) {
+        } else if (isPeers(from, now)) {
             pass(d, now)
         } else {
             wait(d, now)
@@ -240,8 +253,11 @@ public class IceMachine(
      * Whether the peer is at [from] ([IceAgent.isPeerAddress]). Asked for every datagram, so the pair in use, which checks have verified, is
      * compared first, and that costs nothing.
      */
-    private fun isPeers(from: PeerKey): Boolean =
-        selected.isTo(from) || previous.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
+    private fun isPeers(
+        from: PeerKey,
+        now: Nanos,
+    ): Boolean =
+        selected.isTo(from) || (previous.isTo(from) && now.raw < previousUntil.raw) || agent.isPeerAddress(from.toTransportAddress())
 
     private class Waiting(
         val datagram: Arrived,
@@ -260,13 +276,23 @@ public class IceMachine(
     ) {
         val payload = d.payload
         forgetOld(now)
-        if (unvouched.size >= MOST_WAITING || unvouched.count { it.datagram.from == d.from } >= MOST_WAITING_PER_SOURCE) return
+        if (unvouched.count { it.datagram.from == d.from } >= MOST_WAITING_PER_SOURCE) return
+        if (unvouched.size >= MOST_WAITING && !makeRoomFor(d.from)) return
         val copy = agent.config.bufferFactory.allocate(payload.remaining().bytes)
         val at = payload.position()
         copy.write(payload)
         payload.position(at)
         copy.resetForRead()
         unvouched.addLast(Waiting(Arrived().apply { relay(d, d.from, d.on, copy) }, now, copy))
+    }
+
+    /** A place the peer has named is more likely its own than one nobody has: the oldest datagram from such a one gives way to it. */
+    private fun makeRoomFor(from: PeerKey): Boolean {
+        if (!agent.isSignaled(from.toTransportAddress())) return false
+        val strangers = unvouched.indexOfFirst { !agent.isSignaled(it.datagram.from.toTransportAddress()) }
+        if (strangers < 0) return false
+        unvouched.removeAt(strangers).payload.freeIfNeeded()
+        return true
     }
 
     private fun forgetOld(now: Nanos) {
@@ -281,9 +307,12 @@ public class IceMachine(
         forgetOld(now)
         repeat(unvouched.size) {
             val w = unvouched.removeFirst()
-            if (isPeers(w.datagram.from)) {
-                pass(w.datagram, now)
-                w.payload.freeIfNeeded()
+            if (isPeers(w.datagram.from, now)) {
+                try {
+                    pass(w.datagram, now)
+                } finally {
+                    w.payload.freeIfNeeded()
+                }
             } else {
                 unvouched.addLast(w)
             }
@@ -340,7 +369,7 @@ public class IceMachine(
         val instant = now.toInstant()
         applyCommands(now)
         val due = agent.nextDeadline(instant)
-        if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant))
+        if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant), now)
         forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
@@ -452,6 +481,9 @@ public class IceMachine(
     internal companion object {
         /** RFC 7983 section 7: a first byte of 0 to 3 is STUN. */
         private const val STUN_LAST_FIRST_BYTE = 3
+
+        /** How long what was sent on the pair before may still arrive; the peer keeps its end as long (RFC 8445 section 8.3.1). */
+        private val IN_FLIGHT = 3.seconds
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds

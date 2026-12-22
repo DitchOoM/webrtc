@@ -222,8 +222,8 @@ internal enum class ContentRule(
     ),
     AnswerDoesNotRestart(
         "RFC 9429 5.10",
-        "If the current local description indicates an ICE restart but neither the ICE ufrag nor the password has changed from the previous " +
-            "remote description [...], generate an error.",
+        "If the current local description indicates an ICE restart but neither the ICE ufrag nor the password has changed from the " +
+            "previous remote description [...], generate an error.",
         ContentOutcome.Refused,
     ),
     AnswerRestartsByItself(

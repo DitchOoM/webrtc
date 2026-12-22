@@ -25,10 +25,14 @@ on:
         description: "Sonatype Central Portal deployment ID"
         value: ${{ jobs.publish.outputs.deployment-id }}
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     name: "Sign, Bundle & Upload"
     runs-on: ubuntu-latest
+    environment: release  # holds the Maven Central / signing secrets; required reviewer + branch rule are set on the environment
     # Must exceed the "Poll deployment status" ceiling (240 × 30s = 2h) plus the
     # sign/bundle/upload steps. At 30 the job was killed mid-poll while Central was
     # still PUBLISHING — 3.2.12 published itself (publishingType=AUTOMATIC) but CI
@@ -37,8 +41,24 @@ jobs:
     outputs:
       deployment-id: ${{ steps.upload.outputs.deployment-id }}
     steps:
+      - name: Require the release environment's secrets
+        env:
+          GPG_KEY_CONTENTS: ${{ secrets.GPG_KEY_CONTENTS }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          missing=""
+          for n in GPG_KEY_CONTENTS SIGNING_PASSWORD MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD; do
+            [ -n "${!n}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::No value for:$missing. Add them as secrets of the 'release' environment (Settings > Environments > release)."
+            exit 1
+          fi
+
       - name: Download merged artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: maven-local-merged
           path: /tmp/maven-repo
@@ -90,13 +110,15 @@ jobs:
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          PUBLISHING_TYPE: ${{ inputs.publishing-type }}
+          RUN_VERSION: ${{ inputs.version }}
         run: |
           TOKEN=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64)
           BUNDLE_SIZE=$(du -h /tmp/bundle.zip | cut -f1)
-          echo "Uploading bundle (${BUNDLE_SIZE}) with publishingType=${{ inputs.publishing-type }}"
+          echo "Uploading bundle (${BUNDLE_SIZE}) with publishingType=${PUBLISHING_TYPE}"
 
           RESPONSE=$(curl -s -w "\n%{http_code}" \
-            -X POST "https://central.sonatype.com/api/v1/publisher/upload?publishingType=${{ inputs.publishing-type }}&name=webrtc-${{ inputs.version }}" \
+            -X POST "https://central.sonatype.com/api/v1/publisher/upload?publishingType=${PUBLISHING_TYPE}&name=webrtc-${RUN_VERSION}" \
             -H "Authorization: Bearer $TOKEN" \
             -F "bundle=@/tmp/bundle.zip")
 
@@ -117,9 +139,9 @@ jobs:
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          DEPLOYMENT_ID: ${{ steps.upload.outputs.deployment-id }}
         run: |
           TOKEN=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64)
-          DEPLOYMENT_ID="${{ steps.upload.outputs.deployment-id }}"
           # 240 × 30s = 2h ceiling. First-time-namespace publications (e.g. a
           # newly added artifactId under com.ditchoom) sometimes sit in
           # PUBLISHING for 40+ minutes while Central runs extra validation;

@@ -19,13 +19,18 @@ on:
       - '.github/workflows/standing-directives.yaml'
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   greps:
     name: "No-array + seamed-entropy greps"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: No ByteArray / primitive arrays in production source sets
         run: |

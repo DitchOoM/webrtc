@@ -247,7 +247,10 @@ internal class Dtls12Handshake(
                 when (rec.contentType) {
                     ContentType.Handshake ->
                         when (rec.epoch) {
-                            EPOCH_0 -> withFragments(rec.fragment) { onClearText(it, Arrival(rec.sequenceNumber, now), out, now) }
+                            EPOCH_0 ->
+                                withFragments(
+                                    rec.fragment,
+                                ) { onClearText(it, Arrival(rec.sequenceNumber, now, trials.rounds), out, now) }
                             EPOCH_1 ->
                                 if (onSealedHandshake(rec, source, out, now) == Opening.NoKeysYet) {
                                     used = false
@@ -274,6 +277,7 @@ internal class Dtls12Handshake(
         if (items.isEmpty() || now < deadline) return step(emptyList(), emptyList())
         val out = items.map { emit(it) }
         timer.repeated(now)
+        trials.timerFired()
         return step(out, emptyList())
     }
 
@@ -537,10 +541,7 @@ internal class Dtls12Handshake(
             Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> Opening.Done
         }
 
-    /**
-     * The first record that opens with a client candidate's keys proves that candidate, because the extended master secret covers all that was
-     * said. The classic one covers only the randoms, so there the Finished in the record has to fit.
-     */
+    /** The server's Finished covers all that was said, our signature too, so the candidate it fits is the way the handshake went. */
     private fun onFirstSealed(
         candidates: Candidates<Dtls12Step, Flight12>,
         record: DtlsRecord,
@@ -559,12 +560,7 @@ internal class Dtls12Handshake(
             val content = step.keys.protection.open(record, ContentType.Handshake) ?: continue
             opening = Opening.Done
             try {
-                val proven =
-                    when (step.keys.hellos.masterSecret) {
-                        MasterSecretKind.Extended -> true
-                        MasterSecretKind.Classic -> isFinishedOf(candidate, step, content)
-                    }
-                if (!proven) continue
+                if (!isFinishedOf(candidate, step, content)) continue
                 phase = Dtls12Phase.AwaitFinished(settle(candidates, candidate, step.keys), step.certificate)
                 onSealedMessages(content, out, now)
                 return Opening.Done
@@ -703,7 +699,7 @@ internal class Dtls12Handshake(
         val ske = ServerKeyExchange.parse(said.message.body) ?: return misfit()
         try {
             if (ske.curve != NamedGroup.Secp256r1) return unusable()
-            if (!trials.operations(1)) return Reaction.OutOfWork // verify
+            if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
             val signed = signedParamsBytes(ske, step.hellos.peerRandom)
             val proven =
                 try {
@@ -732,7 +728,7 @@ internal class Dtls12Handshake(
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls12Step, Flight12> {
-        if (!trials.operations(2)) return Reaction.OutOfWork // agree, sign
+        if (!trials.takeOperations(2)) return Reaction.OutOfWork // agree, sign
         val premaster =
             when (val agreed = ecdhe.agree(exchange.serverPoint)) {
                 is Check.Passed -> agreed.value
@@ -749,7 +745,7 @@ internal class Dtls12Handshake(
         val keys = deriveKeys(conversation, exchange.hellos.fork(factory), premaster)
         // CertificateVerify proves we own the cert whose fingerprint is in our SDP — sign the transcript
         // so far (ClientHello … ClientKeyExchange) with our identity key.
-        items += buildCertificateVerify(conversation)
+        items += certificateVerify(conversation)
         // ChangeCipherSpec then the encrypted Finished.
         items += FlightItem12.Plain(ContentType.ChangeCipherSpec, singleByte(1))
         items += buildFinished(conversation, Tls12KeySchedule.CLIENT_FINISHED_LABEL, keys)
@@ -759,7 +755,30 @@ internal class Dtls12Handshake(
         return Reaction.Taken(next)
     }
 
-    private fun buildCertificateVerify(conversation: Conversation): FlightItem12 {
+    /** What we signed, and the CertificateVerify with it. */
+    private class Signed(
+        val transcript: ReadBuffer,
+        val body: ReadBuffer,
+    )
+
+    private val signed = ArrayList<Signed>()
+
+    /**
+     * One signature for one transcript. Two are never alike, and the peer's Finished covers the one it got: a way that was given up and comes again has
+     * to say what it said before.
+     */
+    private fun certificateVerify(conversation: Conversation): FlightItem12 {
+        val transcript = conversation.transcript.currentSha256()
+        val known = signed.firstOrNull { it.transcript.contentEquals(transcript) }
+        if (known != null) {
+            transcript.freeIfNeeded()
+        } else {
+            signed += Signed(transcript, signCertificateVerify(conversation))
+        }
+        return plain(conversation, HandshakeType.CertificateVerify, copyOf((known ?: signed.last()).body, factory))
+    }
+
+    private fun signCertificateVerify(conversation: Conversation): ReadBuffer {
         val message = conversation.transcript.currentBytes()
         val raw = blockingSignatures().ops.signBlocking(certificate.signingKey, message)
         val derSig = if (ecdsaSignatureEncoding == EcdsaSignatureEncoding.Der) raw else ecdsaSignatureToDer(SignatureScheme.EcdsaP256, raw)
@@ -769,7 +788,7 @@ internal class Dtls12Handshake(
         message.freeIfNeeded()
         if (derSig !== raw) raw.freeIfNeeded()
         derSig.freeIfNeeded()
-        return plain(conversation, HandshakeType.CertificateVerify, body)
+        return body
     }
 
     // ── server role ──────────────────────────────────────────────────────────────────────────────
@@ -783,7 +802,7 @@ internal class Dtls12Handshake(
         val ch = ClientHello.parse(said.message.body) ?: return misfit()
         return try {
             if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unusable()
-            if (!trials.operations(2)) return Reaction.OutOfWork // the pair this was made with, sign
+            if (!trials.takeOperations(2)) return Reaction.OutOfWork // the pair this was made with, sign
             val hellos = Hellos(copyOf(ch.random, factory), masterSecretKind(ch.extensions))
             val conversation = at.conversation.fork().also { it.heard(said.message) }
             val flight = serverHelloFlight(conversation, ch, hellos, out, now)
@@ -801,7 +820,7 @@ internal class Dtls12Handshake(
         said: Said,
     ): Reaction<Dtls12Step, Flight12> {
         val cke = ClientKeyExchange.parse(said.message.body) ?: return misfit()
-        if (!trials.operations(1)) return Reaction.OutOfWork // agree
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
         val premaster =
             try {
                 ecdhe.agree(cke.publicPoint)
@@ -826,7 +845,7 @@ internal class Dtls12Handshake(
         said: Said,
     ): Reaction<Dtls12Step, Flight12> {
         if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
-        if (!trials.operations(1)) return Reaction.OutOfWork // verify
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
         val cv = CertificateVerify.parse(said.message.body) ?: return misfit()
         val signed = at.conversation.transcript.currentBytes()
         val proven =
@@ -1195,6 +1214,11 @@ internal class Dtls12Handshake(
             Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> Unit
         }
         releaseFlights(except = SILENCE)
+        for (s in signed) {
+            s.transcript.freeIfNeeded()
+            s.body.freeIfNeeded()
+        }
+        signed.clear()
     }
 
     private fun stateNow(): DtlsState =

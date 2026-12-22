@@ -70,6 +70,9 @@ class DamagedHandshakeTest {
         }
         val (client, clientHost, clientLink) = side(Sender.Client)
         val (server, serverHost, serverLink) = side(Sender.Server)
+        // As in a session: each side has the other's fingerprint from its description.
+        engines.getValue(Sender.Client).expect(ExpectedPeer.OneOf(setOf(server.localFingerprint)))
+        engines.getValue(Sender.Server).expect(ExpectedPeer.OneOf(setOf(client.localFingerprint)))
 
         fun done() = client.state is DtlsState.Established && server.state is DtlsState.Established
         val limit = Nanos(LIMIT_MILLIS * MS)
@@ -80,7 +83,13 @@ class DamagedHandshakeTest {
         }
         if (!established) {
             val now = net.now.toInstant()
-            for ((side, engine) in engines) assertTrue(engine.nextDeadline(now) != null, "a side that is not done has a timer: $side")
+            for ((side, engine) in engines) {
+                val isDone = (if (side == Sender.Client) client else server).state is DtlsState.Established
+                assertTrue(
+                    isDone || engine.nextDeadline(now) != null,
+                    "a side that is not done has a timer: $side, ${client.state::class.simpleName}, ${server.state::class.simpleName}",
+                )
+            }
         }
         val states = "client ${client.state::class.simpleName}, server ${server.state::class.simpleName}"
         client.release()

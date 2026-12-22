@@ -34,6 +34,7 @@ internal enum class HelloKind { OffersDtls13, OffersDtls12Only }
 internal class ClientHelloGate(
     private val factory: BufferFactory,
     private val user: ClearTextMessages.User,
+    private val trials: Trials,
 ) {
     private val hellos = ClearTextMessages(factory, MAX_HELLOS) { ClientHello.isWellFormed(it.body) }
 
@@ -66,7 +67,7 @@ internal class ClientHelloGate(
         try {
             for (fragment in fragments) {
                 if (fragment.msgType != HandshakeType.ClientHello || fragment.messageSeq != 0) continue
-                deliver(hellos.offer(fragment, Arrival(record.sequenceNumber, now), user))
+                deliver(hellos.offer(fragment, Arrival(record.sequenceNumber, now, trials.rounds), user))
             }
         } finally {
             fragments.releaseDecodedViews()

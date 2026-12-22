@@ -54,8 +54,11 @@ internal class Candidate<S : CandidateStep, F>(
     /** This one and those it came from. */
     val path: Sequence<Candidate<S, F>> = generateSequence(this) { (it.origin as? Origin.Took)?.from }
 
-    /** What it rests on, the latest first. */
-    val said: Sequence<Said> get() = path.mapNotNull { (it.origin as? Origin.Took)?.said }
+    /** What it rests on, in order. */
+    val said: List<Said> = path.mapNotNull { (it.origin as? Origin.Took)?.said }.toList().asReversed()
+
+    /** Whether we have answered the last of it with a flight. */
+    val hasAnswered: Boolean get() = origin is Origin.Took && origin.from.flight !== flight
 
     /** What we said on the way here, oldest first. */
     fun flights(): List<F> =
@@ -71,76 +74,35 @@ internal class Candidate<S : CandidateStep, F>(
     }
 }
 
-/** Why the last message was refused, if none was taken since. */
-internal sealed interface Refusal {
-    data object None : Refusal
-
-    class Because(
-        val why: DtlsFailureReason,
-    ) : Refusal
-}
-
-/** What a refusal says about the peer. */
-internal enum class RestsOn {
-    /** A cipher, version, group, share or certificate that this side cannot use, whatever was said before. */
-    TheMessage,
-
-    /** It does not go with what came before it, which may be what was damaged. */
-    WhatCameBefore,
-}
-
 /**
- * What one handshake, with all the hellos it may have begun with, may cost before the peer has proven anything: trials of a message on a candidate,
- * and in them operations with a public or private key (making a pair, agreeing, signing, verifying), of which an ordinary handshake has
- * four or five. Half of both is kept for what the peer has said twice, so that a burst of damage or of somebody else's datagrams does not use up what the
- * true messages need.
+ * Which of two contents of one message is more likely the peer's: the one it has repeated and still says, else the one it said last. Damage does not
+ * repeat. This is the only place that judges that: what is tried next, which flight is repeated and what makes room all follow it.
  */
-internal class Trials {
-    private var trials = TRIALS
-    private var operations = KEY_OPERATIONS
-    private var reserve = Reserve.Kept
+internal class Evidence(
+    private val trials: Trials,
+) : Comparator<Said> {
+    override fun compare(
+        a: Said,
+        b: Said,
+    ): Int = compareValuesBy(a, b, ::isStillRepeated, { it.last.at }, { it.last.record })
 
-    private enum class Reserve { Kept, Open }
+    /** Two firings of our timer without it, and the peer has gone over to something else. */
+    private fun isStillRepeated(said: Said): Boolean = said.isRepeated && trials.rounds - said.last.round <= 2
 
-    /** Whether another message may be tried; [repeated] when the peer has said it and all before it twice. */
-    fun begin(repeated: Boolean): Boolean {
-        reserve = if (repeated) Reserve.Open else Reserve.Kept
-        return take(1, trials, TRIALS) { trials = it }
+    /** Whether the peer repeats another of [contents] and not this one, which is not worth any work then. */
+    fun isOutdone(
+        said: Said,
+        contents: List<Said>,
+    ): Boolean = !isStillRepeated(said) && contents.any(::isStillRepeated)
+
+    /** Two ways are compared where they part. When one only goes on where the other stops, it is the better one. */
+    fun compareWays(
+        a: List<Said>,
+        b: List<Said>,
+    ): Int {
+        val parting = a.indices.firstOrNull { it >= b.size || a[it] !== b[it] } ?: return a.size - b.size
+        return if (parting >= b.size) 1 else compare(a[parting], b[parting])
     }
-
-    /** Whether the message that is being tried may cost [count] operations more. */
-    fun operations(count: Int): Boolean = take(count, operations, KEY_OPERATIONS) { operations = it }
-
-    private inline fun take(
-        count: Int,
-        left: Int,
-        all: Int,
-        set: (Int) -> Unit,
-    ): Boolean {
-        val untouched =
-            when (reserve) {
-                Reserve.Kept -> all / 2
-                Reserve.Open -> 0
-            }
-        return (left - count >= untouched).also { if (it) set(left - count) }
-    }
-
-    companion object {
-        const val TRIALS = 64
-        const val KEY_OPERATIONS = 24
-    }
-}
-
-/**
- * A message that was refused for what it says, after which we repeated ourselves [repetitions] times before now. Damage does not repeat, so the same content in another record
- * is the peer's own repetition. It has to come [RetransmitTimer.FIRST] after the first one: records are quickly made up, and in that time
- * the peer's true message can arrive.
- */
-internal class RefusedOnce(
-    val why: DtlsFailureReason,
-    val repetitions: Int,
-) {
-    fun isConfirmedBy(said: Said): Boolean = said.isRepeated && said.last.at - said.first.at >= RetransmitTimer.FIRST
 }
 
 /** What became of a message that a candidate was given. */
@@ -173,6 +135,10 @@ internal sealed interface Reaction<out S : CandidateStep, out F> {
  * repeats its flight, so the right message comes and its candidate is the one that gets there.
  *
  * All of it is bounded, because nothing here is authenticated: [ClearTextMessages] what is kept, and [Trials] what may be done with it.
+ *
+ * What remains: somebody who can send from the address the peer has proven to be its own, and keeps sending well-formed messages in the rhythm of the
+ * peer's repetitions, can keep a handshake from finishing, as somebody can who drops its datagrams. Nothing in clear text tells the two
+ * apart. When that stops, the peer gets through.
  */
 internal class Candidates<S : CandidateStep, F>(
     first: Candidate<S, F>,
@@ -180,35 +146,20 @@ internal class Candidates<S : CandidateStep, F>(
     private val trials: Trials,
     /** How often we have repeated ourselves. */
     private val ownRepetitions: () -> Int,
-    /**
-     * How often we have to do that before the peer's refused message counts. A client's hello can have lost its offer on the way, and the server then
-     * repeats an answer that does not fit until an intact hello reaches it. So a client looks at its own repetitions first: two of them.
-     * When both are lost as well, the handshake ends although a third would have mended it.
-     */
+    /** See [RefusedOnce.isFinal]. */
     private val repetitionsNeeded: Int,
 ) : ClearTextMessages.User {
     private val open = arrayListOf(first)
     private val refused = HashMap<Said, RefusedOnce>()
+    private val evidence = Evidence(trials)
+
+    /** The round in which we answered with a flight of this candidate. */
+    private val answeredIn = HashMap<Candidate<S, F>, Int>()
 
     val all: List<Candidate<S, F>> get() = open
 
     /** The one the peer speaks for. Only its flight is repeated. */
-    val likeliest: Candidate<S, F> get() = open.maxWith(::compareEvidence)
-
-    /**
-     * Two ways are compared where they part: for the message there that the peer has repeated, else for the one it said last. When one only goes on
-     * where the other stops, it is the longer one.
-     */
-    private fun compareEvidence(
-        one: Candidate<S, F>,
-        other: Candidate<S, F>,
-    ): Int {
-        val a = one.said.toList().asReversed()
-        val b = other.said.toList().asReversed()
-        val parting = a.indices.firstOrNull { it >= b.size || a[it] !== b[it] } ?: return a.size - b.size
-        if (parting >= b.size) return 1
-        return compareValuesBy(a[parting], b[parting], { it.isRepeated }, { it.last.at }, { it.last.record })
-    }
+    val likeliest: Candidate<S, F> get() = open.maxWith { a, b -> evidence.compareWays(a.said, b.said) }
 
     /** Why the last message was refused, if none was taken since. */
     var lastRefusal: Refusal = Refusal.None
@@ -247,7 +198,7 @@ internal class Candidates<S : CandidateStep, F>(
         when (val heard = messages.offer(fragment, arrival, this)) {
             Heard.Nothing -> return Outcome.NothingNew
             is Heard.ForTheFirstTime -> Unit
-            is Heard.Again -> refused[heard.said]?.let { if (isHopeless(heard.said, it)) return Outcome.Hopeless(it.why) }
+            is Heard.Again -> refused[heard.said]?.let { if (isFinal(heard.said, it)) return Outcome.Hopeless(it.why) }
         }
         return explore(react)
     }
@@ -258,33 +209,32 @@ internal class Candidates<S : CandidateStep, F>(
         arrival: Arrival,
     ) = messages.note(fragment, arrival)
 
-    private fun isHopeless(
+    private fun isFinal(
         said: Said,
         refusal: RefusedOnce,
     ): Boolean {
         val isAllThePeerSays = messages.numbered(said.message.messageSeq).size == 1 && open.none { said in it.said }
-        return isAllThePeerSays && refusal.isConfirmedBy(said) && ownRepetitions() - refusal.repetitions >= repetitionsNeeded
+        return refusal.isFinal(said, isAllThePeerSays, ownRepetitions(), repetitionsNeeded)
     }
 
     private class Trial<S : CandidateStep, F>(
         val on: Candidate<S, F>,
         val said: Said,
     ) {
-        /** How much of what this rests on the peer has said only once. */
-        val saidOnce = (on.said + said).count { !it.isRepeated }
+        val way = on.said + said
     }
 
-    /** Damage does not repeat, so what the peer has said twice comes first. */
     private fun nextTrial(): Trial<S, F>? =
         open
             .flatMap { on -> messages.numbered(on.conversation.peerNumber).filter { it !in on.tried }.map { Trial(on, it) } }
-            .minByOrNull { it.saidOnce }
+            .filter { trial -> trial.way.none { evidence.isOutdone(it, messages.numbered(it.message.messageSeq)) } }
+            .maxWithOrNull { a, b -> evidence.compareWays(a.way, b.way) }
 
     private fun explore(react: (Candidate<S, F>, Said) -> Reaction<S, F>): Outcome<S, F> {
         var outcome: Outcome<S, F> = Outcome.NothingNew
         while (true) {
             val trial = nextTrial() ?: return outcome
-            if (!trials.begin(repeated = trial.saidOnce == 0)) return outcome
+            if (!trials.takeOne()) return outcome
             when (val reaction = react(trial.on, trial.said)) {
                 Reaction.OutOfWork -> return outcome
                 is Reaction.Proves -> return Outcome.Proven(trial.on, reaction)
@@ -294,6 +244,7 @@ internal class Candidates<S : CandidateStep, F>(
                 }
                 is Reaction.Taken -> {
                     open += reaction.next
+                    if (reaction.next.hasAnswered) answeredIn[reaction.next] = trials.rounds
                     lastRefusal = Refusal.None
                     outcome = Outcome.Advanced
                 }
@@ -302,11 +253,15 @@ internal class Candidates<S : CandidateStep, F>(
         }
     }
 
-    override fun mustStay(said: Said) = false
+    override val order: Comparator<Said> get() = evidence
+
+    /** What we have just answered: the peer may be content with that and never say it again. After our next repetition it would have. */
+    override fun mustStay(said: Said): Boolean = answeredIn.any { (way, round) -> round == trials.rounds && said in way.said }
 
     override fun giveUp(said: Said) {
         val going = open.filter { said in it.said }
         open -= going.toSet()
+        answeredIn -= going.toSet()
         for (candidate in going) candidate.release()
         for (candidate in open) candidate.tried -= said
         refused -= said

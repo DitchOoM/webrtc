@@ -123,9 +123,23 @@ internal class Flight13(
 internal class Settled13(
     val conversation: Conversation,
     val keys: HandshakeKeys,
-    var flight: Flight13,
+    flights: List<Flight13>,
     factory: BufferFactory,
 ) {
+    /**
+     * What we have said and may have to say again, oldest first. Until the peer is authenticated that is all of it: a server with an answer to each
+     * of two hellos learns from the repeated one which is ours.
+     */
+    var flights: List<Flight13> = flights
+        private set
+
+    val flight: Flight13 get() = flights.last()
+
+    /** The peer has all that came before [last]. */
+    fun answerWith(last: Flight13) {
+        flights = listOf(last)
+    }
+
     /** What comes protected; a number below its first was taken in clear text. */
     val messages = HandshakeReassembler(factory, DeliveryOrder.InSequence(conversation.peerNumber))
 

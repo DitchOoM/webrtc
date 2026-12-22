@@ -249,6 +249,7 @@ internal class Dtls13Handshake(
         if (items.isEmpty() || now < deadline) return step(emptyList(), emptyList())
         val out = items.map { emit(it) }
         timer.repeated(now)
+        trials.timerFired()
         return step(out, emptyList())
     }
 
@@ -257,7 +258,7 @@ internal class Dtls13Handshake(
         when (val p = phase) {
             is Dtls13Phase.InClearText -> p.candidates.toRepeat(timer.repetitions).flatMap { it.items }
             Dtls13Phase.NotStarted, is Dtls13Phase.Established, is Dtls13Phase.Ended -> emptyList()
-            is Dtls13Phase.Protected -> p.settled.flight.items
+            is Dtls13Phase.Protected -> (if (timer.repetitions == 0) listOf(p.settled.flight) else p.settled.flights).flatMap { it.items }
         }
 
     override fun sealApplicationData(
@@ -349,7 +350,7 @@ internal class Dtls13Handshake(
                     // here rather than dropped. Every plaintext record in every ClientHello datagram.
                     val body = datagram.sliceOf(bodyStart, bodyEnd)
                     try {
-                        val arrival = Arrival(datagram.u48(pos + DTLS_SEQUENCE_OFFSET), now)
+                        val arrival = Arrival(datagram.u48(pos + DTLS_SEQUENCE_OFFSET), now, trials.rounds)
                         withFragments(body) { onClearText(it, arrival, out, now) }
                     } finally {
                         body.freeIfNeeded()
@@ -417,8 +418,9 @@ internal class Dtls13Handshake(
             val opened = step.keys.protection.open(datagram, start, end) ?: continue
             timer.answered(now)
             candidates.settleOn(candidate)
-            releaseFlights(except = candidate.flight)
-            val settled = Settled13(candidate.conversation, step.keys, candidate.flight, factory)
+            val said = candidate.flights()
+            releaseFlights(except = said)
+            val settled = Settled13(candidate.conversation, step.keys, said, factory)
             phase =
                 when (step) {
                     is Dtls13Step.AwaitServerFlight -> Dtls13Phase.AwaitEncryptedExtensions(settled)
@@ -431,9 +433,9 @@ internal class Dtls13Handshake(
         return Opening.NoKeysYet
     }
 
-    private fun releaseFlights(except: Flight13) {
-        for (flight in flights) if (flight !== except) flight.release()
-        flights.retainAll { it === except }
+    private fun releaseFlights(except: List<Flight13>) {
+        for (flight in flights) if (flight !in except) flight.release()
+        flights.retainAll(except.toSet())
     }
 
     // `opened.content` is the AEAD's own output buffer, narrowed in place — not a slice — so every branch owes it a
@@ -624,8 +626,8 @@ internal class Dtls13Handshake(
                         val settled = current.settled
                         // The application keys cover ClientHello … server Finished, so not our own flight.
                         val application = applicationKeys(settled.conversation, settled.keys)
-                        settled.flight = clientAuthFlight(settled.conversation, settled.keys, out, now)
-                        releaseFlights(except = settled.flight)
+                        settled.answerWith(clientAuthFlight(settled.conversation, settled.keys, out, now))
+                        releaseFlights(except = settled.flights)
                         establish(peer, settled, application)
                     },
                 )
@@ -743,7 +745,7 @@ internal class Dtls13Handshake(
         if (sh.cipherSuite.value != CipherSuiteId.TlsAes128GcmSha256.value) return unusable(at)
         val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
         val serverShare = Tls13Bodies.parseKeyShareServerHello(ksExt.body) ?: return unusable(at)
-        if (!trials.operations(1)) return Reaction.OutOfWork // agree
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
         val secret =
             try {
                 // The real ServerHello MUST key_share the group we actually key-shared — our preferred group in
@@ -854,7 +856,7 @@ internal class Dtls13Handshake(
         // The requested group must be one we advertised, which is what this runtime can do, and MUST differ from the one
         // we already key-shared (RFC 8446 §4.1.4).
         if (requested == step.offer.group || requested !in availableGroups) return unusable(at)
-        if (!trials.operations(1)) return Reaction.OutOfWork // a pair
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // a pair
         val cookieExt = sh.extensions.firstOrNull { it.type == ExtensionType.Cookie }
         if (cookieExt != null && cookieExt.body.remaining() > MAX_COOKIE_BYTES) return unusable(at)
         // Adopt the requested group and make an ephemeral key for its curve.
@@ -954,7 +956,7 @@ internal class Dtls13Handshake(
         // group we recognise but cannot perform is not one we may adopt.
         val shared = clientShare.group.toKeyExchangeGroupOrNull() ?: return unusable(at)
         if (shared !in availableGroups) return unusable(at, DtlsFailureReason.BackendUnavailable)
-        if (!trials.operations(3)) return Reaction.OutOfWork // a pair, agree, sign
+        if (!trials.takeOperations(3)) return Reaction.OutOfWork // a pair, agree, sign
         val offer =
             when (val made = keyOffer(shared)) {
                 is Check.Passed -> made.value
@@ -1287,7 +1289,7 @@ internal class Dtls13Handshake(
             }
             Dtls13Phase.NotStarted, is Dtls13Phase.Ended -> Unit
         }
-        releaseFlights(except = SILENCE)
+        releaseFlights(except = emptyList())
     }
 
     private fun stateNow(): DtlsState =

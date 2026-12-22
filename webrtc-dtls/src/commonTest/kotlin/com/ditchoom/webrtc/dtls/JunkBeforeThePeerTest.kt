@@ -141,6 +141,68 @@ class JunkBeforeThePeerTest {
             }
         }
 
+    /** The server says its hello once and never again, so what the client has answered must not go. */
+    @Test
+    fun manyServerHellosAfterTheClientHasAnswered() =
+        bothVersions { dtls13 ->
+            for (count in listOf(3, 4, 40)) {
+                now = start
+                engine(dtls13, 1).using { client ->
+                    engine(dtls13, 2).using { server ->
+                        server.start(DtlsRole.Server, now)
+                        val flight = server.onDatagram(client.start(DtlsRole.Client, now).records.single(), now).records
+                        val answers = flight.flatMap { client.onDatagram(it, now).records }
+                        now = start + 10.milliseconds
+                        client.onDatagram(together((1..count).map { changed(flight.first(), RANDOM to it, RANDOM + 1 to 0x5A) }), now)
+                        // DTLS 1.3 clients are established by now; the others hear of it at the next step.
+                        if (!dtls13) assertTrue(finish(client, server, toServer = answers), "$count hellos")
+                        if (!dtls13) assertTrue(now - start <= 1.seconds, "$count hellos: ${now - start}")
+                    }
+                }
+            }
+        }
+
+    /** The client may be established with the first flight that answers it, and never say its hello again. */
+    @Test
+    fun manyClientHellosAfterTheServerHasAnswered() =
+        bothVersions { dtls13 ->
+            for (count in listOf(2, 3, 40)) {
+                now = start
+                engine(dtls13, 1).using { client ->
+                    engine(dtls13, 2).using { server ->
+                        server.start(DtlsRole.Server, now)
+                        val hello = client.start(DtlsRole.Client, now).records.single()
+                        val flight = server.onDatagram(hello, now).records
+                        val junk = together((1..count).map { changed(hello, RANDOM to it, RANDOM + 1 to 0x5A) })
+                        val more = server.onDatagram(junk, now).records
+                        assertTrue(finish(client, server, toClient = flight + more), "1.3=$dtls13, $count hellos")
+                        assertTrue(now - start <= 1.seconds, "1.3=$dtls13, $count hellos: ${now - start}")
+                    }
+                }
+            }
+        }
+
+    /** Hellos said twice, more than there is work for, and then the peer begins. */
+    @Test
+    fun junkThatIsRepeatedUsesUpTheWorkOnlyForAWhile() =
+        bothVersions { dtls13 ->
+            engine(dtls13, 1).using { client ->
+                engine(dtls13, 2).using { server ->
+                    server.start(DtlsRole.Server, now)
+                    val hello = client.start(DtlsRole.Client, now).records.single()
+
+                    fun junk(
+                        n: Int,
+                        record: Int,
+                    ) = changed(hello, RANDOM to n, RANDOM + 1 to 0x5A, RECORD to record)
+                    for (n in 1..8) server.onDatagram(junk(n, n), now)
+                    for (n in 11..14) for (again in 0..1) server.onDatagram(junk(n, 2 * n + again), now)
+                    assertTrue(finish(client, server, toServer = listOf(hello)), "1.3=$dtls13")
+                    assertTrue(now - start <= 3.seconds, "1.3=$dtls13: ${now - start}")
+                }
+            }
+        }
+
     /** What does not fit is no answer: it sets no clock, and repeating it does not end a client that has not asked again. */
     @Test
     fun aHelloThatDoesNotFitLeavesTheTimerAlone() =

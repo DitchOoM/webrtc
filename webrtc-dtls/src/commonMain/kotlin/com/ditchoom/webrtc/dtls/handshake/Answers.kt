@@ -8,7 +8,6 @@ import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
-import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.Heard
 import com.ditchoom.webrtc.dtls.wire.Said
@@ -27,6 +26,7 @@ internal class Answers(
     private class Answer(
         val hello: Said,
         val fsm: DtlsHandshakeFsm,
+        val since: Int,
     )
 
     sealed interface Result {
@@ -45,19 +45,22 @@ internal class Answers(
         ) : Result
     }
 
-    private val gate = ClientHelloGate(factory, this)
     private val trials = Trials()
+    private val evidence = Evidence(trials)
+    private val gate = ClientHelloGate(factory, this, trials)
 
-    /** The last one is to the hello the peer sent last, and only its flight is repeated. */
     private val answers = ArrayList<Answer>(1)
     private val refused = HashMap<Said, RefusedOnce>()
+
+    /** The one the peer speaks for. Only its flight is repeated, and it is the first to get a datagram, before there is no work left. */
+    private val likeliest: Answer? get() = answers.maxWithOrNull { a, b -> evidence.compare(a.hello, b.hello) }
 
     fun onDatagram(
         datagram: ReadBuffer,
         now: Instant,
     ): Result {
         val records = ArrayList<ReadBuffer>()
-        for (answer in answers.toList()) {
+        for (answer in answers.sortedWith { a, b -> evidence.compare(b.hello, a.hello) }) {
             val step = answer.fsm.onDatagram(datagram, now)
             records += step.records
             when (answer.fsm.standing) {
@@ -81,17 +84,14 @@ internal class Answers(
         gate.offer(datagram, now) { heard ->
             when (heard) {
                 Heard.Nothing -> Unit
-                is Heard.ForTheFirstTime -> records += answer(heard.said, listOf(heard.said.first), now)
+                is Heard.ForTheFirstTime -> records += answer(heard.said, now)
                 is Heard.Again -> {
                     val refusal = refused[heard.said]
-                    val answered = answers.firstOrNull { it.hello === heard.said }
                     when {
-                        answered != null -> {
-                            answers -= answered
-                            answers += answered
-                        }
-                        refusal == null -> records += answer(heard.said, listOf(heard.said.first, heard.said.last), now)
-                        gate.size == 1 && refusal.isConfirmedBy(heard.said) -> result = Result.Hopeless(refusal.why)
+                        answers.any { it.hello === heard.said } -> Unit
+                        refusal == null -> records += answer(heard.said, now)
+                        refusal.isFinal(heard.said, isAllThePeerSays = gate.size == 1, ownRepetitions = 0, repetitionsNeeded = 0) ->
+                            result = Result.Hopeless(refusal.why)
                     }
                 }
             }
@@ -99,34 +99,31 @@ internal class Answers(
         return result
     }
 
-    /** Gives [hello] to a handshake of its own, as often as it [came]. */
+    /** Gives [hello] to a handshake of its own. */
     private fun answer(
         hello: Said,
-        came: List<Arrival>,
         now: Instant,
     ): List<ReadBuffer> {
         val fsm = newHandshake(gate.kindOf(hello.message) == HelloKind.OffersDtls13, trials)
         val records = ArrayList(fsm.start(now).records) // none: a server answers
-        for (arrival in came) {
-            val record = gate.recordOf(hello.message, arrival)
-            try {
-                records += fsm.onDatagram(record, now).records
-            } finally {
-                record.freeIfNeeded()
-            }
+        val record = gate.recordOf(hello.message, hello.last)
+        try {
+            records += fsm.onDatagram(record, now).records
+        } finally {
+            record.freeIfNeeded()
         }
         if (records.isEmpty()) {
-            (fsm.lastRefusal as? Refusal.Because)?.let { refused[hello] = RefusedOnce(it.why, repetitions = 0) }
+            (fsm.lastRefusal as? Refusal.Because)?.let { refused[hello] = RefusedOnce(it.why, ownRepetitions = 0) }
             fsm.close()
         } else {
-            answers += Answer(hello, fsm)
+            answers += Answer(hello, fsm, since = trials.rounds)
         }
         return records
     }
 
     val lastRefusal: Refusal
         get() =
-            answers.lastOrNull()?.fsm?.lastRefusal
+            likeliest?.fsm?.lastRefusal
                 ?: refused.values.firstOrNull()?.let { Refusal.Because(it.why) }
                 ?: Refusal.None
 
@@ -134,12 +131,16 @@ internal class Answers(
         for (answer in answers) answer.fsm.pathMeasured(roundTrip)
     }
 
-    fun onTimeout(now: Instant): DtlsStep =
-        answers.lastOrNull()?.fsm?.onTimeout(now) ?: DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking)
+    fun onTimeout(now: Instant): DtlsStep = likeliest?.fsm?.onTimeout(now) ?: DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking)
 
-    fun nextDeadline(now: Instant): Instant? = answers.lastOrNull()?.fsm?.nextDeadline(now)
+    fun nextDeadline(now: Instant): Instant? = likeliest?.fsm?.nextDeadline(now)
 
-    override fun mustStay(said: Said): Boolean = answers.any { it.hello === said && it.fsm.hasOpenedKeys }
+    override val order: Comparator<Said> get() = evidence
+
+    /** The peer may be content with an answer and never say its hello again, and nothing has to go for one that there is no work for. */
+    override fun mustStay(said: Said): Boolean =
+        !trials.hasOperations(Trials.OPERATIONS_OF_AN_ANSWER) ||
+            answers.any { it.hello === said && (it.fsm.hasOpenedKeys || it.since == trials.rounds) }
 
     override fun giveUp(said: Said) {
         refused -= said

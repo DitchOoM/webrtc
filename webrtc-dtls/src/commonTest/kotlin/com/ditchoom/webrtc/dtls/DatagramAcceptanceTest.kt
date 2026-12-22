@@ -443,8 +443,7 @@ class DatagramAcceptanceTest {
         }
 
     /**
-     * The first hello may have been damaged on the way, so a server answers each different one, as far as the work
-     * for what came once goes, and the peer proves which it sent.
+     * The first hello may have been damaged on the way, so a server answers each different one, up to three, and the peer proves which it sent.
      * The ICE driver decides which addresses may send one at all.
      */
     @Test
@@ -465,7 +464,7 @@ class DatagramAcceptanceTest {
                         assertTrue(steps.all { it.state is DtlsState.Handshaking })
                         steps.any { it.records.isNotEmpty() }
                     }
-                assertEquals(if (dtls13) 3 else 5, answered, "with the first one four or six")
+                assertEquals(2, answered, "with the first one three")
             }
         }
 
@@ -534,10 +533,11 @@ class DatagramAcceptanceTest {
                 val flight = server.onDatagram(hello.slice(), now).records.size
                 val sent = variants(hello).sumOf { server.onDatagram(it, now).records.size }
                 assertTrue(sent <= 5 * flight, "1.3=$dtls13: $sent records in answer, a flight has $flight")
-                val answers = (1..2).flatMap { server.onDatagram(inRecord(hello, 100 + it), now).records }
-                assertEquals(flight, answers.size, "1.3=$dtls13: and the peer that repeats its hello is answered")
+                server.onDatagram(inRecord(hello, 100), now)
                 val due = checkNotNull(server.nextDeadline(now))
-                assertEquals(flight, server.onTimeout(due).records.size, "only one flight is repeated")
+                val repeated = server.onTimeout(due).records
+                assertEquals(flight, repeated.size, "only one flight is repeated")
+                assertTrue(repeated.any { client.onDatagram(it, due).records.isNotEmpty() }, "1.3=$dtls13: the peer's")
             }
             client.close()
             assertTrue(memory.total < 2_000_000, "1.3=$dtls13: the server allocated ${memory.total} bytes")

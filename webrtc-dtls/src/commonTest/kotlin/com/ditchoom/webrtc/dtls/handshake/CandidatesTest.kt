@@ -34,11 +34,13 @@ class CandidatesTest {
     private var record = 0L
     private var restsOn = RestsOn.TheMessage
 
+    private val trials = Trials()
+
     private val candidates =
         Candidates(
             Candidate<Way, String>(Conversation(TranscriptHash(memory)), Way(""), "", Candidate.Origin.Beginning),
             ClearTextMessages(memory) { it.length == 1 },
-            Trials(),
+            trials,
             { repeatedInVain },
             repetitionsNeeded = 2,
         )
@@ -54,7 +56,7 @@ class CandidatesTest {
         return try {
             candidates.offer(
                 HandshakeFragment(HandshakeType.Certificate, says.size, number, 0, says.size, body),
-                Arrival(record++, now),
+                Arrival(record++, now, trials.rounds),
                 ::react,
             )
         } finally {
@@ -153,27 +155,40 @@ class CandidatesTest {
         assertEquals(listOf("", "after 2", "after 25"), candidates.toRepeat(repetitions = 1))
     }
 
-    /** Half of the work is kept for what the peer has said twice, and that is limited as well. */
     @Test
-    fun theWorkIsLimitedAndHalfOfItIsKeptForWhatIsRepeated() {
+    fun theWorkIsLimitedAndComesBackWithOurTimer() {
         for (number in 0..7) for (says in 0..99) hear(number, says)
-        assertEquals(Trials.TRIALS / 2, tried.size)
-        repeat(2) { hear(0, 200) }
-        repeat(2) { hear(1, 201) }
-        assertTrue("200" in ways() && "200201" in ways(), "the peer's messages get through: ${ways()}")
-        for (number in 0..7) for (says in 0..99) repeat(2) { hear(number, says) }
-        assertTrue(tried.size <= Trials.TRIALS, "${tried.size} trials")
+        assertEquals(Trials.TRIALS, tried.size)
+        hear(0, 200)
+        assertEquals(Trials.TRIALS, tried.size)
+        trials.timerFired()
+        for (number in 0..7) for (says in 0..99) hear(number, says)
+        assertEquals(Trials.TRIALS + Trials.TRIALS_BACK, tried.size)
     }
 
-    /** A number has room for four. The peer's comes again, and what came with it goes. */
+    /** What is tried next, which flight is repeated and what gives way: one question, one answer. */
     @Test
-    fun aFullNumberGivesWay() {
-        for (says in 1..4) hear(0, says)
-        hear(1, 5)
+    fun whatIsLikeliestIsTheLastToGiveWay() {
+        for (says in 1..8) hear(0, says)
         hear(0, 2)
+        trials.timerFired()
+        assertEquals("after 2", candidates.likeliest.flight)
+        for (says in 11..17) hear(0, says)
+        assertEquals("after 2", candidates.likeliest.flight, "${ways()}")
+        repeat(3) { trials.timerFired() }
+        for (says in 21..28) hear(0, says)
+        assertTrue("2" !in ways(), "the peer has gone over to something else: ${ways()}")
+    }
+
+    /** The peer may be content with our answer, so nothing it rests on goes before we would have repeated it. */
+    @Test
+    fun whatWeHaveJustAnsweredStays() {
+        for (says in 1..8) hear(0, says)
         hear(0, 9)
-        assertTrue("9" in ways() && "25" in ways(), "the repeated one stays: ${ways()}")
-        assertEquals(4, ways().count { it.length == 1 })
+        assertEquals((1..8).map { "$it" }, ways().drop(1), "the newcomer finds no room")
+        trials.timerFired()
+        hear(0, 9)
+        assertEquals((2..9).map { "$it" }, ways().drop(1))
     }
 
     @Test

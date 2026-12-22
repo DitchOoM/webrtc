@@ -11,6 +11,8 @@ import kotlin.time.Instant
 internal class Arrival(
     val record: Long,
     val at: Instant,
+    /** How often our timer had fired. */
+    val round: Int,
 )
 
 /** A handshake message that came in clear text, for the first time with [first]. */
@@ -49,20 +51,23 @@ internal sealed interface Heard {
 
 /**
  * The handshake messages that came in clear text. Nobody has authenticated them, so one number can have come with several contents: the
- * peer's, and those of copies that were damaged on the way. The latest [perNumber] that [parses] are kept. When there is no room, the one
- * that was not heard for longest gives way: the peer's comes again with each repetition. The bodies belong to this until [close].
+ * peer's, and those of copies that were damaged on the way. Up to [perNumber] that [parses] are kept. When there is no room, the
+ * one that is least likely the peer's gives way ([User.order]), unless all of them must stay. The bodies belong to this until [close].
  *
  * A handshake holds [MAX_BYTES] of whole messages here and as much of unfinished ones, beside [HeldRecords]. A server has that for each of three first
- * hellos and once more for the hellos: 320 KiB by these limits, and 191 KiB were measured with every room filled.
+ * hellos and once more for the hellos: 320 KiB by these limits, and 199 KiB were measured with every room filled.
  */
 internal class ClearTextMessages(
     factory: BufferFactory,
-    private val perNumber: Int = 4,
+    private val perNumber: Int = 8,
     private val parses: (HandshakeMessage) -> Boolean,
 ) {
     /** Whoever uses the messages. */
     interface User {
-        /** Whether the peer may be done already with a handshake that rests on [said], so that it will not begin again. */
+        /** The greater one is more likely the peer's. */
+        val order: Comparator<Said>
+
+        /** Whether the peer may be content with what we answered to [said], so that it will not say it again. */
         fun mustStay(said: Said): Boolean
 
         /** [said] makes room; nothing may refer to it afterwards. */
@@ -105,9 +110,9 @@ internal class ClearTextMessages(
         val same = numbered(message.messageSeq)
         val known = same.firstOrNull { it.message.says(message) }
         if (known == null && parses(message)) {
-            if (same.size >= perNumber) makeRoom(same, user)
-            while (kept.sumOf { it.message.length } + message.length > MAX_BYTES) makeRoom(kept, user)
-            return Heard.ForTheFirstTime(Said(message, arrival).also { kept += it })
+            var hasRoom = same.size < perNumber || makeRoom(same, user)
+            while (hasRoom && kept.sumOf { it.message.length } + message.length > MAX_BYTES) hasRoom = makeRoom(kept, user)
+            if (hasRoom) return Heard.ForTheFirstTime(Said(message, arrival).also { kept += it })
         }
         message.body.freeIfNeeded()
         if (known == null) return Heard.Nothing
@@ -115,14 +120,16 @@ internal class ClearTextMessages(
         return Heard.Again(known)
     }
 
+    /** Whether there is room now. */
     private fun makeRoom(
         among: List<Said>,
         user: User,
-    ) {
-        val said = among.minWith(compareBy({ user.mustStay(it) }, { it.last.at }))
+    ): Boolean {
+        val said = among.filterNot(user::mustStay).minWithOrNull(user.order) ?: return false
         user.giveUp(said)
         kept -= said
         said.message.body.freeIfNeeded()
+        return true
     }
 
     private fun HandshakeMessage.says(other: HandshakeMessage): Boolean =

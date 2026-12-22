@@ -1334,6 +1334,7 @@ public class NativePeerConnection(
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
             monitor.changes.collect { interfaces ->
+                network.networkChanged()
                 val wanted =
                     wire.onLoop { _, _ ->
                         agent.hintNetworkChanged()

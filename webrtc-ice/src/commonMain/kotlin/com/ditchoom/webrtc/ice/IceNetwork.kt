@@ -36,6 +36,10 @@ public interface IceNetwork {
     /** What one loop opens its ends through and waits on. */
     @InternalIceApi
     public fun enter(): LoopNetwork
+
+    /** The interfaces or the routes have changed: what was remembered of them (how large a datagram may be, for example) is asked again. From any thread. */
+    @InternalIceApi
+    public fun networkChanged(): Unit = Unit
 }
 
 /** One loop's side of an [IceNetwork]. The loop calls every member, except [wake]. */

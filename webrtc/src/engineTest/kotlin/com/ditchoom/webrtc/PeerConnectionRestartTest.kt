@@ -16,6 +16,7 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.InterfaceChangeTrigger
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
 import com.ditchoom.webrtc.ice.InterfaceEnumerator
@@ -313,6 +314,27 @@ class PeerConnectionRestartTest {
                 )
             assertNotEquals(pairBefore, knownPair(connected))
             assertEquals("after", echo(channel, "after"))
+        }
+
+    @Test
+    fun the_network_hears_of_a_change_before_anything_is_opened_again() =
+        runTest {
+            val net = testNet()
+            var heard = 0
+            val listening =
+                object : IceNetwork by net {
+                    override fun networkChanged() {
+                        heard++
+                    }
+                }
+            val monitor = ScriptedMonitor(listOf(iface("wifi", ALICE_IP)))
+            val config = PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnNetworkChange(monitor))
+            val alice = NativePeerConnection(backgroundScope, listening, GenerationalGathering(ALICE, 4000), config = config)
+            val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+            TwoPeers(backgroundScope, net, alice, bob).connect()
+            monitor.emit(listOf(iface("cellular", "10.0.0.9")))
+            testScheduler.runCurrent()
+            assertEquals(1, heard)
         }
 
     @Test

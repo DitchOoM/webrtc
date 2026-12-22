@@ -67,6 +67,8 @@ public class UdpIceNetwork internal constructor(
             is PollerOpened.Opened -> UdpLoop(engine, opened.poller, blocking, origin, enumerator)
             is PollerOpened.Refused -> NoSockets(opened.why, origin)
         }
+
+    override fun networkChanged(): Unit = engine.networkChanged()
 }
 
 private fun TimeMark.asNanos(): Nanos = Nanos(elapsedNow().inWholeNanoseconds)

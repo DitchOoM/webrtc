@@ -89,7 +89,7 @@ class ReceiveCreditSeamOwnershipTest {
                 transports.server(config(serverSctp), Random(72))
 
             // (1) DCEP OPEN and ACK — decoded and released inside the drive loop, seen by no application.
-            val channel = client.open(DataChannelConfig(label = "census")) as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "census"))
             val incoming = server.accept()
 
             // (2) Ordinary messages, delivered and collected. (3) Both empty-message markers, whose byte is
@@ -114,7 +114,7 @@ class ReceiveCreditSeamOwnershipTest {
             malformed.resetForRead()
             malformed.setLimit(1)
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, malformed)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, malformed)
             } finally {
                 malformed.freeIfNeeded()
             }
@@ -124,10 +124,10 @@ class ReceiveCreditSeamOwnershipTest {
             val orphaned = bytes(PAYLOAD)
             try {
                 client.sendUnencoded(
-                    StreamId(channel.streamId.value + 4),
+                    channel,
                     PayloadProtocolId.WebRtcBinary,
-                    channel.config,
                     orphaned,
+                    StreamId(channel.streamId.value + 4),
                 )
             } finally {
                 orphaned.freeIfNeeded()

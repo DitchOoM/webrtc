@@ -24,7 +24,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** What a session runs beside its loop ends with it, and what the application's own code throws there does not reach its scope. */
@@ -183,10 +182,10 @@ class SessionHelpersTest {
                         { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
                         { pc.createDataChannel() },
                     )
-                for (call in calls) assertEquals(ConnectionEnd.Closed, assertFailsWith<PeerConnectionClosedException> { call() }.end)
+                for (call in calls) assertEquals(WebRtcErrorKind.ClosedHere, kindOf { call() })
                 pc.restartIce() // the W3C lets it be called, and it does nothing
-                assertEquals(SignalingState.Closed, pc.signalingState.value)
-                assertEquals(PeerConnectionState.Closed, pc.connectionState.value)
+                assertEquals(SignalingState.Closed, pc.negotiation.value.state)
+                assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
                 pc.close()
             }
         }

@@ -7,7 +7,6 @@ import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope

@@ -10,7 +10,7 @@ import com.ditchoom.webrtc.sctp.association.StreamCount
  * reusable only after both directions of its close have been reset (RFC 8831 §6.7), and RFC 4960 §5.1.1
  * caps how much of that space the association negotiated.
  *
- * Typed, and delivered as [DataChannelOpenRefusedException], because the alternative is what this replaces:
+ * Typed, and told as [ChannelEnding.Refused], because the alternative is what this replaces:
  * `StreamId(nextStreamId)` threw `IllegalArgumentException` from inside the serialized drive loop the
  * moment the cursor stepped past the id space. On Kotlin/Native an uncaught throw in a launched coroutine
  * is process death rather than something a consumer can catch, and the `open()` deferred that was waiting
@@ -82,11 +82,3 @@ public sealed interface DataChannelOpenRefusal {
         override val description: String get() = "the peer did not add outgoing streams: $refusal"
     }
 }
-
-/**
- * Thrown to a caller awaiting `open()` when the channel cannot be given a stream id. Carries the typed
- * [refusal]; the message is a diagnostic built from it.
- */
-public class DataChannelOpenRefusedException(
-    public val refusal: DataChannelOpenRefusal,
-) : Exception("data channel refused: ${refusal.description}")

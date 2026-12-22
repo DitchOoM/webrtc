@@ -2,12 +2,12 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
-import com.ditchoom.webrtc.sctp.datachannel.Connection
+import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -38,27 +38,20 @@ internal class TwoPeers(
 
     init {
         scope.launch {
-            for (candidate in alice.localIceCandidates) {
-                if (candidate is IceTrickle.Candidate) toldByAlice += candidate.line
-                bob.hear(candidate)
+            bob.hearAll(alice.localIceCandidates) {
+                if (it is IceTrickle.Candidate) toldByAlice += it.line
+                true
             }
         }
-        scope.launch { for (candidate in bob.localIceCandidates) alice.hear(candidate) }
-    }
-
-    /** One that comes after the connection it is for is closed is late, as on any signalling channel. */
-    private suspend fun NativePeerConnection.hear(candidate: IceTrickle) {
-        try {
-            addIceCandidate(candidate)
-        } catch (_: PeerConnectionClosedException) {
-        }
+        scope.launch { alice.hearAll(bob.localIceCandidates) }
     }
 
     /** Until the channel is over, which may be between a message and its echo. */
-    private suspend fun echoOn(channel: Connection<DataChannelPayload>) {
+    private suspend fun echoOn(channel: DataChannel) {
         try {
             channel.receive().collect { channel.send(it) }
-        } catch (_: SctpClosedException) {
+        } catch (over: WebRtcException) {
+            check(over.kind !is WebRtcErrorKind.UsedWrongly) { "${over.kind}" }
         }
     }
 
@@ -70,7 +63,7 @@ internal class TwoPeers(
         to.answerTo(from)
     }
 
-    suspend fun connect(): Connection<DataChannelPayload> {
+    suspend fun connect(): DataChannel {
         val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
         negotiate()
         connected(alice)
@@ -95,7 +88,7 @@ internal class TwoPeers(
             withTimeout(LONG) { (pc.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed).reason }
 
         suspend fun echo(
-            channel: Connection<DataChannelPayload>,
+            channel: DataChannel,
             text: String,
         ): String =
             withTimeout(LONG) {
@@ -104,6 +97,24 @@ internal class TwoPeers(
             }
     }
 }
+
+/** Hears the [candidates] of the other side that arrive. One that comes after this connection is over is late, as on any signalling channel. */
+internal suspend fun RtcPeerConnection.hearAll(
+    candidates: ReceiveChannel<IceTrickle>,
+    arrives: (IceTrickle) -> Boolean = { true },
+) {
+    for (candidate in candidates) {
+        if (!arrives(candidate)) continue
+        try {
+            addIceCandidate(candidate)
+        } catch (over: WebRtcException) {
+            check(over.kind !is WebRtcErrorKind.UsedWrongly) { "${over.kind}" }
+        }
+    }
+}
+
+/** The id it has once it is open. */
+internal suspend fun DataChannel.openId(): StreamId = (state.first { it is DataChannelState.Open } as DataChannelState.Open).id
 
 /** Makes an offer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): String {

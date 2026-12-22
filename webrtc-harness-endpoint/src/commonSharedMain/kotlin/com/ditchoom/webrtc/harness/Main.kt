@@ -33,7 +33,6 @@ import com.ditchoom.webrtc.ice.MdnsResponse
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.DataChannelSection
 import com.ditchoom.webrtc.sdp.SdpParseResult
 import com.ditchoom.webrtc.sdp.SessionDescription

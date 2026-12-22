@@ -2,7 +2,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay

@@ -5,9 +5,6 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.MessageFate
-import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
-import com.ditchoom.webrtc.sctp.datachannel.SendFailedException
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -25,8 +22,6 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -84,7 +79,7 @@ class RefusedRenegotiationTest {
         val alicesAccepting =
             backgroundScope.launch {
                 p.alice.incomingDataChannels.receiveAsFlow().collect { c ->
-                    c.receive().collect { heardByAlice += it.contentAsString() }
+                    runCatching { c.receive().collect { heardByAlice += it.contentAsString() } } // until the connection ends under it
                 }
             }
         his.send(DataChannelPayload.Text("before"))
@@ -97,7 +92,7 @@ class RefusedRenegotiationTest {
                 Refuser.Answerer -> p.bob to his
                 Refuser.Offerer -> p.alice to hers
             }
-        val ended = async { channel.receive().toList() }
+        val ended = async { kindOf { channel.receive().toList() } }
         val accepting = if (refuser == Refuser.Answerer) p.accepting else alicesAccepting
         testScheduler.runCurrent()
 
@@ -113,18 +108,17 @@ class RefusedRenegotiationTest {
         val written = wires.getValue(refuser).recordsSent
         val theirs = if (refuser == Refuser.Answerer) hers else his
         val answered = ArrayList<String>()
-        backgroundScope.launch { theirs.receive().collect { answered += it.contentAsString() } }
+        backgroundScope.launch { runCatching { theirs.receive().collect { answered += it.contentAsString() } } }
         backgroundScope.launch { runCatching { theirs.send(DataChannelPayload.Text("after")) } }
-        val failure = assertFailsWith<SendFailedException>("$demand at $refuser") { channel.send(DataChannelPayload.Text("after")) }
-        assertEquals(MessageFate.NotSent, failure.fate)
-        val end = ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(demand.reason))
-        assertEquals(end, assertIs<PeerConnectionClosedException>(failure.cause).end, "$demand at $refuser: and it says why")
-        assertFailsWith<SctpClosedException> { refusing.createDataChannel(DataChannelConfig(label = "another")) }
+        val why = WebRtcErrorKind.Peer.Failed(PeerConnectionFailureReason.Dtls(demand.reason))
+        assertEquals(why, kindOf("$demand at $refuser") { channel.send("after") })
+        assertEquals(why, kindOf { refusing.createDataChannel(DataChannelConfig(label = "another")) })
+        assertEquals(why, ended.await(), "$demand at $refuser: receiving says why, too")
         testScheduler.runCurrent()
         assertTrue(ended.isCompleted, "$demand at $refuser: its channel is over")
         assertTrue(accepting.isCompleted, "$demand at $refuser: no channel comes any more")
         val other = if (refuser == Refuser.Answerer) p.alice else p.bob
-        assertEquals(PeerConnectionState.Closed, other.connectionState.value, "$demand at $refuser: the other one is told")
+        assertEquals(PeerConnectionState.Closed.ByPeer, other.connectionState.value, "$demand at $refuser: the other one is told")
         delay(60_000)
         assertEquals(written, wires.getValue(refuser).recordsSent, "$demand at $refuser: nothing is written to the association")
         assertEquals(emptyList(), answered + heardByAlice, "$demand at $refuser: nothing is read from it")
@@ -170,12 +164,12 @@ class RefusedRenegotiationTest {
             assertEquals(before, p.bob.connectionState.value)
             val ends = p.net.everOpened.size
             for (again in listOf(offer, Demand.OtherTlsId.of(offer))) {
-                val error = assertFailsWith<JsepStateException> { p.bob.setRemoteDescription(SdpType.Offer, again) }.error
+                val error = wrongStateOf { p.bob.setRemoteDescription(SdpType.Offer, again) }
                 assertEquals(JsepError.AssociationEnding, error)
             }
-            assertFailsWith<JsepStateException> { p.bob.createOffer().sdp }
+            wrongStateOf { p.bob.createOffer().sdp }
             assertEquals(before, p.bob.connectionState.value)
-            assertEquals(SignalingState.Stable, p.bob.signalingState.value)
+            assertEquals(SignalingState.Stable, p.bob.negotiation.value.state)
             assertEquals(ends, p.net.everOpened.size)
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, applied.await())
             assertEquals(
@@ -203,7 +197,9 @@ class RefusedRenegotiationTest {
             p.bob.close()
             applied.await()
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - began)
-            assertEquals(PeerConnectionState.Closed, p.bob.connectionState.value)
+            // The refusal came first, and the first end stands.
+            val refused = PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested)
+            assertEquals(PeerConnectionState.Failed(refused), p.bob.connectionState.value)
             p.alice.close()
         }
 
@@ -215,7 +211,7 @@ class RefusedRenegotiationTest {
             val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
             val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
             val pending = alice.createDataChannel(DataChannelConfig(label = "early"))
-            val sent = async { assertFailsWith<SendFailedException> { pending.send(DataChannelPayload.Text("early")) } }
+            val sent = async { kindOf { pending.send(DataChannelPayload.Text("early")) } }
             val none = async { alice.incomingDataChannels.toList() }
             alice.offerTo(bob)
             val answer = bob.createAnswer().sdp

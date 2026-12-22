@@ -108,12 +108,16 @@ class StreamIdExhaustionTest {
             val server = pair.server(config, Random(2))
 
             // A negotiated count of 4 admits ids 0..3, of which the client owns 0 and 2.
-            val first = client.open(DataChannelConfig(label = "one")) as DataChannelConnection
-            val second = client.open(DataChannelConfig(label = "two")) as DataChannelConnection
-            assertEquals(listOf(0L, 2L), listOf(first.id, second.id), "the client's parity inside a count of 4")
+            val first = client.open(DataChannelConfig(label = "one"))
+            val second = client.open(DataChannelConfig(label = "two"))
+            assertEquals(
+                listOf(0L, 2L),
+                listOf(first.streamId.value.toLong(), second.streamId.value.toLong()),
+                "the client's parity inside a count of 4",
+            )
 
             val refused =
-                assertFailsWith<DataChannelOpenRefusedException>("a third open has no id and must say so") {
+                assertFailsWith<SctpClosedException>("a third open has no id and must say so") {
                     client.open(DataChannelConfig(label = "three"))
                 }
             val refusal = assertIs<DataChannelOpenRefusal.StreamIdOutsideNegotiatedRange>(refused.refusal)

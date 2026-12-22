@@ -1,9 +1,7 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.send
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -63,8 +61,8 @@ class ReadmeQuickstartTest {
                 awaitConnected(offerer, "offerer")
                 awaitConnected(answerer, "answerer")
 
-                // ── README: "A data channel is a buffer-flow Connection<DataChannelPayload>"
-                val incoming: Connection<DataChannelPayload> = answerer.incomingDataChannels.receive()
+                // ── README: "A data channel is a buffer-flow DataChannel"
+                val incoming: DataChannel = answerer.incomingDataChannels.receive()
                 chat.send(DataChannelPayload.Text("ping"))
                 assertEquals("ping", incoming.receive().first().contentAsString(), "the answerer read the offerer's message")
                 incoming.send(DataChannelPayload.Text("pong"))

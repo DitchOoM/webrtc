@@ -19,6 +19,6 @@ public class PureKotlinDtls(
         try {
             DtlsCertificate(config)
         } catch (e: DtlsException) {
-            throw WebRtcException(PeerConnectionFailureReason.Dtls(e.reason), e)
+            throw WebRtcException(PeerConnectionFailureReason.Dtls(e.reason).kind(), e)
         }
 }

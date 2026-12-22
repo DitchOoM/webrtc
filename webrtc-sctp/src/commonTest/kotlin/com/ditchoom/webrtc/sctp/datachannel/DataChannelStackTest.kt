@@ -57,7 +57,7 @@ class DataChannelStackTest {
 
             val channel = client.open(DataChannelConfig(label = "chat"))
             val incoming = server.accept()
-            assertEquals("chat", (incoming as DataChannelConnection).config.label, "label survives DCEP OPEN")
+            assertEquals("chat", incoming.config.label, "label survives DCEP OPEN")
 
             channel.send(textBuffer("hello"))
             channel.send(textBuffer("world"))

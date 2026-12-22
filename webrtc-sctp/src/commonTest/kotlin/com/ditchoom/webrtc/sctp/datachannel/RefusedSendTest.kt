@@ -18,7 +18,6 @@ import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -82,14 +81,7 @@ class RefusedSendTest {
                 assertFailsWith<NoMemory> { clientHost.turn(net.now) }
                 testScheduler.runCurrent()
                 assertTrue(result.isCompleted, call)
-                val failure = result.await().exceptionOrNull()
-                if (call ==
-                    "send"
-                ) {
-                    assertEquals(MessageFate.NotSent, assertIs<SendFailedException>(failure).fate)
-                } else {
-                    assertIs<SctpClosedException>(failure)
-                }
+                assertIs<SctpClosedException>(result.await().exceptionOrNull(), call)
             }
         }
 }

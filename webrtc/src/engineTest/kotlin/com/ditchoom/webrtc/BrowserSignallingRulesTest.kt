@@ -7,7 +7,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
 /** Every cell of [SignallingCall] and every [ContentRule], held against this library one by one. */
@@ -46,7 +45,7 @@ class BrowserSignallingRulesTest {
             }
             SignalingState.Closed -> pc.close()
         }
-        assertEquals(state, pc.signalingState.value)
+        assertEquals(state, pc.negotiation.value.state)
         return At(pc, peer)
     }
 
@@ -58,12 +57,12 @@ class BrowserSignallingRulesTest {
                 is Negotiation.HaveRemotePrAnswer -> n.offer
                 else -> return Description.Answer("")
             }
-        if (peer.signalingState.value != SignalingState.HaveRemoteOffer) peer.setRemoteDescription(offer)
+        if (peer.negotiation.value.state != SignalingState.HaveRemoteOffer) peer.setRemoteDescription(offer)
         return peer.createAnswer()
     }
 
     private suspend fun At.theirOffer(): Description.Offer {
-        if (peer.signalingState.value in listOf(SignalingState.HaveRemoteOffer, SignalingState.HaveLocalOffer)) peer.rollback()
+        if (peer.negotiation.value.state in listOf(SignalingState.HaveRemoteOffer, SignalingState.HaveLocalOffer)) peer.rollback()
         return peer.createOffer()
     }
 
@@ -108,20 +107,16 @@ class BrowserSignallingRulesTest {
                     when (val outcome = call.outcomeIn(state)) {
                         is SignallingOutcome.Accepted -> {
                             at.make(call)
-                            assertEquals(outcome.state, at.pc.signalingState.value, what)
                             assertEquals(outcome.state, at.pc.negotiation.value.state, what)
                         }
                         SignallingOutcome.InvalidState -> {
                             val before = at.pc.negotiation.value
-                            val error = assertFailsWith<IllegalStateException>(what) { at.make(call) }
+                            val kind = kindOf(what) { at.make(call) }
                             if (state == SignalingState.Closed) {
-                                assertIs<PeerConnectionClosedException>(error, what)
+                                assertEquals(WebRtcErrorKind.ClosedHere, kind, what)
                             } else {
-                                assertEquals(
-                                    state,
-                                    assertIs<JsepError.InvalidTransition>(assertIs<JsepStateException>(error).error).from,
-                                    what,
-                                )
+                                val error = assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kind, what).error
+                                assertEquals(state, assertIs<JsepError.InvalidTransition>(error).from, what)
                             }
                             assertEquals(before, at.pc.negotiation.value, "$what changes nothing")
                         }
@@ -194,8 +189,8 @@ class BrowserSignallingRulesTest {
                 val before = p.alice.negotiation.value to p.alice.connectionState.value
                 when (rule.outcome) {
                     ContentOutcome.InvalidModification ->
-                        assertEquals(JsepError.NotOurDescription, assertFailsWith<JsepStateException>("$rule") { call() }.error)
-                    ContentOutcome.Refused -> assertFailsWith<SdpFormatException>("$rule") { call() }
+                        assertEquals(JsepError.NotOurDescription, wrongStateOf("$rule") { call() })
+                    ContentOutcome.Refused -> unusableOf("$rule") { call() }
                 }
                 assertEquals(before, p.alice.negotiation.value to p.alice.connectionState.value, "$rule changes nothing")
                 p.alice.close()

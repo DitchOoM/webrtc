@@ -30,7 +30,7 @@ public sealed interface SelectedPath {
  * exactly the data that is valid in it — and nothing that isn't. There is no `connected: Boolean` +
  * nullable `failureReason` soup that could encode "connected AND failed"; the illegal states are simply
  * unrepresentable (DESIGN §4). [Failed] carries the **typed** [PeerConnectionFailureReason], never a
- * string (directive #3) — the same value the terminal [WebRtcException] throws.
+ * string (directive #3); [WebRtcException] says it in its kind.
  */
 public sealed interface PeerConnectionState {
     /** Constructed, no negotiation started (W3C `new`). */
@@ -68,6 +68,12 @@ public sealed interface PeerConnectionState {
         public val reason: PeerConnectionFailureReason,
     ) : PeerConnectionState
 
-    /** The session was closed locally (W3C `closed`). */
-    public data object Closed : PeerConnectionState
+    /** The session was closed in order (W3C `closed`). It says nothing of a session that failed first: that one stays [Failed]. */
+    public sealed interface Closed : PeerConnectionState {
+        /** By this side. */
+        public data object Here : Closed
+
+        /** By the peer. Everything it had sent has arrived. */
+        public data object ByPeer : Closed
+    }
 }

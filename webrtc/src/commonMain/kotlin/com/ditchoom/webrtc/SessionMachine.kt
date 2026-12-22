@@ -43,8 +43,8 @@ import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
-import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
+import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import com.ditchoom.webrtc.sctp.datachannel.ChannelArrivals
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -63,17 +63,17 @@ internal interface SessionEvents : ChannelArrivals {
     fun onDiagnostic(diagnostic: SessionDiagnostic)
 
     /** The peer is verified and [channels] can be opened. */
-    fun onChannels(channels: DataChannelMachine)
+    fun onChannels(channels: ChannelsOnWire)
 
-    /** The session is over, and what waits for data channels waits in vain: [end] says why. Not told after [onChannels]. */
-    fun onNoChannels(end: ConnectionEnd)
+    /** Nothing more can come of the session, for [end]. It takes itself down, and [onOver] follows. Told at most once. */
+    fun onConcluded(end: ConnectionEnd)
 
     /** What [SessionMachine.refuse] began is done. */
     fun onRefused()
 
-    /** The session has ended, in the state [last]; [remaining] says what of it is still running. Told once. */
+    /** The session has ended, for [end]; [remaining] says what of it is still running. Told once. */
     fun onOver(
-        last: PeerConnectionState,
+        end: ConnectionEnd,
         remaining: Remaining,
     )
 }
@@ -111,7 +111,7 @@ internal class SessionMachine(
         data object None : Verdict
 
         class Final(
-            val state: PeerConnectionState,
+            val end: ConnectionEnd,
         ) : Verdict
     }
 
@@ -169,14 +169,21 @@ internal class SessionMachine(
             is PathMtuPolicy.Discover -> EndFragmentation.Forbidden
         }
 
-    /** Why the data channels are over, asked by them while they end. */
-    private fun end(): ConnectionEnd {
+    /** What an end of the association means for the connection. The data channels ask while they end, before there is a verdict. */
+    private fun endOf(how: AssociationEnd): ConnectionEnd {
         val ended = verdict
         val stage = slot.stage
+        val refused = refusal
+        val crash = last
         return when {
-            ended is Verdict.Final -> ended.state.end()
+            ended is Verdict.Final -> ended.end
+            crash is PeerConnectionState.Failed -> ConnectionEnd.Failed(crash.reason)
             stage is SecuredSlot.Stage.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(stage.reason))
-            else -> ConnectionEnd.Closed
+            refused is Refusal.Closing -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
+            refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
+            how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
+            farewell != Farewell.NotYet -> ConnectionEnd.ClosedHere
+            else -> ConnectionEnd.ClosedByPeer
         }
     }
 
@@ -196,11 +203,11 @@ internal class SessionMachine(
                 config = config.sctpConfig,
                 // Every packet has passed the record layer's authentication, which is what RFC 9653 section 6 asks of a lower layer.
                 errorDetection = TransportErrorDetection.Provided(ErrorDetectionMethodId.ZeroChecksum),
-                whyEnded = { PeerConnectionClosedException(end()) },
+                explain = { WebRtcException(endOf(it).kind()) },
                 wake = network::wake,
             )
         channels.setPeerMessageLimit(peerLimit)
-        events.onChannels(channels)
+        events.onChannels(ChannelsOnWire(channels, ::endOf))
         return channels
     }
 
@@ -277,20 +284,20 @@ internal class SessionMachine(
             is Refusal.Leaving -> {
                 refusal = Refusal.Over
                 slot.fail(r.reason, now)
-                conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(r.reason)))
+                conclude(ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(r.reason)))
                 events.onRefused()
                 return DatagramWake.Idle
             }
         }
     }
 
-    /** The first verdict stands. */
-    private fun conclude(state: PeerConnectionState) {
-        if (verdict == Verdict.None) {
-            verdict = Verdict.Final(state)
-            if (association == Association.NotUp) events.onNoChannels(state.end())
-        }
+    /** The first verdict stands. Nothing can come after it, so the loop ends as if it were stopped, and gives everything back. */
+    private fun conclude(end: ConnectionEnd) {
+        if (verdict != Verdict.None) return
+        verdict = Verdict.Final(end)
         derive()
+        events.onConcluded(end)
+        loop.stop()
     }
 
     // ------------------------------------------------------------------------------------------------ gathering
@@ -360,23 +367,23 @@ internal class SessionMachine(
     }
 
     private fun watchAssociation() {
-        val state = slot.channels?.state?.value
         when (val stage = slot.stage) {
-            is SecuredSlot.Stage.Failed -> return conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(stage.reason)))
+            is SecuredSlot.Stage.Failed -> return conclude(ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(stage.reason)))
             SecuredSlot.Stage.Waiting, SecuredSlot.Stage.GivenBack, is SecuredSlot.Stage.Running -> Unit
         }
-        when (state) {
-            null -> Unit
-            SctpAssociationState.Closed ->
-                when (association) {
-                    Association.NotUp -> Unit
-                    Association.Handshaking ->
-                        conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Sctp(SctpFailureReason.HandshakeTimeout)))
-                    // The peer ended it. A session that had failed before stays failed, for the reason it had.
-                    Association.Up -> conclude(if (published is PeerConnectionState.Failed) published else PeerConnectionState.Closed)
-                }
+        val channels = slot.channels
+        if (channels == null) {
+            if (slot.peerHasLeft) conclude(endOf(AssociationEnd.LinkLost))
+            return
+        }
+        when (channels.state.value) {
+            SctpAssociationState.Closed -> Unit
             SctpAssociationState.Established -> association = Association.Up
             else -> if (association == Association.NotUp) association = Association.Handshaking
+        }
+        channels.ending(running = Unit) { how ->
+            // A session that had failed before stays failed, for the reason it had.
+            conclude((published as? PeerConnectionState.Failed)?.end() ?: endOf(how))
         }
     }
 
@@ -388,7 +395,7 @@ internal class SessionMachine(
         val path = ice.path
         val state =
             when {
-                ended is Verdict.Final -> ended.state
+                ended is Verdict.Final -> ended.end.state()
                 iceState is IceConnectionState.Failed -> PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(iceState.reason))
                 association != Association.Up -> PeerConnectionState.Connecting
                 path is IcePath.Nominated -> PeerConnectionState.Connected(SelectedPath.Known(path.pair))
@@ -396,8 +403,15 @@ internal class SessionMachine(
                 else -> PeerConnectionState.Connecting
             }
         if (state != published) {
+            val before = published
             published = state
             events.onState(state)
+            // Whoever sends is told, because only the application can bring the connection back.
+            if (state is PeerConnectionState.Failed) {
+                slot.channels?.stall(WebRtcException(state.reason.kind()))
+            } else if (before is PeerConnectionState.Failed) {
+                slot.channels?.resume()
+            }
         }
     }
 
@@ -453,10 +467,10 @@ internal class SessionMachine(
 
     override fun isOver(): Boolean = (farewell as? Farewell.Transport)?.flushed == true && gatherer.isOver
 
-    private var last: PeerConnectionState = PeerConnectionState.Closed
+    private var last: PeerConnectionState = PeerConnectionState.Closed.Here
 
     override fun failed(cause: Throwable) {
-        last = PeerConnectionState.Failed(PeerConnectionFailureReason.Unknown(cause.toString()))
+        last = PeerConnectionState.Failed(PeerConnectionFailureReason.Internal(cause))
     }
 
     override fun closingFailed(cause: Throwable) = events.onDiagnostic(SessionDiagnostic.InternalFailure(cause))
@@ -480,7 +494,7 @@ internal class SessionMachine(
     private fun tellOver(remaining: Remaining) {
         if (told == Told.Over) return
         told = Told.Over
-        events.onOver(last, remaining)
+        events.onOver((verdict as? Verdict.Final)?.end ?: last.end(), remaining)
     }
 
     private companion object {

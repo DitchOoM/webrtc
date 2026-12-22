@@ -67,14 +67,14 @@ internal class PeerTerms private constructor(
         }
 
     companion object {
-        /** @throws SdpFormatException when there are no ICE credentials or no usable fingerprint, which every description must have (RFC 9429 section 5.8.3). */
+        /** @throws WebRtcException when there are no ICE credentials or no usable fingerprint, which every description must have (RFC 9429 section 5.8.3). */
         fun of(
             description: SessionDescription,
             spokesman: Spokesman,
         ): PeerTerms {
             val sections = description.transportSections(spokesman)
             return PeerTerms(
-                credentials = description.iceCredentials(spokesman) ?: throw SdpFormatException(SdpRejectReason.MissingIceCredentials),
+                credentials = description.iceCredentials(spokesman) ?: throw unusable(SdpRejectReason.MissingIceCredentials),
                 setup = declared(sections.firstNotNullOfOrNull { it.setup() }),
                 tlsId = declared(sections.firstNotNullOfOrNull { (it.tlsId() as? TlsIdAttribute.Present)?.tlsId }),
                 fingerprints = PeerFingerprints.of(sections.map { it.fingerprints() }.firstOrNull { it.isNotEmpty() }.orEmpty()),
@@ -168,7 +168,7 @@ internal class PeerFingerprints private constructor(
         private const val SHA_256 = "sha-256"
         private val SHA_256_DIGITS = Regex("[0-9a-f]{64}")
 
-        /** @throws SdpFormatException when none of them can be compared: the peer could never be verified (RFC 8827 section 6.5). */
+        /** @throws WebRtcException when none of them can be compared: the peer could never be verified (RFC 8827 section 6.5). */
         fun of(fingerprints: List<Fingerprint>): PeerFingerprints {
             val lines =
                 fingerprints
@@ -186,7 +186,7 @@ internal class PeerFingerprints private constructor(
                     .filter { it.hash == SHA_256 && SHA_256_DIGITS.matches(it.digits) }
                     .map { CertificateFingerprint.ofHex(it.digits) }
                     .toSet()
-            if (digests.isEmpty()) throw SdpFormatException(SdpRejectReason.NoUsableFingerprint)
+            if (digests.isEmpty()) throw unusable(SdpRejectReason.NoUsableFingerprint)
             return PeerFingerprints(lines, PromisedFingerprints(digests))
         }
     }

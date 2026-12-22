@@ -25,7 +25,7 @@ class RollbackTest {
             p.alice.rollback()
             assertEquals(emptyList(), p.endsOf(ALICE))
             assertEquals(PeerConnectionState.New, p.alice.connectionState.value)
-            assertEquals(SignalingState.Stable, p.alice.signalingState.value)
+            assertEquals(SignalingState.Stable, p.alice.negotiation.value.state)
 
             // She can still be the answerer.
             p.negotiate(from = p.bob, to = p.alice)
@@ -114,8 +114,8 @@ class RollbackTest {
             p.alice.offerTo(p.bob)
             p.alice.rollback()
             p.bob.rollback()
-            assertEquals(SignalingState.Stable, p.alice.signalingState.value)
-            assertEquals(SignalingState.Stable, p.bob.signalingState.value)
+            assertEquals(SignalingState.Stable, p.alice.negotiation.value.state)
+            assertEquals(SignalingState.Stable, p.bob.negotiation.value.state)
             testScheduler.runCurrent()
             assertTrue(p.net.openEnds.isEmpty())
             p.negotiate()

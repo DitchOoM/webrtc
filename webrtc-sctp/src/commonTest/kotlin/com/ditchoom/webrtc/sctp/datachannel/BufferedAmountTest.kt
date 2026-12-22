@@ -202,7 +202,7 @@ class BufferedAmountTest {
             settle()
 
             gate.holdClientToServer = true
-            repeat(6) { backgroundScope.launch { channel.send(payload(MESSAGE_BYTES)) } }
+            repeat(6) { backgroundScope.launch { runCatching { channel.send(payload(MESSAGE_BYTES)) } } }
             settle()
             assertTrue(channel.bufferedAmount.value > BufferedAmount.ZERO, "precondition: something is queued")
 

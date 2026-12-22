@@ -59,8 +59,8 @@ class StreamGrowthPolicyTest {
                 "the handshake settled four streams and both existing ids fit in them",
             )
 
-            val third = client.open(DataChannelConfig(label = "three")) as DataChannelConnection
-            assertEquals(4L, third.id, "id 4 exists only because the peer granted the streams")
+            val third = client.open(DataChannelConfig(label = "three"))
+            assertEquals(4L, third.streamId.value.toLong(), "id 4 exists only because the peer granted the streams")
             assertEquals(
                 OutgoingStreamCapacity.Negotiated(StreamCount(8u)),
                 client.negotiatedOutgoingCapacity,
@@ -70,7 +70,7 @@ class StreamGrowthPolicyTest {
             // The channel is real on both sides, not merely constructed: the peer had to raise its own
             // inbound count to match, or the DCEP OPEN on stream 4 would draw an Invalid Stream Identifier
             // ERROR and the third accept below would never complete.
-            val labels = List(3) { (server.accept() as DataChannelConnection).config.label }
+            val labels = List(3) { server.accept().config.label }
             assertEquals(listOf("one", "two", "three"), labels, "all three arrive at the peer, in order")
         }
 
@@ -97,7 +97,7 @@ class StreamGrowthPolicyTest {
             client.open(DataChannelConfig(label = "two"))
 
             val refused =
-                assertFailsWith<DataChannelOpenRefusedException> {
+                assertFailsWith<SctpClosedException> {
                     client.open(DataChannelConfig(label = "three"))
                 }
             val refusal = assertIs<DataChannelOpenRefusal.PeerWouldNotAddStreams>(refused.refusal)

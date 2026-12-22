@@ -59,7 +59,7 @@ class DcepOpenUnderLossTest {
         assertNotNull(channel, "client DCEP open completed under loss ($diag)")
         val incoming = withTimeoutOrNull(timeout) { server.accept() }
         assertNotNull(incoming, "server accepted the channel — DCEP OPEN/ACK survived loss ($diag)")
-        assertEquals("dcep-$seed", (incoming as DataChannelConnection).config.label, "label survived the lossy OPEN ($diag)")
+        assertEquals("dcep-$seed", incoming.config.label, "label survived the lossy OPEN ($diag)")
 
         client.shutdown()
     }

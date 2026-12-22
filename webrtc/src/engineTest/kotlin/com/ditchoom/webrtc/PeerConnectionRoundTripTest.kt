@@ -7,10 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -95,7 +92,7 @@ class PeerConnectionRoundTripTest {
             incoming.send(textBuffer("pong"))
             assertEquals("pong", withTimeoutOrNull(timeout) { channel.receive().first().contentAsString() })
 
-            assertTrue(alice.signalingState.value is com.ditchoom.webrtc.sdp.SignalingState.Stable)
+            assertTrue(alice.negotiation.value.state is com.ditchoom.webrtc.sdp.SignalingState.Stable)
         }
 
     /**
@@ -121,7 +118,7 @@ class PeerConnectionRoundTripTest {
 
             val victim = alice.createDataChannel(DataChannelConfig(label = "s7/victim"))
             val keep = alice.createDataChannel(DataChannelConfig(label = "s7/keep"))
-            val victimId = victim.stream
+            val victimId = victim.openId()
             assertEquals("v0", echo(victim, "v0"), "the victim channel is live before the close")
             assertEquals("k0", echo(keep, "k0"), "its neighbour is live before the close")
 
@@ -133,7 +130,7 @@ class PeerConnectionRoundTripTest {
             // (2) The peer closed its half too — the only offerer-side evidence of that is the id coming
             // back, since our stack recycles one only after BOTH directions have been reset.
             val reopened = alice.createDataChannel(DataChannelConfig(label = "s7/reopen"))
-            assertEquals(victimId, reopened.stream, "the closed stream id was handed back, so the peer reset its half")
+            assertEquals(victimId, reopened.openId(), "the closed stream id was handed back, so the peer reset its half")
 
             // (3) …and the recycled id works on the wire: the peer accepted a fresh DCEP OPEN on it and
             // delivered its first ordered message rather than dropping SSN 0 as a duplicate of the old one.
@@ -142,7 +139,7 @@ class PeerConnectionRoundTripTest {
 
     /** Send [text] and return what came back on the same channel — the harness's `echoesBack`, asserted. */
     private suspend fun echo(
-        channel: Connection<DataChannelPayload>,
+        channel: DataChannel,
         text: String,
     ): String? {
         channel.send(textBuffer(text))

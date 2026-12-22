@@ -8,7 +8,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /** RFC 8122 section 5: the certificate must match one of the SHA-256 fingerprints of the section that carries the data channel. */
 class PeerFingerprintsTest {
@@ -131,9 +130,9 @@ class PeerFingerprintsTest {
             val offer = p.alice.createOffer().sdp
             val password = "a=ice-pwd:" + valueOf(offer, "a=ice-pwd:")
             val split = offer.replace("$password\r\n", "").replace("m=application", "$password\r\nm=application")
-            val error = assertFailsWith<SdpFormatException> { p.bob.setRemoteDescription(SdpType.Offer, split) }
-            assertEquals(SdpRejectReason.MissingIceCredentials, error.reason)
-            assertEquals(SignalingState.Stable, p.bob.signalingState.value)
+            val error = unusableOf { p.bob.setRemoteDescription(SdpType.Offer, split) }
+            assertEquals(SdpRejectReason.MissingIceCredentials, error)
+            assertEquals(SignalingState.Stable, p.bob.negotiation.value.state)
         }
 
     /** RFC 8842 section 3.1: a set that changed asks for a new association, which this session does not begin under the old one. */

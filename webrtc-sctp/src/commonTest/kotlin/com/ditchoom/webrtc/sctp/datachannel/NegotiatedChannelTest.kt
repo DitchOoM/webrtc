@@ -67,7 +67,12 @@ class NegotiatedChannelTest {
             peers.client.open(negotiated(2, "out-of-band-2"))
 
             val automatic =
-                List(3) { (peers.client.open(DataChannelConfig(label = "in-band-$it")) as DataChannelConnection).id }
+                List(3) {
+                    peers.client
+                        .open(DataChannelConfig(label = "in-band-$it"))
+                        .streamId.value
+                        .toLong()
+                }
             assertEquals(listOf(4L, 6L, 8L), automatic, "the cursor stepped over both reservations")
             peers.client.streamIdLedger.checkInvariants()
         }
@@ -87,11 +92,11 @@ class NegotiatedChannelTest {
     fun a_peers_open_cannot_take_an_id_the_application_reserved() =
         runTest {
             val peers = peers(backgroundScope)
-            val ours = peers.client.open(negotiated(1, "ours")) as DataChannelConnection
-            assertEquals(1L, ours.id)
+            val ours = peers.client.open(negotiated(1, "ours"))
+            assertEquals(1L, ours.streamId.value.toLong())
 
-            val theirs = peers.server.open(DataChannelConfig(label = "theirs")) as DataChannelConnection
-            assertEquals(1L, theirs.id, "the server's cursor starts at the very id the client reserved")
+            val theirs = peers.server.open(DataChannelConfig(label = "theirs"))
+            assertEquals(1L, theirs.streamId.value.toLong(), "the server's cursor starts at the very id the client reserved")
 
             // Ordered delivery on stream 1 is what makes this a synchronisation point rather than a guess:
             // the DCEP OPEN went out first, so a message that arrives proves the client already processed
@@ -149,7 +154,7 @@ class NegotiatedChannelTest {
         runTest {
             val peers = peers(backgroundScope)
             peers.client.open(negotiated(0, "first"))
-            val refused = assertFailsWith<DataChannelOpenRefusedException> { peers.client.open(negotiated(0, "second")) }
+            val refused = assertFailsWith<SctpClosedException> { peers.client.open(negotiated(0, "second")) }
             assertEquals(DataChannelOpenRefusal.StreamIdInUse(StreamId(0)), refused.refusal)
         }
 
@@ -163,7 +168,7 @@ class NegotiatedChannelTest {
     fun a_reserved_id_outside_the_negotiated_range_is_refused_and_the_id_is_given_back() =
         runTest {
             val peers = peers(backgroundScope, SctpConfig(outboundStreams = 4u, inboundStreams = 4u))
-            val refused = assertFailsWith<DataChannelOpenRefusedException> { peers.client.open(negotiated(9, "too-far")) }
+            val refused = assertFailsWith<SctpClosedException> { peers.client.open(negotiated(9, "too-far")) }
             val refusal = assertIs<DataChannelOpenRefusal.StreamIdOutsideNegotiatedRange>(refused.refusal)
             assertEquals(StreamId(9), refusal.id)
             assertEquals(StreamCount(4u), refusal.capacity)
@@ -171,6 +176,12 @@ class NegotiatedChannelTest {
             assertNull(peers.client.streamIdLedger.stateOf(StreamId(9)), "the reservation was relinquished")
             peers.client.streamIdLedger.checkInvariants()
             // …and the association is unharmed: an id inside the range still opens.
-            assertEquals(0L, (peers.client.open(negotiated(0, "fits")) as DataChannelConnection).id)
+            assertEquals(
+                0L,
+                peers.client
+                    .open(negotiated(0, "fits"))
+                    .streamId.value
+                    .toLong(),
+            )
         }
 }

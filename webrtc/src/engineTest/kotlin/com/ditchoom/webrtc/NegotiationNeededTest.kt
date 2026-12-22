@@ -2,14 +2,11 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.NegotiationNeed.Reason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.SendFailedException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
 /** When the application is asked for an offer, and that it is asked again when the one it made came to nothing. */
@@ -85,15 +82,14 @@ class NegotiationNeededTest {
             assertIs<Negotiation.HaveLocalOffer>(p.alice.negotiation.value)
         }
 
-    /** One type for a connection that is over, with why, and the channel's own exception has it as its cause. */
+    /** One type for a connection that is over, with why, whichever call meets it. */
     @Test
     fun whatIsAskedOfAConnectionThatIsOverSaysHowItEnded() =
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             p.alice.close()
-            assertEquals(ConnectionEnd.Closed, assertFailsWith<PeerConnectionClosedException> { p.alice.createOffer() }.end)
-            val failure = assertFailsWith<SendFailedException> { channel.send(DataChannelPayload.Text("late")) }
-            assertEquals(ConnectionEnd.Closed, assertIs<PeerConnectionClosedException>(failure.cause).end)
+            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { p.alice.createOffer() })
+            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { channel.send("late") })
         }
 }

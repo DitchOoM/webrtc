@@ -25,10 +25,7 @@ import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.ReactivityDegradation
 import com.ditchoom.webrtc.ice.SystemNetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
-import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -80,7 +77,7 @@ class PeerConnectionRestartTest {
         runTest {
             val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/chat"))
-            val streamId = channel.stream
+            val streamId = channel.openId()
             assertEquals("before", echo(channel, "before"), "the channel works before the restart")
             val pairBefore = knownPair(f.alice.connectionState.value)
             val credentialsBefore = ufragOf(f.alice.createOffer().sdp)
@@ -114,7 +111,7 @@ class PeerConnectionRestartTest {
             // …and the association did not: the SAME channel object, on the SAME stream, still round-trips.
             // A restart that quietly rebuilt DTLS/SCTP underneath would show up here as a dead channel or a
             // renumbered stream, which is precisely the failure §9 exists to prevent.
-            assertEquals(streamId, channel.stream, "the data channel kept its stream id across the restart")
+            assertEquals(streamId, channel.openId(), "the data channel kept its stream id across the restart")
             assertEquals("after", echo(channel, "after"), "the data channel still round-trips after the restart")
         }
 
@@ -537,7 +534,7 @@ class PeerConnectionRestartTest {
             // "agents MUST NOT redetermine the roles as part of an ICE restart" is exactly that prohibition.
             val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/foreign"))
-            val streamId = channel.stream
+            val streamId = channel.openId()
             assertEquals("before", echo(channel, "before"))
             val alicePairBefore = knownPair(f.alice.connectionState.value)
             val aliceUfragBefore = ufragOf(f.alice.createOffer().sdp)
@@ -554,7 +551,7 @@ class PeerConnectionRestartTest {
                 )
             assertNotEquals(alicePairBefore, knownPair(connected))
             assertNotEquals(aliceUfragBefore, ufragOf(f.alice.createOffer().sdp), "…on fresh local credentials (RFC 8445 §9)")
-            assertEquals(streamId, channel.stream, "the data channel kept its stream id across the peer's restart")
+            assertEquals(streamId, channel.openId(), "the data channel kept its stream id across the peer's restart")
             assertEquals("after", echo(channel, "after"), "and the association survived on both sides")
         }
 
@@ -598,7 +595,7 @@ class PeerConnectionRestartTest {
             // which is exactly the regression #72 is most able to cause.
             val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "tlsid/restart"))
-            val streamId = channel.stream
+            val streamId = channel.openId()
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
             val before = f.alice.createOffer().sdp
@@ -616,7 +613,7 @@ class PeerConnectionRestartTest {
             val after = f.alice.createOffer().sdp
             assertNotEquals(ufragOf(before), ufragOf(after), "the restart really did replace the ICE credentials…")
             assertEquals(tlsIdBefore, tlsIdOf(after), "…and deliberately did NOT replace the tls-id")
-            assertEquals(streamId, channel.stream, "so the association was kept, stream ids and all")
+            assertEquals(streamId, channel.openId(), "so the association was kept, stream ids and all")
             assertEquals("after", echo(channel, "after"))
         }
 
@@ -683,7 +680,7 @@ class PeerConnectionRestartTest {
             // `a=fingerprint` alone — the pre-#72 behaviour PR #78/#86 proved against those peers.
             val f = connectedPeers(signal = ::withoutTlsId)
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "tlsid/legacy"))
-            val streamId = channel.stream
+            val streamId = channel.openId()
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
             assertNull(tlsIdOf(withoutTlsId(f.alice.createOffer().sdp)), "the fixture really is stripping the attribute")
@@ -697,7 +694,7 @@ class PeerConnectionRestartTest {
                 },
                 "a peer that says nothing about tls-id restarts exactly as it did before the attribute existed",
             )
-            assertEquals(streamId, channel.stream, "and keeps its association — inferred from the fingerprint, as ever")
+            assertEquals(streamId, channel.openId(), "and keeps its association — inferred from the fingerprint, as ever")
             assertEquals("after", echo(channel, "after"))
         }
 
@@ -806,7 +803,7 @@ class PeerConnectionRestartTest {
             val states = mutableListOf<PeerConnectionState>()
             backgroundScope.launch { f.alice.connectionState.collect { states += it } }
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "consent/recovery"))
-            val streamId = channel.stream
+            val streamId = channel.openId()
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
 
@@ -823,7 +820,7 @@ class PeerConnectionRestartTest {
                     "restartIce() is the way out of a terminal ICE failure, not a new PeerConnection",
                 )
             assertNotEquals(pairBefore, knownPair(connected), "…on a pair the revoked credentials never touched")
-            assertEquals(streamId, channel.stream, "the data channel kept its stream id across the outage")
+            assertEquals(streamId, channel.openId(), "the data channel kept its stream id across the outage")
             assertEquals("after", echo(channel, "after"), "and still round-trips — the association was never rebuilt")
 
             // …and it went the W3C way round: `failed` → `connecting` → `connected`, not straight back to a
@@ -885,12 +882,12 @@ class PeerConnectionRestartTest {
             f.alice.setRemoteDescription(SdpType.Answer, answer.replace("a=setup:active", "a=setup:passive"))
             val refused = assertNotNull(withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Failed } })
 
-            // Ask for a restart anyway. The ICE generation is genuinely swapped — the app asked for one and
-            // the next offer must not lie about it — but the session does not come back.
+            // Ask for a restart anyway. There is nothing left to restart, and the offer it would take is refused with the reason: nobody is
+            // led to renegotiate a session that cannot come back.
             f.alice.restartIce()
-            val credentialsBefore = ufragOf(offer)
-            val restartOffer = f.alice.createOffer().sdp
-            assertNotEquals(credentialsBefore, ufragOf(restartOffer), "the restart itself is honoured")
+            assertEquals(NegotiationNeed.NotNeeded, f.alice.negotiationNeeded.value)
+            val why = WebRtcErrorKind.Peer.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation))
+            assertEquals(why, kindOf { f.alice.createOffer() })
 
             assertNull(
                 withTimeoutOrNull(QUIET) { f.alice.connectionState.first { it != refused } },
@@ -920,8 +917,8 @@ class PeerConnectionRestartTest {
             // teaches the other side a peer-reflexive candidate (RFC 8445 §7.3.1.3) and the session simply
             // establishes. From the restart on, candidates flow normally.
             var delivering = false
-            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { if (delivering) bob.addIceCandidate(it) } }
-            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { if (delivering) alice.addIceCandidate(it) } }
+            backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { delivering } }
+            backgroundScope.launch { alice.hearAll(bob.localIceCandidates) { delivering } }
             backgroundScope.launch {
                 bob.incomingDataChannels.receiveAsFlow().collect { channel -> launch { channel.receive().collect { channel.send(it) } } }
             }
@@ -1144,7 +1141,7 @@ class PeerConnectionRestartTest {
             .substringAfter(':')
 
     private suspend fun echo(
-        channel: Connection<DataChannelPayload>,
+        channel: DataChannel,
         text: String,
     ): String? {
         channel.send(textBuffer(text))
@@ -1157,7 +1154,7 @@ class PeerConnectionRestartTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
+            to.hearAll(from.localIceCandidates)
         }
     }
 

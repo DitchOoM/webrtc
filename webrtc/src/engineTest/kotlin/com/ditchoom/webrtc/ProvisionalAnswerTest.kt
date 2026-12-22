@@ -27,10 +27,10 @@ class ProvisionalAnswerTest {
             val channel = p.alice.createDataChannel(DataChannelConfig(label = "early"))
             val before = TwoPeers.connected(p.alice)
             assertEquals("early", TwoPeers.echo(channel, "early"))
-            assertEquals(SignalingState.HaveRemotePrAnswer, p.alice.signalingState.value)
+            assertEquals(SignalingState.HaveRemotePrAnswer, p.alice.negotiation.value.state)
             p.bob.answerTo(p.alice)
             testScheduler.runCurrent()
-            assertEquals(SignalingState.Stable, p.alice.signalingState.value)
+            assertEquals(SignalingState.Stable, p.alice.negotiation.value.state)
             assertEquals(before, p.alice.connectionState.value)
             assertEquals("late", TwoPeers.echo(channel, "late"))
         }

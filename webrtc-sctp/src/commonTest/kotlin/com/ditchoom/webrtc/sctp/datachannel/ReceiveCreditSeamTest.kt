@@ -195,7 +195,7 @@ class ReceiveCreditSeamTest {
         runTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
-            val channel = client.open(DataChannelConfig(label = "malformed")) as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "malformed"))
             server.accept()
             settle()
 
@@ -205,7 +205,7 @@ class ReceiveCreditSeamTest {
             bad.writeByte(0x80.toByte())
             bad.resetForRead()
             bad.setLimit(1)
-            client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, bad)
+            client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, bad)
             settle()
 
             assertTrue(server.discardedInbound > 0, "precondition: the message really was discarded")
@@ -224,13 +224,13 @@ class ReceiveCreditSeamTest {
         runTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
-            val channel = client.open(DataChannelConfig(label = "orphan")) as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "orphan"))
             server.accept()
             settle()
 
             // A message on a stream id the server has never seen an OPEN for: it lands in pendingInbound.
             val orphanStream = StreamId(channel.streamId.value + 4)
-            client.sendUnencoded(orphanStream, PayloadProtocolId.WebRtcBinary, channel.config, payload(MESSAGE_BYTES))
+            client.sendUnencoded(channel, PayloadProtocolId.WebRtcBinary, payload(MESSAGE_BYTES), orphanStream)
             settle()
             assertEquals(
                 MESSAGE_BYTES.toLong(),

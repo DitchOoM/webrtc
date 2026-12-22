@@ -94,8 +94,8 @@ internal class MachinePair(
                 config,
                 random,
                 TransportErrorDetection.CrcOnly,
-                { null },
                 QueuedArrivals(),
+                { null },
             ) { signal.trySend(Unit) },
             local,
         )
@@ -233,19 +233,3 @@ internal class MachinePair(
         host(machine, serverEnd)
     }
 }
-
-/** Keeps the channels the peer opens until a test takes them. */
-internal class QueuedArrivals : ChannelArrivals {
-    val channels = Channel<DataChannelConnection>(Channel.UNLIMITED)
-
-    override fun onChannel(channel: DataChannelConnection) {
-        channels.trySend(channel)
-    }
-
-    override fun onNoMoreChannels() {
-        channels.close()
-    }
-}
-
-/** The next channel the peer opens, of a machine made with [QueuedArrivals]. */
-internal suspend fun DataChannelMachine.accept(): DataChannelConnection = (arrivals as QueuedArrivals).channels.receive()

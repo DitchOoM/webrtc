@@ -721,6 +721,14 @@ public final class com/ditchoom/webrtc/ice/IceFailureReason$NoLocalCandidates : 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/IceFailureReason$NoPairNominated : com/ditchoom/webrtc/ice/IceFailureReason {
+	public fun <init> (I)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWorkingPairs ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/IceGatherer : com/ditchoom/io/datagram/DatagramMachine {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/LoopNetwork;Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/GatheringSink;Lcom/ditchoom/webrtc/ice/EndFragmentation;)V
 	public final fun beginClose ()V

@@ -226,7 +226,7 @@ class SctpSendSeamOwnershipTest {
     // A background collector rather than `first()`: the unreliable channel has no message count to wait
     // for, so anything that suspends per message would hang on the ones that were correctly abandoned.
     private fun TestScope.collectInto(
-        connection: Connection<DataChannelPayload>,
+        connection: DataChannelConnection,
         into: MutableList<String>,
     ) {
         backgroundScope.launch { connection.receive().collect { into += it.consumeText() } }

@@ -66,7 +66,7 @@ class DcepOrderedBeforeAckTest {
             val server = pair.server(random = Random(2))
 
             val channel = client.open(DataChannelConfig(label = "unordered", delivery = DeliveryOrder.Unordered))
-            val streamId = (channel as DataChannelConnection).streamId.value
+            val streamId = channel.streamId.value
             channel.send(textBuffer("first"))
 
             val incoming = server.accept()
@@ -107,7 +107,7 @@ class DcepOrderedBeforeAckTest {
             val server = pair.server(random = Random(4))
 
             val channel = client.open(DataChannelConfig(label = "unordered", delivery = DeliveryOrder.Unordered))
-            val streamId = (channel as DataChannelConnection).streamId.value
+            val streamId = channel.streamId.value
 
             // Let the server's DATA_CHANNEL_ACK land before sending anything: the channel is now confirmed,
             // so the configured unordered delivery must apply. accept() returning means the

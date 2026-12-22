@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.ice.NetworkRefusal
 import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CoroutineScope
@@ -88,7 +87,7 @@ class RealUdpLoopbackTest {
             assertEquals("pong", channel.receive().first().contentAsString())
 
             offerer.close()
-            assertEquals(PeerConnectionState.Closed, answerer.connectionState.first { it == PeerConnectionState.Closed })
+            assertEquals(PeerConnectionState.Closed.ByPeer, answerer.connectionState.first { it is PeerConnectionState.Closed })
             answerer.close()
         }
 

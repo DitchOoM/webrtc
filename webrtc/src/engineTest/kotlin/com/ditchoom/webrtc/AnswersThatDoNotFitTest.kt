@@ -7,6 +7,8 @@ import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SetupRole
 import com.ditchoom.webrtc.sdp.SignalingState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -27,9 +29,9 @@ class AnswersThatDoNotFitTest {
                 val answer = p.bob.createAnswer().sdp
                 p.bob.setLocalDescription(SdpType.Answer, answer)
                 val open = answer.replace("a=setup:active", "a=setup:${setup.token}")
-                val error = assertFailsWith<SdpFormatException> { p.alice.setRemoteDescription(SdpType.Answer, open) }
-                assertEquals(SdpRejectReason.SetupNotAnswered(setup), error.reason)
-                assertEquals(SignalingState.HaveLocalOffer, p.alice.signalingState.value)
+                val error = unusableOf { p.alice.setRemoteDescription(SdpType.Answer, open) }
+                assertEquals(SdpRejectReason.SetupNotAnswered(setup), error)
+                assertEquals(SignalingState.HaveLocalOffer, p.alice.negotiation.value.state)
                 p.alice.setRemoteDescription(SdpType.Answer, answer)
                 TwoPeers.connected(p.alice)
                 p.alice.close()
@@ -49,9 +51,9 @@ class AnswersThatDoNotFitTest {
             val answer = p.bob.createAnswer().sdp
             p.bob.setLocalDescription(SdpType.Answer, answer)
             val stale = answer.withCredentials(old)
-            val error = assertFailsWith<SdpFormatException> { p.alice.setRemoteDescription(SdpType.Answer, stale) }
-            assertEquals(SdpRejectReason.IceRestartNotAnswered, error.reason)
-            assertEquals(SignalingState.HaveLocalOffer, p.alice.signalingState.value)
+            val error = unusableOf { p.alice.setRemoteDescription(SdpType.Answer, stale) }
+            assertEquals(SdpRejectReason.IceRestartNotAnswered, error)
+            assertEquals(SignalingState.HaveLocalOffer, p.alice.negotiation.value.state)
             p.alice.setRemoteDescription(SdpType.Answer, answer)
             TwoPeers.connected(p.alice)
             assertEquals("after", TwoPeers.echo(channel, "after"))
@@ -70,10 +72,10 @@ class AnswersThatDoNotFitTest {
             val (ufrag, password) = credentialsOf(answer)
             for (changed in listOf("wxyz" to password, ufrag to OTHER_PASSWORD, "wxyz" to OTHER_PASSWORD)) {
                 val other = answer.withCredentials(changed)
-                val error = assertFailsWith<SdpFormatException> { p.alice.setRemoteDescription(SdpType.Answer, other) }
-                assertEquals(SdpRejectReason.IceRestartNotOffered, error.reason)
+                val error = unusableOf { p.alice.setRemoteDescription(SdpType.Answer, other) }
+                assertEquals(SdpRejectReason.IceRestartNotOffered, error)
             }
-            assertEquals(SignalingState.HaveLocalOffer, p.alice.signalingState.value)
+            assertEquals(SignalingState.HaveLocalOffer, p.alice.negotiation.value.state)
             p.alice.setRemoteDescription(SdpType.Answer, answer)
             assertEquals(before, p.alice.connectionState.value)
             assertEquals("after", TwoPeers.echo(channel, "after"))
@@ -106,7 +108,12 @@ class AnswersThatDoNotFitTest {
             val p = TwoPeers(backgroundScope, testNet())
             val signalling = ArrayList<SignalingState>()
             val connection = ArrayList<PeerConnectionState>()
-            backgroundScope.launch { p.alice.signalingState.collect { signalling += it } }
+            backgroundScope.launch {
+                p.alice.negotiation
+                    .map { it.state }
+                    .distinctUntilChanged()
+                    .collect { signalling += it }
+            }
             backgroundScope.launch { p.alice.connectionState.collect { connection += it } }
             testScheduler.runCurrent()
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
@@ -132,7 +139,7 @@ class AnswersThatDoNotFitTest {
             alice.restartIce()
             val second = alice.createOffer().sdp
             assertFailsWith<NoNetwork> { alice.setLocalDescription(SdpType.Offer, second) }
-            assertEquals(SignalingState.Stable, alice.signalingState.value)
+            assertEquals(SignalingState.Stable, alice.negotiation.value.state)
             assertEquals(PeerConnectionState.New, alice.connectionState.value)
             assertTrue(net.openEnds.isEmpty())
             limited.left = 1

@@ -8,7 +8,6 @@ import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 
@@ -37,7 +36,7 @@ class DescriptionsAreTextTest {
             assertEquals(emptyList(), net.everOpened)
             assertEquals(emptyList(), p.toldByAlice)
             assertEquals(PeerConnectionState.New, p.alice.connectionState.value)
-            assertEquals(SignalingState.Stable, p.alice.signalingState.value)
+            assertEquals(SignalingState.Stable, p.alice.negotiation.value.state)
 
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
@@ -78,7 +77,7 @@ class DescriptionsAreTextTest {
 
             // The restart is still owed, and the last text written can carry it, no older one (W3C, setLocalDescription).
             val last = p.alice.createOffer().sdp
-            val error = assertFailsWith<JsepStateException> { p.alice.setLocalDescription(SdpType.Offer, offer) }.error
+            val error = wrongStateOf { p.alice.setLocalDescription(SdpType.Offer, offer) }
             assertEquals(JsepError.NotOurDescription, error)
             p.alice.setLocalDescription(SdpType.Offer, last)
             p.bob.setRemoteDescription(SdpType.Offer, last)
@@ -123,10 +122,10 @@ class DescriptionsAreTextTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.bob.setRemoteDescription(p.alice.setLocalDescription())
             p.alice.setRemoteDescription(p.bob.createAnswer().provisional())
-            val error = assertFailsWith<JsepStateException> { p.alice.setLocalDescription() }.error
+            val error = wrongStateOf { p.alice.setLocalDescription() }
             assertEquals(SignalingState.HaveRemotePrAnswer, assertIs<JsepError.InvalidTransition>(error).from)
             p.alice.close()
-            assertFailsWith<IllegalStateException> { p.alice.setLocalDescription() }
+            assertEquals(WebRtcErrorKind.ClosedHere, kindOf { p.alice.setLocalDescription() })
         }
 
     /** A text that cannot come now is refused for that, and nobody looks into it (RFC 9429 sections 5.5 and 5.6). */
@@ -135,7 +134,7 @@ class DescriptionsAreTextTest {
         runTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), hostAt(ALICE, 4000))
             for (call in listOf<suspend (Description) -> Unit>({ pc.setLocalDescription(it) }, { pc.setRemoteDescription(it) })) {
-                val error = assertFailsWith<JsepStateException> { call(Description.Answer("no sdp")) }.error
+                val error = wrongStateOf { call(Description.Answer("no sdp")) }
                 assertIs<JsepError.InvalidTransition>(error)
             }
         }
@@ -146,9 +145,9 @@ class DescriptionsAreTextTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val foreign = p.bob.createOffer().sdp
-            assertFailsWith<JsepStateException> { p.alice.setLocalDescription(SdpType.Offer, foreign) }
+            wrongStateOf { p.alice.setLocalDescription(SdpType.Offer, foreign) }
             testScheduler.runCurrent()
-            assertEquals(SignalingState.Stable, p.alice.signalingState.value)
+            assertEquals(SignalingState.Stable, p.alice.negotiation.value.state)
             assertEquals(emptyList(), net.everOpened)
             val channel = p.connect()
             assertEquals("fine", TwoPeers.echo(channel, "fine"))

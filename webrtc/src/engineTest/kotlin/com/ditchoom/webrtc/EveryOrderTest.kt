@@ -11,8 +11,6 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.datachannel.Connection
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -21,7 +19,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -181,7 +178,8 @@ class EveryOrderTest {
                         me.settled = true
                         me.offer = null
                         me.now(SignallingCall.SetRemoteAnswer)
-                    } catch (_: SdpFormatException) {
+                    } catch (e: WebRtcException) {
+                        assertIs<WebRtcErrorKind.UsedWrongly.UnusableDescription>(e.kind)
                         // It does not fit, and the offer still waits.
                     }
                 }
@@ -196,6 +194,11 @@ class EveryOrderTest {
                 }
             }
             test.testScheduler.runCurrent()
+            // The other one is told by the association, when there is one, and is closed as if it had closed itself.
+            if (step.act == Act.Close && you.pc.connectionState.value == PeerConnectionState.Closed.ByPeer) {
+                assertTrue(me.settled && you.settled)
+                you.state = SignalingState.Closed
+            }
         }
 
         private suspend fun Peer.answer(
@@ -216,7 +219,6 @@ class EveryOrderTest {
         /** Makes every call the table refuses in this state, and one that only writes text: none leaves a trace. */
         suspend fun assertOnlyTheTable(who: Who) {
             val peer = of(who)
-            assertEquals(peer.state, peer.pc.signalingState.value)
             assertEquals(peer.state, peer.pc.negotiation.value.state)
             val before = Triple(peer.pc.connectionState.value, net.everOpened.size, net.openEnds)
             for (call in SignallingCall.entries) {
@@ -228,9 +230,11 @@ class EveryOrderTest {
                     }
                     SignallingOutcome.InvalidState -> {
                         if (peer.state == SignalingState.Closed) {
-                            assertFailsWith<PeerConnectionClosedException>("$call") { peer.pc.make(call) }
+                            val byPeer = peer.pc.connectionState.value == PeerConnectionState.Closed.ByPeer
+                            val end = if (byPeer) WebRtcErrorKind.Peer.ClosedIt else WebRtcErrorKind.ClosedHere
+                            assertEquals(end, kindOf("$call") { peer.pc.make(call) })
                         } else {
-                            val error = assertFailsWith<JsepStateException>("$call in ${peer.state}") { peer.pc.make(call) }.error
+                            val error = wrongStateOf("$call in ${peer.state}") { peer.pc.make(call) }
                             assertEquals(peer.state, assertIs<JsepError.InvalidTransition>(error).from)
                         }
                     }
@@ -239,7 +243,7 @@ class EveryOrderTest {
             assertOnlyAnAnswer(who)
             test.testScheduler.runCurrent()
             assertEquals(before, Triple(peer.pc.connectionState.value, net.everOpened.size, net.openEnds))
-            assertEquals(peer.state, peer.pc.signalingState.value)
+            assertEquals(peer.state, peer.pc.negotiation.value.state)
         }
 
         /** Shows [who] the answer it waits for with something in it that makes it none, in every way there is. */
@@ -266,7 +270,7 @@ class EveryOrderTest {
                         )
                     }
                 }
-            for (sdp in wrong) assertFailsWith<SdpFormatException> { me.pc.setRemoteDescription(right.type, sdp) }
+            for (sdp in wrong) unusableOf { me.pc.setRemoteDescription(right.type, sdp) }
         }
 
         private suspend fun NativePeerConnection.make(call: SignallingCall) {
@@ -329,7 +333,7 @@ class EveryOrderTest {
         steps: List<Step>,
     ) {
         val world = World(this)
-        var channel: Connection<DataChannelPayload>? = null
+        var channel: DataChannel? = null
         if (start == Start.Connected) {
             channel = world.peers.connect()
             for (who in Who.entries) world.of(who).settled = true

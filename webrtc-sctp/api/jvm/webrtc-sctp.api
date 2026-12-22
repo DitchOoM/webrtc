@@ -2227,6 +2227,31 @@ public final class com/ditchoom/webrtc/sctp/association/StreamResetScope$Streams
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/AssociationEnd {
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/AssociationEnd$Failed : com/ditchoom/webrtc/sctp/datachannel/AssociationEnd {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/AssociationEnd$InOrder : com/ditchoom/webrtc/sctp/datachannel/AssociationEnd {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/AssociationEnd$InOrder;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/AssociationEnd$LinkLost : com/ditchoom/webrtc/sctp/datachannel/AssociationEnd {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/AssociationEnd$LinkLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sctp/datachannel/BufferedAmount : java/lang/Comparable {
 	public static final field Companion Lcom/ditchoom/webrtc/sctp/datachannel/BufferedAmount$Companion;
 	public static final synthetic fun box-impl (J)Lcom/ditchoom/webrtc/sctp/datachannel/BufferedAmount;
@@ -2249,20 +2274,42 @@ public final class com/ditchoom/webrtc/sctp/datachannel/BufferedAmount$Companion
 	public final fun getZERO-QLi-VWg ()J
 }
 
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel : com/ditchoom/webrtc/sctp/datachannel/Connection {
-	public fun awaitBufferedAmountLow-Y-iGCb8 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun getBufferedAmount ()Lkotlinx/coroutines/flow/StateFlow;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel$DefaultImpls {
-	public static fun awaitBufferedAmountLow-Y-iGCb8 (Lcom/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-}
-
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelArrivals {
-	public abstract fun onChannel (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConnection;)V
+	public abstract fun onChannel (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;)Lcom/ditchoom/webrtc/sctp/datachannel/ChannelListener;
 	public abstract fun onNoMoreChannels ()V
+}
+
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelEnding {
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelEnding$AssociationOver : com/ditchoom/webrtc/sctp/datachannel/ChannelEnding {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/AssociationEnd;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()Lcom/ditchoom/webrtc/sctp/datachannel/AssociationEnd;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelEnding$ClosedByPeer : com/ditchoom/webrtc/sctp/datachannel/ChannelEnding {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding$ClosedByPeer;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelEnding$ClosedHere : com/ditchoom/webrtc/sctp/datachannel/ChannelEnding {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding$ClosedHere;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/ChannelEnding$Refused : com/ditchoom/webrtc/sctp/datachannel/ChannelEnding {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRefusal ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity {
@@ -2286,33 +2333,10 @@ public final class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity$Negotiat
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/ChannelStream$None : com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream$None;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/ChannelStream$Open : com/ditchoom/webrtc/sctp/datachannel/ChannelStream {
-	public static final synthetic fun box-impl (I)Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream$Open;
-	public static fun constructor-impl (I)I
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (ILjava/lang/Object;)Z
-	public static final fun equals-impl0 (II)Z
-	public final fun getId-cFBZvdc ()I
-	public fun hashCode ()I
-	public static fun hashCode-impl (I)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (I)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()I
-}
-
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Connection : com/ditchoom/webrtc/sctp/datachannel/Receiver, com/ditchoom/webrtc/sctp/datachannel/Sender {
-	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun getStream ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream;
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/ChannelListener {
+	public abstract fun getBufferedAmount ()Lkotlinx/coroutines/flow/MutableStateFlow;
+	public abstract fun onClosed (Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding;)V
+	public abstract fun onOpened (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConnection;)V
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
@@ -2338,29 +2362,28 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConnection : com/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel {
-	public fun awaitBufferedAmountLow-Y-iGCb8 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun getBufferedAmount ()Lkotlinx/coroutines/flow/StateFlow;
+public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConnection {
+	public final fun close ()V
 	public final fun getConfig ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;
-	public final fun getId ()J
-	public fun getStream ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelStream;
-	public fun receive ()Lkotlinx/coroutines/flow/Flow;
-	public fun send (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelPayload;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public synthetic fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getStreamId-cFBZvdc ()I
+	public final fun receive ()Lkotlinx/coroutines/flow/Flow;
+	public final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelPayload;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelMachine : com/ditchoom/io/datagram/DatagramMachine {
-	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/datachannel/ChannelArrivals;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/datachannel/ChannelArrivals;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/datachannel/ChannelArrivals;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/datachannel/ChannelArrivals;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun ending (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
 	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
 	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
-	public final fun open (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun open (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lcom/ditchoom/webrtc/sctp/datachannel/ChannelListener;)V
+	public final fun resume ()V
 	public final fun setPeerMessageLimit (Lcom/ditchoom/webrtc/sctp/datachannel/PeerMessageLimit;)V
 	public final fun shutdown ()V
+	public final fun stall (Ljava/lang/Throwable;)V
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal {
@@ -2437,11 +2460,6 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal$S
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusedException : java/lang/Exception {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal;)V
-	public final fun getRefusal ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal;
-}
-
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayload {
 	public abstract fun getWireByteCount ()J
 	public abstract fun release ()V
@@ -2461,19 +2479,6 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayload$Text 
 	public fun getWireByteCount ()J
 	public fun release ()V
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayloadKt {
-	public static final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/Connection;Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/Connection;Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/MessageFate : java/lang/Enum {
-	public static final field NotAcknowledged Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
-	public static final field NotSent Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
-	public static fun values ()[Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/MessageRefusedException : java/lang/IllegalArgumentException {
@@ -2564,14 +2569,10 @@ public final class com/ditchoom/webrtc/sctp/datachannel/PeerMessageLimit$Unlimit
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Receiver {
-	public abstract fun receive ()Lkotlinx/coroutines/flow/Flow;
-}
-
-public class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
+public final class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getEnding ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelEnding;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enum {
@@ -2580,21 +2581,6 @@ public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enu
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
 	public static fun values ()[Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/SendFailedException : com/ditchoom/webrtc/sctp/datachannel/SctpClosedException {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getFate ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
-}
-
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Sender {
-	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/Sender$DefaultImpls {
-	public static fun close (Lcom/ditchoom/webrtc/sctp/datachannel/Sender;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/sctp/dcep/ChannelType {

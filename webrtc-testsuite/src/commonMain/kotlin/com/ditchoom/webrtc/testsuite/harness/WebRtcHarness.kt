@@ -12,15 +12,16 @@ import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.ExternalRtcPeerConnectionImplementation
 import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionFailureReason
-import com.ditchoom.webrtc.PeerConnectionState
 import com.ditchoom.webrtc.RtcPeerConnection
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.WebRtcException
+import com.ditchoom.webrtc.awaitConnected
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.ice.GatherPlan
@@ -29,9 +30,7 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
@@ -74,8 +73,8 @@ import kotlin.time.Duration.Companion.seconds
  * [WebRtcHarnessScope.assertNoBufferLeaks], [BufferCensus]). Entropy is the platform's, as in production; a scenario's
  * losses are placed by a schedule and never drawn, so the same scenario gives the same trace on every run.
  *
- * **Typed errors, never stringly**: an establishment that fails surfaces as a [WebRtcException] carrying the sealed
- * [PeerConnectionFailureReason], exactly as the production `NativePeerConnection` reports it; a scenario that never converges trips
+ * **Typed errors, never stringly**: an establishment that fails surfaces as a [WebRtcException] with the sealed
+ * [PeerConnectionFailureReason] in its kind, exactly as the production `NativePeerConnection` reports it; a scenario that never converges trips
  * the virtual `withTimeout([establishTimeout])` watchdog (observable state plus a watchdog, never a wall-clock budget).
  *
  * @param establishTimeout the virtual-time watchdog for reaching `Connected`/`Failed` on both peers.
@@ -225,15 +224,15 @@ public class WebRtcHarnessScope internal constructor(
         harnessScope.launch { bob.trickleTo(offerer) }
         harnessScope.launch { alice.handOutChannels() }
         // The echo behind [roundTrip] answers on its own channels only: every other one the scenario opens is the scenario's.
-        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { echoOn(echo) } } }
+        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { echoUntilTheEnd(echo) } } }
 
         answerer.setRemoteDescription(offerer.setLocalDescription())
         offerer.setRemoteDescription(answerer.setLocalDescription())
 
         val selectedPair =
             withTimeout(establishTimeout) {
-                val pair = offerer.awaitConnected()
-                answerer.awaitConnected()
+                val pair = offerer.awaitPair()
+                answerer.awaitPair()
                 pair
             }
 
@@ -382,33 +381,29 @@ public class WebRtcHarnessScope internal constructor(
      * message and never takes it. Skipping that would leak one reassembly buffer per echoed message, in the harness rather than in the
      * stack, which is precisely the kind of accounting [BufferCensus] must not invent.
      */
-    private suspend fun echoOn(channel: Connection<DataChannelPayload>) =
-        channel.receive().collect { message ->
-            try {
-                // Echoed whole: a Text round-trips as Text, so a harness user asserting the message KIND survives the wire gets a
-                // truthful answer.
-                channel.send(message)
-            } finally {
-                message.release()
-            }
-        }
-
-    private suspend fun RtcPeerConnection.awaitConnected(): CandidatePair? {
-        val state =
-            connectionState.first {
-                when (it) {
-                    is PeerConnectionState.Connected -> true
-                    is PeerConnectionState.Failed -> throw WebRtcException(it.reason)
-                    else -> false
+    private suspend fun echoUntilTheEnd(channel: DataChannel) {
+        try {
+            channel.receive().collect { message ->
+                try {
+                    // Echoed whole: a Text round-trips as Text, so a harness user asserting the message KIND survives the wire gets a
+                    // truthful answer.
+                    channel.send(message)
+                } finally {
+                    message.release()
                 }
             }
+        } catch (_: WebRtcException) {
+            // The scenario has ended the connection under the channel, or its peer has.
+        }
+    }
+
+    private suspend fun RtcPeerConnection.awaitPair(): CandidatePair? =
         // The harness surfaces a plain pair-or-null: a scenario asserts on the pair it got, and "the browser
         // owns selection internally" is not a case a harness scenario can do anything with.
-        return when (val path = (state as PeerConnectionState.Connected).path) {
+        when (val path = awaitConnected().path) {
             SelectedPath.Opaque -> null
             is SelectedPath.Known -> path.pair
         }
-    }
 
     private fun TransportAddress.toEndpoint(): HarnessEndpoint = HarnessEndpoint(ip.toString(), port.toInt())
 }
@@ -421,8 +416,8 @@ private class ScenarioPeer(
     private val candidates = Channel<IceTrickle>(Channel.UNLIMITED)
     override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidates
 
-    private val channels = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
-    override val incomingDataChannels: ReceiveChannel<Connection<DataChannelPayload>> get() = channels
+    private val channels = Channel<DataChannel>(Channel.UNLIMITED)
+    override val incomingDataChannels: ReceiveChannel<DataChannel> get() = channels
 
     suspend fun trickleTo(peer: RtcPeerConnection) {
         for (candidate in session.localIceCandidates) {
@@ -432,9 +427,9 @@ private class ScenarioPeer(
         candidates.close()
     }
 
-    suspend fun handOutChannels(echo: (Connection<DataChannelPayload>) -> Unit = { channels.trySend(it) }) {
+    suspend fun handOutChannels(echo: (DataChannel) -> Unit = { channels.trySend(it) }) {
         for (channel in session.incomingDataChannels) {
-            if ((channel as? DataChannelConnection)?.config?.protocol == ECHO_PROTOCOL) echo(channel) else channels.trySend(channel)
+            if (channel.config.protocol == ECHO_PROTOCOL) echo(channel) else channels.trySend(channel)
         }
         channels.close()
     }

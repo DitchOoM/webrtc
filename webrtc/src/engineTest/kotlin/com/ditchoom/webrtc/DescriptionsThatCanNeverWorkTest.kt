@@ -5,7 +5,6 @@ import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 /**
@@ -30,8 +29,8 @@ class DescriptionsThatCanNeverWorkTest {
     ) {
         val state = at.connectionState.value
         val negotiation = at.negotiation.value
-        val error = assertFailsWith<SdpFormatException>(why) { at.setRemoteDescription(description) }
-        assertEquals(SdpRejectReason.NoUsableFingerprint, error.reason, why)
+        val error = unusableOf(why) { at.setRemoteDescription(description) }
+        assertEquals(SdpRejectReason.NoUsableFingerprint, error, why)
         assertEquals(state, at.connectionState.value, why)
         assertSame(negotiation, at.negotiation.value, why)
     }

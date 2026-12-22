@@ -3,8 +3,6 @@ package com.ditchoom.webrtc
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,7 +20,6 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** How a session ends, and that no data channel exists before its peer has proved who it is. */
@@ -67,9 +64,9 @@ class SessionEndAndIdentityTest {
             val at = currentTime
             job.cancelAndJoin()
 
-            assertEquals(PeerConnectionState.Closed, p.alice.connectionState.value)
+            assertEquals(PeerConnectionState.Closed.Here, p.alice.connectionState.value)
             assertTrue(net.openEnds.none { it == addressOf("10.0.0.1", 4000) }, "her end is closed: ${net.openEnds}")
-            p.bob.connectionState.first { it == PeerConnectionState.Closed }
+            p.bob.connectionState.first { it == PeerConnectionState.Closed.ByPeer }
             assertEquals(at, currentTime, "bob heard the shutdown, he did not wait for consent to expire")
             p.alice.close() // still allowed, and does nothing
         }
@@ -86,7 +83,7 @@ class SessionEndAndIdentityTest {
             val at = currentTime
             p.alice.close()
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - at)
-            assertEquals(PeerConnectionState.Closed, p.alice.connectionState.value)
+            assertEquals(PeerConnectionState.Closed.Here, p.alice.connectionState.value)
         }
 
     @Test
@@ -94,7 +91,7 @@ class SessionEndAndIdentityTest {
         runTest {
             val p = pair(testNet())
             val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
-            val sent = async { assertFailsWith<SctpClosedException> { chat.send(DataChannelPayload.Text("secret")) } }
+            val sent = async { kindOf { chat.send(DataChannelPayload.Text("secret")) } }
             val offered = async { p.bob.incomingDataChannels.toList() }
             val other = List(32) { "5A" }.joinToString(":")
             p.negotiate { offer ->

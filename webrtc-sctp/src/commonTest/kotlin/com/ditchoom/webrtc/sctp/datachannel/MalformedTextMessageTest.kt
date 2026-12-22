@@ -77,12 +77,12 @@ class MalformedTextMessageTest {
             val client = pair.client(random = Random(71))
             val server = pair.server(random = Random(72))
 
-            val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.accept() as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "text"))
+            val incoming = server.accept()
 
             val bad = invalidUtf8()
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, bad)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, bad)
             } finally {
                 bad.freeIfNeeded()
             }
@@ -104,12 +104,12 @@ class MalformedTextMessageTest {
             val client = pair.client(random = Random(73))
             val server = pair.server(random = Random(74))
 
-            val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.accept() as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "text"))
+            val incoming = server.accept()
 
             val good = validUtf8()
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, good)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, good)
             } finally {
                 good.freeIfNeeded()
             }

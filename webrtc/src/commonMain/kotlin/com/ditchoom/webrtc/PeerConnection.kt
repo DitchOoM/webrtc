@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
@@ -9,14 +8,13 @@ import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
+import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.Mid
-import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -302,27 +300,21 @@ public annotation class ExternalRtcPeerConnectionImplementation
 /**
  * The consumer session API (ARCHITECTURE §3.1) — a **Layer-2 session** (`establish` is signaling-shaped, not
  * host:port-shaped, so WebRTC is only ever a session type, never a `Transport.connect`). It is
- * transport-agnostic by shape: a data channel *is* a buffer-flow [Connection]<[ReadBuffer]>
- * ([createDataChannel] / [incomingDataChannels]), so any `StreamMux`-style consumer code runs over it
- * unchanged (DESIGN §7).
+ * transport-agnostic by shape.
  *
  * Descriptions and candidates cross as **SDP text / `candidate:` lines** — the exact currency a browser
  * `RTCPeerConnection` and the SDP wire speak — so the same interface backs both the native stack
  * ([NativePeerConnection]) and the browser delegate, and the app ships them over *its* signaling. Every
  * failure surfaces as [PeerConnectionState.Failed] with a typed [PeerConnectionFailureReason] and, where
- * thrown, a [WebRtcException] in socket's `SocketException` vocabulary (ARCHITECTURE §3.1).
+ * thrown, as a [WebRtcException].
  */
-
 @SubclassOptInRequired(ExternalRtcPeerConnectionImplementation::class)
 public interface RtcPeerConnection {
     /** The connection lifecycle (W3C `connectionState`). */
     public val connectionState: StateFlow<PeerConnectionState>
 
-    /** The JSEP signaling state (W3C `signalingState`, RFC 8829 §3.5.1). */
-    public val signalingState: StateFlow<SignalingState>
-
     /**
-     * The same state together with the descriptions there are in it (W3C `currentLocalDescription`, `pendingRemoteDescription` and their
+     * The signaling state (W3C `signalingState`, in [Negotiation.state]) together with the descriptions there are in it (W3C `currentLocalDescription`, `pendingRemoteDescription` and their
      * like). They are as they were applied: candidates that are gathered or trickled later are not written into them.
      */
     public val negotiation: StateFlow<Negotiation>
@@ -341,7 +333,25 @@ public interface RtcPeerConnection {
     public val localIceCandidates: ReceiveChannel<IceTrickle>
 
     /** Data channels the peer opened (W3C `ondatachannel`). Each goes to one receiver, as in [localIceCandidates]. */
-    public val incomingDataChannels: ReceiveChannel<Connection<DataChannelPayload>>
+    public val incomingDataChannels: ReceiveChannel<DataChannel>
+
+    /**
+     * The largest data-channel message the peer will accept, as read from the `a=max-message-size`
+     * (RFC 8841 §6) of the **data-channel section** of the last remote description applied — never from
+     * whichever section happened to be first (see [SessionDescription.dataChannelSection]).
+     *
+     * A `StateFlow` rather than a value because it genuinely has a lifetime: it is
+     * [PeerMessageLimit.NotYetNegotiated] until a remote description lands, and a renegotiation may
+     * restate it. Published because an application that batches has to size its messages against it, and
+     * the alternative — discovering the ceiling by having a send refused — is a worse way to learn a
+     * number the peer wrote down in the offer.
+     *
+     * It stays [PeerMessageLimit.NotYetNegotiated] for a remote description carrying no data-channel
+     * section at all. That is not the same as a section that omitted the attribute (which is
+     * [PeerMessageLimit.AssumedDefault], RFC 8831 §6.6): a default is a default *of* an association, and
+     * a description with no `m=application` is not negotiating one.
+     */
+    public val peerMessageLimit: StateFlow<PeerMessageLimit>
 
     /** Whether the application has to run an offer/answer round, and why (W3C `negotiationneeded`). */
     public val negotiationNeeded: StateFlow<NegotiationNeed>
@@ -360,8 +370,11 @@ public interface RtcPeerConnection {
      */
     public val diagnostics: SharedFlow<SessionDiagnostic>
 
-    /** Open a data channel (RFC 8832). Returns immediately; the channel becomes live once SCTP is up. */
-    public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): Connection<DataChannelPayload>
+    /**
+     * Opens a data channel (RFC 8832). It is handed out at once, before the connection is up and after, and opens when it can. A channel that
+     * cannot be opened, because its id is taken for example, says so in [DataChannel.state] and to whoever sends or receives on it.
+     */
+    public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): DataChannel
 
     /**
      * Writes an SDP offer (RFC 9429 §4.1.8) and changes nothing: no address is opened and nothing is gathered until it is passed to
@@ -369,8 +382,8 @@ public interface RtcPeerConnection {
      *
      * [setLocalDescription] without an argument does both in one step. This one is for an application that has to see the text first.
      *
-     * Like every call that needs a live session, throws [PeerConnectionClosedException] when it is over (W3C `InvalidStateError`), which is
-     * an [IllegalStateException].
+     * Every call throws [WebRtcException] when the connection is over, with how it ended in its kind. Only [close] and [restartIce] do
+     * nothing then, as in a browser.
      */
     public suspend fun createOffer(): Description.Offer
 
@@ -386,8 +399,8 @@ public interface RtcPeerConnection {
      * signaling.send(pc.setLocalDescription())
      * ```
      *
-     * Throws [IllegalStateException] when there is nothing to offer or to answer: on a closed connection, and while the peer's final answer
-     * is missing.
+     * @throws WebRtcException when there is nothing to offer or to answer: on a closed connection, and while the peer's final answer is
+     *   missing.
      */
     public suspend fun setLocalDescription(): Description
 
@@ -395,8 +408,8 @@ public interface RtcPeerConnection {
      * Applies what the last [createOffer] or [createAnswer] wrote; the session or the ICE generation in it begins here. The text must not
      * have been changed (RFC 9429 §5.4).
      *
-     * Throws [IllegalStateException] on an illegal offer/answer transition and for any other text (W3C `InvalidStateError` and
-     * `InvalidModificationError`): signaling-API misuse, distinct from a transport [WebRtcException].
+     * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly.WrongState] when this state takes no such description, and for any other
+     *   text (W3C `InvalidStateError` and `InvalidModificationError`). Then nothing has changed.
      */
     public suspend fun setLocalDescription(description: Description)
 
@@ -405,8 +418,9 @@ public interface RtcPeerConnection {
      * session. An offer that meets our own unanswered one rolls ours back first (W3C "perfect negotiation": the impolite side simply does
      * not apply it), which [diagnostics] reports.
      *
-     * Throws [IllegalStateException] on an illegal offer/answer transition and [IllegalArgumentException] for a text that is not SDP or does
-     * not answer our offer. Then nothing has changed.
+     * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly]: [WrongState][WebRtcErrorKind.UsedWrongly.WrongState] when this state
+     *   takes no such description, [UnusableDescription][WebRtcErrorKind.UsedWrongly.UnusableDescription] for a text that is not SDP, that no
+     *   session can come of, or that does not answer our offer. Then nothing has changed, and a session that is up goes on.
      */
     public suspend fun setRemoteDescription(description: Description)
 
@@ -423,7 +437,7 @@ public interface RtcPeerConnection {
      * One that comes before its description is kept until that is applied, the newest 32 of them. A browser keeps those of a generation it
      * does not know yet as well, but refuses every candidate that comes before the first remote description.
      *
-     * Throws [IllegalStateException] on a closed connection.
+     * @throws WebRtcException when the connection is over.
      */
     public suspend fun addIceCandidate(candidate: IceTrickle)
 
@@ -457,6 +471,24 @@ public interface RtcPeerConnection {
      */
     public suspend fun close()
 }
+
+/**
+ * Waits until the connection is up. Waiting for the state alone would wait for ever for one that has failed.
+ *
+ * @throws WebRtcException when it fails or ends instead, with the reason.
+ */
+public suspend fun RtcPeerConnection.awaitConnected(): PeerConnectionState.Connected =
+    when (
+        val state =
+            connectionState.first {
+                it is PeerConnectionState.Connected ||
+                    it is PeerConnectionState.Failed ||
+                    it is PeerConnectionState.Closed
+            }
+    ) {
+        is PeerConnectionState.Connected -> state
+        else -> throw WebRtcException(state.end().kind())
+    }
 
 /**
  * Turns on RFC 8828 names in both directions, from one [endpoint]: this session's host addresses are published as names it answers

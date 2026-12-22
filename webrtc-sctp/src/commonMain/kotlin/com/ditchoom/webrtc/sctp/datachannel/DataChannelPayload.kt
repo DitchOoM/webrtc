@@ -152,19 +152,3 @@ private const val HIGH_SURROGATE_FIRST = 0xD800
 private const val HIGH_SURROGATE_LAST = 0xDBFF
 private const val LOW_SURROGATE_FIRST = 0xDC00
 private const val LOW_SURROGATE_LAST = 0xDFFF
-
-/**
- * Send one binary message — sugar for `send(DataChannelPayload.Binary(bytes))`, which is what the
- * overwhelming majority of sends are. The buffer is borrowed for the duration of the call and is still
- * the caller's afterwards (sending does not consume it).
- */
-public suspend fun Connection<DataChannelPayload>.send(bytes: ReadBuffer): Unit = send(DataChannelPayload.Binary(bytes))
-
-/**
- * Send one text message — sugar for `send(DataChannelPayload.Text(text))`. The UTF-8 encoding happens
- * once, inside the stack, with its injected buffer factory; nothing is allocated by the caller.
- *
- * This is the call that had no equivalent before: every message this library sent was `WebRTC Binary`,
- * so a browser peer's `onmessage` never once saw a `String`.
- */
-public suspend fun Connection<DataChannelPayload>.send(text: CharSequence): Unit = send(DataChannelPayload.Text(text))

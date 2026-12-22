@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.testsuite.harness.HarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
@@ -150,13 +149,9 @@ class WebRtcHarnessTests {
                 val theirs = conn.answerer.incomingDataChannels.receive()
                 mine.send("hello")
                 assertEquals("hello", (theirs.receive().first() as DataChannelPayload.Text).text.toString())
-                val back = conn.answerer.createDataChannel()
-                assertEquals(
-                    back.stream,
-                    conn.offerer.incomingDataChannels
-                        .receive()
-                        .stream,
-                )
+                conn.answerer.createDataChannel(DataChannelConfig(label = "back"))
+                val back = conn.offerer.incomingDataChannels.receive()
+                assertEquals("back", back.config.label)
                 for (peer in listOf(conn.offerer, conn.answerer)) assertIs<IceTrickle.Candidate>(peer.localIceCandidates.receive())
             }
         }

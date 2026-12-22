@@ -64,7 +64,7 @@ class RelayGivenBackTest {
             val at = currentTime
             pc.close()
             assertEquals(at, currentTime, "the application does not wait for the server")
-            assertEquals(PeerConnectionState.Closed, pc.connectionState.value)
+            assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
             assertTrue(local !in net.openEnds)
 
             delay(1_000)

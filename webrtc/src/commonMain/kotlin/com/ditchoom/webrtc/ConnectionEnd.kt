@@ -1,9 +1,12 @@
 package com.ditchoom.webrtc
 
-/** How a connection came to its end. */
+/** How a connection came to its end. The first end stands: closing one that has failed or that the peer has closed does not change it. */
 public sealed interface ConnectionEnd {
-    /** It was closed, here or by the peer. */
-    public data object Closed : ConnectionEnd
+    /** This side closed it: [RtcPeerConnection.close], or the end of its scope. */
+    public data object ClosedHere : ConnectionEnd
+
+    /** The peer closed it in order, after everything it had sent arrived. */
+    public data object ClosedByPeer : ConnectionEnd
 
     /** It failed for good, for [reason]. */
     public class Failed(
@@ -17,13 +20,17 @@ public sealed interface ConnectionEnd {
     }
 }
 
+/** The end [this] state is, which must be a last one. */
 internal fun PeerConnectionState.end(): ConnectionEnd =
-    if (this is PeerConnectionState.Failed) ConnectionEnd.Failed(reason) else ConnectionEnd.Closed
+    when (this) {
+        PeerConnectionState.Closed.ByPeer -> ConnectionEnd.ClosedByPeer
+        is PeerConnectionState.Failed -> ConnectionEnd.Failed(reason)
+        else -> ConnectionEnd.ClosedHere
+    }
 
-/**
- * The connection is over, and whatever was asked of it cannot be had any more (W3C `InvalidStateError` of a closed connection). Every call
- * says it with this one type; the exceptions of a data channel that ended with its connection have it as their cause.
- */
-public class PeerConnectionClosedException(
-    public val end: ConnectionEnd,
-) : IllegalStateException("the peer connection is over: $end")
+internal fun ConnectionEnd.state(): PeerConnectionState =
+    when (this) {
+        ConnectionEnd.ClosedHere -> PeerConnectionState.Closed.Here
+        ConnectionEnd.ClosedByPeer -> PeerConnectionState.Closed.ByPeer
+        is ConnectionEnd.Failed -> PeerConnectionState.Failed(reason)
+    }

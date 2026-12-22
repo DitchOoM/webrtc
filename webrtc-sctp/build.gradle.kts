@@ -36,8 +36,21 @@ kotlin {
             // coroutines-test is per-module.
             implementation(libs.kotlinx.coroutines.test)
         }
+        jvmTest.dependencies { implementation(libs.lincheck) }
     }
 }
+
+// Model checking wants a JVM without other agents: a task of its own, run by `check`.
+val jvmTestTask = tasks.named<Test>("jvmTest") { filter { excludeTestsMatching("*Lincheck*") } }
+val lincheckTest =
+    tasks.register<Test>("lincheckTest") {
+        description = "Model checks the lock-free parts with Lincheck"
+        group = "verification"
+        testClassesDirs = jvmTestTask.get().testClassesDirs
+        classpath = jvmTestTask.get().classpath
+        filter { includeTestsMatching("*Lincheck*") }
+    }
+tasks.named("check") { dependsOn(lincheckTest) }
 
 // ── KSP (buffer-codec schema generation) ──
 // KSP2 multiplatform shape: run the processor once on the common metadata compilation. Per-target

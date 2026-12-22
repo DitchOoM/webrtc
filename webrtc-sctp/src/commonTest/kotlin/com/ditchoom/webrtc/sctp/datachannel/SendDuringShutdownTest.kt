@@ -4,6 +4,7 @@ import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -80,8 +81,8 @@ class SendDuringShutdownTest {
         val net = MachinePair(backgroundScope)
         val client = net.client(config, Random(1))
         val server = net.server(config, Random(2))
-        val ofClient = client.open(DataChannelConfig(label = "chat")) as DataChannelConnection
-        val ofServer = server.accept() as DataChannelConnection
+        val ofClient = client.open(DataChannelConfig(label = "chat"))
+        val ofServer = server.accept()
         testScheduler.advanceTimeBy(1_000) // both ends of the opening are acknowledged by then
         runCurrent()
         return World(net, client, server, ofClient, ofServer)
@@ -108,9 +109,7 @@ class SendDuringShutdownTest {
                 assertEquals(at, currentTime, "$step")
 
                 val sent = answer { w.channel(step.side).send(DataChannelPayload.Text("too late")) }
-                val failure =
-                    assertIs<SendFailedException>(assertNotNull(sent.exceptionOrNull(), "$step: the message is not dropped silently"))
-                assertEquals(MessageFate.NotSent, failure.fate, "$step")
+                assertIs<SctpClosedException>(assertNotNull(sent.exceptionOrNull(), "$step: the message is not dropped silently"))
 
                 val opened = answer { w.machine(step.side).open(DataChannelConfig(label = "too late")) }
                 assertIs<SctpClosedException>(assertNotNull(opened.exceptionOrNull(), "$step: a channel is not promised either"), "$step")
@@ -142,9 +141,9 @@ class SendDuringShutdownTest {
             assertEquals(SctpAssociationState.Closed, w.server.state.value)
         }
 
-    /** A sender that waits for room has its message in the association: when that ends unacknowledged, it cannot say it was not sent. */
+    /** The association has not seen the message of a sender that waits for room, and an association that shuts down takes no more. */
     @Test
-    fun aSenderThatWaitsForRoomIsToldThatItsMessageIsNotAcknowledged() =
+    fun aSenderThatWaitsForRoomIsToldAtOnceThatItsMessageIsNotSent() =
         runTest {
             val w = world(SctpConfig(sendBufferHighWaterBytes = 2_000, sendBufferLowWaterBytes = 1_000))
             w.net.blackholeClientToServer = true
@@ -157,11 +156,18 @@ class SendDuringShutdownTest {
             assertTrue(results.all { it.isSuccess } && w.client.parkedSenders == 1)
             w.client.shutdown()
             runCurrent()
-            assertEquals(before, results.size, "it still may be acknowledged")
-            w.net.closeClientEnd()
-            runCurrent()
             assertEquals(10, results.size)
-            val fates = results.drop(before).map { assertIs<SendFailedException>(it.exceptionOrNull()).fate }
-            assertEquals(listOf(MessageFate.NotAcknowledged) + List(9 - before) { MessageFate.NotSent }, fates)
+            for (r in results.drop(before)) assertIs<SctpClosedException>(r.exceptionOrNull())
+            w.net.blackholeClientToServer = false
+            val received =
+                backgroundScope.async {
+                    w.ofServer
+                        .receive()
+                        .toList()
+                        .size
+                }
+            testScheduler.advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(before, received.await(), "what was taken arrives, and nothing else")
         }
 }

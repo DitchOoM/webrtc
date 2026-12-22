@@ -163,16 +163,6 @@ private fun exchanged(
     offeredBy: DescriptionEndpoint,
 ) = Negotiation.Stable(Negotiation.Settled.Exchange(offer, answer, offeredBy))
 
-/** One of a browser's description getters, which are null where there is none. */
-internal sealed interface BrowserText {
-    data object None : BrowserText
-
-    class Of(
-        val type: String,
-        val sdp: String,
-    ) : BrowserText
-}
-
 /** The [Negotiation] of a browser's connection, from its `signalingState` and its getters. */
 internal fun negotiationOf(
     signalingState: String,

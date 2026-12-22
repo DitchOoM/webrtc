@@ -156,6 +156,9 @@ internal class SecuredSlot(
     val channels: DataChannelMachine?
         get() = ((stage as? Stage.Running)?.gate?.stage as? VerifiedPeerGate.Stage.Proven)?.channels
 
+    /** Whether the peer has said goodbye (close_notify). */
+    val peerHasLeft: Boolean get() = (stage as? Stage.Running)?.dtls?.state == DtlsState.Closed
+
     /** Whether a handshake has completed, whatever has become of it. */
     val hasAssociation: Boolean get() = (stage as? Stage.Running)?.dtls?.state.let { it != null && it != DtlsState.Handshaking }
 

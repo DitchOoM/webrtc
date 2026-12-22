@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
@@ -56,11 +55,11 @@ internal class SessionNames(
         ) : Endpoint
     }
 
-    private val session = CompletableDeferred<RtcPeerConnection>()
+    private val session = CompletableDeferred<NativePeerConnection>()
     private val opening = Mutex()
     private var endpoint: Endpoint = Endpoint.NotNeededYet
 
-    fun belongTo(session: RtcPeerConnection) {
+    fun belongTo(session: NativePeerConnection) {
         this.session.complete(session)
     }
 
@@ -72,7 +71,7 @@ internal class SessionNames(
                     val life = Job(scope.coroutineContext[Job])
                     scope.launch {
                         try {
-                            session.await().connectionState.first { it == PeerConnectionState.Closed }
+                            session.await().awaitEnd()
                         } finally {
                             life.cancel()
                         }

@@ -11,6 +11,7 @@ import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
 import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesGcm
+import com.ditchoom.buffer.crypto.secure
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -65,6 +66,8 @@ internal class Dtls12RecordProtection private constructor(
         return fragment
     }
 
+    private val replay = ReplayWindow()
+
     /**
      * Decrypts a wire [fragment]; returns the plaintext, or null if the fragment is too short or the tag
      * fails to verify — a decrypt failure is a dropped record in DTLS (RFC 6347), never a fatal fault at
@@ -86,7 +89,14 @@ internal class Dtls12RecordProtection private constructor(
         val plaintextLen = ctTag.remaining() - TAG_BYTES
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintextLen)
         return try {
-            ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+            val plaintext = ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+            // Only an authenticated record may move the window (RFC 6347 section 4.1.2.6); a replay is dropped like a bad tag.
+            if (replay.accept(sequenceNumber)) {
+                plaintext
+            } else {
+                plaintext.freeIfNeeded()
+                null
+            }
         } catch (_: VerificationFailed) {
             null
         } finally {
@@ -219,12 +229,13 @@ internal class Dtls12RecordProtection private constructor(
             factory: BufferFactory,
         ): Dtls12RecordProtection {
             val base = keyBlock.position()
+            val secrets = factory.secure() // wiped when freed, like everything the key schedule hands out
 
             fun copy(
                 off: Int,
                 len: Int,
             ): ReadBuffer {
-                val out = factory.allocate(len, ByteOrder.BIG_ENDIAN)
+                val out = secrets.allocate(len, ByteOrder.BIG_ENDIAN)
                 for (i in 0 until len) out.writeByte(keyBlock.get(base + off + i))
                 out.resetForRead()
                 return out

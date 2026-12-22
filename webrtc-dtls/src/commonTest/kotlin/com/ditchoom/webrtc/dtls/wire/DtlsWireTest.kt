@@ -117,8 +117,8 @@ class DtlsWireTest {
                     ),
             )
 
-        assertTrue(re.offer(frag(2, 3)).isEmpty()) // tail first — not yet complete
-        val done = re.offer(frag(0, 2))
+        assertTrue(re.collect(frag(2, 3)).isEmpty()) // tail first — not yet complete
+        val done = re.collect(frag(0, 2))
         assertEquals(1, done.size)
         assertEquals(listOf(10, 20, 30, 40, 50), done[0].body.toList())
         assertEquals(HandshakeType.Certificate.value, done[0].msgType.value)
@@ -143,13 +143,13 @@ class DtlsWireTest {
             )
         }
         // seq 1 arrives before seq 0 — buffered, nothing delivered yet.
-        assertTrue(re.offer(whole(1, 0xAA)).isEmpty())
-        val burst = re.offer(whole(0, 0xBB))
+        assertTrue(re.collect(whole(1, 0xAA)).isEmpty())
+        val burst = re.collect(whole(0, 0xBB))
         assertEquals(2, burst.size) // seq 0 then the buffered seq 1
         assertEquals(0, burst[0].messageSeq)
         assertEquals(1, burst[1].messageSeq)
         // A re-delivered seq 0 is now in the past — dropped.
-        assertTrue(re.offer(whole(0, 0xBB)).isEmpty())
+        assertTrue(re.collect(whole(0, 0xBB)).isEmpty())
     }
 
     @Test
@@ -210,3 +210,6 @@ class DtlsWireTest {
         assertNull(CertificateMessage.parse(bytes(0, 0, 10))) // claims 10 body bytes, none present
     }
 }
+
+private fun HandshakeReassembler.collect(fragment: HandshakeFragment): List<HandshakeMessage> =
+    buildList { offer(fragment, FragmentOrigin.Unauthenticated) { add(it) } }

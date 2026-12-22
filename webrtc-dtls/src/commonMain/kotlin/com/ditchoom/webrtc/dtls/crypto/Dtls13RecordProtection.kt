@@ -53,6 +53,7 @@ internal class Dtls13RecordProtection private constructor(
 
     // Highest full sequence number successfully opened, for wire-seq reconstruction (RFC 9147 §4.2.2).
     private var highestOpenedSeq = -1L
+    private val replay = ReplayWindow()
 
     /** A decrypted record: the real [contentType] (handshake/app/alert/ack) and its [content]. */
     class Opened(
@@ -149,6 +150,11 @@ internal class Dtls13RecordProtection private constructor(
                 nonce.freeIfNeeded()
                 ctTag.freeIfNeeded()
             }
+        // Only an authenticated record may move the window (RFC 9147 section 4.5.1); a replay is dropped like a bad tag.
+        if (!replay.accept(fullSeq)) {
+            inner.freeIfNeeded()
+            return null
+        }
         if (fullSeq > highestOpenedSeq) highestOpenedSeq = fullSeq
         return stripInnerPlaintext(inner)
     }
@@ -270,6 +276,12 @@ internal class Dtls13RecordProtection private constructor(
         const val TAG_BYTES = 16
         private const val AES_BLOCK = 16
         private const val FIRST_BYTE_BASE = 0x2C // 0b001_0_1_1_00: 001 fixed, C=0, S=1(16-bit seq), L=1(length)
+
+        /**
+         * True for the one header form this layer reads and writes: no connection id, 16-bit sequence number, length present.
+         * The AEAD covers the header as received (RFC 9147 section 4), so any other bits must not be read as this form.
+         */
+        fun isSupportedHeader(firstByte: Int): Boolean = (firstByte and 0xFC) == FIRST_BYTE_BASE
 
         /** True when [firstByte] is a DTLS 1.3 unified-header (bits 7-5 == 001), vs a legacy plaintext record. */
         fun isUnifiedHeader(firstByte: Int): Boolean = (firstByte and 0xE0) == 0x20

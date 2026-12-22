@@ -261,20 +261,29 @@ public class PureKotlinDtls(
                             val wait = (deadline - clock()).coerceAtLeast(Duration.ZERO)
                             selectWithTimer(wait) ?: break
                         }
-                    apply(pumped.step)
-                    // This loop is the last reader of an inbound record (see [releaseReceived]) — after
-                    // `apply`, deliberately, since `apply` puts this step's records on the wire.
-                    //
-                    // Safe because the engine keeps no VIEW of the datagram: a fragmented handshake
-                    // message is copied into the reassembler's own assembly buffer, every field the FSM
-                    // retains across calls (peer certificate, randoms, ECDHE point, HRR cookie) is stored
-                    // through `copyOf`, and decrypted application data is a fresh allocation from the AEAD
-                    // `open`, never an in-place view. Records the step emits are freshly encoded too.
-                    // Attributes read *within* the call are borrows over the datagram, which is exactly
-                    // why this waits until the step has been fully applied.
-                    pumped.consumed?.releaseReceived()
+                    try {
+                        apply(pumped.step)
+                    } finally {
+                        // This loop is the last reader of an inbound record (see [releaseReceived]) — after
+                        // `apply`, deliberately, since `apply` puts this step's records on the wire.
+                        //
+                        // Safe because the engine keeps no VIEW of the datagram: a fragmented handshake
+                        // message is copied into the reassembler's own assembly buffer, every field the FSM
+                        // retains across calls (peer certificate, randoms, ECDHE point, HRR cookie) is stored
+                        // through `copyOf`, and decrypted application data is a fresh allocation from the AEAD
+                        // `open`, never an in-place view. Records the step emits are freshly encoded too.
+                        // Attributes read *within* the call are borrows over the datagram, which is exactly
+                        // why this waits until the step has been fully applied.
+                        pumped.consumed?.releaseReceived()
+                    }
                     state = pumped.step.state
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // The last resort. This coroutine runs in the application's scope: what goes wrong here ends this session
+                // with a typed reason and nothing else.
+                established.completeExceptionally(dtlsFailure(DtlsFailureReason.Internal(e.message ?: e.toString()), e))
             } finally {
                 // Whatever ended us — established-then-closed, failure, or cancellation — the engine and
                 // its pooled scratch buffers are freed here, on the one coroutine that owns them.

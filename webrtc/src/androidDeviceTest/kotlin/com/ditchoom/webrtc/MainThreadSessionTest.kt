@@ -48,6 +48,7 @@ class MainThreadSessionTest {
         runBlocking {
             withTimeout(60.seconds) {
                 withContext(Main) {
+                    assertEquals(1, 1) // kotlin.test looks for its asserter in the files of the test
                     val before = StrictMode.getThreadPolicy()
                     StrictMode.setThreadPolicy(
                         StrictMode.ThreadPolicy

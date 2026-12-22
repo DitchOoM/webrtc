@@ -195,7 +195,7 @@ public class WebRtcHarnessScope internal constructor(
         val aliceNetwork = peerNetwork(net, profile?.let { NatSite(net, NAT_ALICE_PUBLIC, it, bufferFactory) })
         val bobNetwork = peerNetwork(net, profile?.let { NatSite(net, NAT_BOB_PUBLIC, it, bufferFactory) })
         val config =
-            PeerConnectionConfig(iceConfig = IceConfig(bufferFactory = counting), sctpConfig = SctpConfig(bufferFactory = counting))
+            PeerConnectionConfig.Default.withIce(IceConfig(bufferFactory = counting)).withSctp(SctpConfig(bufferFactory = counting))
 
         val offerer =
             NativePeerConnection(

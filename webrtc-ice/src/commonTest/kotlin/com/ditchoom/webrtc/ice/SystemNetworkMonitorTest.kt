@@ -1,9 +1,7 @@
-@file:OptIn(ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +19,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -186,15 +183,15 @@ class SystemNetworkMonitorTest {
         val local = assertNotNull(localInterfaceOrNull(NetworkId("eth0"), "fe80::1%eth0"), "a scoped literal is kept")
         assertEquals(NetworkId("eth0"), local.networkId)
         assertEquals(
-            SocketAddress.ofLiteral("fe80::1", 0).toTransportAddressOrNull(),
-            local.address.toTransportAddressOrNull(),
+            transportAddressOrNull("fe80::1", 0),
+            local.address,
             "…as the same address the candidate side would carry, zone removed",
         )
     }
 
     @Test
     fun an_unparseable_literal_is_skipped_rather_than_thrown() {
-        // SocketAddress.ofLiteral throws on a literal it cannot parse. One odd interface must cost that
+        // A literal that cannot be parsed must not throw. One odd interface must cost that
         // interface, not the enumeration of every other one on the host.
         assertNull(localInterfaceOrNull(NetworkId("odd"), "not-an-ip-literal"))
         assertNull(localInterfaceOrNull(NetworkId("odd"), "%eth0"))
@@ -253,7 +250,7 @@ class SystemNetworkMonitorTest {
         InterfaceSnapshot.Enumerated(
             ids.mapIndexed { index, id ->
                 // Port 0: enumerating interfaces tells you nothing about which ephemeral port ICE bound.
-                LocalInterface(NetworkId(id), SocketAddress.ofLiteral("10.0.0.${index + 1}", 0))
+                LocalInterface(NetworkId(id), checkNotNull(transportAddressOrNull("10.0.0.${index + 1}", 0)))
             },
         )
 
@@ -283,35 +280,5 @@ class SystemNetworkMonitorTest {
 
         const val WIFI = "wifi"
         const val CELLULAR = "cellular"
-    }
-}
-
-/**
- * Assert a snapshot really is this machine's interface table — shared by the common shape test above and
- * by the per-target fixtures that additionally pin down *which* branch their platform must take
- * (`jvmTest` / `nativeTest`), so the strict assertions live once.
- */
-internal fun assertRealInterfaceTable(snapshot: InterfaceSnapshot) {
-    val interfaces =
-        when (snapshot) {
-            is InterfaceSnapshot.Enumerated -> snapshot.interfaces
-            is InterfaceSnapshot.Unavailable -> fail("this platform enumerates interfaces, but reported ${snapshot.reason}")
-        }
-    assertTrue(interfaces.isNotEmpty(), "a running host has at least one up interface")
-    assertTrue(
-        interfaces.any { it.address.host == "127.0.0.1" || it.address.host == "::1" },
-        "loopback is deliberately kept — dropping an address ICE may have bound to invents a network change",
-    )
-    for (local in interfaces) {
-        assertTrue(local.networkId.value.isNotEmpty(), "every interface is identified by its OS name")
-        assertEquals(0, local.address.port, "an enumerated interface carries no meaningful port")
-        assertTrue(
-            '%' !in local.address.host,
-            "an RFC 4007 zone suffix would never match a candidate: ${local.address.host}",
-        )
-        assertNotNull(
-            local.address.toTransportAddressOrNull(),
-            "…and the literal must parse on the ICE side, or pathRidesOneOf could never match it: $local",
-        )
     }
 }

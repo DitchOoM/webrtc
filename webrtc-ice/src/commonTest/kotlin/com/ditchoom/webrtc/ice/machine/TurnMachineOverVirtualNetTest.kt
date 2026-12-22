@@ -62,7 +62,7 @@ private class RelayUser : DatagramMachine {
         mark: Ecn,
         now: Nanos,
     ) {
-        received += Arrival(from, on, payload.readByteArray(payload.remaining()))
+        received += Arrival(from, on, payload.readByteArray(payload.remaining()).copyOf())
     }
 
     override fun onPeerRefused(

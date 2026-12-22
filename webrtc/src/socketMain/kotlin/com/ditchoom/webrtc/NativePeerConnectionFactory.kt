@@ -30,8 +30,9 @@ import kotlinx.coroutines.CoroutineScope
  *
  * ## What it costs
  *
- * Each open session holds one thread of the platform's I/O pool, which sleeps while the session has nothing to do; the application's
- * own threads are never blocked. That is nothing on a phone and adds up on a server with thousands of sessions.
+ * Each open session holds one thread of the platform's I/O pool, which sleeps while the session has nothing to do. Everything a session
+ * does is done there, so [scope] may be the main thread's. That is nothing on a phone and adds up on a server with thousands of
+ * sessions.
  *
  * @param names whether this host is named or addressed. [config]'s own resolver and advertiser are used with [HostNames.Off] only.
  * @param offer [CandidateOffer.RelayedOnly] keeps every address of this host from the peer and needs a TURN server.

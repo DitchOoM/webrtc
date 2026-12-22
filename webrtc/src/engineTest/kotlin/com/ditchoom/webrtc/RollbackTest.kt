@@ -17,7 +17,7 @@ class RollbackTest {
     @Test
     fun aFirstOfferRolledBackEndsWhatItBeganAndTheSessionIsNewAgain() =
         runTest {
-            val p = TwoPeers(backgroundScope, testNet(), hostAt(ALICE, 4000), hostAt(BOB, 5000))
+            val p = TwoPeers(backgroundScope, testNet())
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer())
             testScheduler.runCurrent()
             assertEquals(listOf(4000), p.endsOf(ALICE))
@@ -26,7 +26,7 @@ class RollbackTest {
             assertEquals(PeerConnectionState.New, p.alice.connectionState.value)
             assertEquals(SignalingState.Stable, p.alice.signalingState.value)
 
-            // She can still be the answerer, on the same address.
+            // She can still be the answerer.
             p.negotiate(from = p.bob, to = p.alice)
             TwoPeers.connected(p.alice)
             TwoPeers.connected(p.bob)
@@ -48,10 +48,14 @@ class RollbackTest {
             assertEquals(listOf(5000), p.endsOf(BOB))
             assertEquals(listOf(4000), p.endsOf(ALICE))
             assertEquals("after", TwoPeers.echo(channel, "after"))
-            // An ordinary round afterwards is an ordinary round.
+            // Nothing of it is left over: the next round is a restart because alice still wants one, and moves both once.
             p.negotiate()
             assertEquals("again", TwoPeers.echo(channel, "again"))
-            assertEquals(listOf(5000), p.endsOf(BOB))
+            TwoPeers.connected(p.alice)
+            TwoPeers.connected(p.bob)
+            delay(1)
+            assertEquals(1, p.endsOf(BOB).size)
+            assertEquals(1, p.endsOf(ALICE).size)
         }
 
     /** The restart is agreed and has not nominated yet; the offer that is rolled back after it had nothing to do with it. */

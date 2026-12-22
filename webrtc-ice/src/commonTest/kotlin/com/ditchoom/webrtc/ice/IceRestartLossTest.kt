@@ -67,8 +67,8 @@ class IceRestartLossTest {
 
                         // The Wi-Fi→cellular flip: both sides restart, re-gather on the new interface, re-signal.
                         // Restart is a local event (not lossy); await it landing (state → New) before re-gathering.
-                        alice.post(IceEvent.Restart)
-                        bob.post(IceEvent.Restart)
+                        alice.post(IceEvent.Restart(IceGeneration.fresh()))
+                        bob.post(IceEvent.Restart(IceGeneration.fresh()))
                         assertNotNull(
                             withTimeoutOrNull(TIMEOUT) { alice.state.first { it is IceConnectionState.New } },
                             "alice restarts ($diag)",

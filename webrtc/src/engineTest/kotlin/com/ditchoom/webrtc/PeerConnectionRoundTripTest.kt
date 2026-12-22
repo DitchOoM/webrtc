@@ -120,7 +120,7 @@ class PeerConnectionRoundTripTest {
 
             val victim = alice.createDataChannel(DataChannelConfig(label = "s7/victim"))
             val keep = alice.createDataChannel(DataChannelConfig(label = "s7/keep"))
-            val victimId = victim.id
+            val victimId = victim.stream
             assertEquals("v0", echo(victim, "v0"), "the victim channel is live before the close")
             assertEquals("k0", echo(keep, "k0"), "its neighbour is live before the close")
 
@@ -132,7 +132,7 @@ class PeerConnectionRoundTripTest {
             // (2) The peer closed its half too — the only offerer-side evidence of that is the id coming
             // back, since our stack recycles one only after BOTH directions have been reset.
             val reopened = alice.createDataChannel(DataChannelConfig(label = "s7/reopen"))
-            assertEquals(victimId, reopened.id, "the closed stream id was handed back, so the peer reset its half")
+            assertEquals(victimId, reopened.stream, "the closed stream id was handed back, so the peer reset its half")
 
             // (3) …and the recycled id works on the wire: the peer accepted a fresh DCEP OPEN on it and
             // delivered its first ordered message rather than dropping SSN 0 as a duplicate of the old one.

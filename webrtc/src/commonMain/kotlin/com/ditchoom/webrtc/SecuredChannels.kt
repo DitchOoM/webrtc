@@ -22,7 +22,6 @@ import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
-import com.ditchoom.webrtc.sdp.Fingerprint
 
 /**
  * The proof that the peer on the wire holds the certificate its description promised (RFC 8827 section 6.5). Only [compare] makes
@@ -39,42 +38,19 @@ internal class VerifiedPeer private constructor() {
 
     companion object {
         fun compare(
-            promised: CertificateFingerprint,
+            promised: PromisedFingerprint.AnyOf,
             presented: CertificateFingerprint,
-        ): Comparison = if (promised == presented) Comparison.Same(VerifiedPeer()) else Comparison.Different
-    }
-}
-
-/** The peer's `a=fingerprint` as a digest that can be compared, or that there is none. */
-internal sealed interface PromisedFingerprint {
-    class Usable(
-        val digest: CertificateFingerprint,
-    ) : PromisedFingerprint
-
-    /** None was given, or it is not the SHA-256 of a certificate: the peer cannot be verified and is refused (RFC 8827). */
-    data object Missing : PromisedFingerprint
-
-    companion object {
-        private const val SHA256_HEX_DIGITS = 64
-
-        fun of(fingerprint: Fingerprint): PromisedFingerprint {
-            val hex = fingerprint.value.replace(":", "")
-            val usable =
-                fingerprint.hashFunction.equals("sha-256", ignoreCase = true) &&
-                    hex.length == SHA256_HEX_DIGITS &&
-                    hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-            return if (usable) Usable(CertificateFingerprint.ofHex(hex)) else Missing
-        }
+        ): Comparison = if (presented in promised.digests) Comparison.Same(VerifiedPeer()) else Comparison.Different
     }
 }
 
 /**
  * The layer between DTLS and the data channels, which are not there until the peer is verified: the first call from below compares
- * the certificate the handshake ended with against the one that was [promised], before a byte or a flush goes up. A peer that is
+ * the certificate the handshake ended with against the ones that were [promised], before a byte or a flush goes up. A peer that is
  * someone else gets nothing and is told nothing.
  */
 internal class VerifiedPeerGate(
-    private val promised: CertificateFingerprint,
+    private val promised: PromisedFingerprint.AnyOf,
     private val handshake: () -> DtlsState,
     private val open: (VerifiedPeer) -> DataChannelMachine,
 ) : DatagramMachine {
@@ -185,9 +161,9 @@ internal class SecuredSlot(
         if (stage != Stage.Waiting) return
         when (promised) {
             PromisedFingerprint.Missing -> fail(DtlsFailureReason.FingerprintMissing)
-            is PromisedFingerprint.Usable -> {
+            is PromisedFingerprint.AnyOf -> {
                 lateinit var dtls: DtlsMachine
-                val gate = VerifiedPeerGate(promised.digest, { dtls.state }) { open(it, role) }
+                val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
                 dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
                 stage = Stage.Running(role, dtls, gate)
             }

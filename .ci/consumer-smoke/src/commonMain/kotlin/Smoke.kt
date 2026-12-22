@@ -63,7 +63,7 @@ object Smoke {
         )
 
     /** The peer-connection config a consumer hands to a factory — defaults must be usable as published. */
-    fun peerConnectionConfig(): PeerConnectionConfig = PeerConnectionConfig()
+    fun peerConnectionConfig(): PeerConnectionConfig = PeerConnectionConfig.Default
 
     /** The data-channel shapes a consumer opens: reliable/ordered by default, and an unordered one. */
     fun dataChannelConfigs(): List<DataChannelConfig> =

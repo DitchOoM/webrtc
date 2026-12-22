@@ -84,7 +84,7 @@ class LoopClosesCompletelyTest {
                 Driven(
                     PayloadPeer(PeerKey.v4(1, 1), PeerKey.v4(2, 2)),
                     object : LoopEnding by LoopEnding.AtOnce {
-                        override fun failed(cause: Throwable) {
+                        override fun closingFailed(cause: Throwable) {
                             heard += "failed ${cause.message}"
                             if (Step.Failed in steps) error("failed")
                         }

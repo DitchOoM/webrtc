@@ -46,16 +46,15 @@ public fun nativePeerConnection(
     iceServers: List<IceServer> = emptyList(),
     offer: CandidateOffer = CandidateOffer.All,
     names: HostNames = HostNames.Published,
-    config: PeerConnectionConfig = PeerConnectionConfig(),
+    config: PeerConnectionConfig = PeerConnectionConfig.Default,
     bufferFactory: BufferFactory = networkBuffer(),
     network: IceNetwork = UdpIceNetwork(bufferFactory),
     onGatheringNotice: (IceGatheringNotice) -> Unit = {},
 ): NativePeerConnection {
     val oneFactory =
-        config.copy(
-            iceConfig = config.iceConfig.copy(bufferFactory = bufferFactory),
-            sctpConfig = config.sctpConfig.copy(bufferFactory = bufferFactory),
-        )
+        config
+            .withIce(config.iceConfig.copy(bufferFactory = bufferFactory))
+            .withSctp(config.sctpConfig.copy(bufferFactory = bufferFactory))
     val sessionNames = SessionNames(scope, network, bufferFactory)
     val session =
         NativePeerConnection(
@@ -66,9 +65,9 @@ public fun nativePeerConnection(
             config =
                 when (names) {
                     HostNames.Off -> oneFactory
-                    HostNames.ResolvedOnly -> oneFactory.copy(mdnsResolver = sessionNames, mdnsAdvertising = MdnsAdvertisePolicy.Disabled)
+                    HostNames.ResolvedOnly -> oneFactory.withMdnsResolver(sessionNames).withMdnsAdvertising(MdnsAdvertisePolicy.Disabled)
                     HostNames.Published ->
-                        oneFactory.copy(mdnsResolver = sessionNames, mdnsAdvertising = MdnsAdvertisePolicy.Advertise(sessionNames))
+                        oneFactory.withMdnsResolver(sessionNames).withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(sessionNames))
                 },
         )
     sessionNames.belongTo(session)

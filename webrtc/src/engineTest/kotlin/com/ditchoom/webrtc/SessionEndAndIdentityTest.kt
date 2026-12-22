@@ -83,7 +83,7 @@ class SessionEndAndIdentityTest {
             net.takeDown(addressOf("10.0.0.2", 5000))
             val at = currentTime
             p.alice.close()
-            assertEquals(PeerConnectionConfig().gracefulShutdownTimeout.inWholeMilliseconds, currentTime - at)
+            assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - at)
             assertEquals(PeerConnectionState.Closed, p.alice.connectionState.value)
         }
 
@@ -94,7 +94,7 @@ class SessionEndAndIdentityTest {
             val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
             val sent = async { assertFailsWith<SctpClosedException> { chat.send(DataChannelPayload.Text("secret")) } }
             val offered = async { p.bob.incomingDataChannels.toList() }
-            val other = PureKotlinDtls().localFingerprint.value
+            val other = List(32) { "5A" }.joinToString(":")
             p.negotiate { offer ->
                 offer.lines().joinToString("\r\n") { if (it.startsWith("a=fingerprint:")) "a=fingerprint:sha-256 $other" else it }
             }

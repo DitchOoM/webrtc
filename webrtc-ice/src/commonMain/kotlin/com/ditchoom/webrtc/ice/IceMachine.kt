@@ -71,8 +71,11 @@ public class IceMachine(
     /** The agent's connection state. */
     public val state: IceConnectionState get() = agent.state
 
-    /** The agent's own credentials, for the signaling that carries them to the peer. */
+    /** The credentials of the agent's newest generation, for the signaling that carries them to the peer. */
     public val localCredentials: IceCredentials get() = agent.localCredentials
+
+    /** Whether a [restart] waits for the peer's credentials. */
+    internal val hasProposal: Boolean get() = agent.hasProposal
 
     /** How many times the pair under [upper] changed, or the link under it changed its own route. */
     public val routeMoves: Int get() = outlet.moves
@@ -92,8 +95,12 @@ public class IceMachine(
     private var selected: Selected = Selected.None
     private var previous: Selected = Selected.None
 
-    public fun addLocalCandidate(candidate: IceCandidate) {
-        commands.addLast(IceEvent.AddLocalCandidate(candidate))
+    /** [generation] is the one of ours that gathered it; untagged means the newest. */
+    public fun addLocalCandidate(
+        candidate: IceCandidate,
+        generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) {
+        commands.addLast(IceEvent.AddLocalCandidate(candidate, generation))
     }
 
     public fun addRemoteCandidate(
@@ -108,27 +115,36 @@ public class IceMachine(
     }
 
     /**
-     * Begins an ICE restart (RFC 8445 section 9) and answers the new generation's credentials; data goes on over the selected pair
-     * until the new generation nominates. Unlike the other commands it is applied at once, after those given before it.
+     * Proposes an ICE restart to [generation] (RFC 8445 section 9, [IceEvent.Restart]) and answers its credentials; the peer's
+     * credentials, given next, make it the current one. Data goes on over the selected pair until the new generation nominates. Unlike
+     * the other commands it is applied at once, after those given before it.
      */
-    public fun restart(now: Nanos): IceCredentials = applyNow(IceEvent.Restart, now)
+    public fun restart(
+        now: Nanos,
+        generation: IceGeneration = IceGeneration.fresh(),
+    ): IceCredentials = applyNow(IceEvent.Restart(generation), now)
 
-    /** Abandons the generation a [restart] began and answers the credentials of the one it brings back. */
+    /** Withdraws the generation a [restart] proposed and answers the credentials of the current one. */
     public fun rollbackRestart(now: Nanos): IceCredentials = applyNow(IceEvent.RollbackRestart, now)
 
     private fun applyNow(
         event: IceEvent,
         now: Nanos,
     ): IceCredentials {
-        val instant = now.toInstant()
-        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
-        apply(agent.handle(event, instant))
+        applyCommands(now)
+        apply(agent.handle(event, now.toInstant()))
         return agent.localCredentials
     }
 
-    /** This generation has no local end and none is coming ([IceEvent.NoLocalEnds]). */
-    public fun noLocalEnds() {
-        commands.addLast(IceEvent.NoLocalEnds)
+    /** Applies the commands given so far now, instead of at the next flush. */
+    internal fun applyCommands(now: Nanos) {
+        val instant = now.toInstant()
+        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
+    }
+
+    /** [generation] of ours has no local end and none is coming ([IceEvent.NoLocalEnds]). */
+    public fun noLocalEnds(generation: CandidateGeneration = CandidateGeneration.Untagged) {
+        commands.addLast(IceEvent.NoLocalEnds(generation))
     }
 
     /** Whether a command waits for the next flush. */
@@ -311,7 +327,7 @@ public class IceMachine(
         now: Nanos,
     ): DatagramWake {
         val instant = now.toInstant()
-        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
+        applyCommands(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant))
         deliverVouched(now) // a candidate signalled since may be where they came from

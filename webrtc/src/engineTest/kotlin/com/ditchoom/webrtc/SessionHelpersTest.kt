@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
@@ -52,7 +51,7 @@ class SessionHelpersTest {
 
                     override val changes: Flow<List<LocalInterface>> = flow { awaitCancellation() }
                 }
-            val config = PeerConnectionConfig(iceRestartPolicy = IceRestartPolicy.OnNetworkChange(monitor))
+            val config = PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnNetworkChange(monitor))
             val pc = NativePeerConnection(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
             pc.start()
             testScheduler.runCurrent()
@@ -93,7 +92,7 @@ class SessionHelpersTest {
     fun aNameLookupThatThrowsIsReportedAndTheSessionGoesOn() =
         runTest {
             val app = App(this)
-            val config = PeerConnectionConfig(mdnsResolver = MdnsResolver { error("no responder") })
+            val config = PeerConnectionConfig.Default.withMdnsResolver(MdnsResolver { error("no responder") })
             val net = testNet()
             val pc = NativePeerConnection(app.scope, net, hostAt(ALICE, 4000), config = config)
             val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
@@ -113,7 +112,10 @@ class SessionHelpersTest {
     fun anAdvertiserThatThrowsIsReportedAndTheAddressIsNotToldInstead() =
         runTest {
             val app = App(this)
-            val config = PeerConnectionConfig(mdnsAdvertising = MdnsAdvertisePolicy.Advertise(MdnsAdvertiser { error("no group") }))
+            val config =
+                PeerConnectionConfig.Default.withMdnsAdvertising(
+                    MdnsAdvertisePolicy.Advertise(MdnsAdvertiser { error("no group") }),
+                )
             val pc = NativePeerConnection(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
             val told = ArrayList<String>()
             backgroundScope.launchCollect(pc, told)

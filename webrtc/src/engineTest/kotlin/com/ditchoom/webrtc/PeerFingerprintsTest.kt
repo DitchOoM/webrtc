@@ -40,7 +40,17 @@ class PeerFingerprintsTest {
         }
 
     @Test
-    fun theHashNameIsReadInAnyCase() = runTest { TwoPeers.connected(answered { offer, own -> offer.replace(own, own.replace("sha-256", "SHA-256")) }.bob) }
+    fun theHashNameIsReadInAnyCase() =
+        runTest {
+            TwoPeers.connected(
+                answered {
+                    offer,
+                    own,
+                    ->
+                    offer.replace(own, own.replace("sha-256", "SHA-256"))
+                }.bob,
+            )
+        }
 
     @Test
     fun aCertificateThatMatchesNoneIsAMismatch() =
@@ -72,7 +82,9 @@ class PeerFingerprintsTest {
             val p =
                 answered { offer, own ->
                     val moved =
-                        offer.lines().filter { l -> listOf("a=ice-ufrag", "a=ice-pwd", "a=fingerprint", "a=setup", "a=tls-id").any { l.startsWith(it) } }
+                        offer.lines().filter { l ->
+                            listOf("a=ice-ufrag", "a=ice-pwd", "a=fingerprint", "a=setup", "a=tls-id").any { l.startsWith(it) }
+                        }
                     offer
                         .lines()
                         .filter { it !in moved }
@@ -80,7 +92,8 @@ class PeerFingerprintsTest {
                         .replace("a=group:BUNDLE ", "a=group:BUNDLE audio ")
                         .replace(
                             "m=application",
-                            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:audio\r\n" + moved.joinToString("\r\n") + "\r\nm=application",
+                            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:audio\r\n" + moved.joinToString("\r\n") +
+                                "\r\nm=application",
                         ).also { check(own in it) }
                 }
             TwoPeers.connected(p.bob)

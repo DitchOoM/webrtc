@@ -58,8 +58,9 @@ public interface GatheringSink {
  * Gathers a session's local candidates, as the lowest layer of its stack: the machine the host drives. Above it is [ice].
  *
  * It opens an end per planned address, asks STUN servers through a [ReflexiveMachine], puts a [TurnMachine] with an end of its own
- * under ICE for each relay, and gives the agent every candidate that comes of it. Ends belong to an ICE generation: after a
- * [restart] the outgoing generation's stay open, because data still rides them, until the new one nominates (RFC 8445 section 9).
+ * under ICE for each relay, and gives the agent every candidate that comes of it. Ends belong to an ICE generation. A [restart]
+ * proposes one beside the current one, and [rollback] closes the ends it got; once the agent has put it in the current one's place, the
+ * outgoing generation's stay open for as long as data rides them (RFC 8445 section 9).
  *
  * Everything is called on the loop; the functions that take a host, between two turns.
  */
@@ -134,7 +135,11 @@ public class IceGatherer(
     /** Whether a generation may still get an end. */
     private enum class Supply { PlanAwaited, PlanCarriedOut, NothingLeftTold }
 
-    private class Generation {
+    private class Generation(
+        val round: GatheringRound,
+        val ufrag: Ufrag,
+    ) {
+        val tag: CandidateGeneration get() = CandidateGeneration.Tagged(ufrag)
         val hosts = ArrayList<TransportAddress>()
         val relays = ArrayList<Relay>()
         val lost = HashSet<TransportAddress>()
@@ -150,10 +155,23 @@ public class IceGatherer(
         ) : Outgoing
     }
 
+    /** The generation of a restart the peer has not answered yet. */
+    private sealed interface Proposed {
+        data object None : Proposed
+
+        class Made(
+            val generation: Generation,
+        ) : Proposed
+    }
+
     private val reflexive = ReflexiveMachine(ice, factory)
     private val bottom = Step(reflexive)
-    private var current = Generation()
+    private var current = Generation(GatheringRound(0), ice.localCredentials.ufrag)
+    private var proposed: Proposed = Proposed.None
     private var outgoing: Outgoing = Outgoing.None
+
+    /** Generations nothing rides any more, until their ends are closed between two turns. */
+    private val leaving = ArrayList<Generation>()
     private val returning = ArrayList<Relay>()
     private val preferences = HashMap<PeerKey, Int>()
 
@@ -161,60 +179,77 @@ public class IceGatherer(
     private val relayServers = HashMap<PeerKey, PeerKey>()
     private val interfacesSeen = HashMap<UByte, Int>()
 
-    /** What a plan asked for now is for. */
-    public var round: GatheringRound = GatheringRound(0)
-        private set
+    /** What a plan asked for now is for: the newest generation. */
+    public val round: GatheringRound get() = gathering().last().round
+
+    private var lastRound = GatheringRound(0)
 
     /** Whether [end] is open: a host end, or a relay the server still keeps for this session. */
-    public fun holds(end: TransportAddress): Boolean = generations().any { g -> end in g.hosts || g.relays.any { it.gives(end) } }
+    public fun holds(end: TransportAddress): Boolean = generations().any { it.holds(end) }
+
+    private fun Generation.holds(end: TransportAddress): Boolean = end in hosts || relays.any { it.gives(end) }
 
     private fun Relay.gives(end: TransportAddress): Boolean = (stage as? RelayStage.Given)?.relayed == end
 
+    /** The generations that may still get candidates, the newest last. */
+    private fun gathering(): List<Generation> =
+        when (val p = proposed) {
+            Proposed.None -> listOf(current)
+            is Proposed.Made -> listOf(current, p.generation)
+        }
+
     private fun generations(): List<Generation> =
         when (val o = outgoing) {
-            Outgoing.None -> listOf(current)
-            is Outgoing.Kept -> listOf(current, o.generation)
+            Outgoing.None -> gathering() + leaving
+            is Outgoing.Kept -> gathering() + leaving + o.generation
         }
 
     // ------------------------------------------------------------------------------------------------ between turns
 
     /** There is no plan for [asked]: the policy could not make one. */
     public fun gatherNothing(asked: GatheringRound) {
-        if (asked == round && current.supply == Supply.PlanAwaited) current.supply = Supply.PlanCarriedOut
+        awaiting(asked)?.supply = Supply.PlanCarriedOut
     }
+
+    /** The generation [asked] belongs to, or null when it is gone or has its plan. */
+    private fun awaiting(asked: GatheringRound): Generation? =
+        gathering().firstOrNull { it.round == asked && it.supply == Supply.PlanAwaited }
 
     /** Tells ICE, once per generation, when no end is open and none can come. */
     private fun tellWhenNothingIsLeft() {
-        val g = current
+        for (g in gathering()) tellWhenNothingIsLeft(g)
+    }
+
+    private fun tellWhenNothingIsLeft(g: Generation) {
         if (g.supply != Supply.PlanCarriedOut || g.hosts.any { it !in g.lost }) return
         if (g.relays.any { it.turn.state != TurnState.Released && it.turn.state !is TurnState.Failed }) return
         g.supply = Supply.NothingLeftTold
-        ice.noLocalEnds()
+        ice.noLocalEnds(g.tag)
     }
 
-    /** Opens what [plan] names, unless another restart overtook the plan made for [asked]. */
+    /** Opens what [plan] names, unless the generation it was made for ([asked]) is gone. */
     public fun gather(
         plan: GatherPlan,
         asked: GatheringRound,
         host: DatagramHost,
     ) {
-        if (asked != round) return
+        val generation = awaiting(asked) ?: return
         for (address in plan.hosts) {
             when (plan.offer) {
-                CandidateOffer.RelayedOnly -> openRelays(address, plan, host)
+                CandidateOffer.RelayedOnly -> openRelays(generation, address, plan, host)
                 CandidateOffer.All -> {
                     val local = openEnd(address, host) ?: continue
-                    current.hosts += local
+                    generation.hosts += local
                     val preference = nextPreference(local.ip)
                     preferences[local.toPeerKey()] = preference
-                    give(IceCandidate.host(local, localPreference = preference), plan.offer)
+                    give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
                     val stun = plan.stunServers.firstOrNull { it.ip.family == local.ip.family }
                     if (stun != null) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
-                    openRelays(local, plan, host)
+                    openRelays(generation, local, plan, host)
                 }
             }
         }
-        current.supply = Supply.PlanCarriedOut
+        generation.supply = Supply.PlanCarriedOut
         relink()
     }
 
@@ -234,14 +269,22 @@ public class IceGatherer(
         }
 
     private fun openRelays(
+        generation: Generation,
         beside: TransportAddress,
         plan: GatherPlan,
         host: DatagramHost,
     ) {
-        for (server in plan.turnServers) if (server.address.ip.family == beside.ip.family) openRelay(beside, server, plan.offer, host)
+        for (server in plan.turnServers) {
+            if (server.address.ip.family ==
+                beside.ip.family
+            ) {
+                openRelay(generation, beside, server, plan.offer, host)
+            }
+        }
     }
 
     private fun openRelay(
+        generation: Generation,
         beside: TransportAddress,
         server: TurnServer,
         offer: CandidateOffer,
@@ -252,42 +295,69 @@ public class IceGatherer(
         val turn = TurnMachine(step, local.toPeerKey(), server.address.toPeerKey(), server.username, server.password, factory)
         turn.allocate()
         relayServers[local.toPeerKey()] = server.address.toPeerKey()
-        current.relays += Relay(local, server.address, step, turn, offer)
-    }
-
-    /** Begins a new generation: [IceMachine.restart], with this generation's ends kept until the new one nominates. */
-    public fun restart(
-        host: DatagramHost,
-        now: Nanos,
-    ): IceCredentials {
-        when (outgoing) {
-            Outgoing.None -> outgoing = Outgoing.Kept(current)
-            // The generation in between never nominated, so nothing rides it.
-            is Outgoing.Kept -> discard(current, host, now)
-        }
-        current = Generation()
-        round = round.next()
-        return ice.restart(now)
+        generation.relays += Relay(local, server.address, step, turn, offer)
     }
 
     /**
-     * Abandons the generation a [restart] began; the one it was to replace is current again. An outgoing generation that never
-     * nominated is not brought back (the agent kept nothing of it), and then the new one stays.
+     * Proposes [generation] ([IceMachine.restart]); it gathers beside the current one. A proposal before it that the peer has not
+     * answered goes with its ends.
      */
+    public fun restart(
+        host: DatagramHost,
+        now: Nanos,
+        generation: IceGeneration = IceGeneration.fresh(),
+    ): IceCredentials {
+        withdraw(host, now)
+        lastRound = lastRound.next()
+        proposed = Proposed.Made(Generation(lastRound, generation.credentials.ufrag))
+        return ice.restart(now, generation)
+    }
+
+    /** Withdraws the generation a [restart] proposed, with its ends and its plan. The others were never touched. */
     public fun rollback(
         host: DatagramHost,
         now: Nanos,
     ): IceCredentials {
-        val kept = (outgoing as? Outgoing.Kept)?.generation ?: return ice.localCredentials
-        val before = ice.localCredentials
-        val credentials = ice.rollbackRestart(now)
-        if (credentials == before) return credentials
-        val abandoned = current
-        outgoing = Outgoing.None
-        current = kept
-        round = round.next()
-        discard(abandoned, host, now)
-        return credentials
+        withdraw(host, now)
+        return ice.rollbackRestart(now)
+    }
+
+    private fun withdraw(
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        ice.applyCommands(now)
+        settleAdoption()
+        val withdrawn = proposed as? Proposed.Made ?: return
+        proposed = Proposed.None
+        discard(withdrawn.generation, host, now)
+    }
+
+    /** Follows the agent: the proposed generation has become the current one when the agent's newest one is no longer a proposal. */
+    private fun settleAdoption() {
+        val made = proposed as? Proposed.Made ?: return
+        if (ice.hasProposal) return
+        val before = listOf(current) + listOfNotNull((outgoing as? Outgoing.Kept)?.generation)
+        current = made.generation
+        proposed = Proposed.None
+        // At most one of them carries data; the other never nominated, or has been replaced since.
+        val carrying = before.firstOrNull { it.carriesData() }
+        outgoing = if (carrying == null) Outgoing.None else Outgoing.Kept(carrying)
+        for (gone in before) if (gone !== carrying) discardLater(gone)
+    }
+
+    private fun Generation.carriesData(): Boolean =
+        when (val carrier = ice.path.carrier) {
+            DataCarrier.None -> false
+            is DataCarrier.Riding -> holds(carrier.pair.local.base)
+        }
+
+    private fun discardLater(generation: Generation) {
+        leaving += generation
+        sink.later { host, at ->
+            leaving -= generation
+            discard(generation, host, at)
+        }
     }
 
     /** Hands every relay back to its server; [isOver] when all have been answered or given up. */
@@ -412,14 +482,15 @@ public class IceGatherer(
 
     /** Turns what the layers below ICE learned in this flush into candidates and notices. */
     private fun settle(now: Nanos): DatagramWake {
+        settleAdoption()
         if (reflexive.hasAnswers) reflexive.drain(::onAnswer)
-        for (relay in current.relays) onRelay(relay)
+        for (generation in gathering()) for (relay in generation.relays) onRelay(relay, generation)
         val kept = outgoing
         if (kept is Outgoing.Kept) {
-            for (relay in kept.generation.relays) onRelay(relay)
-            if (ice.path is IcePath.Nominated) {
+            for (relay in kept.generation.relays) onRelay(relay, kept.generation)
+            if (!kept.generation.carriesData()) {
                 outgoing = Outgoing.None
-                sink.later { host, now -> discard(kept.generation, host, now) }
+                discardLater(kept.generation)
             }
         }
         return settleReturning(now)
@@ -453,22 +524,26 @@ public class IceGatherer(
     private fun onAnswer(answer: ReflexiveAnswer) {
         val local = answer.local.toTransportAddress()
         val server = answer.server.toTransportAddress()
-        if (local !in current.hosts) return
+        val generation = gathering().firstOrNull { local in it.hosts } ?: return
         when (answer) {
             // Seen from outside as it is: no translation on the way, and a second name for the host candidate (RFC 8445 section 5.1.3).
-            is ReflexiveAnswer.Mapped -> if (answer.mapped != local) give(serverReflexive(answer.mapped, local, server), CandidateOffer.All)
+            is ReflexiveAnswer.Mapped ->
+                if (answer.mapped != local) give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
             is ReflexiveAnswer.Missing -> sink.onNotice(IceGatheringNotice.ReflexiveUnavailable(local, server, answer.why))
         }
     }
 
-    private fun onRelay(relay: Relay) {
+    private fun onRelay(
+        relay: Relay,
+        generation: Generation,
+    ) {
         val refusals = relay.turn.refusals
         while (relay.refusalsTold < refusals.size) sink.onRelayRefusal(refusals[relay.refusalsTold++])
         val state = relay.turn.state
         val stage = relay.stage
         if (stage == RelayStage.Asked && state is TurnState.Allocated) {
             relay.stage = RelayStage.Given(state.relayed)
-            if (relay in current.relays) give(relayed(state.relayed, relay), relay.offer)
+            if (generation in gathering()) give(generation, relayed(state.relayed, relay), relay.offer)
         } else if (state is TurnState.Failed && (stage == RelayStage.Asked || stage is RelayStage.Given)) {
             relay.stage = RelayStage.Gone
             sink.onNotice(IceGatheringNotice.RelayUnavailable(relay.local, relay.server, state.why))
@@ -476,11 +551,12 @@ public class IceGatherer(
     }
 
     private fun give(
+        generation: Generation,
         candidate: IceCandidate,
         offer: CandidateOffer,
     ) {
-        ice.addLocalCandidate(candidate)
-        sink.onGathered(GatheredCandidate(candidate, ice.localCredentials.ufrag, offer))
+        ice.addLocalCandidate(candidate, generation.tag)
+        sink.onGathered(GatheredCandidate(candidate, generation.ufrag, offer))
     }
 
     private fun serverReflexive(

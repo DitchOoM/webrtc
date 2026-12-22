@@ -1,0 +1,169 @@
+package com.ditchoom.webrtc
+
+import com.ditchoom.webrtc.dtls.CertificateFingerprint
+import com.ditchoom.webrtc.ice.IceCredentials
+import com.ditchoom.webrtc.ice.IcePassword
+import com.ditchoom.webrtc.ice.Ufrag
+import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
+import com.ditchoom.webrtc.sdp.DataChannelSection
+import com.ditchoom.webrtc.sdp.Fingerprint
+import com.ditchoom.webrtc.sdp.MediaDescription
+import com.ditchoom.webrtc.sdp.SdpRejectReason
+import com.ditchoom.webrtc.sdp.SdpSection
+import com.ditchoom.webrtc.sdp.SessionDescription
+import com.ditchoom.webrtc.sdp.SetupRole
+import com.ditchoom.webrtc.sdp.TlsId
+import com.ditchoom.webrtc.sdp.TlsIdAttribute
+import com.ditchoom.webrtc.sdp.dataChannelSection
+import com.ditchoom.webrtc.sdp.fingerprints
+import com.ditchoom.webrtc.sdp.icePwd
+import com.ditchoom.webrtc.sdp.iceUfrag
+import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
+import com.ditchoom.webrtc.sdp.setup
+import com.ditchoom.webrtc.sdp.tlsId
+
+/** What a description of the peer's says about the session. Reading it changes nothing. */
+internal class PeerTerms private constructor(
+    val credentials: IceCredentials,
+    val setup: Declared<SetupRole>,
+    val tlsId: Declared<TlsId>,
+    val fingerprints: PeerFingerprints,
+    val messageLimit: Declared<PeerMessageLimit>,
+    /** The `a=candidate` values, which belong to the generation of [credentials] whatever they say themselves. */
+    val candidates: List<String>,
+) {
+    /** An attribute a description may leave out; what it then means is the reader's to say. */
+    sealed interface Declared<out T> {
+        data object Not : Declared<Nothing>
+
+        class As<T>(
+            val value: T,
+        ) : Declared<T>
+    }
+
+    /**
+     * Whether these terms come from an ICE restart of the peer's since [earlier]: it changes both the ufrag and the password
+     * (RFC 8445 section 9), so a description that repeats one of them is none.
+     */
+    fun restartSince(earlier: PeerTerms): Boolean =
+        credentials.ufrag != earlier.credentials.ufrag && credentials.password != earlier.credentials.password
+
+    /** These terms, with the tls-id of [earlier] where they give none: an absent one says nothing about the association (RFC 8842). */
+    fun after(earlier: PeerTerms): PeerTerms =
+        when (tlsId) {
+            is Declared.As -> this
+            Declared.Not -> PeerTerms(credentials, setup, earlier.tlsId, fingerprints, messageLimit, candidates)
+        }
+
+    companion object {
+        /** @throws SdpFormatException when there are no ICE credentials, which every description must have (RFC 9429 section 5.8.3). */
+        fun of(description: SessionDescription): PeerTerms {
+            val sections = description.transportSections()
+            return PeerTerms(
+                credentials = description.iceCredentials() ?: throw SdpFormatException(SdpRejectReason.MissingIceCredentials),
+                setup = declared(sections.firstNotNullOfOrNull { it.setup() }),
+                tlsId = declared(sections.firstNotNullOfOrNull { (it.tlsId() as? TlsIdAttribute.Present)?.tlsId }),
+                fingerprints = PeerFingerprints.of(sections.map { it.fingerprints() }.firstOrNull { it.isNotEmpty() }.orEmpty()),
+                messageLimit =
+                    // Of the data channel section only: another section says nothing about the association (RFC 8841 section 6).
+                    when (val section = description.dataChannelSection()) {
+                        DataChannelSection.Absent -> Declared.Not
+                        is DataChannelSection.Present -> Declared.As(section.media.maxMessageSizeAttribute().asPeerMessageLimit())
+                    },
+                candidates =
+                    sections
+                        .filterIsInstance<MediaDescription>()
+                        .map { it.candidates() }
+                        .firstOrNull { it.isNotEmpty() }
+                        .orEmpty(),
+            )
+        }
+
+        private fun <T : Any> declared(value: T?): Declared<T> = if (value == null) Declared.Not else Declared.As(value)
+    }
+}
+
+/**
+ * Where the transport of the data channel is described, nearest first: its own section; the first section of its bundle, which speaks
+ * for the ones bundled with it when they leave these lines out (RFC 9143 section 7.1.3); the session.
+ */
+private fun SessionDescription.transportSections(): List<SdpSection> {
+    val data =
+        when (val section = dataChannelSection()) {
+            is DataChannelSection.Present -> section.media
+            DataChannelSection.Absent -> mediaDescriptions.firstOrNull()
+        }
+    val mid = data?.mid()
+    val tagged = bundleGroups().firstOrNull { mid in it }?.firstOrNull()?.let(::mediaFor)
+    return listOfNotNull(data, tagged, this)
+}
+
+/** The ICE credentials of the data channel's transport, or null when one of the two is missing. */
+internal fun SessionDescription.iceCredentials(): IceCredentials? {
+    val sections = transportSections()
+    val ufrag = sections.firstNotNullOfOrNull { it.iceUfrag() } ?: return null
+    val password = sections.firstNotNullOfOrNull { it.icePwd() } ?: return null
+    return IceCredentials(Ufrag(ufrag), IcePassword(password))
+}
+
+/** The `a=setup` of the data channel's transport, or null when there is none. */
+internal fun SessionDescription.transportSetup(): SetupRole? = transportSections().firstNotNullOfOrNull { it.setup() }
+
+/**
+ * The `a=fingerprint` lines of a description (RFC 8122 section 5). Two are equal when they name the same digests, in any order and
+ * spelling; a changed set asks for a new DTLS association (RFC 8842 section 3.1).
+ */
+internal class PeerFingerprints private constructor(
+    private val lines: Set<Line>,
+) {
+    private data class Line(
+        val hash: String,
+        val digits: String,
+    )
+
+    /**
+     * What the peer's certificate is compared with. RFC 8122 section 5 has an endpoint take the lines of the hash function it prefers
+     * and match the certificate against any one of them. SHA-256 is the one the RFC prefers, WebRTC requires (RFC 8827 section 6.5) and
+     * this library computes; lines of other functions are not compared, and never count as a match.
+     */
+    val promised: PromisedFingerprint =
+        lines
+            .filter { it.hash == SHA_256 && it.digits.length == SHA_256_DIGITS && it.digits.all { d -> d in '0'..'9' || d in 'a'..'f' } }
+            .map { CertificateFingerprint.ofHex(it.digits) }
+            .toSet()
+            .let { if (it.isEmpty()) PromisedFingerprint.Missing else PromisedFingerprint.AnyOf(it) }
+
+    override fun equals(other: Any?): Boolean = other is PeerFingerprints && other.lines == lines
+
+    override fun hashCode(): Int = lines.hashCode()
+
+    companion object {
+        private const val SHA_256 = "sha-256"
+        private const val SHA_256_DIGITS = 64
+
+        fun of(fingerprints: List<Fingerprint>): PeerFingerprints =
+            PeerFingerprints(
+                fingerprints
+                    .map {
+                        Line(
+                            it.hashFunction.lowercase(),
+                            it.value
+                                .trim()
+                                .replace(":", "")
+                                .lowercase(),
+                        )
+                    }.toSet(),
+            )
+    }
+}
+
+/** What the peer's certificate must be, or that nothing usable was said about it. */
+internal sealed interface PromisedFingerprint {
+    /** One of these. */
+    class AnyOf(
+        val digests: Set<CertificateFingerprint>,
+    ) : PromisedFingerprint
+
+    /** No line, or none this library can compare: the peer cannot be verified and is refused (RFC 8827). */
+    data object Missing : PromisedFingerprint
+}

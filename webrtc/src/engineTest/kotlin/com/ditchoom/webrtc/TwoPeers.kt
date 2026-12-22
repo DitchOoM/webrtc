@@ -106,7 +106,12 @@ internal fun ufragOf(sdp: String): String = valueOf(sdp, "a=ice-ufrag:")
 internal fun valueOf(
     sdp: String,
     prefix: String,
-): String = sdp.lineSequence().first { it.startsWith(prefix) }.removePrefix(prefix).trim()
+): String =
+    sdp
+        .lineSequence()
+        .first { it.startsWith(prefix) }
+        .removePrefix(prefix)
+        .trim()
 
 internal fun CoroutineScope.launchCollect(
     from: NativePeerConnection,

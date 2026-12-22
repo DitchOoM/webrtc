@@ -1,6 +1,8 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.webrtc.sctp.StreamId
 import kotlinx.coroutines.flow.Flow
+import kotlin.jvm.JvmInline
 
 // The four small seam interfaces the data-channel layer was written against in buffer 6 (`buffer-flow`, retired
 // in buffer 7). Copied unchanged so the layer keeps its shape; whether the data channel should instead sit on
@@ -11,8 +13,6 @@ fun interface Sender<in T> {
     suspend fun send(message: T)
 
     suspend fun close() {}
-
-    val id: Long get() = 0L
 }
 
 /** Receives messages of type [T] as a cold flow. */
@@ -20,11 +20,24 @@ fun interface Receiver<out T> {
     fun receive(): Flow<T>
 }
 
+/** Which SCTP stream a connection has. */
+sealed interface ChannelStream {
+    /** No stream: the peer is not connected yet, or the channel ended before it got one. */
+    data object None : ChannelStream
+
+    /** [id], which the peer knows it by as well. */
+    @JvmInline
+    value class Open(
+        val id: StreamId,
+    ) : ChannelStream
+}
+
 /** Both directions of one stream. */
 interface Connection<T> :
     Sender<T>,
     Receiver<T> {
-    override val id: Long
+    /** The SCTP stream this connection runs on. */
+    val stream: ChannelStream
 
     override suspend fun close()
 }

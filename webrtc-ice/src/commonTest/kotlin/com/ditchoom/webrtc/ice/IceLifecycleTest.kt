@@ -67,8 +67,8 @@ class IceLifecycleTest {
             // A Wi-Fi→cellular flip: both sides restart, re-gather on the new interface, re-signal. Await
             // the restart landing (state → New) before reading the regenerated credentials, since Restart
             // is processed asynchronously on the driver loop.
-            alice.post(IceEvent.Restart)
-            bob.post(IceEvent.Restart)
+            alice.post(IceEvent.Restart(IceGeneration.fresh()))
+            bob.post(IceEvent.Restart(IceGeneration.fresh()))
             withTimeoutOrNull(TIMEOUT) { alice.state.first { it is IceConnectionState.New } }
             withTimeoutOrNull(TIMEOUT) { bob.state.first { it is IceConnectionState.New } }
             alice.bindHost("10.9.0.1", 4000) // the new interface

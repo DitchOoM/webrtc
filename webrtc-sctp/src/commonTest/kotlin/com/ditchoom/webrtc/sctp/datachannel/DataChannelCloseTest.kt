@@ -124,7 +124,7 @@ class DataChannelCloseTest {
             val (client, server) = connectedPair(31)
             val first = client.open(DataChannelConfig(label = "first"))
             server.acceptBidirectional()
-            assertEquals(0L, first.id, "an RFC 8832 §6 client opens on even ids")
+            assertEquals(ChannelStream.Open(StreamId(0)), first.stream, "an RFC 8832 §6 client opens on even ids")
 
             first.close()
             // Both halves: our reset acknowledged, AND the peer's reciprocal reset received. Only then is
@@ -133,7 +133,7 @@ class DataChannelCloseTest {
 
             val second = client.open(DataChannelConfig(label = "second"))
             val peerSecond = server.acceptBidirectional()
-            assertEquals(0L, second.id, "the closed id is reused rather than burning a fresh one")
+            assertEquals(ChannelStream.Open(StreamId(0)), second.stream, "the closed id is reused rather than burning a fresh one")
             assertTrue(client.recycledStreamIds.isEmpty(), "…and is no longer on offer once taken")
 
             // The reuse is real, not just bookkeeping: an ordered message on the recycled stream starts at
@@ -156,7 +156,7 @@ class DataChannelCloseTest {
             // recycle list is emptied by the open, so a third channel takes a fresh id.
             client.open(DataChannelConfig(label = "two"))
             val third = client.open(DataChannelConfig(label = "three"))
-            assertEquals(2L, third.id, "with the recycle list spent, allocation resumes where it left off")
+            assertEquals(ChannelStream.Open(StreamId(2)), third.stream, "with the recycle list spent, allocation resumes where it left off")
         }
 
     @Test

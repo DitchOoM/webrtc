@@ -61,7 +61,7 @@ class PeerConnectionMdnsPrivacyTest {
         runTest {
             val endpoint = MdnsEndpoint(backgroundScope, testNet())
 
-            val config = PeerConnectionConfig().withMulticastMdns(endpoint)
+            val config = PeerConnectionConfig.Default.withMulticastMdns(endpoint)
 
             assertSame(endpoint, config.mdnsResolver, "the resolver must be the endpoint itself")
             val advertise = assertIs<MdnsAdvertisePolicy.Advertise>(config.mdnsAdvertising)
@@ -186,9 +186,8 @@ class PeerConnectionMdnsPrivacyTest {
                 network = net,
                 gathering = hostAt(ALICE_IP, ALICE_PORT),
                 config =
-                    PeerConnectionConfig(
-                        mdnsAdvertising =
-                            if (advertise) MdnsAdvertisePolicy.Advertise(aliceMdns) else MdnsAdvertisePolicy.Disabled,
+                    PeerConnectionConfig.Default.withMdnsAdvertising(
+                        if (advertise) MdnsAdvertisePolicy.Advertise(aliceMdns) else MdnsAdvertisePolicy.Disabled,
                     ),
             )
         val bob =
@@ -196,7 +195,7 @@ class PeerConnectionMdnsPrivacyTest {
                 scope = scope,
                 network = net,
                 gathering = hostAt(BOB_IP, BOB_PORT),
-                config = PeerConnectionConfig(mdnsResolver = bobResolutions),
+                config = PeerConnectionConfig.Default.withMdnsResolver(bobResolutions),
             )
         // Bob's candidates flow to alice unconditionally; alice's are fed to bob by each test, because the
         // line alice publishes IS what those tests are about.

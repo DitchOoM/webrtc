@@ -22,7 +22,7 @@ public enum class DescriptionEndpoint {
  * (never rollback) and a non-null description, and a `Rollback` carries nothing because it needs nothing.
  */
 public sealed interface JsepEvent {
-    /** Set the **local** description: apply one, or roll the pending local offer back (RFC 8829 §4.1.8.2). */
+    /** Set the **local** description: apply one, or roll the pending offer back (RFC 9429 §4.1.10.2). */
     public sealed interface SetLocalDescription : JsepEvent {
         /** Apply a local offer/answer/provisional answer. */
         public data class Apply(
@@ -30,11 +30,14 @@ public sealed interface JsepEvent {
             public val description: SessionDescription,
         ) : SetLocalDescription
 
-        /** Discard the pending local offer, restoring the last stable pair. Carries no description. */
+        /**
+         * Discard the pending offer, whichever side made it, and restore the last stable pair: the effect is the same through either call
+         * (RFC 9429 §5.7). Carries no description.
+         */
         public data object Rollback : SetLocalDescription
     }
 
-    /** Set the **remote** description: apply one, or roll the pending remote offer back. */
+    /** Set the **remote** description: apply one, or roll the pending offer back. */
     public sealed interface SetRemoteDescription : JsepEvent {
         /** Apply a remote offer/answer/provisional answer. */
         public data class Apply(
@@ -42,7 +45,7 @@ public sealed interface JsepEvent {
             public val description: SessionDescription,
         ) : SetRemoteDescription
 
-        /** Discard the pending remote offer, restoring the last stable pair. Carries no description. */
+        /** The same as [SetLocalDescription.Rollback]. */
         public data object Rollback : SetRemoteDescription
     }
 
@@ -68,6 +71,12 @@ public sealed interface JsepOutput {
         public val to: SignalingState,
     ) : JsepOutput
 
+    /**
+     * A remote offer met our own unanswered one (glare), which was rolled back first, as the W3C's `setRemoteDescription` does. It
+     * comes before the outputs of the offer itself.
+     */
+    public data object LocalOfferRolledBack : JsepOutput
+
     /** The event was rejected; the state is unchanged. The reason is typed, never a string (directive #3). */
     public data class Rejected(
         public val error: JsepError,
@@ -85,6 +94,12 @@ public sealed interface JsepError {
 
     /** The session is [SignalingState.Closed]. */
     public data object SessionClosed : JsepError
+
+    /**
+     * A local description that this session's `createOffer` or `createAnswer` did not write, or wrote for a state that is over: its ICE
+     * credentials or its DTLS role are none it may announce now (RFC 9429 §5.5, W3C `InvalidModificationError`).
+     */
+    public data object NotOurDescription : JsepError
 }
 
 /**
@@ -152,16 +167,19 @@ public class JsepSession internal constructor(
         description: SessionDescription,
     ): List<JsepOutput> =
         onLegalEdge(endpoint, type.sdpType) { to ->
+            val glare = signalingState == SignalingState.HaveLocalOffer && to == SignalingState.HaveRemoteOffer
+            if (glare) localDescription = currentLocal
             // Commit the description effect before announcing the transition.
             when (endpoint) {
                 DescriptionEndpoint.Local -> localDescription = description
                 DescriptionEndpoint.Remote -> remoteDescription = description
             }
-            commit(to, JsepOutput.DescriptionApplied(endpoint, type))
+            val outputs = commit(to, JsepOutput.DescriptionApplied(endpoint, type))
+            if (glare) listOf(JsepOutput.LocalOfferRolledBack) + outputs else outputs
         }
 
     /**
-     * Discard the pending offer at [endpoint] (RFC 8829 §4.1.8.2). It takes no description because there
+     * Discard the pending offer (RFC 9429 §5.7), through either [endpoint]. It takes no description because there
      * is none to take: rollback restores ALL pending changes to the last stable snapshot — both sides, not
      * just the rolled-back one, and not to null.
      */
@@ -234,7 +252,10 @@ public class JsepSession internal constructor(
     public fun createAnswer(params: DataChannelParameters): SessionDescription = dataChannelDescription(params, sessionId, offerVersion++)
 
     private companion object {
-        /** The RFC 8829 §3.5.1 offer/answer transition table; null = not a legal edge. */
+        /**
+         * The offer/answer transition table (RFC 9429 §3.2) as the W3C's WebRTC 1.0 has it, which differs from the RFC in two places: a
+         * remote offer rolls back an unanswered local one, and nothing rolls back a provisional answer. null = not a legal edge.
+         */
         fun transitionTo(
             from: SignalingState,
             endpoint: DescriptionEndpoint,
@@ -267,7 +288,7 @@ public class JsepSession internal constructor(
                     }
                 SdpType.Rollback ->
                     when (from) {
-                        SignalingState.HaveLocalOffer, SignalingState.HaveLocalPrAnswer -> SignalingState.Stable
+                        SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer -> SignalingState.Stable
                         else -> null
                     }
             }
@@ -279,7 +300,8 @@ public class JsepSession internal constructor(
             when (type) {
                 SdpType.Offer ->
                     when (from) {
-                        SignalingState.Stable, SignalingState.HaveRemoteOffer -> SignalingState.HaveRemoteOffer
+                        SignalingState.Stable, SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer,
+                        -> SignalingState.HaveRemoteOffer
                         else -> null
                     }
                 SdpType.Answer ->
@@ -294,7 +316,7 @@ public class JsepSession internal constructor(
                     }
                 SdpType.Rollback ->
                     when (from) {
-                        SignalingState.HaveRemoteOffer, SignalingState.HaveRemotePrAnswer -> SignalingState.Stable
+                        SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer -> SignalingState.Stable
                         else -> null
                     }
             }

@@ -189,7 +189,7 @@ class IceConsentTerminalTest {
 
             // A restart installs a NEW generation with new credentials. The revoked one is not retained: RFC
             // 7675 forbids further transmission on its 5-tuple, so there is nothing for it to carry.
-            fixture.agent.post(IceEvent.Restart)
+            fixture.agent.post(IceEvent.Restart(IceGeneration.fresh()))
             withTimeoutOrNull(TIMEOUT) { fixture.agent.state.first { it is IceConnectionState.New } }
             assertEquals(IcePath.Unnominated, fixture.agent.path.value, "a revoked pair is never carried across a restart")
 

@@ -34,7 +34,7 @@ class GatheringNothingTest {
         runTest {
             val app = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val pc = NativePeerConnection(app, testNet(), IceGatheringPolicy { error("no such interface") })
-            pc.createOffer()
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
             assertIs<SessionDiagnostic.GatheringFailed>(pc.diagnostics.first())
@@ -48,7 +48,7 @@ class GatheringNothingTest {
             val net = testNet()
             net.refuses = { true }
             val pc = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", 4000))
-            pc.createOffer()
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
         }
@@ -57,7 +57,7 @@ class GatheringNothingTest {
     fun anEmptyPlanFailsTheSession() =
         runTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
-            pc.createOffer()
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
             assertEquals(noEnds, outcome(pc))
         }
 
@@ -67,7 +67,7 @@ class GatheringNothingTest {
             val net = testNet()
             val two = IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.1", 4000), addressOf("10.0.0.1", 4001))) }
             val pc = NativePeerConnection(backgroundScope, net, two)
-            pc.createOffer()
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
             pc.localIceCandidates.first()
             net.takeDown(addressOf("10.0.0.1", 4000))
             testScheduler.runCurrent()
@@ -120,7 +120,7 @@ class GatheringNothingTest {
             val channel = alice.createDataChannel(DataChannelConfig(label = "x"))
 
             alice.restartIce()
-            alice.createOffer()
+            negotiate(alice, bob)
             alice.connectionState.first { it is PeerConnectionState.Restarting }
             channel.send(DataChannelPayload.Text("during"))
             assertEquals("during", channel.receive().first().contentAsString(), "the old pair still carries data")

@@ -62,7 +62,10 @@ class DtlsReplayWindowTest {
         val (client, server) = establishedPair(dtls13)
         val wires = (0 until 3).map { bytesOf(client.send(copy(byteArrayOf(it.toByte())), epoch).records.single()) }
         // delivered 2, 0, 1, then 1 again
-        val got = listOf(2, 0, 1, 1).map { i -> server.onDatagram(copy(wires[i]), epoch).applicationData.map { bytesOf(it).single().toInt() } }
+        val got =
+            listOf(2, 0, 1, 1).map { i ->
+                server.onDatagram(copy(wires[i]), epoch).applicationData.map { bytesOf(it).single().toInt() }
+            }
         assertEquals(listOf(listOf(2), listOf(0), listOf(1), emptyList()), got)
     }
 

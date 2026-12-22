@@ -53,6 +53,7 @@ internal class Dtls13RecordProtection private constructor(
 
     // Highest full sequence number successfully opened, for wire-seq reconstruction (RFC 9147 §4.2.2).
     private var highestOpenedSeq = -1L
+    private val replay = ReplayWindow()
 
     /** A decrypted record: the real [contentType] (handshake/app/alert/ack) and its [content]. */
     class Opened(
@@ -149,6 +150,11 @@ internal class Dtls13RecordProtection private constructor(
                 nonce.freeIfNeeded()
                 ctTag.freeIfNeeded()
             }
+        // Only an authenticated record may move the window (RFC 9147 section 4.5.1); a replay is dropped like a bad tag.
+        if (!replay.accept(fullSeq)) {
+            inner.freeIfNeeded()
+            return null
+        }
         if (fullSeq > highestOpenedSeq) highestOpenedSeq = fullSeq
         return stripInnerPlaintext(inner)
     }

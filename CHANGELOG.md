@@ -65,6 +65,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   device met it on many first connections.
 - **The handshake begins on the first pair that has answered a check**, half a round trip before one is nominated (RFC 8445 section 12.1). If another
   one is nominated, it goes on there. `Connected` still waits for the nomination.
+- **A `close()` is no longer reported as `SessionDiagnostic.InternalFailure`.** Each one was.
 - **A lost COOKIE ACK holds nothing up**: data or an acknowledgement from the peer says the same.
 - **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
   sooner and need one relay instead of two.

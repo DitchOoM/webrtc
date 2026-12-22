@@ -16,7 +16,7 @@ internal class WaitingChannels {
 
     /** Opens on [wire] what waits and what still comes, until [end]. */
     suspend fun bindTo(wire: ChannelsOnWire) {
-        for (channel in waiting) channel.open(wire)
+        while (true) (waiting.receiveCatching().getOrNull() ?: return).open(wire)
     }
 
     /** [end] is written before the queue is closed, so whoever finds it closed finds the reason as well. */

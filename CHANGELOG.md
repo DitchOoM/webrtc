@@ -35,6 +35,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
   description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`), and so is one without a fingerprint that could
   be checked (`SdpRejectReason.NoUsableFingerprint`). Nothing has changed then, and a session that carries data goes on.
+- **One pair that falls silent no longer holds up a session that has others.** The controlling side nominates the next best pair when a
+  nomination gets no answer for 1.5 s, and both sides use the best nominated pair that answers. A session whose pairs worked but whose
+  nominations were never answered fails with `IceFailureReason.NoPairNominated`.
 - What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.
   Everything a session runs ends with `close()`.
 

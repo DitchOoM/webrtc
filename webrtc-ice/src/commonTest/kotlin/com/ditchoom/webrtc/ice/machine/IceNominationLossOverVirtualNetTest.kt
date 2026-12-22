@@ -6,6 +6,8 @@ import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.IceConnectionState
+import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -47,5 +49,130 @@ class IceNominationLossOverVirtualNetTest : IceWorlds() {
     @Test
     fun everyFourthOfTheFirstTwentyFourLostStillEndsInACompletedControllingAgent() {
         lose({ it < 24 && it % 4 == 3 }, "every fourth lost")
+    }
+
+    private enum class Dead { BothWays, FromAlice, FromBob }
+
+    /**
+     * Two links each, of which the first ones reach only each other and so do the second ones. The first pair is the better one; of its
+     * datagrams those in [silent] are lost, when they go the way that is [dead].
+     */
+    private fun withASilentBestPair(
+        silent: IntRange,
+        dead: Dead,
+    ): World {
+        val w = world(listOf(a, v4(1, 1, 4000)), listOf(b, v4(1, 2, 5000)), latencyMillis = 1)
+        var seen = 0
+        w.net.dropRule =
+            VirtualDatagramNet.DropRule { from, to, _ ->
+                val best = from == a.toPeerKey() && to == b.toPeerKey() || from == b.toPeerKey() && to == a.toPeerKey()
+                val crossed = (from.ipv4 shr 8) != (to.ipv4 shr 8)
+                when {
+                    crossed -> true
+                    !best -> false
+                    seen++ !in silent -> false
+                    else ->
+                        when (dead) {
+                            Dead.BothWays -> true
+                            Dead.FromAlice -> from == a.toPeerKey()
+                            Dead.FromBob -> from == b.toPeerKey()
+                        }
+                }
+            }
+        return w
+    }
+
+    private val a = v4(0, 1, 4000)
+    private val b = v4(0, 2, 5000)
+
+    /**
+     * Wherever in its check and its nomination the best pair dies, the agents meet on the other one, and stay there. When both have it in
+     * use by then it is consent that ends it (RFC 7675), and only a restart helps.
+     */
+    @Test
+    fun aPairThatFallsSilentDoesNotHoldUpTheOthers() {
+        var inUse = 0
+        for (dead in Dead.entries) {
+            for (alive in 0 until 8) {
+                val label = "dead $dead after $alive datagrams"
+                val w = withASilentBestPair(alive..Int.MAX_VALUE, dead)
+                val met = w.run(limit = 10_000) { w.alice.selected != null && w.bob.selected != null }
+                assertTrue(met, "$label: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                if (w.alice.selected!!
+                        .local.base == a &&
+                    w.bob.selected!!
+                        .local.base == b
+                ) {
+                    inUse++
+                    continue
+                }
+                w.runFor(90_000)
+                assertTrue(w.bothConnected(), "$label, later: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                assertEquals(
+                    v4(1, 1, 4000),
+                    w.alice.selected!!
+                        .local.base,
+                    label,
+                )
+                assertEquals(
+                    v4(1, 2, 5000),
+                    w.bob.selected!!
+                        .local.base,
+                    label,
+                )
+            }
+        }
+        assertTrue(inUse < 12, "$inUse of 24 were in use already")
+    }
+
+    /** It comes back while the other one is being nominated or has been: whichever nomination arrives first, both end on the same pair. */
+    @Test
+    fun aNominationThatArrivesLateAfterAllLeavesBothOnTheSamePair() {
+        var late = 0
+        for (dead in Dead.entries) {
+            for (alive in 0 until 8) {
+                for (lost in 1..14) {
+                    val label = "dead $dead after $alive datagrams, for $lost"
+                    val w = withASilentBestPair(alive until alive + lost, dead)
+                    val met = w.run(limit = 10_000) { w.alice.selected != null && w.bob.selected != null }
+                    assertTrue(met, "$label: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                    if (w.alice.selected!!
+                            .local.base == a &&
+                        w.bob.selected!!
+                            .local.base == b
+                    ) {
+                        continue // it came back in time
+                    }
+                    late++
+                    w.runFor(90_000)
+                    assertTrue(w.bothConnected(), "$label, later: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                    assertEquals(
+                        w.alice.selected!!
+                            .local.base,
+                        w.bob.selected!!
+                            .remote.address,
+                        label,
+                    )
+                    assertEquals(
+                        w.bob.selected!!
+                            .local.base,
+                        w.alice.selected!!
+                            .remote.address,
+                        label,
+                    )
+                }
+            }
+        }
+        assertTrue(late > 50, "$late were late")
+    }
+
+    /** Pairs worked, and what was missing is the answer to every nomination: that is what the failure says, at the one that nominates. */
+    @Test
+    fun aSessionWithWorkingPairsAndNoAnswerToItsNominationsSaysSo() {
+        val w = world(listOf(a), listOf(b), latencyMillis = 1)
+        var toldByBob = 0
+        w.net.dropRule = VirtualDatagramNet.DropRule { from, _, _ -> from == b.toPeerKey() && toldByBob++ >= 2 }
+        assertTrue(w.run(limit = 60_000) { w.alice.machine.state is IceConnectionState.Failed }, "${w.alice.machine.state}")
+        assertEquals(IceConnectionState.Failed(IceFailureReason.NoPairNominated(1)), w.alice.machine.state)
     }
 }

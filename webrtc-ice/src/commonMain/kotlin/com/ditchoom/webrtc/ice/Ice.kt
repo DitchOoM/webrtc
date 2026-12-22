@@ -94,6 +94,20 @@ public sealed interface CandidateDiscardReason {
 public sealed interface IceFailureReason {
     public data object NoCandidatePairs : IceFailureReason
 
+    /**
+     * [workingPairs] pairs were there whose checks were answered, and none came into use: the controlling agent, which chooses one (RFC 8445
+     * section 8.1.1), got no answer to any of its nominations, or did not nominate.
+     */
+    public class NoPairNominated(
+        public val workingPairs: Int,
+    ) : IceFailureReason {
+        override fun equals(other: Any?): Boolean = other is NoPairNominated && other.workingPairs == workingPairs
+
+        override fun hashCode(): Int = workingPairs
+
+        override fun toString(): String = "NoPairNominated(workingPairs=$workingPairs)"
+    }
+
     /** This side has no local candidate and none is coming: nothing could be opened, or everything that was is gone. */
     public data object NoLocalCandidates : IceFailureReason
 

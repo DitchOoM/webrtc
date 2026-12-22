@@ -70,6 +70,9 @@ public interface ChannelListener {
     /** Where the machine writes how much the channel has queued. */
     public val bufferedAmount: MutableStateFlow<BufferedAmount>
 
+    /** What was sent on the channel before it was open. */
+    public val waiting: WaitingMessages
+
     public fun onOpened(connection: DataChannelConnection)
 
     /**

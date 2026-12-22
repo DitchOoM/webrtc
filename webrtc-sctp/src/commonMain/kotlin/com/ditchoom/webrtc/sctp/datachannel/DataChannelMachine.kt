@@ -8,14 +8,12 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.DecodedText
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.readText
-import com.ditchoom.buffer.writeText
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
@@ -347,8 +345,15 @@ public class DataChannelMachine internal constructor(
         val payload = d.payload
         if (closed || from != peer || on != local) return
         this.now = now.toInstant()
+        begin() // so that an INIT which is there already is answered for the association we begin ourselves
         apply(association.handle(SctpEvent.DatagramReceived(payload), this.now))
         afterEvent()
+    }
+
+    private fun begin() {
+        if (started) return
+        started = true
+        apply(association.handle(SctpEvent.Associate, now))
     }
 
     override fun onPeerRefused(
@@ -395,10 +400,7 @@ public class DataChannelMachine internal constructor(
             known = { apply(association.handle(SctpEvent.PacketLimit(SctpPacketLimit.Bytes(it.toIntOrThrow())), this.now)) },
             unknown = {},
         )
-        if (!started) {
-            started = true
-            apply(association.handle(SctpEvent.Associate, this.now))
-        }
+        begin()
         while (!closed) {
             val command = inbox.tryReceive().getOrNull() ?: break
             try {
@@ -450,17 +452,7 @@ public class DataChannelMachine internal constructor(
     private fun onCommand(command: Command) {
         when (command) {
             is OpenCommand -> onOpenCommand(command)
-            is SendCommand ->
-                if (mayBeSent(command)) {
-                    awaitingRoom.removeAll { it.isWithdrawn }
-                    if (awaitingRoom.isEmpty() &&
-                        association.bufferedBytes <= highWaterBytes
-                    ) {
-                        hand(command)
-                    } else {
-                        awaitingRoom.addLast(command)
-                    }
-                }
+            is SendCommand -> onSendCommand(command)
             is CloseChannelCommand -> onCloseChannel(command.streamId)
             is MessageConsumedCommand -> apply(association.handle(SctpEvent.MessageConsumed(command.receipt), now))
             is PeerMessageLimitCommand -> peerMessageLimit = command.limit
@@ -468,10 +460,16 @@ public class DataChannelMachine internal constructor(
         }
     }
 
+    private fun onSendCommand(command: SendCommand) {
+        if (!mayBeSent(command)) return
+        awaitingRoom.removeAll { it.isWithdrawn }
+        if (awaitingRoom.isEmpty() && association.bufferedBytes <= highWaterBytes) hand(command) else awaitingRoom.addLast(command)
+    }
+
     /** Whether [command]'s message can still go out; if not, its caller is told. */
     private fun mayBeSent(command: SendCommand): Boolean {
         // An association that shuts down takes no more messages (RFC 4960 section 9.2), and neither does one that has.
-        if (association.state != SctpAssociationState.Established) {
+        if (!association.takesMessages) {
             failCommand(command, AssociationEnd.InOrder)
             return false
         }
@@ -521,7 +519,7 @@ public class DataChannelMachine internal constructor(
      */
     private fun sendWhatHasRoom() {
         if (awaitingRoom.isEmpty()) return
-        if (association.state != SctpAssociationState.Established) return failWaiting(AssociationEnd.InOrder)
+        if (!association.takesMessages) return failWaiting(AssociationEnd.InOrder)
         if (association.bufferedBytes > lowWaterBytes) return
         while (!closed && association.bufferedBytes <= highWaterBytes) {
             val command = awaitingRoom.removeFirstOrNull() ?: return
@@ -637,7 +635,7 @@ public class DataChannelMachine internal constructor(
                 }
             }
         }
-        if (association.state == SctpAssociationState.Established) {
+        if (association.takesMessages) {
             dispatchOpen(command)
         } else {
             pendingOpens.addLast(command)
@@ -668,7 +666,7 @@ public class DataChannelMachine internal constructor(
             refuseOpen(command, DataChannelOpenRefusal.StreamIdOutsideNegotiatedRange(id, capacity))
             return
         }
-        command.listener.onOpened(registerChannel(id, command.config, ChannelProvenance.OutOfBand, command.listener))
+        beginChannel(registerChannel(id, command.config, ChannelProvenance.OutOfBand, command.listener))
     }
 
     private fun dispatchInBandOpen(command: OpenCommand) {
@@ -706,7 +704,21 @@ public class DataChannelMachine internal constructor(
             reliability = Reliability.Reliable,
             payload = open.encode(bufferFactory),
         )
-        command.listener.onOpened(connection)
+        beginChannel(connection)
+    }
+
+    private val notYetOpen = ArrayList<DataChannelConnection>()
+
+    /** Sends what waited for the channel. Its listener hears that it is open when the association is up. */
+    private fun beginChannel(connection: DataChannelConnection) {
+        connection.listener.waiting.handOver { onSendCommand(it.on(connection)) }
+        if (association.state == SctpAssociationState.Established) connection.listener.onOpened(connection) else notYetOpen += connection
+    }
+
+    private fun tellOpened() {
+        val opened = notYetOpen.toList()
+        notYetOpen.clear()
+        for (connection in opened) if (channels[connection.streamId] === connection) connection.listener.onOpened(connection)
     }
 
     // How many outgoing streams the association negotiated, as a plain count. `NotNegotiated` becomes zero
@@ -880,9 +892,8 @@ public class DataChannelMachine internal constructor(
 
     private fun onStateChanged(state: SctpAssociationState) {
         _state.value = state
-        if (state == SctpAssociationState.Established) {
-            while (pendingOpens.isNotEmpty()) dispatchOpen(pendingOpens.removeFirst())
-        }
+        if (association.takesMessages) while (pendingOpens.isNotEmpty()) dispatchOpen(pendingOpens.removeFirst())
+        if (state == SctpAssociationState.Established) tellOpened()
         if (state == SctpAssociationState.Closed) {
             // An association that failed has said so before ([SctpOutput.Aborted]). This one has shut down, for which every message was
             // acknowledged first.
@@ -1034,49 +1045,13 @@ public class DataChannelMachine internal constructor(
         channel: DataChannelConnection,
         message: DataChannelPayload,
     ) {
-        // The wire form of the message, and whether WE allocated it (and therefore owe it a release).
-        // A Text is always encoded here — one UTF-8 encode per send, with the stack's injected factory,
-        // so no caller has to allocate to send a string. A Binary is the application's own buffer and is
-        // borrowed, never freed here.
-        // The size the RFC 8841 §6 gate measures, taken from the MESSAGE rather than from its encoding:
-        // an empty one rides a marker byte the peer's ceiling does not count, and this is the same number
-        // a caller can pre-check with `DataChannelPayload.wireByteCount`. That it equals what the encoder
-        // actually wrote for a Text is asserted, not assumed — see Utf8ByteCountTest. Read BEFORE the
-        // encode, because it is also what sizes the encode's buffer exactly.
-        val wireByteCount = message.wireByteCount
-
-        val encoded: ReadBuffer
-        val encodedIsOurs: Boolean
-        when (message) {
-            is DataChannelPayload.Binary -> {
-                encoded = message.bytes
-                encodedIsOurs = false
-            }
-            is DataChannelPayload.Text -> {
-                encoded = encodeUtf8(message.text, wireByteCount)
-                encodedIsOurs = true
-            }
-        }
-        val empty = encoded.remaining() == 0
-        val ppid =
-            when (message) {
-                is DataChannelPayload.Binary ->
-                    if (empty) PayloadProtocolId.WebRtcBinaryEmpty else PayloadProtocolId.WebRtcBinary
-                is DataChannelPayload.Text ->
-                    if (empty) PayloadProtocolId.WebRtcStringEmpty else PayloadProtocolId.WebRtcString
-            }
-        // SCTP DATA must carry ≥ 1 byte; an empty application message rides a single 0x00 with an
-        // empty-marker PPID (RFC 8831 §6.6), stripped back to empty on delivery.
-        val payload = if (empty) singleZeroByte() else encoded
+        val outgoing = OutgoingMessage.of(message, bufferFactory)
         try {
-            send(channel, ppid, payload, wireByteCount)
+            send(channel, outgoing.ppid, outgoing.payload, outgoing.wireByteCount)
         } finally {
             // By now the association has either encoded the payload into its wire packets or will never read it, and holds no view of it
             // either way, also when the caller was cancelled (see [SendCommand]).
-            // Release only what this function allocated: the marker byte, and a Text's encoding. A Binary's
-            // buffer belongs to the application.
-            if (empty) payload.freeIfNeeded()
-            if (encodedIsOurs && !empty) encoded.freeIfNeeded()
+            outgoing.release()
         }
     }
 
@@ -1110,9 +1085,7 @@ public class DataChannelMachine internal constructor(
         wireByteCount: Long,
         streamId: StreamId = channel.streamId,
     ) {
-        val config = channel.config
-        val options = SctpSendOptions(streamId, ppid, delivery = config.delivery, reliability = config.reliability)
-        val command = SendCommand(channel, options, payload, wireByteCount)
+        val command = SendCommand(channel, channel.options(ppid, streamId), payload, wireByteCount)
         if (!offer(command)) throw SctpClosedException(ChannelEnding.AssociationOver(endOrInOrder()))
         stall.turnAway(command.claim)
         command.await()
@@ -1140,37 +1113,6 @@ public class DataChannelMachine internal constructor(
     /** On the loop: there is a way to the peer again. */
     public fun resume() {
         stall.end()
-    }
-
-    /**
-     * UTF-8 encode a text message with the stack's injected factory (directive #6 — no ambient allocator),
-     * sized to [sizeBytes] — the caller's already-computed `DataChannelPayload.wireByteCount`.
-     *
-     * Taking the size rather than deriving one is what makes this exact. It sized itself
-     * `text.length * maxBytesPerChar` — **four times** the char count — and then hid the excess behind
-     * `setLimit` rather than returning it, so a 64 KiB text message took a 256 KiB chunk to send 64 KiB.
-     * On a pooled factory that is the chunk size the pool actually hands out, held for the whole send.
-     *
-     * Safe because `wireByteCount` and [Utf8.Lenient] agree **exactly**, on every target, which
-     * `Utf8ByteCountTest` asserts against the encoder itself. That is stronger than what this could claim
-     * before buffer 6.30.0, when the best available was "never under-states": `writeText` threw on the
-     * JVM for an unpaired surrogate where a `TextEncoder`-backed target substituted U+FFFD, so a text
-     * message carrying one — reachable from any application `send(Text(…))` — failed the send on one
-     * platform and succeeded on another. [Utf8.Lenient] substitutes everywhere, so all four targets now
-     * put the same bytes on the wire, and the allocation is exact rather than merely sufficient.
-     */
-    private fun encodeUtf8(
-        text: CharSequence,
-        sizeBytes: Long,
-    ): ReadBuffer {
-        if (text.isEmpty()) return ReadBuffer.EMPTY_BUFFER
-        val scratch = bufferFactory.allocate(sizeBytes.toInt().bytes, ByteOrder.BIG_ENDIAN)
-        scratch.writeText(text, Utf8.Lenient)
-        // `resetForRead` is flip — limit becomes the position the write left — so the exact agreement
-        // above is what makes the buffer's window the encoded text and nothing else. No trailing
-        // `setLimit` is needed to trim an over-allocation, because there no longer is one.
-        scratch.resetForRead()
-        return scratch
     }
 
     /**
@@ -1267,6 +1209,7 @@ public class DataChannelMachine internal constructor(
         for (connection in channels.values + closing.values) connection.end(ChannelEnding.AssociationOver(end))
         channels.clear()
         closing.clear()
+        notYetOpen.clear()
         // Data that never reached a channel — its stream was never OPENed, so no application has a
         // reference to it and this is its last reader. Anything already `deliver`ed is deliberately NOT
         // touched: closing a channel's flow still emits what is buffered in it, so those messages are the
@@ -1323,14 +1266,6 @@ public class DataChannelMachine internal constructor(
             ShutdownCommand,
             -> Unit
         }
-    }
-
-    private fun singleZeroByte(): ReadBuffer {
-        val buf = bufferFactory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
-        buf.writeByte(0)
-        buf.resetForRead()
-        buf.setLimit(1)
-        return buf
     }
 
     private fun isEmptyPpid(ppid: PayloadProtocolId): Boolean =

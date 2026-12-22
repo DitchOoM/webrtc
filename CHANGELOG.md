@@ -51,6 +51,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
   the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
+- **The first message arrives one round trip sooner.** What was sent on a channel before the connection is up, and the channel's own beginning, go in
+  the packet of the SCTP handshake that has room for them (RFC 9260 section 5.1). It needs nothing from the peer.
+- **A lost COOKIE ACK holds nothing up**: data or an acknowledgement from the peer says the same.
 - **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
   sooner and need one relay instead of two.
 - **Data counts only from an address the peer has shown to be its own**, with a check or an answer that verified (RFC 8445 section 12). An address

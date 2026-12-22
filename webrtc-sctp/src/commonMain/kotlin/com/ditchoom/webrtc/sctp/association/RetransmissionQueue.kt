@@ -304,6 +304,14 @@ internal class RetransmissionQueue(
         outstandingBytes += data.bytes
     }
 
+    /** What was sent and is not acknowledged, in TSN order. */
+    fun inFlight(): List<OutstandingData> = outstanding.values.filter { it.txState == TxState.InFlight }
+
+    /** Goes out once more while it still counts as in flight: an answer does not say which of the two it is for (Karn's algorithm). */
+    fun markSentAgain(data: OutstandingData) {
+        data.rttOrigin = RttOrigin.Ambiguous
+    }
+
     /**
      * Chunks currently marked for retransmit, in TSN send order — the caller ([SctpAssociation.trySend])
      * sends them **paced by cwnd** (RFC 4960 §6.3.3 E3: the collapsed cwnd bounds how much of the lost

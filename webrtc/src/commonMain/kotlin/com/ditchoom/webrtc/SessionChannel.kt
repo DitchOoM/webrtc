@@ -14,6 +14,7 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedException
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
+import com.ditchoom.webrtc.sctp.datachannel.WaitingMessages
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ internal class SessionChannel(
 ) : DataChannel,
     ChannelListener {
     override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
+    override val waiting = WaitingMessages()
 
     private val _state = MutableStateFlow<DataChannelState>(DataChannelState.Connecting)
     override val state: StateFlow<DataChannelState> get() = _state
@@ -74,27 +76,38 @@ internal class SessionChannel(
         )
 
     /** The first end stands. */
-    private fun closed(end: ChannelEnd) = _state.update { if (it is DataChannelState.Closed) it else DataChannelState.Closed(end) }
+    private fun closed(end: ChannelEnd) {
+        _state.update { if (it is DataChannelState.Closed) it else DataChannelState.Closed(end) }
+        waiting.end()
+    }
 
     override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
 
     override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
 
     private suspend fun send(message: DataChannelPayload) {
-        if (_state.value == DataChannelState.Connecting) awaitUnlessLost { it != DataChannelState.Connecting }
+        if (_state.value == DataChannelState.Connecting) {
+            val outcome = refusing { waiting.send(message, factory) { awaitUnlessLost { it != DataChannelState.Connecting } } }
+            if (outcome == WaitingMessages.Outcome.Sent) return
+            awaitUnlessLost { it != DataChannelState.Connecting }
+        }
         when (val s = _state.value) {
             is DataChannelState.Closed -> throw WebRtcException(s.end.kind())
             DataChannelState.Closing -> throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
             DataChannelState.Connecting, is DataChannelState.Open -> Unit
         }
+        refusing { opened.getCompleted().send(message) }
+    }
+
+    /** What the association throws, in the words of this module. */
+    private inline fun <T> refusing(send: () -> T): T =
         try {
-            opened.getCompleted().send(message)
+            send()
         } catch (e: MessageRefusedException) {
             throw WebRtcException(WebRtcErrorKind.UsedWrongly.MessageTooLarge(e.reason), e)
         } catch (e: SctpClosedException) {
             throw closedMeanwhile(e)
         }
-    }
 
     /** The channel knows its end by now, unless the association is only shutting down: then its owner said why. */
     private fun closedMeanwhile(e: SctpClosedException): WebRtcException =
@@ -164,7 +177,7 @@ internal class SessionChannel(
                     DataChannelState.Closing, is DataChannelState.Closed -> return
                 }
             if (!_state.compareAndSet(before, after)) continue
-            if (after == DataChannelState.Closing) opened.getCompleted().close()
+            if (after == DataChannelState.Closing) opened.getCompleted().close() else waiting.end()
             return
         }
     }

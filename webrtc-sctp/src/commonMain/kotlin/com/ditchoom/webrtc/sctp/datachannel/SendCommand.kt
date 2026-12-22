@@ -27,9 +27,9 @@ internal class SendCommand(
     val options: SctpSendOptions,
     val payload: ReadBuffer,
     val wireByteCount: Long,
+    private val answer: SendAnswer = SendAnswer(),
 ) : Command {
-    val claim = MessageClaim()
-    private val answer = CompletableDeferred<Unit>()
+    val claim: MessageClaim get() = answer.claim
 
     val isWithdrawn: Boolean get() = claim.isWithdrawn
 
@@ -37,23 +37,42 @@ internal class SendCommand(
     fun take(): Boolean = claim.take()
 
     /** The association has the message. */
-    fun taken() {
-        answer.complete(Unit)
-    }
+    fun taken() = answer.taken()
 
     /** It will not be sent, for [why]. */
+    fun fail(why: Throwable) = answer.fail(why)
+
+    suspend fun await() {
+        answer.await()
+    }
+}
+
+/** What the sender of a message hears of it. */
+internal class SendAnswer {
+    val claim = MessageClaim()
+    private val answer = CompletableDeferred<Boolean>()
+
+    fun taken() {
+        answer.complete(true)
+    }
+
+    /** Nobody has looked at it, and nobody will. */
+    fun notTaken() {
+        answer.complete(false)
+    }
+
     fun fail(why: Throwable) {
         answer.completeExceptionally(why)
     }
 
-    suspend fun await() {
+    /** Whether the association has the message; throws when it will not be sent. */
+    suspend fun await(): Boolean =
         try {
             answer.await()
         } catch (cancelled: CancellationException) {
             if (claim.withdraw()) throw cancelled
             withContext(NonCancellable) { answer.await() } // it is being copied this moment, and counts as sent
         }
-    }
 }
 
 /** Whose a message is: taken by the loop or withdrawn by its sender, whichever comes first, and never both. */

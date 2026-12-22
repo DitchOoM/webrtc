@@ -3,8 +3,10 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.webrtc.sctp.InternalSctpApi
+import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpConfig
+import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -67,6 +69,11 @@ public class DataChannelConnection internal constructor(
                 is Life.Over -> l.ending
             },
         )
+
+    internal fun options(
+        ppid: PayloadProtocolId,
+        on: StreamId = streamId,
+    ): SctpSendOptions = SctpSendOptions(on, ppid, delivery = config.delivery, reliability = config.reliability)
 
     public suspend fun send(message: DataChannelPayload) {
         if (life.load() != Life.Open) throw closedException()

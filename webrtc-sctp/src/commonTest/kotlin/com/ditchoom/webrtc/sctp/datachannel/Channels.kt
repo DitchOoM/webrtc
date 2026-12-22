@@ -13,9 +13,22 @@ internal class RecordingListener(
     private val refused: (Throwable) -> Unit = {},
 ) : ChannelListener {
     override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
+    override val waiting = WaitingMessages()
     val ended = CompletableDeferred<ChannelEnding>()
 
-    override fun onOpened(connection: DataChannelConnection) = opened(connection)
+    private val open = CompletableDeferred<DataChannelConnection>()
+
+    /** Returns when the channel is open. */
+    suspend fun opened() {
+        open.await()
+    }
+
+    suspend fun connection(): DataChannelConnection = open.await()
+
+    override fun onOpened(connection: DataChannelConnection) {
+        open.complete(connection)
+        opened(connection)
+    }
 
     override fun onClosed(ending: ChannelEnding) {
         check(ended.complete(ending)) { "told twice" }

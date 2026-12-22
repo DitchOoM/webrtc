@@ -53,7 +53,13 @@ private const val PROBE_NONCE_BYTES = 4
 private const val BLACK_HOLE_SUSPECTED_AFTER = 2
 
 // RFC 9260 section 3.1 common header (12) and section 3.3.1 DATA chunk header (16): what one single-chunk packet spends on framing.
-private const val SCTP_DATA_PACKET_OVERHEAD = 12 + 16
+private const val SCTP_COMMON_HEADER_BYTES = 12
+private const val DATA_CHUNK_HEADER_BYTES = 16
+private const val SCTP_DATA_PACKET_OVERHEAD = SCTP_COMMON_HEADER_BYTES + DATA_CHUNK_HEADER_BYTES
+private const val CHUNK_HEADER_BYTES = 4
+
+/** Chunks begin at multiples of four bytes. */
+private fun padded(bytes: Int): Int = (bytes + 3) / 4 * 4
 
 // Where the payload protocol identifier sits in a single-chunk DATA packet: common header 12, chunk header 4, TSN 4, stream 2, SSN 2.
 private const val PPID_OFFSET = 12 + 4 + 4 + 2 + 2
@@ -344,7 +350,24 @@ public class SctpAssociation internal constructor(
 
     // Retained handshake artifacts (rebuilt-identical retransmits).
     private var localInit: SctpChunk.Init? = null
-    private var cookieEcho: SctpChunk.CookieEcho? = null
+    private var echo: Echo = Echo.None
+
+    /** Our COOKIE ECHO. It leaves on a timer that is due at once, so that what the layer above sends when it hears of the state goes with it. */
+    private sealed interface Echo {
+        data object None : Echo
+
+        class Due(
+            val chunk: SctpChunk.CookieEcho,
+        ) : Echo
+
+        class Sent(
+            val chunk: SctpChunk.CookieEcho,
+        ) : Echo
+    }
+
+    /** Whether a message can be handed over: from the peer's INIT ACK on, when it is known what the peer takes. */
+    public val takesMessages: Boolean
+        get() = _state == SctpAssociationState.CookieEchoed || _state == SctpAssociationState.Established
 
     // ── RFC 6525 stream reconfiguration — two state machines, each one field ──
     private var requester: ReConfigRequester = ReConfigRequester.Ready(PendingRequests())
@@ -857,13 +880,85 @@ public class SctpAssociation internal constructor(
             out = out,
         )
         clearCookieEcho() // of an INIT ACK whose echo could not be written
-        val echo = SctpChunk.CookieEcho(copyOf(cookieParam.value))
-        cookieEcho = echo
-        emitPacket(listOf(echo), peerVerificationTag, out)
+        echo = Echo.Due(SctpChunk.CookieEcho(copyOf(cookieParam.value)))
         transition(SctpAssociationState.CookieEchoed, out)
         handshakeRetransmits = 0
-        armHandshake(now)
+        deadlines = deadlines.copy(handshake = Deadline.At(now))
     }
+
+    /**
+     * Sends [chunk] with as much data behind it as the packet has room for (RFC 9260 section 5.1), and nothing else until the COOKIE ACK is
+     * there. Repeated, it takes along what went with it before and is not acknowledged: if the echo was lost, so was that.
+     */
+    private fun sendEcho(
+        chunk: SctpChunk.CookieEcho,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val rq = tcb.liveOrElse { return }.retransmission
+        var room =
+            SCTP_DATA_PACKET_OVERHEAD + fragmentCeiling - SCTP_COMMON_HEADER_BYTES - padded(CHUNK_HEADER_BYTES + chunk.cookie.remaining())
+
+        fun fits(data: OutstandingData): Boolean {
+            val bytes = padded(DATA_CHUNK_HEADER_BYTES + data.bytes)
+            if (bytes > room) return false
+            room -= bytes
+            return true
+        }
+        val again = rq.inFlight().takeWhile(::fits)
+        var flight = rq.outstandingBytes
+        val allowed = minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())
+        val fresh =
+            pendingSend.takeWhile {
+                flight += it.bytes
+                flight <= allowed && fits(it)
+            }
+        // The packet first: a buffer factory that fails leaves the queues as they are.
+        val packet =
+            withData(again + fresh) { emitted -> encodePacket(listOf(chunk) + emitted, peerVerificationTag, OutboundChecksum.Crc32c) }
+        for (data in again) rq.markSentAgain(data)
+        for (data in fresh) {
+            pendingSend.removeFirst()
+            dequeuePending(data)
+            rq.onSent(data, now, ride.epoch)
+        }
+        out += SctpOutput.Transmit.Owned(packet)
+    }
+
+    /** Runs [use] with the DATA chunks in the packets of [sent]. */
+    private inline fun <T> withData(
+        sent: List<OutstandingData>,
+        use: (List<SctpChunk.Data>) -> T,
+    ): T {
+        val views = ArrayList<PlatformBuffer>()
+        val packets = ArrayList<SctpPacket>()
+        try {
+            for (data in sent) {
+                val view = data.wirePacket().also { views += it }
+                packets += (SctpPacket.decode(view) as SctpDecodeResult.Success).packet
+            }
+            return use(packets.flatMap { it.chunks }.filterIsInstance<SctpChunk.Data>())
+        } finally {
+            for (packet in packets) packet.release()
+            for (view in views) view.freeIfNeeded()
+        }
+    }
+
+    /** [data] in a packet for the peer as it is now: another verification tag, and the same everything else. */
+    private fun readdressed(data: OutstandingData): OutstandingData =
+        withData(listOf(data)) { chunks ->
+            OutstandingData(
+                tsn = data.tsn,
+                streamId = data.streamId,
+                ssn = data.ssn,
+                flags = data.flags,
+                bytes = data.bytes,
+                packet = encodePacket(chunks, peerVerificationTag),
+                reliability = data.reliability,
+                enqueuedAt = data.enqueuedAt,
+                origin = data.origin,
+            )
+        }
 
     private fun onCookieEcho(
         echo: SctpChunk.CookieEcho,
@@ -1007,6 +1102,7 @@ public class SctpAssociation internal constructor(
         // The responder's half of RFC 9653 §5.2 restriction 1: the peer's advertisement was read off an
         // INIT this endpoint deliberately kept no state about, so the cookie is the only place it survives.
         outboundChecksum = config.zeroChecksum.emissionTo(cookie.peerZeroChecksum, errorDetection)
+        val taken = readdressTaken(out)
         establishControlBlocks(
             peerInitialTsn = cookie.peerInitialTsn,
             peerRwnd = cookie.peerRwnd,
@@ -1021,12 +1117,28 @@ public class SctpAssociation internal constructor(
                 ),
             out = out,
         )
+        enqueue(taken)
         emitPacket(listOf(SctpChunk.CookieAck), peerVerificationTag, out)
         transition(SctpAssociationState.Established, out)
         cancelHandshake()
         clearCookieEcho()
         trySend(now, out)
         maybeSendReConfig(now, out)
+    }
+
+    /**
+     * Takes out what was handed over for a peer that has begun anew since its INIT ACK. None of it has arrived: the association it was sent to
+     * never was. Our own TSNs are the same in the new one.
+     */
+    private fun readdressTaken(out: MutableList<SctpOutput>): List<OutstandingData> {
+        val rq = tcb.liveOrElse { return emptyList() }.retransmission
+        val sent = rq.inFlight()
+        val waiting = pendingSend.toList()
+        val fresh = ArrayList<OutstandingData>()
+        allOrNothing(fresh) { for (data in sent + waiting) fresh += readdressed(data) }
+        while (pendingSend.isNotEmpty()) dequeuePending(pendingSend.removeFirst())
+        reclaim(rq.drain() + waiting.map { it.packet }, out)
+        return fresh
     }
 
     private fun onCookieAck(
@@ -1114,6 +1226,9 @@ public class SctpAssociation internal constructor(
             ChecksumVerdict.Mismatch, ChecksumVerdict.NotFromWire -> return
         }
         if (!verificationTagOk(packet)) return
+        // A peer sends these only once it has taken our cookie: its COOKIE ACK was lost or comes later. Waiting for it can take minutes.
+        val first = packet.chunks.first()
+        if (_state == SctpAssociationState.CookieEchoed && (first is SctpChunk.Data || first is SctpChunk.Sack)) onCookieAck(now, out)
 
         // A SACK is owed for any chunk that advances the receiver's cumulative TSN — DATA *or* a
         // FORWARD-TSN (RFC 3758 §3.6 requires an immediate SACK in reply to FORWARD-TSN, even when it
@@ -1123,7 +1238,11 @@ public class SctpAssociation internal constructor(
             when (chunk) {
                 is SctpChunk.Init -> onInit(chunk, now, out)
                 is SctpChunk.InitAck -> onInitAck(chunk, now, out)
-                is SctpChunk.CookieEcho -> onCookieEcho(chunk, now, out)
+                is SctpChunk.CookieEcho -> {
+                    onCookieEcho(chunk, now, out)
+                    // Its cookie was not taken: then the packet is for another association, and so is the data behind it.
+                    if (packet.verificationTag != localVerificationTag) return
+                }
                 SctpChunk.CookieAck -> onCookieAck(now, out)
                 is SctpChunk.Data -> {
                     sackOwed = true
@@ -1341,7 +1460,7 @@ public class SctpAssociation internal constructor(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
-        if (_state != SctpAssociationState.Established) return
+        if (!takesMessages) return
         val options = event.options
         val ordered = options.delivery != DeliveryOrder.Unordered
         val number = if (ordered) orderedSendSsn[options.streamId] ?: 0 else 0
@@ -1456,6 +1575,7 @@ public class SctpAssociation internal constructor(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
+        if (_state == SctpAssociationState.CookieEchoed) return // only [sendEcho] sends until the COOKIE ACK (RFC 9260 section 5.1)
         val rq = tcb.liveOrElse { return }.retransmission
         val cc = ride.congestion
 
@@ -2418,6 +2538,13 @@ public class SctpAssociation internal constructor(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
+        val due = echo as? Echo.Due
+        if (due != null) {
+            sendEcho(due.chunk, now, out)
+            echo = Echo.Sent(due.chunk)
+            armHandshake(now)
+            return
+        }
         handshakeRetransmits += 1
         if (handshakeRetransmits > config.maxInitRetransmits) {
             fail(SctpFailureReason.HandshakeTimeout, out)
@@ -2426,7 +2553,7 @@ public class SctpAssociation internal constructor(
         ride.rtt.backoff()
         when (_state) {
             SctpAssociationState.CookieWait -> localInit?.let { emitPacket(listOf(it), VerificationTag(0u), out) }
-            SctpAssociationState.CookieEchoed -> cookieEcho?.let { emitPacket(listOf(it), peerVerificationTag, out) }
+            SctpAssociationState.CookieEchoed -> (echo as? Echo.Sent)?.let { sendEcho(it.chunk, now, out) }
             else -> return
         }
         armHandshake(now)
@@ -2583,8 +2710,12 @@ public class SctpAssociation internal constructor(
      * of anything the driver holds, so it frees directly rather than going out as a reclaim.
      */
     private fun clearCookieEcho() {
-        cookieEcho?.cookie?.freeIfNeeded()
-        cookieEcho = null
+        when (val e = echo) {
+            Echo.None -> Unit
+            is Echo.Due -> e.chunk.cookie.freeIfNeeded()
+            is Echo.Sent -> e.chunk.cookie.freeIfNeeded()
+        }
+        echo = Echo.None
     }
 
     private fun armShutdown(now: Instant) {

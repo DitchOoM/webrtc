@@ -13,6 +13,7 @@ import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
 import com.ditchoom.webrtc.sctp.datachannel.ChannelListener
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
+import com.ditchoom.webrtc.sctp.datachannel.WaitingMessages
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -96,6 +97,7 @@ internal object NoArrivals : ChannelArrivals {
     override fun onChannel(config: DataChannelConfig): ChannelListener =
         object : ChannelListener {
             override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
+            override val waiting = WaitingMessages()
 
             override fun onOpened(connection: DataChannelConnection) = Unit
 

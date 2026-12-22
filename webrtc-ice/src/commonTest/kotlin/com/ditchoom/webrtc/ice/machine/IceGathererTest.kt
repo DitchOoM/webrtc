@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.ice.machine
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
@@ -23,6 +24,7 @@ import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.ReflexiveFailure
+import com.ditchoom.webrtc.ice.TurnFailure
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.ice.driveDatagrams
@@ -205,6 +207,34 @@ class IceGathererTest {
             )
             assertEquals(v4(2, 4000), assertIs<IceGatheringNotice.AddressUnusable>(a.notices[0]).address)
             assertEquals(ReflexiveFailure.NoResponse, assertIs<IceGatheringNotice.ReflexiveUnavailable>(a.notices[1]).why)
+        }
+
+    @Test
+    fun aRelayTheServerRefusesForItsQuotaIsANoticeAndTheHostCandidateStandsAndNoRelayIsOffered() =
+        runTest {
+            val network = network()
+            val server =
+                TurnServerMachine(
+                    turnServer.toPeerKey(),
+                    relayEnds.map { it.toPeerKey() },
+                    factory,
+                    mapOf("alice" to "secret"),
+                    quota = TurnServerMachine.AllocationQuota.PerUser(1),
+                )
+            network.serve(backgroundScope, server, factory, turnServer, *relayEnds.toTypedArray())
+            val incumbent = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            incumbent.gather(turn(v4(1, 4000)))
+            delay(5_000)
+            assertEquals(1, server.live, "the user's only allocation is spent")
+
+            val refused = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            refused.gather(turn(v4(2, 5000)))
+            delay(5_000)
+
+            assertIs<IceCandidate.Host>(refused.gathered.single().candidate, "a refused relay is not a failed gather")
+            val notice = assertIs<IceGatheringNotice.RelayUnavailable>(refused.notices.single())
+            assertEquals(486, assertIs<TurnFailure.Rejected>(notice.why).error.code)
+            assertEquals(1, server.quotaRefusals)
         }
 
     @Test

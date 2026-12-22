@@ -126,7 +126,7 @@ class RelayedOnlyTest {
             val prober = PayloadPeer(addressOf("10.0.0.77", 6000).toPeerKey(), relayEnd.toPeerKey())
             val loop = net.serveOn(backgroundScope, prober, factory, addressOf("10.0.0.77", 6000))
             val request = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, TransactionId.fresh(), factory).encode(factory)
-            val bytes = request.readByteArray(request.remaining())
+            val bytes = request.readByteArray(request.remaining()).copyOf() // used once, copied for js where the array is the lent memory
             loop.post(LoopCommand { _, _ -> prober.send(bytes) })
             delay(5_000)
 

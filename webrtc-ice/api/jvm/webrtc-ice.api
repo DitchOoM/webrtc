@@ -1227,11 +1227,16 @@ public final class com/ditchoom/webrtc/ice/LoopEnding$DefaultImpls {
 
 public abstract interface class com/ditchoom/webrtc/ice/LoopNetwork {
 	public abstract fun close ()V
+	public fun getContext ()Lkotlin/coroutines/CoroutineContext;
 	public abstract fun now-KZdvzcA ()J
 	public abstract fun open (Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/EndOpened;
 	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/EndOpened;
 	public abstract fun park-pF5pTh0 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun wake ()V
+}
+
+public final class com/ditchoom/webrtc/ice/LoopNetwork$DefaultImpls {
+	public static fun getContext (Lcom/ditchoom/webrtc/ice/LoopNetwork;)Lkotlin/coroutines/CoroutineContext;
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsAdvertisement {

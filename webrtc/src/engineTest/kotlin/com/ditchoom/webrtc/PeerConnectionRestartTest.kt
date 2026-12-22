@@ -48,8 +48,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -79,8 +77,7 @@ class PeerConnectionRestartTest {
     @Test
     fun ice_restart_moves_to_a_new_pair_without_dropping_the_association() =
         runTest {
-            // The network takes longer than the signalling here, so bob's candidates are told before his checks arrive.
-            val f = connectedPeers(latency = 1.milliseconds)
+            val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/chat"))
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"), "the channel works before the restart")
@@ -1054,10 +1051,9 @@ class PeerConnectionRestartTest {
     private suspend fun TestScope.connectedPeers(
         aliceRestartPolicy: IceRestartPolicy = IceRestartPolicy.Manual,
         iceConfig: IceConfig = IceConfig(),
-        latency: Duration = Duration.ZERO,
         signal: (String) -> String = { it },
     ): Peers {
-        val net = testNet(latency = latency)
+        val net = testNet()
         val alice =
             peer(
                 net,

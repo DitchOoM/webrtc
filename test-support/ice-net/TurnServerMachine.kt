@@ -1,6 +1,6 @@
 @file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
 
-package com.ditchoom.webrtc.ice.machine
+package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
@@ -48,11 +48,24 @@ class TurnServerMachine(
     relayEnds: List<PeerKey>,
     private val factory: BufferFactory,
     private val users: Map<String, String>,
-    private val realm: String = "turn.test",
+    private var realm: String = "turn.test",
     private val lifetime: Duration = 600.seconds,
     private val permissionLifetime: Duration = 300.seconds,
+    private val quota: AllocationQuota = AllocationQuota.Unlimited,
 ) : DatagramMachine {
+    /** How many allocations one user may hold at once. */
+    sealed interface AllocationQuota {
+        data object Unlimited : AllocationQuota
+
+        /** A user at [allocations] live allocations is refused the next with 486 (RFC 8656 section 7.2). */
+        class PerUser(
+            val allocations: Int,
+        ) : AllocationQuota
+    }
+
     private class Alloc(
+        val txid: com.ditchoom.webrtc.stun.TransactionId,
+        val user: String,
         val client: PeerKey,
         val relayEnd: PeerKey,
         var expires: Long,
@@ -98,6 +111,18 @@ class TurnServerMachine(
         private set
     var requestsSeen = 0
         private set
+
+    /** Allocate requests refused with 486 because the user held its quota. */
+    var quotaRefusals = 0
+        private set
+
+    /** How many times [rotateRealm] ran. */
+    var realmRotations = 0
+        private set
+
+    /** Requests refused 401 because they were signed with a realm the server had left. */
+    var staleRealmChallenges = 0
+        private set
     var permissionRequests = 0
         private set
 
@@ -111,6 +136,15 @@ class TurnServerMachine(
     /** The next request is answered 438 Stale Nonce with a fresh one (RFC 8656 section 10). */
     fun rotateNonce() {
         nonce = "nonce-${++nonces}"
+    }
+
+    /**
+     * The server's realm becomes [next], as when an operator restarts it with another name: a key derived from the old realm no longer
+     * verifies, so the next request signed with it is answered 401 with the new realm (not 438, the credentials are invalid now).
+     */
+    fun rotateRealm(next: String) {
+        realm = next
+        realmRotations++
     }
 
     private fun error(
@@ -260,6 +294,7 @@ class TurnServerMachine(
         }
         val key = longTermCredentialKey(user, realm, password)
         if (!m.verifyMessageIntegrity(key, factory)) {
+            if (realmRotations > 0 && m.firstOrNull(StunAttributeType.Realm)?.asText() != realm) staleRealmChallenges++
             outs += Out(client, serverEnd, error(m, 401, "Unauthorized", withChallenge = true))
             return
         }
@@ -267,20 +302,31 @@ class TurnServerMachine(
         val a = allocs[client]
         when (method) {
             StunMethod.Allocate -> {
-                if (a != null) {
+                // A retransmission (the same transaction id) is answered with the same success again (RFC 8489 section 6.3.2); any other
+                // Allocate on a live allocation is a mismatch.
+                if (a != null && a.txid != m.transactionId) {
                     outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
                     return
                 }
-                val end = free.removeFirstOrNull()
-                if (end == null) {
-                    outs += Out(client, serverEnd, error(m, 508, "Insufficient Capacity", withChallenge = false))
-                    return
-                }
-                val created = Alloc(client, end, now + lifetime.inWholeNanoseconds)
-                allocs[client] = created
-                byRelay[end] = created
-                allocationsMade++
-                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, end.toTransportAddress(), m.transactionId, factory))
+                val live =
+                    a ?: run {
+                        if (quota is AllocationQuota.PerUser && allocs.values.count { it.user == user } >= quota.allocations) {
+                            quotaRefusals++
+                            outs += Out(client, serverEnd, error(m, 486, "Allocation Quota Reached", withChallenge = false))
+                            return
+                        }
+                        val end = free.removeFirstOrNull()
+                        if (end == null) {
+                            outs += Out(client, serverEnd, error(m, 508, "Insufficient Capacity", withChallenge = false))
+                            return
+                        }
+                        val created = Alloc(m.transactionId, user, client, end, now + lifetime.inWholeNanoseconds)
+                        allocs[client] = created
+                        byRelay[end] = created
+                        allocationsMade++
+                        created
+                    }
+                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, live.relayEnd.toTransportAddress(), m.transactionId, factory))
                 ok.add(RawAttribute.ofLifetime(lifetime.inWholeSeconds.toUInt(), factory))
                 ok.add(RawAttribute.ofXorMappedAddress(client.toTransportAddress(), m.transactionId, factory))
             }

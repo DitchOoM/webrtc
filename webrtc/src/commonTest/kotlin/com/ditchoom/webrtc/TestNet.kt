@@ -13,19 +13,14 @@ import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.random.Random
-import kotlin.time.Duration
 
-/**
- * The virtual network on this test's clock. Each datagram is lost with the probability [loss], drawn from [seed] once per datagram, and
- * the others take [latency].
- */
+/** The virtual network on this test's clock. Each datagram is lost with the probability [loss], drawn from [seed] once per datagram. */
 internal fun TestScope.testNet(
     factory: BufferFactory = BufferFactory.Default,
     loss: Double = 0.0,
     seed: Long = 0L,
-    latency: Duration = Duration.ZERO,
 ): VirtualIceNetwork =
-    VirtualIceNetwork(factory, latency.inWholeNanoseconds) { currentTime * 1_000_000 }.also {
+    VirtualIceNetwork(factory) { currentTime * 1_000_000 }.also {
         val random = Random(seed)
         if (loss > 0.0) it.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> random.nextDouble() < loss }
     }

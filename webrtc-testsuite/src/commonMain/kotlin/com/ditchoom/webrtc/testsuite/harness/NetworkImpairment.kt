@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.testsuite.harness
 
-import com.ditchoom.webrtc.testsuite.vnet.ImpairmentConfig
+import com.ditchoom.datagramsim.PlacedImpairment
 import kotlin.time.Duration
 
 /**
@@ -24,10 +24,20 @@ public data class NetworkImpairment(
         require(minDelay <= maxDelay) { "minDelay ($minDelay) must not exceed maxDelay ($maxDelay)" }
     }
 
-    internal fun toConfig(): ImpairmentConfig =
-        ImpairmentConfig(loss = loss, duplicate = duplicate, minDelay = minDelay, maxDelay = maxDelay)
+    internal fun toPlaced(): PlacedImpairment =
+        PlacedImpairment(
+            loss = loss,
+            duplicate = duplicate,
+            minDelayNanos = minDelay.inWholeNanoseconds,
+            maxDelayNanos = maxDelay.inWholeNanoseconds,
+            lossEndsAfter = PATTERN_DATAGRAMS,
+        )
 
     public companion object {
+        // Loss and duplication place each peer's first datagrams only: later ones include consent checks, whose times are drawn by the
+        // library, so an endless pattern would land on different datagrams from run to run.
+        private const val PATTERN_DATAGRAMS = 12
+
         /**
          * A link with base [delay] ± [jitter] (netem `delay <delay> <jitter>`), [loss], and [duplicate].
          * The delay window is `[(delay - jitter).coerceAtLeast(0), delay + jitter]`.

@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.ice.vnet
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 
@@ -27,7 +28,7 @@ internal class CountingBufferFactory(
     val handedOut: Int get() = allocations + wraps
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer {
         allocations++

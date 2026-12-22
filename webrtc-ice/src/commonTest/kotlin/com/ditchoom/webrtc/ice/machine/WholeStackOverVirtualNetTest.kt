@@ -11,6 +11,7 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
@@ -183,7 +184,22 @@ class WholeStackOverVirtualNetTest {
     private inner class World(
         val relay: Boolean = false,
         turnLifetime: Duration = 600.seconds,
+        /** The number of the one datagram of the net that is lost, or -1 for none. */
+        val lostAt: Int = -1,
     ) {
+        /** How many datagrams the net has seen (the highest number plus one). */
+        var datagrams = 0
+            private set
+
+        /** The net's rule: datagram [lostAt] is lost, and so is whatever [also] says is cut. */
+        fun rule(also: (PeerKey, PeerKey) -> Boolean = { _, _ -> false }) {
+            net.dropRule =
+                VirtualDatagramNet.DropRule { from, to, index ->
+                    if (index >= datagrams) datagrams = index + 1
+                    index == lostAt || also(from, to)
+                }
+        }
+
         val net = VirtualDatagramNet(factory, latencyNanos = 2 * MS)
         val server =
             if (relay) {
@@ -222,6 +238,7 @@ class WholeStackOverVirtualNetTest {
         val links get() = alice.links + bob.links
 
         init {
+            rule()
             if (!relay) exchange()
         }
 
@@ -360,10 +377,8 @@ class WholeStackOverVirtualNetTest {
         assertTrue(!w.alice.aborted && !w.bob.aborted)
     }
 
-    @Test
-    fun theSelectedPairDiesInTheMiddleOfTheRunAndAnIceRestartMovesEveryMessageToAnotherPairWithoutLossOrRepeat() {
-        if (!canRunDtls()) return
-        val w = World()
+    private fun restartAfterTheSelectedPairDies(k: Int): Int {
+        val w = World(lostAt = k)
         w.openChannel()
         val first = w.alice.selected!!
         val movesBefore = w.alice.ice.routeMoves
@@ -375,7 +390,7 @@ class WholeStackOverVirtualNetTest {
         // the pair carrying the data goes quiet, no refusal and no epoch from the network
         val deadA = first.local.base.toPeerKey()
         val deadB = first.remote.address.toPeerKey()
-        w.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> (from == deadA && to == deadB) || (from == deadB && to == deadA) }
+        w.rule { from, to -> (from == deadA && to == deadB) || (from == deadB && to == deadA) }
         w.alice.ice.restart(w.net.now)
         w.bob.ice.restart(w.net.now)
         w.run(1) { false }
@@ -392,13 +407,20 @@ class WholeStackOverVirtualNetTest {
         assertNotEquals(first, w.alice.selected, "the data moved to another pair")
         assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
         assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+        return w.datagrams
+    }
+
+    @Test
+    fun theSelectedPairDiesInTheMiddleOfTheRunAndAnIceRestartMovesEveryMessageToAnotherPairWithoutLossOrRepeat() {
+        if (!canRunDtls()) return
+        restartAfterTheSelectedPairDies(-1)
     }
 
     /** Direct traffic between the two hosts is dropped both ways: the network says nothing, packets just do not arrive. */
     private fun World.cutDirect() {
         val a = wifiA.toPeerKey()
         val b = wifiB.toPeerKey()
-        net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> (from == a && to == b) || (from == b && to == a) }
+        rule { from, to -> (from == a && to == b) || (from == b && to == a) }
     }
 
     @Test
@@ -421,14 +443,83 @@ class WholeStackOverVirtualNetTest {
         assertTrue(!w.alice.aborted && !w.bob.aborted)
     }
 
+    private fun directPath(k: Int): Int {
+        val w = World(lostAt = k)
+        w.openChannel()
+        w.send(w.alice, 0 until 10)
+        w.send(w.bob, 1000 until 1005)
+        assertTrue(w.run(240_000) { w.bob.received.size == 10 && w.alice.received.size == 5 }, w.describe())
+        assertEquals((0 until 10).toList(), w.bob.received)
+        assertEquals((1000 until 1005).toList(), w.alice.received)
+        assertTrue(!w.alice.aborted && !w.bob.aborted)
+        return w.datagrams
+    }
+
+    private fun relayOnlyPath(k: Int): Int {
+        val w = World(relay = true, lostAt = k)
+        w.cutDirect()
+        w.signalWithRelay()
+        w.openChannel()
+        val pair = w.alice.selected!!
+        assertTrue(pair.local is IceCandidate.Relayed || pair.remote is IceCandidate.Relayed, "the pair traverses the relay: $pair")
+        w.send(w.alice, 0 until 10)
+        w.send(w.bob, 1000 until 1005)
+        assertTrue(w.run(240_000) { w.bob.received.size == 10 && w.alice.received.size == 5 }, w.describe())
+        assertEquals((0 until 10).toList(), w.bob.received)
+        assertTrue(!w.alice.aborted && !w.bob.aborted)
+        return w.datagrams
+    }
+
+    /**
+     * One datagram of the net is lost, at every position of the run: a clean run says how many datagrams it holds, and the scenario
+     * then runs once per position with that one datagram placed. Every position that ends in a failure is listed, none is skipped.
+     */
+    private fun lostAtEveryPosition(scenario: (Int) -> Int): List<String> {
+        val total = scenario(-1)
+        assertTrue(total > 20, "the clean run holds the datagrams to lose: $total")
+        val failures = ArrayList<String>()
+        for (k in 0 until total) {
+            try {
+                scenario(k)
+            } catch (e: Throwable) {
+                failures += "datagram $k of $total: ${e::class.simpleName}: ${e.message?.lineSequence()?.firstOrNull()}"
+            }
+        }
+        return failures
+    }
+
     @Test
-    fun theDirectPairDiesInTheMiddleOfATransferAndIceRestartsOntoTheRelayWithoutLossOrRepeat() {
+    fun theDirectPathCarriesTheDataChannelWhicheverOneDatagramIsLost() {
         if (!canRunDtls()) return
-        val w = World(relay = true)
+        assertEquals(emptyList(), lostAtEveryPosition(::directPath))
+    }
+
+    @Test
+    fun aRelayOnlyPathCarriesTheDataChannelWhicheverOneDatagramIsLost() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtEveryPosition(::relayOnlyPath))
+    }
+
+    @Test
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLost() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtEveryPosition(::restartAfterTheSelectedPairDies))
+    }
+
+    @Test
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLost() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtEveryPosition(::switchToTheRelayWhenTheDirectPairDies))
+    }
+
+    private fun switchToTheRelayWhenTheDirectPairDies(k: Int): Int {
+        val w = World(relay = true, lostAt = k)
         w.signalWithRelay()
         w.openChannel()
         val first = w.alice.selected!!
-        assertTrue(first.local is IceCandidate.Host, "the direct pair wins while it works: $first")
+        // With a datagram lost at the start the relayed pair may be the first one nominated; the switch below is then from the relay to a
+        // fresh relay generation, and the clean run is where the direct pair must win.
+        if (k < 0) assertTrue(first.local is IceCandidate.Host, "the direct pair wins while it works: $first")
         val relayedBefore = w.server!!.relayedToPeers
         val movesBefore = w.alice.ice.routeMoves
         w.send(w.alice, 0 until 40)
@@ -453,8 +544,17 @@ class WholeStackOverVirtualNetTest {
         assertTrue(!w.alice.aborted && !w.bob.aborted)
         assertTrue(w.alice.selected!!.local is IceCandidate.Relayed, "the data moved to the relay: ${w.alice.selected}")
         assertTrue(w.server.relayedToPeers > relayedBefore)
-        assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
-        assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+        if (first.local is IceCandidate.Host) {
+            assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
+            assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+        }
+        return w.datagrams
+    }
+
+    @Test
+    fun theDirectPairDiesInTheMiddleOfATransferAndIceRestartsOntoTheRelayWithoutLossOrRepeat() {
+        if (!canRunDtls()) return
+        switchToTheRelayWhenTheDirectPairDies(-1)
     }
 
     @Test

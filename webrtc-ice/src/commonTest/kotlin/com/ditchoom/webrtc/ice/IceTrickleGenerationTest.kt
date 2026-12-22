@@ -1,10 +1,8 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class)
+@file:OptIn(ExperimentalTime::class)
 
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.ice.vnet.CountingBufferFactory
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -271,7 +269,7 @@ class IceTrickleGenerationTest {
         fun address(
             ip: String,
             port: Int,
-        ): TransportAddress = SocketAddress.ofLiteral(ip, port).toTransportAddress()
+        ): TransportAddress = transportAddressOrNull(ip, port) ?: error("not an address: $ip")
 
         fun remoteAt(index: Int): TransportAddress = address("10.0.0.3", 6000 + index)
 

@@ -60,6 +60,13 @@ public sealed interface ReflexiveFailure {
     /** The answer names no mapped address. */
     public data object MalformedResponse : ReflexiveFailure
 
+    /** The network refuses the request for good: it is larger than the end can ever send ([why]). */
+    public class Refused(
+        public val why: DatagramRefusal,
+    ) : ReflexiveFailure {
+        override fun toString(): String = "Refused($why)"
+    }
+
     /** The end was lost first. */
     public data object EndLost : ReflexiveFailure
 }

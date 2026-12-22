@@ -163,7 +163,16 @@ internal class ReflexiveMachine internal constructor(
         why: DatagramRefusal,
         now: Nanos,
     ) {
-        // A refusal is a hint: the question goes on being asked until its retransmissions run out.
+        // A refusal is a hint, and the question goes on being asked until its retransmissions run out. But a request that is too large is
+        // too large every time.
+        if (why is DatagramRefusal.TooLarge) {
+            val asked = questions.filter { it.local == on && it.server == peer }
+            for (q in asked) {
+                q.tx.abandon()
+                questions.remove(q)
+                answers += ReflexiveAnswer.Missing(on, peer, ReflexiveFailure.Refused(why))
+            }
+        }
         upper.onPeerRefused(peer, on, why, now)
     }
 

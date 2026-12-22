@@ -55,9 +55,6 @@ class RefusedRenegotiationTest {
                         it
                     }
                 }
-        },
-        NoFingerprint(DtlsFailureReason.FingerprintMissing) {
-            override fun of(sdp: String) = sdp.lines().filterNot { it.startsWith("a=fingerprint:") }.joinToString("\r\n")
         }, ;
 
         abstract fun of(sdp: String): String

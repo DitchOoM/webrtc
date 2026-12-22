@@ -38,6 +38,13 @@ public sealed interface SdpRejectReason {
      */
     public data object MissingIceCredentials : SdpRejectReason
 
+    /**
+     * Well-formed, but no `a=fingerprint` for the data channel's transport that a certificate could be checked against: none at all, or only
+     * ones of hash functions other than SHA-256, which every WebRTC endpoint must be able to give (RFC 8827 §6.5, RFC 9429 §5.8.3). The
+     * session layer says this, never the parser.
+     */
+    public data object NoUsableFingerprint : SdpRejectReason
+
     /** An answer whose `a=setup` leaves the DTLS role open: it must be `active` or `passive` (RFC 8842 §5.3). The session layer says this. */
     public class SetupNotAnswered(
         public val setup: SetupRole,

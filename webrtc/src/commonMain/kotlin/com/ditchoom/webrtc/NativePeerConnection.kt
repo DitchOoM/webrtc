@@ -1016,7 +1016,7 @@ public class NativePeerConnection(
         agreed = session
         announcedUfrags.value = setOf(session.generation.credentials.ufrag)
         wire.post { agent.setRemoteCredentials(peer.credentials) }
-        if (before == Agreed.Nothing) wire.post { now -> secure(role, peer.fingerprints.promised, now) }
+        if (before == Agreed.Nothing) wire.post { secure(role, peer.fingerprints.promised) }
         if (demand is Demand.AnotherAssociation && refusal == Refusal.None) {
             refusal = Refusal.Begun
             wire.post { now -> refuse(demand.reason, now) }
@@ -1053,7 +1053,6 @@ public class NativePeerConnection(
         return when {
             had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value ->
                 Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
-            peer.fingerprints.promised == PromisedFingerprint.Missing -> Demand.AnotherAssociation(DtlsFailureReason.FingerprintMissing)
             peer.fingerprints != before.peer.fingerprints -> Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
             else ->
                 when (before.wire.onLoop { _, _ -> changeRole(role) }) {

@@ -67,7 +67,7 @@ internal class PeerTerms private constructor(
         }
 
     companion object {
-        /** @throws SdpFormatException when there are no ICE credentials, which every description must have (RFC 9429 section 5.8.3). */
+        /** @throws SdpFormatException when there are no ICE credentials or no usable fingerprint, which every description must have (RFC 9429 section 5.8.3). */
         fun of(
             description: SessionDescription,
             spokesman: Spokesman,
@@ -148,23 +148,17 @@ internal fun SessionDescription.transportSetup(spokesman: Spokesman): SetupRole?
  */
 internal class PeerFingerprints private constructor(
     private val lines: Set<Line>,
+    /**
+     * What the peer's certificate is compared with, never empty. RFC 8122 section 5 has an endpoint take the lines of the hash function it
+     * prefers and match the certificate against any one of them. SHA-256 is the one the RFC prefers, WebRTC requires (RFC 8827 section 6.5)
+     * and this library computes; lines of other functions are not compared, and never count as a match.
+     */
+    val promised: PromisedFingerprints,
 ) {
     private data class Line(
         val hash: String,
         val digits: String,
     )
-
-    /**
-     * What the peer's certificate is compared with. RFC 8122 section 5 has an endpoint take the lines of the hash function it prefers
-     * and match the certificate against any one of them. SHA-256 is the one the RFC prefers, WebRTC requires (RFC 8827 section 6.5) and
-     * this library computes; lines of other functions are not compared, and never count as a match.
-     */
-    val promised: PromisedFingerprint =
-        lines
-            .filter { it.hash == SHA_256 && it.digits.length == SHA_256_DIGITS && it.digits.all { d -> d in '0'..'9' || d in 'a'..'f' } }
-            .map { CertificateFingerprint.ofHex(it.digits) }
-            .toSet()
-            .let { if (it.isEmpty()) PromisedFingerprint.Missing else PromisedFingerprint.AnyOf(it) }
 
     override fun equals(other: Any?): Boolean = other is PeerFingerprints && other.lines == lines
 
@@ -174,8 +168,9 @@ internal class PeerFingerprints private constructor(
         private const val SHA_256 = "sha-256"
         private const val SHA_256_DIGITS = 64
 
-        fun of(fingerprints: List<Fingerprint>): PeerFingerprints =
-            PeerFingerprints(
+        /** @throws SdpFormatException when none of them can be compared: the peer could never be verified (RFC 8827 section 6.5). */
+        fun of(fingerprints: List<Fingerprint>): PeerFingerprints {
+            val lines =
                 fingerprints
                     .map {
                         Line(
@@ -185,18 +180,19 @@ internal class PeerFingerprints private constructor(
                                 .replace(":", "")
                                 .lowercase(),
                         )
-                    }.toSet(),
-            )
+                    }.toSet()
+            val digests =
+                lines
+                    .filter { it.hash == SHA_256 && it.digits.length == SHA_256_DIGITS && it.digits.all { d -> d in '0'..'9' || d in 'a'..'f' } }
+                    .map { CertificateFingerprint.ofHex(it.digits) }
+                    .toSet()
+            if (digests.isEmpty()) throw SdpFormatException(SdpRejectReason.NoUsableFingerprint)
+            return PeerFingerprints(lines, PromisedFingerprints(digests))
+        }
     }
 }
 
-/** What the peer's certificate must be, or that nothing usable was said about it. */
-internal sealed interface PromisedFingerprint {
-    /** One of these. */
-    class AnyOf(
-        val digests: Set<CertificateFingerprint>,
-    ) : PromisedFingerprint
-
-    /** No line, or none this library can compare: the peer cannot be verified and is refused (RFC 8827). */
-    data object Missing : PromisedFingerprint
-}
+/** What the peer's certificate must be: one of these. */
+internal class PromisedFingerprints(
+    val digests: Set<CertificateFingerprint>,
+)

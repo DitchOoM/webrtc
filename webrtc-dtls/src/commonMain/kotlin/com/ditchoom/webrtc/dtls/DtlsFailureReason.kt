@@ -30,13 +30,6 @@ public sealed interface DtlsFailureReason {
     public object FingerprintMismatch : DtlsFailureReason
 
     /**
-     * *(driver)* The peer's SDP carried no `a=fingerprint` we can verify against — absent entirely, or
-     * only in a hash function we do not accept. RFC 8827 requires SHA-256 for WebRTC, and an
-     * unverifiable peer is refused rather than trusted.
-     */
-    public object FingerprintMissing : DtlsFailureReason
-
-    /**
      * *(driver)* A renegotiation asked us to flip DTLS roles. Per RFC 8842 §5.5 an endpoint that does not
      * want a *new* DTLS association re-offers `a=setup:actpass` and keeps its fingerprint — the
      * association's client/server roles are fixed for its lifetime, and an ICE restart deliberately runs

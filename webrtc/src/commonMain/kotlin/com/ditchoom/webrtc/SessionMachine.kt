@@ -207,9 +207,8 @@ internal class SessionMachine(
 
     fun secure(
         role: DtlsRole,
-        promised: PromisedFingerprint,
-        now: Nanos,
-    ) = slot.secure(role, promised, now)
+        promised: PromisedFingerprints,
+    ) = slot.secure(role, promised)
 
     /** Whether the handshake with the peer has completed. */
     val hasAssociation: Boolean get() = slot.hasAssociation

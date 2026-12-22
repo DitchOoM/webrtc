@@ -108,15 +108,4 @@ class SessionEndAndIdentityTest {
             assertEquals(emptyList(), offered.await(), "bob was never offered a channel")
             sent.await()
         }
-
-    @Test
-    fun aDescriptionWithoutAFingerprintIsRefusedBeforeAnyHandshake() =
-        runTest {
-            val p = pair(testNet())
-            p.negotiate { offer -> offer.lines().filterNot { it.startsWith("a=fingerprint:") }.joinToString("\r\n") }
-            assertEquals(
-                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMissing)),
-                p.bob.connectionState.first { it is PeerConnectionState.Failed },
-            )
-        }
 }

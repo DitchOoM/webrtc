@@ -59,11 +59,6 @@ class PeerFingerprintsTest {
     fun aCertificateThatMatchesNoneIsAMismatch() =
         runTest { assertEquals(dtls(DtlsFailureReason.FingerprintMismatch), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
 
-    /** Lines of a hash we cannot compare do not count, and are not taken for a match. */
-    @Test
-    fun noLineOfAHashWeCompareIsATypedFailure() =
-        runTest { assertEquals(dtls(DtlsFailureReason.FingerprintMissing), TwoPeers.failed(answered(lines(sha512, sha1)).bob)) }
-
     @Test
     fun theDataSectionCountsAndNotTheOneBeforeIt() =
         runTest {

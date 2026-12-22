@@ -33,7 +33,7 @@ internal class VerifiedPeer private constructor() {
 
     companion object {
         fun compare(
-            promised: PromisedFingerprint.AnyOf,
+            promised: PromisedFingerprints,
             presented: CertificateFingerprint,
         ): Comparison = if (presented in promised.digests) Comparison.Same(VerifiedPeer()) else Comparison.Different
     }
@@ -45,7 +45,7 @@ internal class VerifiedPeer private constructor() {
  * someone else gets nothing and is told nothing.
  */
 internal class VerifiedPeerGate(
-    private val promised: PromisedFingerprint.AnyOf,
+    private val promised: PromisedFingerprints,
     private val handshake: () -> DtlsState,
     private val open: (VerifiedPeer) -> DataChannelMachine,
 ) : DatagramMachine {
@@ -132,7 +132,7 @@ internal class SecuredSlot(
 
         class Running(
             val role: DtlsRole,
-            val promised: PromisedFingerprint.AnyOf,
+            val promised: PromisedFingerprints,
             val dtls: DtlsMachine,
             val gate: VerifiedPeerGate,
         ) : Stage {
@@ -165,19 +165,14 @@ internal class SecuredSlot(
 
     fun secure(
         role: DtlsRole,
-        promised: PromisedFingerprint,
-        now: Nanos,
+        promised: PromisedFingerprints,
     ) {
-        if (stage != Stage.Waiting) return
-        when (promised) {
-            PromisedFingerprint.Missing -> fail(DtlsFailureReason.FingerprintMissing, now)
-            is PromisedFingerprint.AnyOf -> stage = running(role, promised)
-        }
+        if (stage == Stage.Waiting) stage = running(role, promised)
     }
 
     private fun running(
         role: DtlsRole,
-        promised: PromisedFingerprint.AnyOf,
+        promised: PromisedFingerprints,
     ): Stage.Running {
         lateinit var dtls: DtlsMachine
         val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }

@@ -33,7 +33,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A session that measures its path MTU** (`PathMtuPolicy.Discover`) forbids routers to cut its datagrams, so a probe that arrives has
   arrived whole. Without measuring, the default, nothing changes.
 - **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
-  description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`).
+  description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`), and so is one without a fingerprint that could
+  be checked (`SdpRejectReason.NoUsableFingerprint`). Nothing has changed then, and a session that carries data goes on.
 - What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.
   Everything a session runs ends with `close()`.
 

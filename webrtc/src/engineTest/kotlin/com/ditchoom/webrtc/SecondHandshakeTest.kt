@@ -79,8 +79,8 @@ class SecondHandshakeTest {
         val b = End(net, keyB, keyA, LeakTrackingFactory(), version13)
 
         fun begin(roleOfA: DtlsRole) {
-            a.slot.secure(roleOfA, PromisedFingerprint.AnyOf(setOf(b.fingerprint)), net.now)
-            b.slot.secure(roleOfA.other, PromisedFingerprint.AnyOf(setOf(a.fingerprint)), net.now)
+            a.slot.secure(roleOfA, PromisedFingerprints(setOf(b.fingerprint)))
+            b.slot.secure(roleOfA.other, PromisedFingerprints(setOf(a.fingerprint)))
         }
 
         fun until(done: () -> Boolean): Boolean =

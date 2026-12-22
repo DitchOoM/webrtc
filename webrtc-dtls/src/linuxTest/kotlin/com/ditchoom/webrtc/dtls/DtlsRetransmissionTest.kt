@@ -3,8 +3,10 @@
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -124,7 +126,7 @@ class DtlsRetransmissionTest {
         try {
             oracle.start(DtlsRole.Client, Instant.fromEpochSeconds(0))
             // One byte past the 64 KiB scratch, on a managed (GC-heap, no native address) buffer.
-            val oversize = BufferFactory.managed().allocate((1 shl 16) + 1, ByteOrder.BIG_ENDIAN)
+            val oversize = BufferFactory.managed().allocate(((1 shl 16) + 1).bytes, ByteOrder.BIG_ENDIAN)
             oversize.position(0)
             oversize.setLimit((1 shl 16) + 1)
             // send() stages through inputPointer before it ever reaches SSL_write, so the bound fires
@@ -144,7 +146,7 @@ private class CountingBufferFactory(
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer {
         allocations++

@@ -61,7 +61,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
@@ -140,6 +139,9 @@ public class DataChannelMachine internal constructor(
     private var seenEpoch: PathEpoch? = null
     private var pathCount = 0u
     private val channels = HashMap<StreamId, DataChannelConnection>()
+
+    /** Channels we have closed, until the peer has answered the reset of their stream: it does when everything sent on it has arrived. */
+    private val closing = HashMap<StreamId, DataChannelConnection>()
     private val pendingOpens = ArrayDeque<OpenCommand>()
 
     // Inbound user messages that arrived before their channel's DCEP OPEN registered the stream — held
@@ -570,6 +572,7 @@ public class DataChannelMachine internal constructor(
      */
     private fun republishBufferedAmounts() {
         for ((streamId, connection) in channels) connection.publishBufferedAmount(association.bufferedAmount(streamId))
+        for ((streamId, connection) in closing) connection.publishBufferedAmount(association.bufferedAmount(streamId))
     }
 
     // Drop a locally closed channel and reset its outgoing stream — RFC 8831 §6.7's close. Only for a
@@ -577,7 +580,7 @@ public class DataChannelMachine internal constructor(
     // stream, must not put a duplicate request on the wire, and must never re-reset an id already recycled.
     private fun onCloseChannel(streamId: StreamId) {
         val connection = channels.remove(streamId) ?: return
-        connection.nothingBuffered()
+        closing[streamId] = connection
         forgetStream(streamId, connection)
         resetOutgoing(setOf(streamId))
     }
@@ -842,6 +845,8 @@ public class DataChannelMachine internal constructor(
         outcome: StreamResetOutcome,
     ) {
         for (streamId in scope.resolve()) {
+            // Whatever the peer said of the reset itself. One that knows no resets is answered for at once, and is no WebRTC peer (RFC 8831 §6.7).
+            closing.remove(streamId)?.end(ChannelEnding.ClosedHere)
             when (outcome) {
                 StreamResetOutcome.Performed -> streamIds.noteResetHalf(streamId, ResetHalf.Ours)
                 // The peer refused, or cannot reset at all. It still holds SSN state for the stream, so the
@@ -1109,28 +1114,18 @@ public class DataChannelMachine internal constructor(
         val options = SctpSendOptions(streamId, ppid, delivery = config.delivery, reliability = config.reliability)
         val command = SendCommand(channel, options, payload, wireByteCount)
         if (!offer(command)) throw SctpClosedException(ChannelEnding.AssociationOver(endOrInOrder()))
-        // Either [stall] has seen the command, or this sees that it has run.
-        val stall = stall.load()
-        if (stall is Stall.Because && command.take()) throw stall.why
+        stall.turnAway(command.claim)
         command.await()
     }
 
-    private sealed interface Stall {
-        data object None : Stall
-
-        class Because(
-            val why: Throwable,
-        ) : Stall
-    }
-
-    private val stall = AtomicReference<Stall>(Stall.None)
+    private val stall = Stall()
 
     /**
      * On the loop: there is no way to the peer, and none may come. Messages that wait are not sent and their senders are told [why], and so
      * is every sender until [resume]. The association goes on, and what it has taken is delivered when there is a way again.
      */
     public fun stall(why: Throwable) {
-        stall.store(Stall.Because(why))
+        stall.begin(why)
         val others = ArrayList<Command>()
         while (true) {
             when (val command = inbox.tryReceive().getOrNull() ?: break) {
@@ -1144,7 +1139,7 @@ public class DataChannelMachine internal constructor(
 
     /** On the loop: there is a way to the peer again. */
     public fun resume() {
-        stall.store(Stall.None)
+        stall.end()
     }
 
     /**
@@ -1269,8 +1264,9 @@ public class DataChannelMachine internal constructor(
     private fun tearDown(end: AssociationEnd) {
         if (closed) return
         life = Life.Over(end)
-        for (connection in channels.values) connection.end(ChannelEnding.AssociationOver(end))
+        for (connection in channels.values + closing.values) connection.end(ChannelEnding.AssociationOver(end))
         channels.clear()
+        closing.clear()
         // Data that never reached a channel — its stream was never OPENed, so no application has a
         // reference to it and this is its last reader. Anything already `deliver`ed is deliberately NOT
         // touched: closing a channel's flow still emits what is buffered in it, so those messages are the

@@ -183,13 +183,9 @@ class BufferedAmountTest {
             client.shutdown()
         }
 
-    /**
-     * A waiter on a channel that closes must be released, not stranded. Nothing will republish the gauge
-     * for a channel the stack has dropped, so the close publishes zero itself — which is also true: the
-     * association reclaims its unsent fragments at teardown.
-     */
+    /** A close discards nothing that was taken, so the gauge goes on telling of it, and a waiter is released when it has left. */
     @Test
-    fun closing_a_channel_releases_a_waiter() =
+    fun a_waiter_on_a_channel_that_closes_is_released_when_the_rest_has_left() =
         runTest {
             val gate = MachinePair(backgroundScope)
             val client =
@@ -216,6 +212,12 @@ class BufferedAmountTest {
 
             channel.close()
             settle()
-            assertTrue(resumed, "a closed channel has nothing left to drain, so the waiter is released")
+            assertTrue(!resumed, "what was taken has not left yet")
+            assertTrue(channel.bufferedAmount.value > BufferedAmount.ZERO)
+
+            gate.holdClientToServer = false
+            assertEquals<ChannelEnding>(ChannelEnding.ClosedHere, channel.ending())
+            settle()
+            assertTrue(resumed)
         }
 }

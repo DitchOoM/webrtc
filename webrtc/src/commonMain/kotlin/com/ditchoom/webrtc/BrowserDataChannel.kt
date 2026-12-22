@@ -40,7 +40,10 @@ internal class BrowserDataChannel(
 
                 override fun onBufferedAmountLow() = readBufferedAmount()
 
-                override fun onClose() = closed(owner.endUnderAChannel()?.forItsChannels() ?: ChannelEnd.Closed(Side.Peer))
+                override fun onClose() {
+                    val byWhom = if (_state.value == DataChannelState.Closing) Side.Here else Side.Peer
+                    closed(owner.endUnderAChannel()?.forItsChannels() ?: ChannelEnd.Closed(byWhom))
+                }
             },
         )
         if (channel.readyState == "open") opened()
@@ -57,6 +60,9 @@ internal class BrowserDataChannel(
         _bufferedAmount.value = BufferedAmount.ZERO
         inbound.close()
     }
+
+    /** Its connection is over. A browser closes the channels with it and need not say so to each. */
+    fun connectionOver(end: ConnectionEnd) = closed(end.forItsChannels())
 
     private fun readBufferedAmount() {
         if (_state.value is DataChannelState.Closed) return
@@ -92,6 +98,7 @@ internal class BrowserDataChannel(
         if (_state.value == DataChannelState.Connecting) awaitUnlessLost { _, s -> s != DataChannelState.Connecting }
         if (_bufferedAmount.value.bytes > HIGH_WATER) awaitUnlessLost { amount, _ -> amount.bytes <= LOW_WATER }
         (_state.value as? DataChannelState.Closed)?.let { throw WebRtcException(it.end.kind()) }
+        if (_state.value == DataChannelState.Closing) throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
         (owner.connectionState.value as? PeerConnectionState.Lost)?.let { throw WebRtcException(it.why.kind()) }
         tooLarge(message.wireByteCount)?.let { throw WebRtcException(WebRtcErrorKind.UsedWrongly.MessageTooLarge(it)) }
         val answer =
@@ -112,14 +119,25 @@ internal class BrowserDataChannel(
     }
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
-        for (message in inbound) message.lendTo(handle)
-        return (_state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end
+        for (message in inbound) if (closedHere()) message.release() else message.lendTo(handle)
+        return awaitClosed()
     }
 
     override suspend fun close() {
-        closed(ChannelEnd.Closed(Side.Here))
+        if (_state.value == DataChannelState.Closing || _state.value is DataChannelState.Closed) return
+        _state.value = DataChannelState.Closing
+        inbound.close()
+        while (true) (inbound.tryReceive().getOrNull() ?: break).release()
         channel.close()
     }
+
+    /** Whether this side has closed the channel or its connection: then nothing more is handed to the application. */
+    private fun closedHere(): Boolean =
+        when (val s = _state.value) {
+            DataChannelState.Closing -> true
+            is DataChannelState.Closed -> s.end.kind() == WebRtcErrorKind.Closed(Side.Here)
+            DataChannelState.Connecting, is DataChannelState.Open -> false
+        }
 
     private companion object {
         /** The marks a session of our own has by default (`SctpConfig`). */

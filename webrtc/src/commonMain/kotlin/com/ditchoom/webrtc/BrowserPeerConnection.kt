@@ -102,7 +102,7 @@ internal class BrowserPeerConnection(
                 }
 
                 override fun onDataChannel(channel: BrowserChannel) {
-                    arrived.trySend(BrowserDataChannel(channel.config, channel, this@BrowserPeerConnection))
+                    arrived.trySend(made(channel.config, channel))
                 }
 
                 override fun onConnectionState(state: String) = became(state)
@@ -190,6 +190,7 @@ internal class BrowserPeerConnection(
         _negotiationNeeded.value = NegotiationNeed.NotNeeded
         _negotiation.value = Negotiation.Closed
         _connectionState.value = end.state()
+        for (channel in channels.toList()) channel.connectionOver(end)
         peer.close() // also when the peer has closed: the browser holds on to its half until then
     }
 
@@ -250,6 +251,16 @@ internal class BrowserPeerConnection(
         }
     }
 
+    private val channels = ArrayList<BrowserDataChannel>()
+
+    private fun made(
+        config: DataChannelConfig,
+        channel: BrowserChannel,
+    ): BrowserDataChannel {
+        channels.removeAll { it.state.value is DataChannelState.Closed }
+        return BrowserDataChannel(config, channel, this).also { channels += it }
+    }
+
     override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
         checkLive()
         val channel =
@@ -258,7 +269,7 @@ internal class BrowserPeerConnection(
             } catch (e: BrowserRefusal) {
                 throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(e.answer.name)), e)
             }
-        return BrowserDataChannel(config, channel, this)
+        return made(config, channel)
     }
 
     override suspend fun createOffer(): Description.Offer = Description.Offer(step(Side.Here, SdpType.Offer) { peer.createOffer() })

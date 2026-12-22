@@ -31,7 +31,7 @@ public sealed interface AssociationEnd {
 /** How a data channel ended. */
 @InternalSctpApi
 public sealed interface ChannelEnding {
-    /** [DataChannelConnection.close]. */
+    /** [DataChannelConnection.close], and the peer has said that everything sent before it has arrived. */
     @InternalSctpApi
     public data object ClosedHere : ChannelEnding
 
@@ -73,8 +73,7 @@ public interface ChannelListener {
     public fun onOpened(connection: DataChannelConnection)
 
     /**
-     * Once, whether it was open before or not. The messages that had arrived can still be received. For [ChannelEnding.ClosedHere] on the
-     * thread of whoever closed it.
+     * Once, whether it was open before or not. The messages that had arrived can still be received.
      */
     public fun onClosed(ending: ChannelEnding)
 }

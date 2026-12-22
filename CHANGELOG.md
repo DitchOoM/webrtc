@@ -15,6 +15,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   connection.
 - **`receiveEach { message -> }` returns how the channel ended**: `Closed(by)`, `ConnectionEnded(by)`, `Failed(why)` or `Refused(why)`. After the
   first, everything that was sent before it has arrived. A message is lent for the block, and nothing has to be released.
+- **`DataChannelState.Closing`**, and `Closed` by this side only when the peer has everything that was sent. `channel.close()` and then
+  `channel.awaitClosed()` is how a sender learns that all of it arrived. `bufferedAmount` counts on while a channel closes.
+- **No `receiveEach` block begins after a `close()`** of the channel or the connection on this side, also from inside a block.
 - **A connection says which side closed it**: `PeerConnectionState.Closed(by)`, `Side.Here` or `Side.Peer`.
 - **`PeerConnectionState.Lost` and `Failed` are two states.** `Lost(why)`: there is no way to the peer at the moment, and an ICE restart can bring
   the connection back with its channels. `Failed(why)`: it is over. A connection that stays lost for `lostPathPatience` (30 seconds unless set)

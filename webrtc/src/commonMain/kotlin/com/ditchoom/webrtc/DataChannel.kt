@@ -6,6 +6,7 @@ import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * One data channel (W3C `RTCDataChannel`): messages in both directions, by default all of them and in order. It is the same object before
@@ -28,7 +29,7 @@ public interface DataChannel {
     /** W3C `readyState`, with the channel's id while it has one and the reason of its end. */
     public val state: StateFlow<DataChannelState>
 
-    /** How much of what was sent has not left yet (W3C `bufferedAmount`). Nothing for a channel that is over. */
+    /** How much of what was sent has not left yet (W3C `bufferedAmount`), also while it is closing. Nothing for a channel that is over. */
     public val bufferedAmount: StateFlow<BufferedAmount>
 
     /**
@@ -80,8 +81,19 @@ public interface DataChannel {
     public suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd
 
     /**
-     * Closes this channel and leaves the connection as it is. What was sent before still arrives, and then the peer's [receiveEach] ends in
-     * order. So does ours, at once: messages that are still on their way to this side are lost.
+     * Closes this channel and leaves the connection as it is. It returns at once. What was sent before still arrives, and then the peer's
+     * [receiveEach] ends. No block of our own [receiveEach] begins any more: messages it has not been given, and those still on their way, are
+     * lost.
+     *
+     * The state is [DataChannelState.Closing] until the peer has everything. To know that a file has arrived, close the channel and wait:
+     *
+     * ```
+     * file.close()
+     * val arrived = file.awaitClosed() == ChannelEnd.Closed(Side.Here)
+     * ```
+     *
+     * It says that the bytes are with the peer, not that its application has read them. In a browser it is the browser's word, which it gives for
+     * the same reason.
      */
     public suspend fun close()
 }
@@ -102,7 +114,16 @@ public sealed interface DataChannelState {
         override fun toString(): String = "Open(id=$id)"
     }
 
-    /** It is over, for good. */
+    /**
+     * This side has closed it, and what it had sent before is still on its way: [DataChannel.bufferedAmount] goes on telling how much has not
+     * left. It becomes [Closed] by [Side.Here] when the peer has everything.
+     */
+    public data object Closing : DataChannelState
+
+    /**
+     * It is over, for good, as [end] says. [ChannelEnd.Closed] by [Side.Here] is a receipt: the peer's side of the connection has said that
+     * everything sent on the channel has arrived there. No other end says that.
+     */
     public class Closed(
         public val end: ChannelEnd,
     ) : DataChannelState {
@@ -113,6 +134,9 @@ public sealed interface DataChannelState {
         override fun toString(): String = "Closed(end=$end)"
     }
 }
+
+/** Waits until the channel is over, and says how it ended. */
+public suspend fun DataChannel.awaitClosed(): ChannelEnd = (state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end
 
 /** How a [DataChannel] ended. */
 public sealed interface ChannelEnd {

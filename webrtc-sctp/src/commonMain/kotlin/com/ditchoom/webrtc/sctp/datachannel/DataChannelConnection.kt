@@ -36,6 +36,9 @@ public class DataChannelConnection internal constructor(
     private sealed interface Life {
         data object Open : Life
 
+        /** We have closed it, and the peer has not said yet that everything has arrived. */
+        data object Closing : Life
+
         class Over(
             val ending: ChannelEnding,
         ) : Life
@@ -60,12 +63,13 @@ public class DataChannelConnection internal constructor(
         SctpClosedException(
             when (val l = life.load()) {
                 Life.Open -> ChannelEnding.AssociationOver(AssociationEnd.InOrder)
+                Life.Closing -> ChannelEnding.ClosedHere
                 is Life.Over -> l.ending
             },
         )
 
     public suspend fun send(message: DataChannelPayload) {
-        if (life.load() is Life.Over) throw closedException()
+        if (life.load() != Life.Open) throw closedException()
         stack.sendMessage(this, message)
     }
 
@@ -77,7 +81,8 @@ public class DataChannelConnection internal constructor(
      *
      * Deliberately not drained on close: a closed channel's flow still emits what is already buffered in
      * it, so releasing those here would be taking messages the application can still legitimately read.
-     * The corollary is that abandoning a channel with unread messages abandons their buffers too.
+     * The corollary is that abandoning a channel with unread messages abandons their buffers too. After our own [close] nothing more is emitted,
+     * and what was unread is given back.
      *
      * **This is where receive-side flow control closes its loop.** The association's receive window keeps
      * a message's bytes charged until the upper layer is finished with it (RFC 4960 §3.3.2), and "finished"
@@ -97,6 +102,10 @@ public class DataChannelConnection internal constructor(
     public fun receive(): Flow<DataChannelPayload> =
         flow {
             for (delivery in inbound) {
+                if (reading.load() == Reading.Over) {
+                    delivery.discard(stack)
+                    continue
+                }
                 try {
                     emit(delivery.payload)
                 } finally {
@@ -108,23 +117,50 @@ public class DataChannelConnection internal constructor(
     /**
      * Close this data channel: stop delivering inbound messages, and reset the outgoing SCTP stream so
      * the peer's channel closes too (RFC 8831 §6.7 / RFC 6525). Returns as soon as the close is posted —
-     * the reset itself is an exchange on the wire, and the stream id becomes reusable only once the peer
-     * has reset its half in return. Idempotent: a second call posts nothing.
+     * the reset itself is an exchange on the wire. The peer answers it when it has everything that was sent before (RFC 6525 §5.2.2), and then
+     * the listener hears [ChannelEnding.ClosedHere]; the stream id becomes reusable only once the peer has reset its half in return.
+     * Idempotent: a second call posts nothing.
      */
     public fun close() {
-        if (end(ChannelEnding.ClosedHere)) stack.closeChannel(streamId)
+        if (!life.compareAndSet(Life.Open, Life.Closing)) return
+        reading.store(Reading.Over)
+        inbound.close()
+        while (true) (inbound.tryReceive().getOrNull() ?: break).discard(stack)
+        stack.closeChannel(streamId)
     }
+
+    private enum class Reading { Welcome, Over }
+
+    private val reading = AtomicReference(Reading.Welcome)
 
     internal fun deliver(delivery: InboundDelivery) {
-        inbound.trySend(delivery)
+        if (inbound.trySend(delivery).isFailure) delivery.discard(stack)
     }
 
-    /** The first end stands; whether this is it. */
-    internal fun end(ending: ChannelEnding): Boolean {
-        if (!life.compareAndSet(Life.Open, Life.Over(ending))) return false
-        listener.onClosed(ending) // before the messages end: whoever sees them end finds out why
-        inbound.close()
-        nothingBuffered()
-        return true
+    /** On the loop. The first end stands. */
+    internal fun end(ending: ChannelEnding) {
+        while (true) {
+            val before = life.load()
+            val end =
+                when (before) {
+                    is Life.Over -> return
+                    Life.Open -> ending
+                    // An association that shut down in order had everything acknowledged first, which is what we were waiting for.
+                    Life.Closing ->
+                        if (ending is ChannelEnding.AssociationOver &&
+                            ending.end == AssociationEnd.InOrder
+                        ) {
+                            ChannelEnding.ClosedHere
+                        } else {
+                            ending
+                        }
+                }
+            if (life.compareAndSet(before, Life.Over(end))) {
+                nothingBuffered()
+                listener.onClosed(end) // before the messages end: whoever sees them end finds out why
+                inbound.close()
+                return
+            }
+        }
     }
 }

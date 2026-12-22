@@ -28,7 +28,7 @@ internal class SendCommand(
     val payload: ReadBuffer,
     val wireByteCount: Long,
 ) : Command {
-    private val claim = MessageClaim()
+    val claim = MessageClaim()
     private val answer = CompletableDeferred<Unit>()
 
     val isWithdrawn: Boolean get() = claim.isWithdrawn

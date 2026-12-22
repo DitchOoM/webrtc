@@ -30,6 +30,8 @@ internal class ChannelsOnWire(
 internal class SessionChannel(
     override val config: DataChannelConfig,
     private val connection: StateFlow<PeerConnectionState>,
+    /** Whether this side has begun to close the connection. */
+    private val leaving: () -> Boolean = { false },
     private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Here) },
 ) : DataChannel,
     ChannelListener {
@@ -74,8 +76,11 @@ internal class SessionChannel(
 
     private suspend fun send(message: DataChannelPayload) {
         if (_state.value == DataChannelState.Connecting) awaitUnlessLost { it != DataChannelState.Connecting }
-        val over = _state.value as? DataChannelState.Closed
-        if (over != null) throw WebRtcException(over.end.kind())
+        when (val s = _state.value) {
+            is DataChannelState.Closed -> throw WebRtcException(s.end.kind())
+            DataChannelState.Closing -> throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
+            DataChannelState.Connecting, is DataChannelState.Open -> Unit
+        }
         try {
             opened.getCompleted().send(message)
         } catch (e: MessageRefusedException) {
@@ -89,6 +94,7 @@ internal class SessionChannel(
     private fun closedMeanwhile(e: SctpClosedException): WebRtcException =
         when (val s = _state.value) {
             is DataChannelState.Closed -> WebRtcException(s.end.kind(), e)
+            DataChannelState.Closing -> WebRtcException(WebRtcErrorKind.Closed(Side.Here), e)
             DataChannelState.Connecting, is DataChannelState.Open ->
                 e.cause as? WebRtcException ?: WebRtcException(WebRtcErrorKind.Closed(Side.Here), e)
         }
@@ -126,15 +132,22 @@ internal class SessionChannel(
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
         _state.first { it != DataChannelState.Connecting }
-        if (opened.isCompleted) opened.getCompleted().receive().collect { it.lendTo(handle) }
-        return (_state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end
+        if (opened.isCompleted) opened.getCompleted().receive().collect { if (leaving()) it.release() else it.lendTo(handle) }
+        return awaitClosed()
     }
 
     override suspend fun close() {
-        if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Closed(ChannelEnd.Closed(Side.Here))) &&
-            opened.isCompleted
-        ) {
-            opened.getCompleted().close()
+        while (true) {
+            val before = _state.value
+            val after =
+                when (before) {
+                    DataChannelState.Connecting -> DataChannelState.Closed(ChannelEnd.Closed(Side.Here)) // nothing was sent on it
+                    is DataChannelState.Open -> DataChannelState.Closing
+                    DataChannelState.Closing, is DataChannelState.Closed -> return
+                }
+            if (!_state.compareAndSet(before, after)) continue
+            if (after == DataChannelState.Closing) opened.getCompleted().close()
+            return
         }
     }
 }

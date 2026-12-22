@@ -15,10 +15,12 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,11 +104,93 @@ class DataChannelTest {
             assertEquals((1..20).map { "$it" }, received.texts)
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), received.end)
             assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Peer)), theirs.state.value)
-            assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Here)), ours.state.value)
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.awaitClosed())
             assertEquals(WebRtcErrorKind.Closed(Side.Peer), kindOf { theirs.send("late") })
             assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { ours.send("late") })
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.receiveAll().end)
             assertIs<PeerConnectionState.Connected>(p.bob.connectionState.value)
+        }
+
+    /** The one truthful "all of it arrived" a sender gets, and what it sees until then. */
+    @Test
+    fun aClosedChannelSaysSoOnlyWhenThePeerHasEverything() =
+        runTest {
+            val p = pair()
+            val ours = p.alice.createDataChannel()
+            p.negotiate()
+            val theirs = p.bob.incomingDataChannels.receive()
+            val got = ArrayList<String>()
+            val receiving = async { theirs.receiveEach { got += it.contentAsString() } }
+            ours.awaitBufferedAmountLow()
+            var heldUp = true
+            p.net.net.dropRule = VirtualDatagramNet.DropRule { from, _, _ -> heldUp && from.port == 4000 }
+            for (i in 1..30) ours.send("$i ${"x".repeat(2_000)}")
+            ours.close()
+            testScheduler.runCurrent()
+            assertEquals<DataChannelState>(DataChannelState.Closing, ours.state.value)
+            assertTrue(ours.bufferedAmount.value.bytes > 0, "it still tells what has not left")
+            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { ours.send("late") })
+            delay(3_000)
+            assertEquals<DataChannelState>(DataChannelState.Closing, ours.state.value)
+            assertTrue(got.isEmpty())
+            heldUp = false
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.awaitClosed())
+            testScheduler.runCurrent()
+            assertEquals(30, got.size, "it said so, and it was true")
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), receiving.await())
+            assertEquals(0, ours.bufferedAmount.value.bytes)
+        }
+
+    @Test
+    fun aConnectionThatIsLostWhileAChannelClosesIsNoReceipt() =
+        runTest {
+            val p = pair()
+            val ours = p.alice.createDataChannel()
+            p.negotiate()
+            p.bob.incomingDataChannels.receive()
+            p.net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
+            ours.send("into nothing")
+            ours.close()
+            assertIs<ChannelEnd.Failed>(ours.awaitClosed())
+        }
+
+    @Test
+    fun aConnectionClosedRightAfterItsChannelStillGivesTheReceipt() =
+        runTest {
+            val p = pair()
+            val ours = p.alice.createDataChannel()
+            p.negotiate()
+            val theirs = p.bob.incomingDataChannels.receive()
+            for (i in 1..20) ours.send("$i")
+            ours.close()
+            p.alice.close()
+            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.awaitClosed())
+            assertEquals(20, theirs.receiveAll().texts.size)
+        }
+
+    /** What had arrived is not handed out after a close, whichever of the two was closed and from where. */
+    @Test
+    fun noBlockBeginsAfterAClose() =
+        runTest {
+            for (closes in listOf<suspend (DataChannel, NativePeerConnection) -> Unit>({ c, _ -> c.close() }, { _, pc -> pc.close() })) {
+                val p = pair()
+                val ours = p.alice.createDataChannel()
+                p.negotiate()
+                val theirs = p.bob.incomingDataChannels.receive()
+                for (i in 1..5) ours.send("$i")
+                ours.awaitBufferedAmountLow()
+                delay(1_000)
+                var blocks = 0
+                val end =
+                    theirs.receiveEach {
+                        blocks++
+                        closes(theirs, p.bob)
+                    }
+                assertEquals(1, blocks)
+                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), end.kind())
+                p.alice.close()
+                p.bob.close()
+            }
         }
 
     /** Everything arrives, and still nobody said that this was all: a file that stops here must not look complete. */
@@ -164,6 +248,32 @@ class DataChannelTest {
             assertEquals(emptySet(), p.net.openEnds, "both have given everything back, and bob's application has done nothing")
             p.bob.close()
             assertEquals(PeerConnectionState.Closed(Side.Peer), p.bob.connectionState.value, "the first end stands")
+        }
+
+    /** The peer hangs up as every client does. The code that serves it is only waiting, and calls nothing. */
+    @Test
+    fun aPeerThatClosesEndsWhatServesItAndNothingIsHeldForIt() =
+        runTest {
+            val p = pair()
+            val chat = p.alice.createDataChannel()
+            val ends = ArrayList<ChannelEnd>()
+            val serving =
+                async {
+                    coroutineScope {
+                        for (channel in p.bob.incomingDataChannels) launch { ends += channel.receiveEach { } }
+                    }
+                }
+            p.negotiate()
+            chat.send("hello")
+            chat.awaitBufferedAmountLow()
+            val closedAt = currentTime
+            p.alice.close()
+            serving.await()
+            assertEquals(listOf<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer)), ends)
+            assertEquals<PeerConnectionState>(PeerConnectionState.Closed(Side.Peer), p.bob.connectionState.value)
+            testScheduler.advanceTimeBy(100)
+            assertEquals(emptySet(), p.net.openEnds)
+            assertTrue(currentTime - closedAt <= 3_000, "after ${currentTime - closedAt} ms, and not after the patience for a lost path")
         }
 
     /** Only the application can bring the connection back, so whoever sends is told, before the first connection and after. */

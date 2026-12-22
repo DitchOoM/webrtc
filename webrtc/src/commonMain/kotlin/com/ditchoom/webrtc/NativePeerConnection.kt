@@ -333,7 +333,7 @@ public class NativePeerConnection(
         private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Peer) }
 
         override fun onChannel(config: DataChannelConfig): ChannelListener {
-            val channel = SessionChannel(config, connectionState, endOf)
+            val channel = SessionChannel(config, connectionState, leaving, endOf)
             return object : ChannelListener by channel {
                 override fun onOpened(connection: DataChannelConnection) {
                     channel.onOpened(connection)
@@ -374,6 +374,10 @@ public class NativePeerConnection(
     private val refused = CompletableDeferred<Unit>()
 
     private val finished = CompletableDeferred<ConnectionEnd>()
+
+    /** Done when [close] was called: from then on no message is handed to the application. */
+    private val closing = CompletableDeferred<Unit>()
+    private val leaving: () -> Boolean = { closing.isCompleted }
 
     /** The gathering policy left something out. */
     internal fun noticed(notice: IceGatheringNotice) = report(SessionDiagnostic.CandidateUnavailable(notice))
@@ -1285,7 +1289,7 @@ public class NativePeerConnection(
         }
 
     override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
-        val channel = SessionChannel(config, connectionState)
+        val channel = SessionChannel(config, connectionState, leaving)
         if (!channelsUp.isCompleted) {
             negotiationLock.withLock {
                 if (finished.isCompleted) throw closed()
@@ -1305,6 +1309,7 @@ public class NativePeerConnection(
     /** It ends the connection also when its caller has been cancelled, and whatever goes wrong in a step of it. */
     override suspend fun close(): Unit =
         withContext(NonCancellable) {
+            closing.complete(Unit)
             negotiationLock.withLock {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)
                 step {

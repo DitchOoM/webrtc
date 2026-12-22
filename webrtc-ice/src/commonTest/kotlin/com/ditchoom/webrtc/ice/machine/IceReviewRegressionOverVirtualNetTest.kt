@@ -91,6 +91,25 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
     }
 
     @Test
+    fun controllingAgainstControllingGlareIsResolvedByTheTieBreakerAndTheyStillConvergeOnOnePair() {
+        // Both agents believe they control (a double offer): the larger tie-breaker keeps the role, the other switches.
+        val net = VirtualDatagramNet(factory)
+        val a = v4(0, 1, 4000)
+        val b = v4(0, 2, 5000)
+        val alice = peer(net, IceRole.Controlling, 100, listOf(a), upperA, upperB)
+        val bob = peer(net, IceRole.Controlling, 200, listOf(b), upperB, upperA)
+        alice.machine.setRemoteCredentials(bob.machine.localCredentials)
+        bob.machine.setRemoteCredentials(alice.machine.localCredentials)
+        alice.machine.addRemoteCandidate(IceCandidate.host(b))
+        bob.machine.addRemoteCandidate(IceCandidate.host(a))
+        val w = World(net, alice, bob)
+        assertTrue(w.run { w.bothConnected() && alice.selected != null && bob.selected != null }, "alice ${alice.machine.state} bob ${bob.machine.state}")
+        assertNotEquals(alice.agent.role, bob.agent.role, "exactly one agent ends up controlling")
+        assertEquals(alice.selected!!.local.base, bob.selected!!.remote.address)
+        assertEquals(alice.selected!!.remote.address, bob.selected!!.local.base)
+    }
+
+    @Test
     fun aUseCandidateSplicedAfterMessageIntegrityIsNotTrusted() {
         // A man in the middle (RFC 8489 section 14.5): a legitimately keyed check with USE-CANDIDATE appended after MESSAGE-INTEGRITY and a
         // recomputed, unkeyed FINGERPRINT. Both verify, but the agent reads only the part MI covers, so the splice must be invisible.

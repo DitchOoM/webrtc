@@ -6,6 +6,7 @@ import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
@@ -14,12 +15,15 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.toList
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /** `close()` ends the connection, whoever calls it and whatever goes wrong in it. */
 class CloseAlwaysEndsTest {
@@ -45,6 +49,50 @@ class CloseAlwaysEndsTest {
             assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             assertEquals(SignalingState.Closed, pc.negotiation.value.state)
             assertTrue(net.openEnds.isEmpty())
+        }
+
+    /** The peer does not answer, so the close takes its whole time. Who began it leaves, and who closes as well waits for the same end. */
+    @Test
+    fun aCallerThatLeavesWhileItWaitsLeavesNothingOpenAndTheSecondOneWaits() =
+        runTest {
+            val net = testNet()
+            val peers = TwoPeers(backgroundScope, net)
+            peers.connect()
+            net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
+            val began = currentTime
+            val first = launch { peers.alice.close() }
+            testScheduler.advanceTimeBy(500)
+            assertTrue(first.isActive, "it waits for the peer")
+            first.cancel()
+            var secondTook = -1L
+            launch {
+                peers.alice.close()
+                secondTook = currentTime - began
+                assertEquals(PeerConnectionState.Closed(Side.Here), peers.alice.connectionState.value)
+                assertEquals(emptyList(), peers.endsOf(ALICE))
+            }.join()
+            assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, secondTook)
+        }
+
+    /** Nothing of the data channels' own goodbye arrives. The one of DTLS (RFC 8446 section 6.1), sent when the time for that is over, does. */
+    @Test
+    fun aPeerThatMissedTheShutdownIsToldByDtls() =
+        runTest {
+            for (closes in listOf("alice", "bob")) {
+                val net = testNet()
+                val peers = TwoPeers(backgroundScope, net)
+                peers.connect()
+                val (one, other) = if (closes == "alice") peers.alice to peers.bob else peers.bob to peers.alice
+                net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
+                val began = currentTime
+                val closing = launch { one.close() }
+                testScheduler.advanceTimeBy(PeerConnectionConfig.Default.gracefulShutdownTimeout - 1.milliseconds)
+                assertTrue(closing.isActive)
+                net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
+                other.connectionState.first { it !is PeerConnectionState.Connected }
+                assertEquals(PeerConnectionState.Closed(Side.Peer), other.connectionState.value, "$closes closed")
+                assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - began)
+            }
         }
 
     @Test

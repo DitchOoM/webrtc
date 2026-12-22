@@ -149,17 +149,20 @@ internal class VirtualIceNetwork(
         }
 
         override suspend fun park(until: DatagramWake) {
-            // What this loop sent is news for the others, who are woken to look when it arrives.
-            if (net.takenCount != announced) {
-                announced = net.takenCount
-                for (loop in loops) if (loop !== this) loop.wake()
-            }
+            announce()
             val wait = until.earlier(net.nextDelivery()).fold({ Long.MAX_VALUE }, { it.raw - now().raw })
             when {
                 wait <= 0 -> yield()
                 wait == Long.MAX_VALUE -> news.receive()
                 else -> waitFor(wait)
             }
+        }
+
+        /** What this loop sent is news for the others, who are woken to look when it arrives. */
+        private fun announce() {
+            if (net.takenCount == announced) return
+            announced = net.takenCount
+            for (loop in loops) if (loop !== this) loop.wake()
         }
 
         @OptIn(ExperimentalCoroutinesApi::class)
@@ -173,7 +176,9 @@ internal class VirtualIceNetwork(
             news.trySend(Unit)
         }
 
+        /** What it said last arrives as well. */
         override fun close() {
+            announce()
             loops -= this
         }
     }

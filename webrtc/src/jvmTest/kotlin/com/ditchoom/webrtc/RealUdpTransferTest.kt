@@ -62,8 +62,8 @@ class RealUdpTransferTest {
                     val end =
                         incoming.receiveEach { message ->
                             val bytes = (message as ReceivedMessage.Binary).bytes
-                            assertEquals(messageBytes, bytes.remaining())
-                            while (bytes.hasRemaining()) if (bytes.readByte() != count.toByte()) wrong++
+                            assertEquals(messageBytes, bytes.remaining)
+                            while (bytes.remaining > 0) if (bytes.readByte() != count.toByte()) wrong++
                             count++
                             if (count % (messages / COLLECTIONS) == 0) System.gc()
                         }

@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
@@ -134,6 +135,60 @@ public sealed interface DataChannelState {
         override fun toString(): String = "Closed(end=$end)"
     }
 }
+
+/**
+ * Hands [read] the next message and returns what it made of it, or how the channel ended when none comes. The messages after it stay for the next
+ * call, and for [DataChannel.receiveEach].
+ *
+ * ```
+ * when (val hello = channel.receiveOne { (it as? ReceivedMessage.Text)?.text }) {
+ *     is ReceivedOne.Message -> greet(hello.value)
+ *     is ReceivedOne.Ended -> giveUp(hello.end)
+ * }
+ * ```
+ */
+public suspend fun <R> DataChannel.receiveOne(read: suspend (ReceivedMessage) -> R): ReceivedOne<R> {
+    val enough = Enough()
+    var received: ReceivedOne<R>? = null
+    return try {
+        val end =
+            receiveEach { message ->
+                received = ReceivedOne.Message(read(message))
+                throw enough
+            }
+        ReceivedOne.Ended(end)
+    } catch (stop: Enough) {
+        received?.takeIf { stop === enough } ?: throw stop
+    }
+}
+
+/** What [receiveOne] came back with. */
+public sealed interface ReceivedOne<out R> {
+    /** What was made of the message. */
+    public class Message<out R>(
+        public val value: R,
+    ) : ReceivedOne<R> {
+        override fun equals(other: Any?): Boolean = other is Message<*> && other.value == value
+
+        override fun hashCode(): Int = value.hashCode()
+
+        override fun toString(): String = "Message(value=$value)"
+    }
+
+    /** No message came: the channel is over, as [end] says. */
+    public class Ended(
+        public val end: ChannelEnd,
+    ) : ReceivedOne<Nothing> {
+        override fun equals(other: Any?): Boolean = other is Ended && other.end == end
+
+        override fun hashCode(): Int = end.hashCode()
+
+        override fun toString(): String = "Ended(end=$end)"
+    }
+}
+
+/** Ends a [DataChannel.receiveEach] after one message. As a cancellation it is no error of anybody's. */
+private class Enough : CancellationException("one message was enough")
 
 /** Waits until the channel is over, and says how it ended. */
 public suspend fun DataChannel.awaitClosed(): ChannelEnd = (state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end

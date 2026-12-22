@@ -28,7 +28,16 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   it as well. **What the peer's signalling brought is never `UsedWrongly`**: it is `Peer.UnusableDescription` or `Peer.UnusableCandidate`, also for an
   answer nobody asked for (`SdpRejectReason.OutOfTurn`).
 - **A send that throws was not sent**, also when it was cancelled.
-- **`setLocalDescriptionAndGather()`** for signalling without trickle: the description with its candidates in it.
+- **`setLocalDescriptionWithCandidates()`** for signalling without trickle: `GatheredDescription.Complete` or `.Partial`, the description with its
+  candidates in it. A loop that reads `localIceCandidates` beside it loses nothing.
+- **A negotiation call that was cancelled has done nothing, or returns what it did.** Before, a cancelled `setLocalDescription()` could have been
+  applied without the caller getting its text.
+- **`webRtc.peerConnection()` makes nothing on the caller's thread**, and what the calls of a connection do is done elsewhere: keys, random numbers,
+  texts.
+- **`ReceivedMessage.Binary.bytes` is a `Lent`**, as in the other protocols' libraries: each read looks whether the block is still running, and one
+  afterwards throws and never reads another message. `copy()` takes its memory from the connection's `bufferFactory`.
+- **`receiveOne { }`** reads one message, or says how the channel ended.
+- **The test kit has `webRtcOfOfferer()` and `webRtcOfAnswerer()`**: a `WebRtc` on the scenario's network, so an application's own code runs on it.
 - **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.
 - **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.HostAddressesWithheld`, and the
   setting that changes it.
@@ -44,6 +53,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `onGatheringNotice = { }` | `SessionDiagnostic.CandidateUnavailable` in `pc.diagnostics` |
 | `pc.createDataChannel(DataChannelConfig(label = "chat", delivery = …))` | `pc.createDataChannel("chat") { delivery = … }` |
 | `channel.receive().collect { it.release() }` | `channel.receiveEach { }` |
+| `message.bytes.remaining()`, `.position()`, `.get(i)` | `message.bytes.remaining`, `.readByte()`, `[i]`, `.readInto(buffer)` |
 | `DataChannelPayload.Binary(bytes)`, `.Text(text)` to send | `channel.send(bytes)`, `channel.send(text)` |
 | `Connection<DataChannelPayload>`, `BufferedDataChannel`, `StreamMux` | `DataChannel` |
 | `PeerConnectionState.Closed` | `Closed(Side.Here)`, `Closed(Side.Peer)` |

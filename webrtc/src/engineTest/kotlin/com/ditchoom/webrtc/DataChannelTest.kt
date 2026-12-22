@@ -7,6 +7,8 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.buffer.readText
 import com.ditchoom.buffer.writeText
+import com.ditchoom.io.Lent
+import com.ditchoom.io.LentAfterScope
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.sctp.StreamId
@@ -191,6 +193,43 @@ class DataChannelTest {
                 p.alice.close()
                 p.bob.close()
             }
+        }
+
+    /** The buffer goes back when the block ends, and what is kept of it by mistake never reads what is in it then. */
+    @Test
+    fun bytesThatWereLentAreRefusedAfterTheirBlockAndACopyIsNot() =
+        runTest {
+            val p = pair()
+            val ours = p.alice.createDataChannel()
+            p.negotiate()
+            val theirs = p.bob.incomingDataChannels.receive()
+            ours.send(bufferOf("first"))
+            ours.send(bufferOf("second"))
+            val kept = ArrayList<Lent>()
+            lateinit var copied: ReadBuffer
+            theirs.receiveOne {
+                kept += (it as ReceivedMessage.Binary).bytes
+                assertEquals('f'.code.toByte(), kept.single().readByte())
+                copied = it.copy()
+            }
+            assertFailsWith<LentAfterScope> { kept.single().readByte() }
+            theirs.receiveOne { assertFailsWith<LentAfterScope> { kept.single()[0] } }
+            assertEquals("irst", copied.readText(copied.remaining()), "what was left to read")
+        }
+
+    @Test
+    fun oneMessageIsReadAndTheNextStaysAndTheEndIsAnAnswer() =
+        runTest {
+            val p = pair()
+            val ours = p.alice.createDataChannel()
+            p.negotiate()
+            val theirs = p.bob.incomingDataChannels.receive()
+            for (i in 1..3) ours.send("$i")
+            ours.close()
+            assertEquals(ReceivedOne.Message("1"), theirs.receiveOne { it.contentAsString() })
+            assertFailsWith<IllegalStateException> { theirs.receiveOne { error("the block's own") } }
+            assertEquals(ReceivedOne.Message("3"), theirs.receiveOne { it.contentAsString() })
+            assertEquals<ReceivedOne<String>>(ReceivedOne.Ended(ChannelEnd.Closed(Side.Peer)), theirs.receiveOne { it.contentAsString() })
         }
 
     /** Everything arrives, and still nobody said that this was all: a file that stops here must not look complete. */
@@ -402,7 +441,7 @@ class DataChannelTest {
             assertEquals(4, lent.size)
             for (message in lent.filterIsInstance<ReceivedMessage.Binary>()) {
                 assertEquals(7, message.size)
-                assertFailsWith<IllegalStateException> { message.bytes }
+                assertFailsWith<LentAfterScope> { message.bytes.remaining }
             }
             assertEquals("text", (lent.last() as ReceivedMessage.Text).text)
             assertEquals(listOf("bytes 2", "bytes 3"), copies.map { it.readText(it.remaining()) })

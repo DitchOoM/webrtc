@@ -6,9 +6,11 @@ import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 
 /**
@@ -56,6 +59,12 @@ internal class BrowserPeerConnection(
     private val candidates = Channel<IceTrickle>(Channel.UNLIMITED)
     override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidates
 
+    /** What the browser has told of the generation it gathers for now. */
+    private val gathered = MutableStateFlow<List<GatheredTrickle>>(emptyList())
+
+    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): GatheredDescription =
+        withCandidates(setLocalDescription(), patience, gathered)
+
     private val arrived = Channel<DataChannel>(Channel.UNLIMITED)
     override val incomingDataChannels: ReceiveChannel<DataChannel> get() = arrived
 
@@ -93,12 +102,15 @@ internal class BrowserPeerConnection(
                     val trickle = iceTrickleOf(line, mid, index, ufrag)
                     untold = if (trickle is IceTrickle.Candidate) Untold.TheEndOf(trickle.generation) else Untold.Nothing
                     candidates.trySend(trickle)
+                    gathered.value += GatheredTrickle(ufrag, trickle)
                 }
 
                 override fun onGatheringComplete() {
                     val left = untold as? Untold.TheEndOf ?: return
                     untold = Untold.Nothing
-                    candidates.trySend(IceTrickle.EndOfCandidates(left.generation))
+                    val end = IceTrickle.EndOfCandidates(left.generation)
+                    candidates.trySend(end)
+                    gathered.value += GatheredTrickle(end.toInit().usernameFragment.orEmpty(), end)
                 }
 
                 override fun onDataChannel(channel: BrowserChannel) {
@@ -235,13 +247,24 @@ internal class BrowserPeerConnection(
         throw WebRtcException(kind, BrowserRefusal(answer))
     }
 
+    /** A promise cannot be taken back, so a caller that is cancelled still learns what came of it. */
+    private suspend fun toItsEnd(call: suspend () -> BrowserAnswer): BrowserAnswer {
+        lateinit var answer: BrowserAnswer
+        try {
+            withContext(NonCancellable) { answer = call() }
+        } catch (_: CancellationException) {
+            // The caller's, on the way back.
+        }
+        return answer
+    }
+
     private suspend fun step(
         endpoint: Side,
         type: SdpType,
         call: suspend () -> BrowserAnswer,
     ): String {
         checkLive()
-        when (val answer = call()) {
+        when (val answer = toItsEnd(call)) {
             is BrowserAnswer.Refused -> refused(answer, endpoint, type)
             is BrowserAnswer.Done -> {
                 checkLive() // it was closed meanwhile, and a browser's promise then never says so

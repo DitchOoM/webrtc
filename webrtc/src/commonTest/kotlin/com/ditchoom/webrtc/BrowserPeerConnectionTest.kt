@@ -175,7 +175,7 @@ class BrowserPeerConnectionTest {
             w.peer.events.onIceCandidate("candidate:1", "0", 0, "new")
             w.peer.events.onIceCandidate("candidate:2", "0", 0, "new")
             w.peer.events.onIceCandidate("", "0", 0, "new")
-            val offer = w.pc.setLocalDescriptionAndGather()
+            val offer = assertIs<GatheredDescription.Complete>(w.pc.setLocalDescriptionWithCandidates()).description
             assertEquals(sdp + "a=candidate:2\r\na=end-of-candidates\r\n", offer.sdp)
         }
 

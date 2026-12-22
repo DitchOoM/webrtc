@@ -4,6 +4,7 @@ import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.createDataChannel
+import com.ditchoom.webrtc.receiveOne
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -24,17 +25,12 @@ suspend fun helloPeers(
     scope.launch { answerOneQuestion(bob) }
 
     chat.send("hello")
-    chat.receiveEach { message -> if (message is ReceivedMessage.Text) heard(message.text) }.let { heard("$it") }
+    heard("${chat.receiveOne { (it as? ReceivedMessage.Text)?.text }}")
     alice.close()
     bob.close()
 }
 
 private suspend fun answerOneQuestion(bob: PeerConnection) {
     val channel = bob.incomingDataChannels.receive()
-    val end =
-        channel.receiveEach { question ->
-            if (question is ReceivedMessage.Text) channel.send("${question.text}, too")
-            channel.close()
-        }
-    println("bob's channel: $end")
+    channel.receiveOne { question -> if (question is ReceivedMessage.Text) channel.send("${question.text}, too") }
 }

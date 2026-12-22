@@ -2,6 +2,8 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.ice.Ufrag
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * What a connection trickles, kept for the application until it reads. What belongs to a generation that no applied description announces is
@@ -10,6 +12,11 @@ import kotlinx.coroutines.channels.Channel
  * Every function is called under the connection's negotiation lock; [channel] may be read from anywhere.
  */
 internal class TrickledCandidates {
+    private val _gathered = MutableStateFlow<List<GatheredTrickle>>(emptyList())
+
+    /** All that was told of the generations that are announced, whether the application has read it or not. */
+    val gathered: StateFlow<List<GatheredTrickle>> get() = _gathered
+
     private class Told(
         val ufrag: Ufrag,
         val trickle: IceTrickle,
@@ -39,6 +46,7 @@ internal class TrickledCandidates {
     ) {
         if (ufrag !in announced || channel.trySend(trickle).isFailure) return
         told = told + Told(ufrag, trickle)
+        _gathered.value += GatheredTrickle(ufrag.value, trickle)
     }
 
     fun close() {
@@ -47,6 +55,7 @@ internal class TrickledCandidates {
 
     private fun keep(ufrags: Set<Ufrag>) {
         announced = ufrags
+        _gathered.value = _gathered.value.filter { Ufrag(it.ufrag) in ufrags }
         val valid = told.filter { it.ufrag in ufrags }
         if (valid.size == told.size) return
         val unread = generateSequence { channel.tryReceive().getOrNull() }.toList()

@@ -3,11 +3,7 @@ package com.ditchoom.webrtc
 import android.os.Handler
 import android.os.Looper
 import android.os.StrictMode
-import com.ditchoom.webrtc.ice.GatherPlan
-import com.ditchoom.webrtc.ice.IceGatheringPolicy
-import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,7 +24,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two sessions whose scope is the main thread's, as an application's view model has it, over real sockets. The thread's policy makes any
- * use of the network on it an exception, which is what an application's main thread has by default.
+ * use of the network and of files on it an exception: the first is what an application's main thread has by default, the second what a careful
+ * one adds.
  */
 class MainThreadSessionTest {
     private object Main : CoroutineDispatcher() {
@@ -42,8 +39,9 @@ class MainThreadSessionTest {
         }
     }
 
-    private fun session(scope: CoroutineScope) =
-        NativePeerConnection(scope, UdpIceNetwork(), IceGatheringPolicy { GatherPlan(listOf(addressOf("127.0.0.1", 0))) })
+    /** As an application gets it, and nothing of this library's inside. */
+    private fun webRtcOn(scope: CoroutineScope): WebRtc =
+        assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { hostNames = HostNames.ResolvedOnly } }).webRtc
 
     @Test
     fun aSessionOnTheMainThreadConnectsAndEchoesWithoutTouchingTheNetworkThere() =
@@ -55,7 +53,9 @@ class MainThreadSessionTest {
                         StrictMode.ThreadPolicy
                             .Builder()
                             .detectNetwork()
-                            .penaltyDeathOnNetwork()
+                            .detectDiskReads()
+                            .detectDiskWrites()
+                            .penaltyDeath()
                             .build(),
                     )
                     val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
@@ -70,22 +70,18 @@ class MainThreadSessionTest {
         }
 
     private suspend fun echo(scope: CoroutineScope) {
-        val alice = session(scope)
-        val bob = session(scope)
+        val webRtc = webRtcOn(scope)
+        val alice = webRtc.peerConnection()
+        val bob = webRtc.peerConnection()
         scope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
         scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         val chat = alice.createDataChannel(DataChannelConfig(label = "main"))
-        val offer = alice.createOffer().sdp
-        alice.setLocalDescription(SdpType.Offer, offer)
-        bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer().sdp
-        bob.setLocalDescription(SdpType.Answer, answer)
-        alice.setRemoteDescription(SdpType.Answer, answer)
+        bob.setRemoteDescription(alice.setLocalDescription())
+        alice.setRemoteDescription(bob.setLocalDescription())
         val settled = alice.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
         assertIs<PeerConnectionState.Connected>(settled, "$settled")
         chat.send("ping")
         assertEquals("ping", bob.incomingDataChannels.receive().nextText())
-        alice.close()
-        bob.close()
+        webRtc.close()
     }
 }

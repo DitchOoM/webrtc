@@ -82,7 +82,7 @@ class UdpIceNetworkTest {
         beforeBlock: (Int) -> Unit = {},
     ): Rig {
         val poller = Forced((openLinkPoller() as PollerOpened.Opened).poller, beforeBlock)
-        return Rig(UdpIceNetwork(engine, { PollerOpened.Opened(poller) }, blockingThreads, TimeSource.Monotonic).enter(), poller)
+        return Rig(UdpIceNetwork(lazyOf(engine), { PollerOpened.Opened(poller) }, blockingThreads, TimeSource.Monotonic).enter(), poller)
     }
 
     private fun check(test: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(WATCHDOG) { test() } }
@@ -189,7 +189,7 @@ class UdpIceNetworkTest {
                         asked += atMost
                     }
                 }
-            val loop = UdpIceNetwork(udpEngine(factory), { PollerOpened.Opened(poller) }, blockingThreads, time).enter()
+            val loop = UdpIceNetwork(lazyOf(udpEngine(factory)), { PollerOpened.Opened(poller) }, blockingThreads, time).enter()
             time += 1.milliseconds
             loop.park(DatagramWake.at(Nanos(2_500_000)))
             time += 2.milliseconds
@@ -312,7 +312,7 @@ class UdpIceNetworkTest {
         check {
             val network =
                 UdpIceNetwork(
-                    udpEngine(factory),
+                    lazyOf(udpEngine(factory)),
                     { PollerOpened.Refused(DatagramRefusal.Descriptors.Process) },
                     blockingThreads,
                     TimeSource.Monotonic,

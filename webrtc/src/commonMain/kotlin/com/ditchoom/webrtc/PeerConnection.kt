@@ -302,6 +302,10 @@ public annotation class ExternalPeerConnectionImplementation
  * ([NativePeerConnection]) and the browser delegate, and the app ships them over *its* signaling. Every
  * failure surfaces as [PeerConnectionState.Failed] with a typed [PeerConnectionFailureReason] and, where
  * thrown, as a [WebRtcException].
+ *
+ * **Cancellation.** A call that is cancelled while it waits for its turn has done nothing. One that has begun goes to its end and returns its
+ * value, as [DataChannel.send] does: a description that was applied is never kept from the caller. In a browser the promise of a call cannot be
+ * taken back; there, too, the call waits for it and returns what it says.
  */
 @SubclassOptInRequired(ExternalPeerConnectionImplementation::class)
 public interface PeerConnection {
@@ -316,7 +320,7 @@ public interface PeerConnection {
 
     /**
      * What this side trickles to the peer (W3C `onicecandidate`): each candidate as it is gathered, and the end of them, once per ICE
-     * generation. Whoever cannot trickle calls [setLocalDescriptionAndGather].
+     * generation. Whoever cannot trickle calls [setLocalDescriptionWithCandidates].
      *
      * ```
      * scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
@@ -398,6 +402,23 @@ public interface PeerConnection {
      *   missing.
      */
     public suspend fun setLocalDescription(): Description
+
+    /**
+     * [setLocalDescription] for signalling that carries one offer and one answer and nothing else: waits until the candidates have been gathered,
+     * and returns the description with them in it.
+     *
+     * ```
+     * val answer = http.post(pc.setLocalDescriptionWithCandidates().description)
+     * pc.setRemoteDescription(answer)
+     * ```
+     *
+     * The same candidates come through [localIceCandidates] as well, which an application may ignore. Trickling them connects sooner.
+     *
+     * @param patience how long to wait. A STUN or TURN server that does not answer would take half a minute. When it is over, or when the caller is
+     *   cancelled, the description that was applied is returned with what there is, as [GatheredDescription.Partial].
+     * @throws WebRtcException as [setLocalDescription], and when the connection ends while it waits.
+     */
+    public suspend fun setLocalDescriptionWithCandidates(patience: Duration = 5.seconds): GatheredDescription
 
     /**
      * Applies what the last [createOffer] or [createAnswer] wrote; the session or the ICE generation in it begins here. The text must not

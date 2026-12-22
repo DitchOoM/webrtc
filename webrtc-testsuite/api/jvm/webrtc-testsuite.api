@@ -126,6 +126,10 @@ public final class com/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope {
 	public final fun relayOnly ()V
 	public final fun roundTrip (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun roundTrip$default (Lcom/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun webRtcOfAnswerer (Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/WebRtc;
+	public static synthetic fun webRtcOfAnswerer$default (Lcom/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/WebRtc;
+	public final fun webRtcOfOfferer (Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/WebRtc;
+	public static synthetic fun webRtcOfOfferer$default (Lcom/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/WebRtc;
 }
 
 public final class com/ditchoom/webrtc/testsuite/harness/WebRtcHarnessUnavailableException : java/lang/IllegalStateException {

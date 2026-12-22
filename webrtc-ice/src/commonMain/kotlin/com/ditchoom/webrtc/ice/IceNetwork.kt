@@ -37,6 +37,13 @@ public interface IceNetwork {
     @InternalIceApi
     public fun enter(): LoopNetwork
 
+    /**
+     * Where a session is made and its descriptions are written, on top of the caller's context: keys, the first random numbers and the first use
+     * of a library take time and files, which an application's main thread has not.
+     */
+    @InternalIceApi
+    public val setup: CoroutineContext get() = EmptyCoroutineContext
+
     /** The interfaces or the routes have changed: what was remembered of them (how large a datagram may be, for example) is asked again. From any thread. */
     @InternalIceApi
     public fun networkChanged(): Unit = Unit

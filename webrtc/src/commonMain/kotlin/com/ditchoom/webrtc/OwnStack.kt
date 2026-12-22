@@ -1,24 +1,44 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceServer
-import com.ditchoom.webrtc.ice.UdpIceNetwork
-import com.ditchoom.webrtc.ice.systemIceGathering
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal actual fun platformWebRtc(config: WebRtcConfig): Platform =
-    Platform.Has(OwnStack(config, UdpIceNetwork(config.ownStack.bufferFactory)))
+/** What a session of this library's own stack gathers. */
+@InternalWebRtcApi
+public fun interface OwnStackGathering {
+    public fun policy(
+        iceServers: List<IceServer>,
+        offer: CandidateOffer,
+        notice: (IceGatheringNotice) -> Unit,
+    ): IceGatheringPolicy
+}
+
+/** What [webRtc] answers, over any [network]: how the test kit has the same entry as an application. */
+@InternalWebRtcApi
+public fun webRtcOver(
+    network: IceNetwork,
+    scope: CoroutineScope,
+    gathering: OwnStackGathering,
+    configure: WebRtcConfig.Builder.() -> Unit = {},
+): WebRtc {
+    val config = WebRtcConfig.Builder().apply(configure).build()
+    return WebRtc(scope, config, OwnStack(config, network, gathering))
+}
 
 /** The sessions of this library's own stack, which share [network] and the settings. */
 internal class OwnStack(
     private val config: WebRtcConfig,
     private val network: IceNetwork,
+    private val gathering: OwnStackGathering,
 ) : PlatformWebRtc {
     private val own = config.ownStack
     private val dtls = PureKotlinDtls(DtlsConfig(bufferFactory = own.bufferFactory))
@@ -41,7 +61,7 @@ internal class OwnStack(
             NativePeerConnection(
                 scope = scope,
                 network = network,
-                gathering = systemIceGathering(iceServers, config.candidates, onNotice = notice),
+                gathering = gathering.policy(iceServers, config.candidates, notice),
                 dtls = dtls,
                 config =
                     when (own.hostNames) {

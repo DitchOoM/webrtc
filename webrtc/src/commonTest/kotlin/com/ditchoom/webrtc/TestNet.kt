@@ -86,7 +86,7 @@ internal fun ReceivedMessage.contentAsString(): String =
         is ReceivedMessage.Text -> text
         is ReceivedMessage.Binary -> {
             val out = StringBuilder()
-            for (i in bytes.position() until bytes.limit()) out.append((bytes.get(i).toInt() and 0xFF).toChar())
+            for (i in 0 until bytes.remaining) out.append((bytes[i].toInt() and 0xFF).toChar())
             out.toString()
         }
     }

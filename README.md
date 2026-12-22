@@ -73,7 +73,10 @@ candidate with its section and its ICE generation; `toInit()` and `IceCandidateI
 Where the signalling carries one request and one response, and candidates cannot follow, wait for them:
 
 ```kotlin
-pc.setRemoteDescription(post(pc.setLocalDescriptionAndGather()))
+when (val offer = pc.setLocalDescriptionWithCandidates()) {
+    is GatheredDescription.Complete -> pc.setRemoteDescription(post(offer.description))
+    is GatheredDescription.Partial -> pc.setRemoteDescription(post(offer.description)) // a server was slow; it may still do
+}
 ```
 
 ### Sending and receiving
@@ -101,6 +104,10 @@ for (channel in pc.incomingDataChannels) show("the peer opened ${channel.config.
 
 `send` returns when the message is taken, and waits while too much is on its way, so a plain loop goes at the peer's pace. If it throws, a
 cancellation included, the message was not sent. `bufferedAmount` says how much has not left yet.
+
+`close()` on a channel is the end of what you send, and `awaitClosed()` tells when the peer has all of it: `ChannelEnd.Closed` by `Side.Here`.
+On the other side `Closed` means that everything *sent* has arrived. Whether it was everything you meant to send is up to your protocol; the
+[file sample](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/SendFile.kt) sends the length first. `receiveOne { }` reads a single message.
 
 Channels are ordered and reliable unless you say otherwise:
 

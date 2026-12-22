@@ -63,6 +63,7 @@ import com.ditchoom.webrtc.sdp.iceUfrag
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +87,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -217,7 +219,20 @@ public class NativePeerConnection(
         ) : Proposal
     }
 
-    private val jsep = JsepSession()
+    /** What a connection needs for its first description. It takes random numbers, and is made where descriptions are written. */
+    private class Drafts {
+        val jsep = JsepSession()
+
+        /** What the next description that begins something will announce: until it is applied, a draft in as many texts as were written. */
+        var nextGeneration: IceGeneration = IceGeneration.fresh()
+    }
+
+    private val made = lazy(::Drafts)
+    private val drafts by made
+    private val jsep get() = drafts.jsep
+
+    /** Whether anything of it has been made that took more than memory. */
+    internal val hasBegun: Boolean get() = made.isInitialized()
     private val negotiationLock = Mutex()
 
     private val _connectionState = MutableStateFlow<PeerConnectionState>(PeerConnectionState.New)
@@ -265,8 +280,11 @@ public class NativePeerConnection(
     private var proposal: Proposal = Proposal.None
     private var certificate: Certificate = Certificate.NotMade
 
-    /** What the next description that begins something will announce: until it is applied, a draft in as many texts as were written. */
-    private var nextGeneration: IceGeneration = IceGeneration.fresh()
+    private var nextGeneration: IceGeneration
+        get() = drafts.nextGeneration
+        set(next) {
+            drafts.nextGeneration = next
+        }
 
     /** The generations [restartIce] wants replaced; an offer that announces one of them restarts instead. */
     private var unwanted: Set<Ufrag> = emptySet()
@@ -333,7 +351,7 @@ public class NativePeerConnection(
         private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Peer) }
 
         override fun onChannel(config: DataChannelConfig): ChannelListener {
-            val channel = SessionChannel(config, connectionState, leaving, endOf)
+            val channel = SessionChannel(config, connectionState, leaving, memory, endOf)
             return object : ChannelListener by channel {
                 override fun onOpened(connection: DataChannelConnection) {
                     channel.onOpened(connection)
@@ -378,6 +396,7 @@ public class NativePeerConnection(
     /** Done when [close] was called: from then on no message is handed to the application. */
     private val closing = CompletableDeferred<Unit>()
     private val leaving: () -> Boolean = { closing.isCompleted }
+    private val memory get() = config.sctpConfig.bufferFactory
 
     /** The gathering policy left something out. */
     internal fun noticed(notice: IceGatheringNotice) = report(SessionDiagnostic.CandidateUnavailable(notice))
@@ -630,17 +649,40 @@ public class NativePeerConnection(
     // ------------------------------------------------------------------------------------------------ PeerConnection
 
     /**
-     * One step of the negotiation. It is not left half done: a caller that is cancelled is cancelled before it or after it.
+     * One step of the negotiation. A caller that is cancelled before it begins has done nothing; one that is cancelled later gets the answer all
+     * the same, because the step is done and the application has to know what came of it.
      *
      * @throws WebRtcException when the connection is over, by whoever.
      */
     private suspend fun <T> negotiate(step: suspend () -> T): T =
         negotiationLock.withLock {
-            if (finished.isCompleted) jsep.handle(JsepEvent.Close, JSEP_TIME)
-            if (jsep.signalingState == SignalingState.Closed) throw closed()
-            if (refusal == Refusal.Begun && !refused.isCompleted) throw wrongState(JsepError.AssociationEnding)
-            withContext(NonCancellable) { step() }
+            toItsEnd {
+                if (finished.isCompleted) jsep.handle(JsepEvent.Close, JSEP_TIME)
+                if (jsep.signalingState == SignalingState.Closed) throw closed()
+                if (refusal == Refusal.Begun && !refused.isCompleted) throw wrongState(JsepError.AssociationEnding)
+                step()
+            }
         }
+
+    /** Runs [step] off the caller's thread, and answers what it answers also to a caller that was cancelled meanwhile. */
+    private suspend fun <T> toItsEnd(step: suspend () -> T): T {
+        var outcome: Result<T>? = null
+        try {
+            withContext(network.setup + NonCancellable) {
+                outcome =
+                    try {
+                        Result.success(step())
+                    } catch (
+                        @Suppress("TooGenericExceptionCaught") threw: Throwable,
+                    ) {
+                        Result.failure(threw)
+                    }
+            }
+        } catch (_: CancellationException) {
+            // The caller's, on the way back to its thread: the step has been taken.
+        }
+        return checkNotNull(outcome) { "a step that was begun ends" }.getOrThrow()
+    }
 
     /**
      * A step that applies a description. When it asks for another association, this returns when the one there was is closed, which takes no
@@ -658,7 +700,7 @@ public class NativePeerConnection(
             }
         when (outcome) {
             Refusal.None -> Unit
-            Refusal.Begun -> refused.await()
+            Refusal.Begun -> toItsEnd { refused.await() }
         }
     }
 
@@ -743,7 +785,7 @@ public class NativePeerConnection(
 
     private fun DtlsRole.asSetup(): SetupRole = if (this == DtlsRole.Client) SetupRole.Active else SetupRole.Passive
 
-    override suspend fun restartIce(): Unit = negotiationLock.withLock { requestIceRestart() }
+    override suspend fun restartIce(): Unit = negotiationLock.withLock { toItsEnd { requestIceRestart() } }
 
     override suspend fun setLocalDescription(): Description {
         lateinit var written: Description
@@ -760,6 +802,9 @@ public class NativePeerConnection(
     }
 
     override suspend fun setLocalDescription(description: Description): Unit = describe { applyOurs(description) }
+
+    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): GatheredDescription =
+        withCandidates(setLocalDescription(), patience, outgoing.gathered)
 
     override suspend fun rollback(): Unit = describe { rollBack() }
 
@@ -1289,13 +1334,15 @@ public class NativePeerConnection(
         }
 
     override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
-        val channel = SessionChannel(config, connectionState, leaving)
+        val channel = SessionChannel(config, connectionState, leaving, memory)
         if (!channelsUp.isCompleted) {
             negotiationLock.withLock {
-                if (finished.isCompleted) throw closed()
-                waitingChannels.add(channel)
-                wanted = Wanted.DataChannel
-                seeWhatIsNeeded()
+                toItsEnd {
+                    if (finished.isCompleted) throw closed()
+                    waitingChannels.add(channel)
+                    wanted = Wanted.DataChannel
+                    seeWhatIsNeeded()
+                }
             }
             return channel
         }
@@ -1308,7 +1355,7 @@ public class NativePeerConnection(
 
     /** It ends the connection also when its caller has been cancelled, and whatever goes wrong in a step of it. */
     override suspend fun close(): Unit =
-        withContext(NonCancellable) {
+        withContext(network.setup + NonCancellable) {
             closing.complete(Unit)
             negotiationLock.withLock {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)

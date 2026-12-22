@@ -82,6 +82,11 @@ public final class com/ditchoom/webrtc/DataChannel$DefaultImpls {
 	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class com/ditchoom/webrtc/DataChannelKt {
+	public static final fun awaitClosed (Lcom/ditchoom/webrtc/DataChannel;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun receiveOne (Lcom/ditchoom/webrtc/DataChannel;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class com/ditchoom/webrtc/DataChannelState {
 }
 
@@ -89,6 +94,13 @@ public final class com/ditchoom/webrtc/DataChannelState$Closed : com/ditchoom/we
 	public fun <init> (Lcom/ditchoom/webrtc/ChannelEnd;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEnd ()Lcom/ditchoom/webrtc/ChannelEnd;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/DataChannelState$Closing : com/ditchoom/webrtc/DataChannelState {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/DataChannelState$Closing;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -154,9 +166,22 @@ public final class com/ditchoom/webrtc/DescriptionKt {
 public abstract interface annotation class com/ditchoom/webrtc/ExternalPeerConnectionImplementation : java/lang/annotation/Annotation {
 }
 
-public final class com/ditchoom/webrtc/GatheredDescriptionKt {
-	public static final fun setLocalDescriptionAndGather-8Mi8wO0 (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun setLocalDescriptionAndGather-8Mi8wO0$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+public abstract interface class com/ditchoom/webrtc/GatheredDescription {
+	public abstract fun getDescription ()Lcom/ditchoom/webrtc/Description;
+}
+
+public final class com/ditchoom/webrtc/GatheredDescription$Complete : com/ditchoom/webrtc/GatheredDescription {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDescription ()Lcom/ditchoom/webrtc/Description;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/GatheredDescription$Partial : com/ditchoom/webrtc/GatheredDescription {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDescription ()Lcom/ditchoom/webrtc/Description;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/HostNames {
@@ -422,7 +447,13 @@ public abstract interface class com/ditchoom/webrtc/PeerConnection {
 	public abstract fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun setLocalDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun setLocalDescription (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescriptionWithCandidates-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun setLocalDescriptionWithCandidates-VtjQ1oo$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun setRemoteDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/PeerConnection$DefaultImpls {
+	public static synthetic fun setLocalDescriptionWithCandidates-VtjQ1oo$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public abstract interface class com/ditchoom/webrtc/PeerConnectionFailureReason {
@@ -551,14 +582,38 @@ public abstract interface class com/ditchoom/webrtc/ReceivedMessage {
 }
 
 public final class com/ditchoom/webrtc/ReceivedMessage$Binary : com/ditchoom/webrtc/ReceivedMessage {
-	public final fun copy ()Lcom/ditchoom/buffer/ReadBuffer;
-	public final fun getBytes ()Lcom/ditchoom/buffer/ReadBuffer;
+	public final fun copy (Lcom/ditchoom/buffer/BufferFactory;)Lcom/ditchoom/buffer/PlatformBuffer;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ReceivedMessage$Binary;Lcom/ditchoom/buffer/BufferFactory;ILjava/lang/Object;)Lcom/ditchoom/buffer/PlatformBuffer;
+	public final fun getBytes-Qf91F-g ()J
 	public final fun getSize ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/ReceivedMessage$Text : com/ditchoom/webrtc/ReceivedMessage {
 	public final fun getText ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ReceivedMessageKt {
+	public static final fun send-y9omSX4 (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class com/ditchoom/webrtc/ReceivedOne {
+}
+
+public final class com/ditchoom/webrtc/ReceivedOne$Ended : com/ditchoom/webrtc/ReceivedOne {
+	public fun <init> (Lcom/ditchoom/webrtc/ChannelEnd;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()Lcom/ditchoom/webrtc/ChannelEnd;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ReceivedOne$Message : com/ditchoom/webrtc/ReceivedOne {
+	public fun <init> (Ljava/lang/Object;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 

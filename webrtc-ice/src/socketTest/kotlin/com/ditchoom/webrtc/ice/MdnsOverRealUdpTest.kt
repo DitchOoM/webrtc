@@ -39,7 +39,7 @@ class MdnsOverRealUdpTest {
     private fun CoroutineScope.endpoint(family: IpFamily) =
         MdnsEndpoint(
             this,
-            UdpIceNetwork(udpEngine(factory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback),
+            UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback),
             listOf(family),
             factory,
             Duration.INFINITE, // a name that is not heard hangs, and only then does the watchdog matter
@@ -87,7 +87,7 @@ class MdnsOverRealUdpTest {
     fun aHostWithoutAnInterfaceOfTheFamilyRefusesTheGroupAndClosesWhatItOpened() =
         runBlocking {
             val none = InterfaceEnumerator { InterfaceSnapshot.Enumerated(emptyList()) }
-            val loop = UdpIceNetwork(udpEngine(factory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, none).enter()
+            val loop = UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, none).enter()
             val refused = assertIs<GroupOpened.Refused>(loop.openGroup(IpFamily.V4.mdnsGroup, 5353u))
             assertEquals(DatagramRefusal.Group.NoSuchInterface, refused.why)
             loop.close()

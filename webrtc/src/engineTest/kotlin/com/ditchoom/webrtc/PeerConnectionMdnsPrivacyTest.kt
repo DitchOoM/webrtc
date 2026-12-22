@@ -163,7 +163,7 @@ class PeerConnectionMdnsPrivacyTest {
     private suspend fun TestScope.answerTo(offer: Description): Description {
         val far = NativePeerConnection(backgroundScope, testNet(), hostAt(BOB_IP, BOB_PORT))
         far.setRemoteDescription(offer)
-        return far.setLocalDescriptionAndGather()
+        return far.setLocalDescriptionWithCandidates().description
     }
 
     @Test

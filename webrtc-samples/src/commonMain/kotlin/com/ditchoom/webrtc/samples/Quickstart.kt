@@ -1,8 +1,10 @@
 package com.ditchoom.webrtc.samples
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.Lent
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
+import com.ditchoom.webrtc.GatheredDescription
 import com.ditchoom.webrtc.HostNames
 import com.ditchoom.webrtc.IceRestartPolicy
 import com.ditchoom.webrtc.PeerConnection
@@ -21,7 +23,6 @@ import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
 import com.ditchoom.webrtc.sctp.association.SctpReliability
-import com.ditchoom.webrtc.setLocalDescriptionAndGather
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -78,7 +79,7 @@ suspend fun messages(
     chat: DataChannel,
     picture: ReadBuffer,
     show: (String) -> Unit,
-    store: (ReadBuffer) -> Unit,
+    store: (Lent) -> Unit,
 ) {
     chat.send("hello") // a text, a String in a browser
     chat.send(picture) // bytes, an ArrayBuffer in a browser; the memory stays yours
@@ -162,7 +163,10 @@ suspend fun withoutTrickle(
     pc: PeerConnection,
     post: suspend (com.ditchoom.webrtc.Description) -> com.ditchoom.webrtc.Description,
 ) {
-    pc.setRemoteDescription(post(pc.setLocalDescriptionAndGather()))
+    when (val offer = pc.setLocalDescriptionWithCandidates()) {
+        is GatheredDescription.Complete -> pc.setRemoteDescription(post(offer.description))
+        is GatheredDescription.Partial -> pc.setRemoteDescription(post(offer.description)) // a server was slow; it may still do
+    }
 }
 
 fun isUp(pc: PeerConnection): Boolean = pc.connectionState.value is PeerConnectionState.Connected

@@ -1,6 +1,9 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.chunk.Leases
 import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
@@ -32,6 +35,7 @@ internal class SessionChannel(
     private val connection: StateFlow<PeerConnectionState>,
     /** Whether this side has begun to close the connection. */
     private val leaving: () -> Boolean = { false },
+    private val factory: BufferFactory = BufferFactory.Default,
     private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Here) },
 ) : DataChannel,
     ChannelListener {
@@ -39,6 +43,8 @@ internal class SessionChannel(
 
     private val _state = MutableStateFlow<DataChannelState>(DataChannelState.Connecting)
     override val state: StateFlow<DataChannelState> get() = _state
+
+    private val lender = Leases.stripe()
 
     /** There before the state says open. */
     private val opened = CompletableDeferred<DataChannelConnection>()
@@ -132,7 +138,19 @@ internal class SessionChannel(
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
         _state.first { it != DataChannelState.Connecting }
-        if (opened.isCompleted) opened.getCompleted().receive().collect { if (leaving()) it.release() else it.lendTo(handle) }
+        if (opened.isCompleted) {
+            opened.getCompleted().receive().collect {
+                if (leaving()) {
+                    it.release()
+                } else {
+                    it.lendTo(
+                        lender,
+                        factory,
+                        handle,
+                    )
+                }
+            }
+        }
         return awaitClosed()
     }
 

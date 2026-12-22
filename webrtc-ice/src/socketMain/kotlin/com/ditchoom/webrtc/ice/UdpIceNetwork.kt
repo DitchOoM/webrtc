@@ -51,16 +51,21 @@ import kotlin.time.TimeSource
  */
 @InternalIceApi
 public class UdpIceNetwork internal constructor(
-    private val engine: DatagramEngine,
+    engine: Lazy<DatagramEngine>,
     private val poller: () -> PollerOpened,
     private val blocking: CoroutineDispatcher,
     time: TimeSource,
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
 ) : IceNetwork {
     public constructor(bufferFactory: BufferFactory = networkBuffer()) :
-        this(udpEngine(bufferFactory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic)
+        this(lazy { udpEngine(bufferFactory) }, ::openLinkPoller, blockingThreads, TimeSource.Monotonic)
 
     private val origin = time.markNow()
+
+    /** Loaded when the first loop needs it, and on its thread. */
+    private val engine by engine
+
+    override val setup: CoroutineContext get() = blocking
 
     override fun enter(): LoopNetwork =
         when (val opened = poller()) {

@@ -1,10 +1,9 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.io.Lent
+import com.ditchoom.io.chunk.Leases
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 
 /** A message of the peer's, in [DataChannel.receiveEach]. It is a text or it is bytes, as the peer sent it. */
@@ -18,49 +17,47 @@ public sealed interface ReceivedMessage {
 
     /** Bytes, in memory that is lent until the block ends. */
     public class Binary internal constructor(
-        private val lent: ReadBuffer,
+        /**
+         * What the peer sent, to be read inside the block. Every read looks whether the block is still running: one afterwards throws
+         * [LentAfterScope][com.ditchoom.io.LentAfterScope], and never reads another message's bytes. [copy] what is to be kept.
+         */
+        public val bytes: Lent,
+        private val factory: BufferFactory,
     ) : ReceivedMessage {
-        private var over = false
+        public val size: Int = bytes.remaining
 
-        public val size: Int = lent.remaining()
-
-        /** @throws IllegalStateException after the block: the memory holds another message by then. [copy] what is to be kept. */
-        public val bytes: ReadBuffer
-            get() {
-                check(!over) { "this message was lent until its block ended; copy() keeps one" }
-                return lent
-            }
-
-        /** What is left to read of [bytes], in ordinary memory that nobody has to give back. */
-        public fun copy(): ReadBuffer {
-            val from = bytes
-            val at = from.position()
-            val kept = BufferFactory.managed().allocate(from.remaining().bytes, ByteOrder.BIG_ENDIAN)
-            kept.write(from)
-            from.position(at)
-            kept.resetForRead()
-            return kept
-        }
-
-        internal fun end() {
-            over = true
-        }
+        /**
+         * Reads what is left of [bytes] into memory of the application's own, from the factory the connection has ([OwnStackConfig.bufferFactory])
+         * or from [into]. From a pool it has to be given back.
+         */
+        public fun copy(into: BufferFactory = factory): PlatformBuffer = bytes.copy(into)
 
         override fun toString(): String = "Binary($size bytes)"
     }
 }
 
+/** Sends what is left to read of a message that was received, inside its block. */
+public suspend fun DataChannel.send(bytes: Lent): Unit = send(bytes.unguarded())
+
 /** Lends this message to [handle], and gives its memory back afterwards, whatever [handle] does. */
-internal suspend fun DataChannelPayload.lendTo(handle: suspend (ReceivedMessage) -> Unit) {
-    val message =
-        when (this) {
-            is DataChannelPayload.Text -> ReceivedMessage.Text(text.toString())
-            is DataChannelPayload.Binary -> ReceivedMessage.Binary(bytes)
-        }
+internal suspend fun DataChannelPayload.lendTo(
+    lender: Int,
+    factory: BufferFactory,
+    handle: suspend (ReceivedMessage) -> Unit,
+) {
     try {
-        handle(message)
+        when (this) {
+            is DataChannelPayload.Text -> handle(ReceivedMessage.Text(text.toString()))
+            is DataChannelPayload.Binary -> {
+                val lease = Leases.lend(bytes, lender)
+                try {
+                    handle(ReceivedMessage.Binary(Lent(lease), factory))
+                } finally {
+                    Leases.end(lease)
+                }
+            }
+        }
     } finally {
-        (message as? ReceivedMessage.Binary)?.end()
         release()
     }
 }

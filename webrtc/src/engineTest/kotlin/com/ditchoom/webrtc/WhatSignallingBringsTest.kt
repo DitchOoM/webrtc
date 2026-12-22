@@ -44,7 +44,7 @@ class WhatSignallingBringsTest {
         runTest {
             val net = testNet()
             val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
-            val offer = alice.setLocalDescriptionAndGather().sdp
+            val offer = alice.setLocalDescriptionWithCandidates().description.sdp
             val random = Random(7)
             var refused = 0
             repeat(400) { n ->

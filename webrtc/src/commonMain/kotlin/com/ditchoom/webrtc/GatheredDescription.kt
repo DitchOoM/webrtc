@@ -1,79 +1,77 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.ice.CandidateGeneration
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
-/**
- * [setLocalDescription][PeerConnection.setLocalDescription] for signalling that carries one offer and one answer and nothing else: waits
- * until the candidates have been gathered, and returns the description with all of them in it.
- *
- * ```
- * val answer = http.post(pc.setLocalDescriptionAndGather())
- * pc.setRemoteDescription(answer)
- * ```
- *
- * It takes the candidates out of [localIceCandidates][PeerConnection.localIceCandidates], so an application uses this or trickles, and not
- * both. Trickling connects sooner. When the description begins no new ICE generation, the peer has its candidates already, and this returns
- * at once.
- *
- * @param patience how long to wait. A STUN or TURN server that does not answer would take half a minute; what there is by then is returned.
- * @throws WebRtcException as [setLocalDescription][PeerConnection.setLocalDescription], and when the connection ends while it waits.
- */
-public suspend fun PeerConnection.setLocalDescriptionAndGather(patience: Duration = 5.seconds): Description {
-    val before = negotiation.value.lastLocal?.let { ufragOf(it.sdp) }
-    val applied = setLocalDescription()
-    val ufrag = ufragOf(applied.sdp)
-    if (ufrag == before) return applied
-    return Description.of(applied.type, withCandidates(applied.sdp, gather(ufrag, patience)))
+/** A description of ours with candidates in it, from [PeerConnection.setLocalDescriptionWithCandidates]. It has been applied, and goes to the peer. */
+public sealed interface GatheredDescription {
+    public val description: Description
+
+    /** Every candidate there is is in it. */
+    public class Complete internal constructor(
+        override val description: Description,
+    ) : GatheredDescription {
+        override fun equals(other: Any?): Boolean = other is Complete && other.description == description
+
+        override fun hashCode(): Int = description.hashCode()
+
+        override fun toString(): String = "Complete(description=$description)"
+    }
+
+    /**
+     * It has the candidates that were there when the time was over, or when the caller was cancelled. The peer may still reach this side by one of
+     * them, or by its own; a server that was too slow is missing. The others come through [PeerConnection.localIceCandidates].
+     */
+    public class Partial internal constructor(
+        override val description: Description,
+    ) : GatheredDescription {
+        override fun equals(other: Any?): Boolean = other is Partial && other.description == description
+
+        override fun hashCode(): Int = description.hashCode()
+
+        override fun toString(): String = "Partial(description=$description)"
+    }
 }
 
-private class Gathered(
-    val candidates: List<IceTrickle.Candidate>,
-    val end: End,
-) {
-    enum class End { Reached, NotWaitedFor }
-}
+/** One thing trickled, with the ufrag of its ICE generation: empty where a browser did not say. */
+internal class GatheredTrickle(
+    val ufrag: String,
+    val trickle: IceTrickle,
+)
 
-private suspend fun PeerConnection.gather(
-    ufrag: String,
+/** [applied] with what [gathered] has of its generation, once that is all or [patience] is over. */
+internal suspend fun PeerConnection.withCandidates(
+    applied: Description,
     patience: Duration,
-): Gathered =
-    coroutineScope {
-        val waited = launch { delay(patience) }
-        val candidates = ArrayList<IceTrickle.Candidate>()
-        var end: Gathered.End? = null
-        while (end == null) {
-            end =
-                select<Gathered.End?> {
-                    localIceCandidates.onReceiveCatching { received ->
-                        val told = received.getOrNull() ?: throw WebRtcException(untilOver().kind())
-                        when {
-                            !told.generation.mayBe(ufrag) -> null // left over from a generation before
-                            told is IceTrickle.Candidate -> null.also { candidates += told }
-                            else -> Gathered.End.Reached
-                        }
-                    }
-                    waited.onJoin { Gathered.End.NotWaitedFor }
-                }
-        }
-        waited.cancel()
-        Gathered(candidates, end)
-    }
+    gathered: StateFlow<List<GatheredTrickle>>,
+): GatheredDescription {
+    val ufrag = ufragOf(applied.sdp)
 
-private suspend fun PeerConnection.untilOver(): ConnectionEnd =
-    connectionState.first { it is PeerConnectionState.Failed || it is PeerConnectionState.Closed }.end()
+    fun ofThisOne(all: List<GatheredTrickle>) = all.filter { it.ufrag == ufrag || it.ufrag.isEmpty() }.map { it.trickle }
 
-private fun CandidateGeneration.mayBe(ufrag: String): Boolean =
-    when (this) {
-        is CandidateGeneration.Tagged -> this.ufrag.value == ufrag
-        CandidateGeneration.Untagged -> true
+    fun isAll(all: List<GatheredTrickle>) = ofThisOne(all).any { it is IceTrickle.EndOfCandidates }
+
+    fun isOver(state: PeerConnectionState) = state is PeerConnectionState.Failed || state is PeerConnectionState.Closed
+
+    try {
+        withTimeoutOrNull(patience) { combine(gathered, connectionState) { all, state -> isAll(all) || isOver(state) }.first { it } }
+    } catch (_: CancellationException) {
+        // The description is applied, and only this call knows its text: a caller that was cancelled gets what there is.
     }
+    val state = connectionState.value
+    if (isOver(state)) throw WebRtcException(state.end().kind())
+    val all = gathered.value
+    val description =
+        Description.of(
+            applied.type,
+            written(applied.sdp, ofThisOne(all).filterIsInstance<IceTrickle.Candidate>(), isAll(all)),
+        )
+    return if (isAll(all)) GatheredDescription.Complete(description) else GatheredDescription.Partial(description)
+}
 
 private fun ufragOf(sdp: String): String =
     sdp
@@ -84,12 +82,13 @@ private fun ufragOf(sdp: String): String =
         .orEmpty()
 
 /** [sdp] with each candidate at the end of its section. A browser may have written some of them in already. */
-private fun withCandidates(
+private fun written(
     sdp: String,
-    gathered: Gathered,
+    candidates: List<IceTrickle.Candidate>,
+    complete: Boolean,
 ): String {
     val sections = sectionsOf(sdp)
-    for (candidate in gathered.candidates) {
+    for (candidate in candidates) {
         val section =
             when (val wanted = candidate.section) {
                 is MediaSection.ByMid -> sections.drop(1).firstOrNull { "a=mid:${wanted.mid.value}" in it }
@@ -98,7 +97,7 @@ private fun withCandidates(
         val line = "a=${candidate.line}"
         if (line !in section) section += line
     }
-    if (gathered.end == Gathered.End.Reached) {
+    if (complete) {
         for (section in sections.drop(1)) if (END !in section && section.any { it.startsWith("a=candidate:") }) section += END
     }
     return sections.flatten().joinToString("") { "$it\r\n" }

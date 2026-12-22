@@ -12,7 +12,6 @@ import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcSupport
-import com.ditchoom.webrtc.awaitConnected
 import com.ditchoom.webrtc.createDataChannel
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +49,7 @@ class ProgramsTest {
         with { webRtc ->
             val heard = ArrayList<String>()
             coroutineScope { helloPeers(this, webRtc) { heard += it } }
-            assertEquals(listOf("hello, too", "Closed(by=Peer)"), heard)
+            assertEquals(listOf("Message(value=hello, too)"), heard)
         }
 
     @Test
@@ -181,22 +180,28 @@ class ProgramsTest {
                 launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate) }
                 launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate) }
                 val left = ArrayList<Long>()
-                val sending = launch { sendFile(alice, "whole", chunks()) { left += it } }
+                val sending = async { sendFile(alice, "whole", FILE, chunks()) { left += it } }
                 bob.setRemoteDescription(alice.setLocalDescription())
                 alice.setRemoteDescription(bob.setLocalDescription())
-                alice.awaitConnected()
 
-                val whole = assertIs<Received.Complete>(receiveFile(bob.incomingDataChannels.receive()) {})
-                assertEquals(FILE, whole.bytes)
-                sending.join()
+                var written = 0L
+                assertIs<FileOutcome.Complete>(receiveFile(bob.incomingDataChannels.receive()) { written += it.remaining })
+                assertEquals(FILE, written)
+                assertIs<FileOutcome.Complete>(sending.await())
                 assertEquals((FILE / CHUNK).toInt(), left.size)
 
+                // A sender that gives up closes its channel in order, and what it sent has arrived.
+                val givenUp = async { sendFile(alice, "given up", FILE, listOf(chunks().next()).iterator()) {} }
+                val half = assertIs<FileOutcome.Broken>(receiveFile(bob.incomingDataChannels.receive()) {})
+                assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), half.end)
+                assertEquals(CHUNK.toLong(), half.bytes)
+                givenUp.await()
+
                 val cut = alice.createDataChannel("cut")
+                cut.send("$FILE")
                 cut.send(chunks().next())
-                val truncated =
-                    assertIs<Received.Truncated>(receiveFile(bob.incomingDataChannels.receive()) { launch { alice.close() } })
-                assertEquals(ChannelEnd.ConnectionEnded(Side.Peer), truncated.why)
-                assertEquals(CHUNK.toLong(), truncated.bytes)
+                val broken = assertIs<FileOutcome.Broken>(receiveFile(bob.incomingDataChannels.receive()) { launch { alice.close() } })
+                assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer), broken.end)
                 bob.close()
             }
         }

@@ -1,6 +1,9 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.chunk.Leases
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -21,6 +24,7 @@ internal class BrowserDataChannel(
     private val owner: BrowserPeerConnection,
 ) : DataChannel {
     private val inbound = Channel<DataChannelPayload>(Channel.UNLIMITED)
+    private val lender = Leases.stripe()
 
     private val _state = MutableStateFlow<DataChannelState>(DataChannelState.Connecting)
     override val state: StateFlow<DataChannelState> get() = _state
@@ -119,7 +123,7 @@ internal class BrowserDataChannel(
     }
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
-        for (message in inbound) if (closedHere()) message.release() else message.lendTo(handle)
+        for (message in inbound) if (closedHere()) message.release() else message.lendTo(lender, BufferFactory.Default, handle)
         return awaitClosed()
     }
 

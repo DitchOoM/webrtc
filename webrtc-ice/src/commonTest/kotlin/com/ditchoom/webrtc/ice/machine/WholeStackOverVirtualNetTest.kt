@@ -22,6 +22,9 @@ import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.ice.CandidateType
+import com.ditchoom.webrtc.ice.ComponentId
+import com.ditchoom.webrtc.ice.Foundation
 import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
@@ -29,6 +32,9 @@ import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.IceTransport
+import com.ditchoom.webrtc.ice.TurnMachine
+import com.ditchoom.webrtc.ice.TurnState
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
@@ -91,6 +97,10 @@ class WholeStackOverVirtualNetTest {
 
     private var counter = 0
 
+    private val aliceTurnEnd = v4(1, 1, 4100)
+    private val turnServer = v4(9, 9, 3478)
+    private val relayEnd = v4(9, 9, 50000)
+
     private inner class Side(
         val ice: IceMachine,
         val sctp: com.ditchoom.webrtc.sctp.machine.SctpMachine,
@@ -98,6 +108,7 @@ class WholeStackOverVirtualNetTest {
         val host: DatagramHost,
         val links: List<ImpairedLink>,
         val addresses: List<TransportAddress>,
+        val turn: TurnMachine? = null,
     ) {
         val received = ArrayList<Int>()
         var channelOpen = false
@@ -124,6 +135,7 @@ class WholeStackOverVirtualNetTest {
         addresses: List<TransportAddress>,
         local: PeerKey,
         remote: PeerKey,
+        turnEnd: TransportAddress? = null,
     ): Side {
         val sctp =
             com.ditchoom.webrtc.sctp.machine.SctpMachine(
@@ -143,23 +155,99 @@ class WholeStackOverVirtualNetTest {
                 1200,
             )
         val ice = IceMachine(IceAgent(iceRole, Random(seed + 200), IceConfig(bufferFactory = factory)), dtls, local, remote)
-        val host = DatagramHost(ice, factory)
-        val links = addresses.map { ImpairedLink(net, net.link(it.toPeerKey()), factory, network(seed)) }
-        addresses.forEachIndexed { i, a -> host.add(a.toPeerKey(), links[i]) }
+        val turn =
+            turnEnd?.let {
+                TurnMachine(
+                    upper = ice,
+                    local = it.toPeerKey(),
+                    server = turnServer.toPeerKey(),
+                    username = "alice",
+                    password = "secret",
+                    factory = factory,
+                    random = Random(seed + 300),
+                )
+            }
+        val host = DatagramHost(turn ?: ice, factory)
+        val ends = addresses + listOfNotNull(turnEnd)
+        val links = ends.map { ImpairedLink(net, net.link(it.toPeerKey()), factory, network(seed)) }
+        ends.forEachIndexed { i, a -> host.add(a.toPeerKey(), links[i]) }
         for (a in addresses) ice.addLocalCandidate(IceCandidate.host(a))
-        return Side(ice, sctp, dtls, host, links, addresses)
+        return Side(ice, sctp, dtls, host, links, addresses, turn)
     }
 
-    private inner class World {
+    private inner class World(
+        val relay: Boolean = false,
+    ) {
         val net = VirtualDatagramNet(factory, latencyNanos = 2 * MS)
-        val alice = side(net, IceRole.Controlling, DtlsRole.Client, 1, listOf(wifiA, cellA), upperA, upperB)
-        val bob = side(net, IceRole.Controlled, DtlsRole.Server, 2, listOf(wifiB, cellB), upperB, upperA)
+        val server =
+            if (relay) {
+                TurnServerMachine(
+                    turnServer.toPeerKey(),
+                    listOf(relayEnd.toPeerKey()),
+                    factory,
+                    mapOf("alice" to "secret"),
+                )
+            } else {
+                null
+            }
+        val serverHost =
+            server?.let {
+                DatagramHost(it, factory).also { h ->
+                    h.add(turnServer.toPeerKey(), net.link(turnServer.toPeerKey()))
+                    h.add(relayEnd.toPeerKey(), net.link(relayEnd.toPeerKey()))
+                }
+            }
+        val alice =
+            side(
+                net,
+                IceRole.Controlling,
+                DtlsRole.Client,
+                1,
+                if (relay) listOf(wifiA) else listOf(wifiA, cellA),
+                upperA,
+                upperB,
+                turnEnd = if (relay) aliceTurnEnd else null,
+            )
+        val bob = side(net, IceRole.Controlled, DtlsRole.Server, 2, if (relay) listOf(wifiB) else listOf(wifiB, cellB), upperB, upperA)
         val sides get() = listOf(alice, bob)
-        val hosts get() = listOf(alice.host, bob.host)
+        val hosts get() = listOfNotNull(alice.host, bob.host, serverHost)
         val links get() = alice.links + bob.links
 
         init {
+            if (!relay) exchange()
+        }
+
+        /** Alice's relayed candidate: the address the allocation gave her, as the signaling would carry it. */
+        fun relayCandidate(): IceCandidate.Relayed {
+            val allocated = alice.turn!!.state as TurnState.Allocated
+            return IceCandidate.Relayed(
+                address = allocated.relayed,
+                component = ComponentId.Rtp,
+                transport = IceTransport.Udp,
+                foundation =
+                    Foundation.of(
+                        CandidateType.Relayed,
+                        allocated.relayed.ip.toString(),
+                        turnServer.ip.toString(),
+                        IceTransport.Udp,
+                    ),
+                priority = IceCandidate.computePriority(CandidateType.Relayed, ComponentId.Rtp),
+                relatedAddress = aliceTurnEnd,
+            )
+        }
+
+        /** Allocates Alice's relay on the virtual clock and tells both agents about everything, as trickle would. */
+        fun signalWithRelay() {
+            alice.turn!!.allocate()
+            assertTrue(run(60_000) { alice.turn.state is TurnState.Allocated }, "turn ${alice.turn.state}")
             exchange()
+            addRelay()
+        }
+
+        fun addRelay() {
+            val relayed = relayCandidate()
+            alice.ice.addLocalCandidate(relayed)
+            bob.ice.addRemoteCandidate(relayed)
         }
 
         /** Signaling: credentials and every candidate of each side, as the application would carry them. */
@@ -293,6 +381,69 @@ class WholeStackOverVirtualNetTest {
         assertEquals((1000 until 1020).toList(), w.alice.received)
         assertTrue(!w.alice.aborted && !w.bob.aborted)
         assertNotEquals(first, w.alice.selected, "the data moved to another pair")
+        assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
+        assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
+    }
+
+    /** Direct traffic between the two hosts is dropped both ways: the network says nothing, packets just do not arrive. */
+    private fun World.cutDirect() {
+        val a = wifiA.toPeerKey()
+        val b = wifiB.toPeerKey()
+        net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> (from == a && to == b) || (from == b && to == a) }
+    }
+
+    @Test
+    fun aPairWhereOnlyTheRelayWorksNominatesTheRelayedCandidateAndCarriesTheDataChannel() {
+        if (!canRunDtls()) return
+        val w = World(relay = true)
+        w.cutDirect()
+        w.signalWithRelay()
+        w.openChannel()
+        assertTrue(w.alice.selected!!.local is IceCandidate.Relayed, "alice sends from ${w.alice.selected}")
+        w.send(w.alice, 0 until 20)
+        w.send(w.bob, 1000 until 1010)
+        assertTrue(w.run(240_000) { w.bob.received.size == 20 && w.alice.received.size == 10 }, w.describe())
+        assertEquals((0 until 20).toList(), w.bob.received)
+        assertEquals((1000 until 1010).toList(), w.alice.received)
+        assertTrue(
+            w.server!!.relayedToPeers > 0 && w.server.dataIndicationsOut + w.server.channelDataOut > 0,
+            "the bytes went through the server",
+        )
+        assertTrue(!w.alice.aborted && !w.bob.aborted)
+    }
+
+    @Test
+    fun theDirectPairDiesInTheMiddleOfATransferAndIceRestartsOntoTheRelayWithoutLossOrRepeat() {
+        if (!canRunDtls()) return
+        val w = World(relay = true)
+        w.signalWithRelay()
+        w.openChannel()
+        val first = w.alice.selected!!
+        assertTrue(first.local is IceCandidate.Host, "the direct pair wins while it works: $first")
+        val relayedBefore = w.server!!.relayedToPeers
+        val movesBefore = w.alice.ice.routeMoves
+        w.send(w.alice, 0 until 40)
+        w.send(w.bob, 1000 until 1020)
+        assertTrue(w.run(240_000) { w.bob.received.size >= 8 }, w.describe())
+        assertTrue(w.bob.received.size < 40, "the cut has to land with data in flight: ${w.describe()}")
+
+        w.cutDirect()
+        w.alice.ice.restart()
+        w.bob.ice.restart()
+        w.run(1) { false }
+        w.exchange()
+        for (a in w.alice.addresses) w.alice.ice.addLocalCandidate(IceCandidate.host(a))
+        for (a in w.bob.addresses) w.bob.ice.addLocalCandidate(IceCandidate.host(a))
+        for (a in w.bob.addresses) w.alice.ice.addRemoteCandidate(IceCandidate.host(a))
+        for (a in w.alice.addresses) w.bob.ice.addRemoteCandidate(IceCandidate.host(a))
+        w.addRelay()
+
+        assertTrue(w.run(600_000) { w.bob.received.size == 40 && w.alice.received.size == 20 }, w.describe())
+        assertEquals((0 until 40).toList(), w.bob.received, "once and in order")
+        assertEquals((1000 until 1020).toList(), w.alice.received)
+        assertTrue(!w.alice.aborted && !w.bob.aborted)
+        assertTrue(w.alice.selected!!.local is IceCandidate.Relayed, "the data moved to the relay: ${w.alice.selected}")
+        assertTrue(w.server.relayedToPeers > relayedBefore)
         assertTrue(w.alice.ice.routeMoves > movesBefore, "the layers above saw the route move")
         assertTrue(w.alice.sctp.pathsSeen >= 2, "SCTP started its path estimates again: ${w.alice.sctp.pathsSeen}")
     }

@@ -47,7 +47,11 @@ class MdnsResponderTest {
         val responder = MdnsResponder(factory)
         responder.advertise(OUR_NAME, OUR_IP)
 
-        assertEquals(OUR_IP, addressOf(respond(responder, OUR_NAME, MdnsMessage.TYPE_A)), "the responder answered with the address we advertised")
+        assertEquals(
+            OUR_IP,
+            addressOf(respond(responder, OUR_NAME, MdnsMessage.TYPE_A)),
+            "the responder answered with the address we advertised",
+        )
     }
 
     @Test
@@ -82,7 +86,11 @@ class MdnsResponderTest {
 
         assertEquals(MdnsResponse.Silent(MdnsSilenceReason.NotOurs(OUR_NAME)), respond(responder, OUR_NAME, MdnsMessage.TYPE_A))
         responder.advertise(OTHER_NAME, OTHER_IP)
-        assertEquals(OTHER_IP, addressOf(respond(responder, OTHER_NAME, MdnsMessage.TYPE_A)), "the responder is alive and answers the other name")
+        assertEquals(
+            OTHER_IP,
+            addressOf(respond(responder, OTHER_NAME, MdnsMessage.TYPE_A)),
+            "the responder is alive and answers the other name",
+        )
     }
 
     @Test

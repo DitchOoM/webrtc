@@ -59,7 +59,12 @@ class WebRtcHarnessTests {
                 val pair = assertNotNull(establish().selectedPair, "full-cone should select a candidate pair")
                 assertEquals(CandidateType.Host, pair.local.type, "a local server-reflexive candidate pairs as its base (RFC 8445 6.1.2.2)")
                 assertEquals(CandidateType.PeerReflexive, pair.remote.type)
-                assertEquals("203.0.113.20", pair.remote.address.ip.toString(), "the answerer's NAT address, not the relay's")
+                assertEquals(
+                    "203.0.113.20",
+                    pair.remote.address.ip
+                        .toString(),
+                    "the answerer's NAT address, not the relay's",
+                )
             }
         }
 
@@ -80,7 +85,12 @@ class WebRtcHarnessTests {
                 val pair = assertNotNull(establish().selectedPair)
                 assertEquals(CandidateType.Host, pair.local.type)
                 assertEquals(CandidateType.Relayed, pair.remote.type, "symmetric to symmetric can only meet through a relay")
-                assertEquals(establish().manifest.turn.ip, pair.remote.address.ip.toString(), "the relay is the TURN server's")
+                assertEquals(
+                    establish().manifest.turn.ip,
+                    pair.remote.address.ip
+                        .toString(),
+                    "the relay is the TURN server's",
+                )
             }
         }
 
@@ -236,8 +246,16 @@ class WebRtcHarnessTests {
                 val pair = assertNotNull(conn.selectedPair)
                 assertEquals(CandidateType.Host, pair.local.type)
                 assertEquals(CandidateType.PeerReflexive, pair.remote.type)
-                assertEquals(conn.manifest.answerer.ip, pair.remote.address.ip.toString())
-                assertEquals(conn.manifest.answerer.port, pair.remote.address.port.toInt())
+                assertEquals(
+                    conn.manifest.answerer.ip,
+                    pair.remote.address.ip
+                        .toString(),
+                )
+                assertEquals(
+                    conn.manifest.answerer.port,
+                    pair.remote.address.port
+                        .toInt(),
+                )
             }
         }
 

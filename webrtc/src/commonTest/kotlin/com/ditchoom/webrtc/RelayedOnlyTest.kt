@@ -19,7 +19,6 @@ import com.ditchoom.webrtc.stun.StunMessageBuilder
 import com.ditchoom.webrtc.stun.StunMethod
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransactionId
-import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -79,7 +78,12 @@ class RelayedOnlyTest {
 
             // Signalling, with a peer that keeps every line it is given.
             val given = ArrayList<String>()
-            backgroundScope.launch { alice.localIceCandidates.collect { given += it; bob.addIceCandidate(it) } }
+            backgroundScope.launch {
+                alice.localIceCandidates.collect {
+                    given += it
+                    bob.addIceCandidate(it)
+                }
+            }
             backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
             val offer = alice.createOffer()
             alice.setLocalDescription(SdpType.Offer, offer)

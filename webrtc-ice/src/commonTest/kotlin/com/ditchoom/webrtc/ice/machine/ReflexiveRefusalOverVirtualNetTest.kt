@@ -5,7 +5,6 @@ package com.ditchoom.webrtc.ice.machine
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.MS
-import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost

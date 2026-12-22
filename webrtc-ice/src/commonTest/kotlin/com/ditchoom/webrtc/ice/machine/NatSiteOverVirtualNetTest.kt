@@ -207,7 +207,10 @@ class NatSiteOverVirtualNetTest {
         val other = Node(backgroundScope, net, otherIp)
         same.send(mapped, 1)
         other.send(mapped, 2)
-        val got = a.talker.received.map { it.first.toTransportAddress() }.toSet()
+        val got =
+            a.talker.received
+                .map { it.first.toTransportAddress() }
+                .toSet()
         return got
     }
 
@@ -242,7 +245,10 @@ class NatSiteOverVirtualNetTest {
             val b = Node(backgroundScope, two, v4(10, 0, 1, 2, 5000))
             a.send(b.local, 1, 2, 3)
             b.send(a.local, 4)
-            assertTrue(b.talker.received.isEmpty() && a.talker.received.isEmpty(), "a private segment is not reachable but through the public net")
+            assertTrue(
+                b.talker.received.isEmpty() && a.talker.received.isEmpty(),
+                "a private segment is not reachable but through the public net",
+            )
             assertTrue(one.mapped.isEmpty() && two.mapped.isEmpty(), "and nothing was mapped for it")
         }
 
@@ -263,8 +269,21 @@ class NatSiteOverVirtualNetTest {
             a.send(mappedB, 1) // opens A's filter for B; B's NAT has not heard of A: dropped
             assertTrue(b.talker.received.isEmpty(), "the first datagram dies at the other NAT")
             b.send(mappedA, 2) // B's NAT now lets A in; A's NAT knows B: delivered
-            assertEquals(listOf<Byte>(2), a.talker.received.single().second.toList())
+            assertEquals(
+                listOf<Byte>(2),
+                a.talker.received
+                    .single()
+                    .second
+                    .toList(),
+            )
             a.send(mappedB, 3)
-            assertEquals(listOf<Byte>(3), b.talker.received.single().second.toList(), "and now both ways are open")
+            assertEquals(
+                listOf<Byte>(3),
+                b.talker.received
+                    .single()
+                    .second
+                    .toList(),
+                "and now both ways are open",
+            )
         }
 }

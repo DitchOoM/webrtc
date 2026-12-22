@@ -66,7 +66,12 @@ class TurnQuotaOverVirtualNetTest {
         val hosts = listOf(firstHost, secondHost, serverHost)
 
         first.allocate()
-        assertTrue(net.run(hosts, limit = Nanos(60_000 * MS)) { first.state is TurnState.Allocated }, "the first allocation is granted: ${first.state}")
+        assertTrue(
+            net.run(hosts, limit = Nanos(60_000 * MS)) {
+                first.state is TurnState.Allocated
+            },
+            "the first allocation is granted: ${first.state}",
+        )
         second.allocate()
         assertTrue(net.run(hosts, limit = Nanos(net.now.raw + 60_000 * MS)) { second.state is TurnState.Failed }, "state ${second.state}")
 

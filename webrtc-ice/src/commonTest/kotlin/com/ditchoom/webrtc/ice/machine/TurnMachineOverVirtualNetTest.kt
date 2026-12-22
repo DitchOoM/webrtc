@@ -305,7 +305,10 @@ class TurnMachineOverVirtualNetTest {
         assertTrue(w.server.staleRealmChallenges >= 1, "a request signed under the old realm was refused: ${w.server.staleRealmChallenges}")
         assertTrue(w.allocated, "state ${w.turn.state}")
         assertEquals(1, w.server.live)
-        assertTrue(w.server.refreshes >= 2, "refreshes were granted after the rotation, which needs a key of the new realm: ${w.server.refreshes}")
+        assertTrue(
+            w.server.refreshes >= 2,
+            "refreshes were granted after the rotation, which needs a key of the new realm: ${w.server.refreshes}",
+        )
     }
 
     @Test

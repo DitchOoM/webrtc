@@ -179,7 +179,12 @@ public class WebRtcHarnessScope internal constructor(
         net.serve(harnessScope, StunServerMachine(), bufferFactory, STUN_END)
         net.serve(
             harnessScope,
-            TurnServerMachine(TURN_END.toPeerKey(), RELAY_ENDS.map { it.toPeerKey() }, bufferFactory, mapOf(TURN_USERNAME to TURN_PASSWORD)),
+            TurnServerMachine(
+                TURN_END.toPeerKey(),
+                RELAY_ENDS.map { it.toPeerKey() },
+                bufferFactory,
+                mapOf(TURN_USERNAME to TURN_PASSWORD),
+            ),
             bufferFactory,
             TURN_END,
             *RELAY_ENDS.toTypedArray(),

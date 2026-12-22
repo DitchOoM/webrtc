@@ -58,7 +58,11 @@ class ImpairedIceNetworkOverVirtualNetTest {
             var lost = 0
             val got = hundred(PlacedImpairment(loss = 0.1)) { lost = it.lost }
             assertEquals(10, lost)
-            assertEquals((0 until 100).filter { (it + 1) % 10 != 0 }, got, "datagrams 9, 19, ... 99 are the ones lost; the rest arrive in order")
+            assertEquals(
+                (0 until 100).filter { (it + 1) % 10 != 0 },
+                got,
+                "datagrams 9, 19, ... 99 are the ones lost; the rest arrive in order",
+            )
         }
 
     @Test
@@ -66,7 +70,12 @@ class ImpairedIceNetworkOverVirtualNetTest {
         runTest {
             var lost = 0
             var duplicated = 0
-            val got = hundred(PlacedImpairment(minDelayNanos = 5_000_000, maxDelayNanos = 40_000_000)) { lost = it.lost; duplicated = it.duplicated }
+            val got =
+                hundred(PlacedImpairment(minDelayNanos = 5_000_000, maxDelayNanos = 40_000_000)) {
+                    lost = it.lost
+                    duplicated =
+                        it.duplicated
+                }
             assertEquals(0, lost)
             assertEquals(0, duplicated)
             assertEquals((0 until 100).toSet(), got.toSet())
@@ -78,7 +87,11 @@ class ImpairedIceNetworkOverVirtualNetTest {
     fun aDuplicateArrivesTwiceAndEveryDatagramAtLeastOnce() =
         runTest {
             var duplicated = 0
-            val got = hundred(PlacedImpairment(duplicate = 0.5, minDelayNanos = 1_000_000, maxDelayNanos = 9_000_000)) { duplicated = it.duplicated }
+            val got =
+                hundred(PlacedImpairment(duplicate = 0.5, minDelayNanos = 1_000_000, maxDelayNanos = 9_000_000)) {
+                    duplicated =
+                        it.duplicated
+                }
             assertEquals(50, duplicated)
             assertEquals(150, got.size)
             assertEquals((0 until 100).toSet(), got.toSet())

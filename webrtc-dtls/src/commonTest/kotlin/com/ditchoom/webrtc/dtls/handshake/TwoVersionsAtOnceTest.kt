@@ -7,6 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.KeyAgreementCurve
+import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
@@ -17,6 +18,7 @@ import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
+import com.ditchoom.webrtc.dtls.LeakTrackingFactory
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.engineCryptoAvailable
@@ -209,7 +211,7 @@ class TwoVersionsAtOnceTest {
         assertEquals(listOf(1, 1, 3, 3, 7, 7, 11, 11, 15, 15, 19, 19, 23, 23, 27, 27, 31, 31).map { it.seconds }, hellos)
     }
 
-    /** Six at once, and one for every period after that, which has the length of one timer and not of two. */
+    /** Six at once. After that a request waits, and when the timer of the first hello runs out one of those that wait gets its answer. */
     @Test
     fun answersWithACookieComeBackOneByOne() {
         if (!engineCryptoAvailable()) return
@@ -218,14 +220,131 @@ class TwoVersionsAtOnceTest {
         val other = somebodyElse()
         var seed = 0
 
-        fun answered() = client.hears((1..50).map { other.helloVerifyRequest(buffer(2, seed = ++seed)) }).size
-        assertEquals(6, answered())
-        assertEquals(0, answered())
-        // The timer of the first hello runs out then; the one of the hellos with a cookie, which begins anew with each of them, adds nothing.
+        fun requests() = client.hears((1..50).map { other.helloVerifyRequest(buffer(2, seed = ++seed)) }).size
+        assertEquals(6, requests())
+        assertEquals(0, requests())
+        // The hellos with a cookie have a timer of their own, which begins anew with each of them and gives nothing back.
+        val hellos = HashSet<List<Int>>()
         for (period in listOf(1, 3, 7)) {
-            while (now < Instant.fromEpochSeconds(period.toLong())) client.timer()
-            assertEquals(1, answered(), "after $period s")
+            val before = hellos.size
+            while (now < Instant.fromEpochSeconds(period.toLong())) {
+                for (sent in client.timer()) {
+                    val message = DtlsRecord.decodeAll(sent)!!.single().fragment
+                    if (message.get(5).toInt() == 1) hellos += (12 until message.remaining()).map { message.get(it).toInt() }
+                }
+            }
+            assertEquals(0, requests(), "after $period s")
+            assertTrue(hellos.size - before <= if (period == 1) 2 else 1, "after $period s: ${hellos.size}")
         }
+        assertEquals(4, hellos.size, "the last of the six, and three that waited")
+    }
+
+    /** One new request of somebody else after each of our repetitions. The server's own waits from the beginning, and gets the first answer there is. */
+    @Test
+    fun aServerThatAsksForACookieIsAnsweredBesideAnyOtherRequests() {
+        if (!engineCryptoAvailable()) return
+        for (others in listOf(0, 1, 3)) {
+            now = Instant.fromEpochSeconds(0)
+            val client = client()
+            client.start(DtlsRole.Client, now)
+            val other = somebodyElse()
+            var seed = 100
+
+            fun more(count: Int) = client.hears((1..count).map { other.helloVerifyRequest(buffer(2, seed = ++seed)) })
+            assertEquals(6, more(6).size)
+            val server = ScriptedPeer12(DtlsRole.Server, identity)
+            val request = server.helloVerifyRequest(buffer(20))
+            assertEquals(emptyList(), client.hears(listOf(request)))
+            val hello = client.timer().single { cookieOf(it) == 20 }
+            assertEquals(Instant.fromEpochSeconds(1), now, "beside $others")
+            more(others)
+            // It got the first hello again as well, and asks again, which says which of the requests is the server's.
+            client.hears(listOf(server.again(request)))
+            server.receiveClientHello(hello)
+            val answer = client.hears(server.flight())
+            assertEquals(5, answer.size, "one flight and no more")
+            assertIn12(client.finishes(server, answer))
+            client.close()
+        }
+    }
+
+    /** How long the cookie of the hello in [datagram] is. */
+    private fun cookieOf(datagram: ReadBuffer): Int =
+        DtlsRecord
+            .decodeAll(copy(datagram))!!
+            .single()
+            .fragment
+            .get(12 + 2 + 32 + 1)
+            .toInt()
+
+    /** With the cookie the server has gone on to number 1. What somebody else says there, twice, is refused and changes nothing. */
+    @Test
+    fun whatIsRefusedAfterTheCookieDoesNotEndTheHandshakeWithTheServer() {
+        if (!engineCryptoAvailable()) return
+        val client = client()
+        client.start(DtlsRole.Client, now)
+        val server = ScriptedPeer12(DtlsRole.Server, identity)
+        server.receiveClientHello(client.onDatagram(server.helloVerifyRequest(buffer(20)), now).records.single())
+        val other = somebodyElse(sentinel = true).also { it.helloVerifyRequest(buffer(1)) }
+        val said = other.serverHello()
+        client.hears(listOf(said))
+        client.timer()
+        client.timer()
+        now += 100.milliseconds
+        repeat(20) { client.hears(listOf(other.again(said))) }
+        assertIn12(client.finishes(server, client.hears(server.flight())))
+        assertEquals(Instant.fromEpochMilliseconds(3_100), now)
+    }
+
+    /** Eight contents of one number are kept. The server's hello, heard once, stays while refused ones are said again and again. */
+    @Test
+    fun whatIsRefusedMakesRoomForTheServer() {
+        if (!engineCryptoAvailable()) return
+        val client = client()
+        client.start(DtlsRole.Client, now)
+        val server = ScriptedPeer12(DtlsRole.Server, identity)
+        server.receiveClientHello(client.onDatagram(server.helloVerifyRequest(buffer(20)), now).records.single())
+        val flight = server.flight()
+        client.hears(flight.take(1))
+        repeat(8) {
+            val other = somebodyElse().also { peer -> peer.helloVerifyRequest(buffer(1)) }
+            val said = other.serverHello(Extension(ExtensionType(0x7F00 + it), buffer(1)))
+            client.hears(listOf(said, other.again(said)))
+        }
+        assertIn12(client.finishes(server, client.hears(flight.drop(1))))
+        assertEquals(Instant.fromEpochSeconds(0), now)
+    }
+
+    /** What cannot be used in 1.3 either way ends that one. The other says the first hello again from then on, and nothing is left behind. */
+    @Test
+    fun whenTheOneIn13EndsTheOneIn12GoesOnAlone() {
+        if (!engineCryptoAvailable()) return
+        val memory = LeakTrackingFactory()
+        val client =
+            DtlsEngine(DtlsConfig(bufferFactory = memory, keyExchangeGroup = KeyExchangeGroup.Secp256r1, random = Random(3)))
+                .also { it.expect(ExpectedPeer.OneOf(setOf(identity.fingerprint))) }
+
+        fun DtlsStep.taken() = records.map { sent -> copy(sent).also { sent.freeIfNeeded() } }
+        client.start(DtlsRole.Client, now).taken()
+        val server = ScriptedPeer12(DtlsRole.Server, identity)
+        server.receiveClientHello(client.onDatagram(server.helloVerifyRequest(buffer(20)), now).taken().single())
+        val other = ScriptedPeer13(DtlsRole.Server, another)
+        val said = other.serverHello(suite = CipherSuiteId.TlsAes256GcmSha384)
+        client.onDatagram(said, now)
+
+        fun timer(): List<ReadBuffer> {
+            now = checkNotNull(client.nextDeadline(now))
+            return client.onTimeout(now).taken()
+        }
+        while (now < Instant.fromEpochSeconds(3)) timer()
+        client.onDatagram(other.again(said), now)
+        val repeated = ArrayList<Int>()
+        while (now < Instant.fromEpochSeconds(8)) repeated += timer().map(::cookieOf)
+        assertTrue(0 in repeated && 20 in repeated, "both hellos: $repeated")
+        val answer = server.flight().flatMap { client.onDatagram(it, now).taken() }
+        assertIn12(client.finishes(server, answer))
+        client.close()
+        memory.assertPoolDrained("a client whose handshake in 1.3 ended before the one in 1.2")
     }
 
     /** The work for proofs is one budget: what the handshake in 1.3 has used up is not there again for the one in 1.2. */
@@ -246,8 +365,8 @@ class TwoVersionsAtOnceTest {
         assertEquals(emptyList(), client.hears(flight), "no work is left in this period")
         var answer = emptyList<ReadBuffer>()
         while (answer.isEmpty() && now < Instant.fromEpochSeconds(30)) {
-            client.timer()
-            answer = client.hears(flight.map { server.again(it) })
+            // What waited for work goes on as soon as there is some, so the answer comes with the repeated hello.
+            answer = client.timer().drop(1) + client.hears(flight.map { server.again(it) })
         }
         assertIn12(client.finishes(server, answer))
     }

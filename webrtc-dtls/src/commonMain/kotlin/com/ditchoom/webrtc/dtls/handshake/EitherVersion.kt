@@ -21,8 +21,7 @@ import kotlin.time.Instant
 /**
  * A client whose hello offers DTLS 1.3 and 1.2. The server chooses with its first message, which is in clear text, so anybody can have sent it.
  * An answer in DTLS 1.2 therefore puts a DTLS 1.2 handshake beside the one in 1.3 and ends nothing there, and the one whose peer proves itself is
- * the one. There are never more than these two, they share one [Trials], and a verdict of one is about that one. When it was the one in 1.2,
- * the next answer in that version begins another.
+ * the one. There are never more than these two, they share one [Trials], and while there are two, what one of them cannot use ends neither.
  */
 internal class EitherVersion(
     private val dtls13: Dtls13Handshake,
@@ -87,22 +86,13 @@ internal class EitherVersion(
                 }
                 DtlsHandshakeFsm.Standing.Over -> {
                     if (others.isEmpty()) return DtlsStep(records, done.applicationData, done.state)
-                    goOnWithout(fsm)
+                    fsm.close()
+                    going = Going.Settled(others.single())
+                    (others.single() as? Dtls12Handshake)?.firstHelloRepeatedBy = Dtls12Handshake.FirstHelloRepeatedBy.Us
                 }
             }
         }
         return DtlsStep(records, emptyList(), DtlsState.Handshaking)
-    }
-
-    private fun goOnWithout(ended: DtlsHandshakeFsm) {
-        val both = going as? Going.Both ?: return
-        ended.close()
-        if (ended === both.dtls12) {
-            going = Going.Only13
-        } else {
-            both.dtls12.firstHelloRepeatedBy = Dtls12Handshake.FirstHelloRepeatedBy.Us
-            going = Going.Settled(both.dtls12)
-        }
     }
 
     /** Whether there is a message in [datagram] that only a DTLS 1.2 server sends first. */
@@ -153,8 +143,13 @@ internal class EitherVersion(
         val due = all.filter { fsm -> fsm.nextDeadline(now)?.let { it <= now } == true }
         // A period is that of the first one there is: two timers are not twice the time.
         val first = all.first { it.nextDeadline(now) != null || it === all.last() }
-        if (first in due) trials.timerFired()
-        return each(due) { it.onTimeout(now) }
+        val isPeriodOver = first in due
+        if (isPeriodOver) trials.timerFired()
+        val repeated = each(due) { it.onTimeout(now) }
+        val dtls12 = all.last() as? Dtls12Handshake
+        if (!isPeriodOver || dtls12 == null) return repeated
+        val more = each(listOf(dtls12)) { dtls12.goOn(now) }
+        return DtlsStep(repeated.records + more.records, repeated.applicationData + more.applicationData, more.state)
     }
 
     override fun nextDeadline(now: Instant): Instant? = all.mapNotNull { it.nextDeadline(now) }.minOrNull()

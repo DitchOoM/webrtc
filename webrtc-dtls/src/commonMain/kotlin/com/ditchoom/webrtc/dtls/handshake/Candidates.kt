@@ -121,6 +121,9 @@ internal sealed interface Reaction<out S : CandidateStep, out F> {
     /** There are no [Trials] left for it. */
     data object OutOfWork : Reaction<Nothing, Nothing>
 
+    /** There are none left for this kind of answer. It waits, and other messages do not. */
+    data object Waits : Reaction<Nothing, Nothing>
+
     /** It proves that all the candidate has heard is what the peer said, so there is nothing left to choose. */
     class Proves(
         val certificate: ProvenCertificate,
@@ -206,6 +209,9 @@ internal class Candidates<S : CandidateStep, F>(
         return explore(react)
     }
 
+    /** [Trials] has got some work back: what waits for it goes on, the likeliest first. */
+    fun goOn(react: (Candidate<S, F>, Said) -> Reaction<S, F>): Outcome<S, F> = explore(react)
+
     /** [fragment] is only counted if the peer has said it before. */
     fun note(
         fragment: HandshakeFragment,
@@ -227,19 +233,26 @@ internal class Candidates<S : CandidateStep, F>(
         val way = on.said + said
     }
 
-    private fun nextTrial(): Trial<S, F>? =
+    private fun nextTrial(waiting: Set<Said>): Trial<S, F>? =
         open
-            .flatMap { on -> messages.numbered(on.conversation.peerNumber).filter { it !in on.tried }.map { Trial(on, it) } }
-            .filter { trial -> trial.way.none { evidence.isOutdone(it, messages.numbered(it.message.messageSeq) - useless) } }
+            .flatMap { on ->
+                messages.numbered(on.conversation.peerNumber).filter { it !in on.tried && it !in waiting }.map { Trial(on, it) }
+            }.filter { trial -> trial.way.none { evidence.isOutdone(it, messages.numbered(it.message.messageSeq) - useless) } }
             .maxWithOrNull { a, b -> evidence.compareWays(a.way, b.way) }
 
     private fun explore(react: (Candidate<S, F>, Said) -> Reaction<S, F>): Outcome<S, F> {
         var outcome: Outcome<S, F> = Outcome.NothingNew
+        val waiting = HashSet<Said>()
         while (true) {
-            val trial = nextTrial() ?: return outcome
+            val trial = nextTrial(waiting) ?: return outcome
             if (!trials.takeOne()) return outcome
             when (val reaction = react(trial.on, trial.said)) {
                 Reaction.OutOfWork -> return outcome
+                Reaction.Waits -> {
+                    trials.giveOneBack()
+                    waiting += trial.said
+                    continue
+                }
                 is Reaction.Proves -> return Outcome.Proven(trial.on, reaction)
                 is Reaction.Refused -> {
                     lastRefusal = Refusal.Because(reaction.why)
@@ -263,7 +276,8 @@ internal class Candidates<S : CandidateStep, F>(
         }
     }
 
-    override val order: Comparator<Said> get() = evidence
+    /** What was refused for what it says makes room first, however often it comes. */
+    override val order: Comparator<Said> = compareBy<Said> { it !in useless }.then(evidence)
 
     /** What we have just answered: the peer may be content with that and never say it again. After our next repetition it would have. */
     override fun mustStay(said: Said): Boolean = answeredIn.any { (way, round) -> round == trials.rounds && said in way.said }

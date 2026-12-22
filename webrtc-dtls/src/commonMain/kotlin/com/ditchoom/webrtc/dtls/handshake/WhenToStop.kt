@@ -18,8 +18,6 @@ internal class Trials {
     /** For a hello with a server's cookie. It costs no key, so there is a count of its own, and it takes nothing from the proof of the peer. */
     fun takeCookieAnswer(): Boolean = (cookieAnswers > 0).also { if (it) cookieAnswers-- }
 
-    val hasCookieAnswer: Boolean get() = cookieAnswers > 0
-
     /** How often our timer has fired: the clock of what is said here. */
     var rounds = 0
         private set
@@ -32,6 +30,11 @@ internal class Trials {
     }
 
     fun takeOne(): Boolean = (trials > 0).also { if (it) trials-- }
+
+    /** Nothing was done with it. */
+    fun giveOneBack() {
+        trials++
+    }
 
     fun hasOperations(count: Int): Boolean = operations >= count
 

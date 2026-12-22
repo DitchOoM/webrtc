@@ -152,7 +152,10 @@ internal class ScriptedPeer13(
             },
         )
 
-    fun serverHello(point: ReadBuffer = ecdhe.localPublicPoint): ReadBuffer =
+    fun serverHello(
+        point: ReadBuffer = ecdhe.localPublicPoint,
+        suite: CipherSuiteId = CipherSuiteId.TlsAes128GcmSha256,
+    ): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
             body {
@@ -160,7 +163,7 @@ internal class ScriptedPeer13(
                     ProtocolVersion.Dtls12,
                     random(2),
                     bytes(),
-                    CipherSuiteId.TlsAes128GcmSha256,
+                    suite,
                     listOf(
                         Tls13Bodies.supportedVersionsServerHello(factory),
                         Tls13Bodies.keyShareServerHello(NamedGroup.Secp256r1, point, factory),

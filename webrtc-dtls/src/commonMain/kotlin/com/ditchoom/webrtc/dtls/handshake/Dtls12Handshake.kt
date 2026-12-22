@@ -314,8 +314,10 @@ internal class Dtls12Handshake(
         if (items.isEmpty() || now < deadline) return step(emptyList(), emptyList())
         val out = items.map { emit(it) }
         timer.repeated(now)
-        if (rounds == Rounds.CountedHere) trials.timerFired()
-        return step(out, emptyList())
+        if (rounds == Rounds.CountedAbove) return step(out, emptyList())
+        trials.timerFired()
+        val more = goOn(now)
+        return DtlsStep(out + more.records, more.applicationData, more.state)
     }
 
     /** Whether anything the server said was of any use here. */
@@ -461,21 +463,11 @@ internal class Dtls12Handshake(
         when (val current = phase) {
             is Dtls12Phase.InClearText -> {
                 if (!isExpected(fragment)) return
-                // Before it is kept: a flood of them makes no room for itself.
-                if (fragment.msgType == HandshakeType.HelloVerifyRequest && !trials.hasCookieAnswer) return
                 // A server is made for one ClientHello; another one gets a server of its own (DtlsEngine).
                 if (role == DtlsRole.Server && fragment.messageSeq == 0 && current.candidates.all.size > 1) {
                     return current.candidates.note(fragment, arrival)
                 }
-                when (val outcome = current.candidates.offer(fragment, arrival) { at, said -> react(at, said, out, now) }) {
-                    is Candidates.Outcome.Proven -> {
-                        timer.answered(now)
-                        val settled = settle(current.candidates, outcome.right, outcome.by.keys)
-                        phase = Dtls12Phase.AwaitFinished(settled, outcome.by.certificate)
-                    }
-                    is Candidates.Outcome.Hopeless -> fail(outcome.why)
-                    Candidates.Outcome.Advanced, Candidates.Outcome.NothingNew -> Unit
-                }
+                follow(current.candidates, current.candidates.offer(fragment, arrival) { at, said -> react(at, said, out, now) }, now)
             }
             // After the handshake no message is taken at all: one the peer has sent before means that it lost our last flight, anything
             // else is dropped (there is no renegotiation).
@@ -483,6 +475,30 @@ internal class Dtls12Handshake(
                 if (fragment.msgType != HandshakeType.Finished) onMessageAfterTheEnd(current, fragment)
             Dtls12Phase.NotStarted, is Dtls12Phase.AwaitFinished, is Dtls12Phase.Ended -> Unit
         }
+    }
+
+    private fun follow(
+        candidates: Candidates<Dtls12Step, Flight12>,
+        outcome: Candidates.Outcome<Dtls12Step, Flight12>,
+        now: Instant,
+    ) {
+        when (outcome) {
+            is Candidates.Outcome.Proven -> {
+                timer.answered(now)
+                phase = Dtls12Phase.AwaitFinished(settle(candidates, outcome.right, outcome.by.keys), outcome.by.certificate)
+            }
+            // While there is a handshake in 1.3 beside this one, the server may be another one than who says this.
+            is Candidates.Outcome.Hopeless -> if (firstHelloRepeatedBy == FirstHelloRepeatedBy.Us) fail(outcome.why)
+            Candidates.Outcome.Advanced, Candidates.Outcome.NothingNew -> Unit
+        }
+    }
+
+    /** [Trials] has got some work back, and what waits for it goes on. */
+    fun goOn(now: Instant): DtlsStep {
+        val current = phase as? Dtls12Phase.InClearText ?: return step(emptyList(), emptyList())
+        val out = mutableListOf<ReadBuffer>()
+        follow(current.candidates, current.candidates.goOn { at, said -> react(at, said, out, now) }, now)
+        return step(out, emptyList())
     }
 
     /**
@@ -774,8 +790,8 @@ internal class Dtls12Handshake(
      *
      * Anybody can send this, so [Trials] has a count of the answers there are for a while. One that says the same again gets none, and there is none
      * to a request that comes for the second hello, or when a server has proven its whole first flight. Before that, a request that is not the
-     * server's makes us send a hello to a server that has begun already. Whoever can do that can send the hello as well. The servers we know go on
-     * with the first one (`DtlsOpensslDifferentialJvmTest` for OpenSSL).
+     * server's makes us send a hello to a server that has begun already. Whoever can do that can send the hello as well. OpenSSL and Firefox go on
+     * with the first one then; Pion, werift, Chromium and WebKit end the handshake.
      */
     private fun onHelloVerifyRequest(
         at: Candidate12,
@@ -787,7 +803,7 @@ internal class Dtls12Handshake(
         val request = HelloVerifyRequest.parse(said.message.body) ?: return misfit()
         return try {
             if (serverHasSpoken()) return misfit()
-            if (!trials.takeCookieAnswer()) return Reaction.OutOfWork
+            if (!trials.takeCookieAnswer()) return Reaction.Waits
             val conversation = Conversation(TranscriptHash(factory), ownNumber = 1, peerNumber = 1)
             val again = plain(conversation, HandshakeType.ClientHello, ClientHello.withCookie(sent.body, request.cookie, factory))
             Reaction.Taken(

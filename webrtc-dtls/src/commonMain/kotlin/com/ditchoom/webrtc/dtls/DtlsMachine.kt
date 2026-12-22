@@ -181,6 +181,11 @@ public class DtlsMachine(
 
         private fun roomed(): Boolean = toWire.size < MAX_QUEUED_RECORDS
 
+        /** A route move below is one above too: forwarded untouched (the contract's only addition this module needs to compile). */
+        override fun routeChanged(from: PeerKey) {
+            below.routeChanged(from)
+        }
+
         override fun buffer(from: PeerKey): WriteBuffer {
             scratch.resetForWrite()
             if (!roomed()) {

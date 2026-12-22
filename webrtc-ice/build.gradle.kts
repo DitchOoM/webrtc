@@ -13,6 +13,8 @@ kotlin {
             // core targets it, NOT socket-udp — socket-udp is real-socket only (no wasm/browser, ARCHITECTURE §1.1)
             // and is consumed at the platform-edge gathering driver, keeping the core all-platform.
             api(project(":webrtc-stun"))
+            api(libs.socket.io)
+            api(libs.socket.sans.io)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
@@ -56,7 +58,14 @@ kotlin {
         // JVM's NIO path a second time and prove nothing about the device. The instrumented compilation
         // runs on ART against the real network stack, which is the only place `udpDatagramBinder()` and
         // `systemIceGathering()` are exercised as an Android app would reach them.
-        val socketTestLeaves = mutableListOf("jvmTest", "androidDeviceTest").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxTest") }
+        val socketTestLeaves =
+            mutableListOf("jvmTest", "androidDeviceTest").apply {
+                if (providers.gradleProperty("webrtc.linux").orNull !=
+                    "false"
+                ) {
+                    add("linuxTest")
+                }
+            }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketTestLeaves += listOf("macosTest", "iosTest", "tvosTest", "watchosTest")
         }
@@ -104,7 +113,14 @@ kotlin {
                 implementation(libs.socket.udp)
             }
         }
-        val socketLeaves = mutableListOf("jvmMain", "androidMain").apply { if (providers.gradleProperty("webrtc.linux").orNull != "false") add("linuxMain") }
+        val socketLeaves =
+            mutableListOf("jvmMain", "androidMain").apply {
+                if (providers.gradleProperty("webrtc.linux").orNull !=
+                    "false"
+                ) {
+                    add("linuxMain")
+                }
+            }
         if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
             socketLeaves += listOf("macosMain", "iosMain", "tvosMain", "watchosMain")
         }
@@ -196,6 +212,69 @@ kotlin {
                 implementation(libs.robolectric)
                 implementation(libs.androidx.test.core.ktx)
             }
+        }
+    }
+}
+
+// ── Port to socket's datagram contract, in progress (step 2 of the socket 5 port; step 5 finishes it) ──
+// The agent core and the new `IceMachine` ride socket's `DatagramHost`; the files below still speak buffer-flow's
+// `DatagramChannel` (gone in buffer 7) and are taken out of the build until they are ported: they stay in the tree, unchanged.
+// Datagram machines are written against socket's opt-in seam types and tested on the virtual network with the shared driver in
+// test-support/datagram-sim.
+kotlin {
+    compilerOptions {
+        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+    }
+    sourceSets {
+        val notYetPorted =
+            listOf(
+                "IceAgentDriver",
+                "IceGathering",
+                "IceGatheringPolicy",
+                "SocketReads",
+                "SocketSends",
+                "WireBufferRequirement",
+                "MdnsEndpoint",
+                "MdnsResponder",
+                "SystemNetworkMonitor",
+                "IceDataPath",
+                "TurnAllocation",
+                "TurnMaintenance",
+                "TurnPermissionRefusal",
+            )
+        commonMain { kotlin.exclude(notYetPorted.map { "**/$it.kt" }) }
+        for (name in listOf(
+            "socketMain",
+            "javaMain",
+            "jvmMain",
+            "androidMain",
+            "linuxMain",
+            "appleMain",
+            "nativeMain",
+            "jsMain",
+            "wasmJsMain",
+        )) {
+            findByName(name)?.kotlin?.exclude("**")
+        }
+        commonTest {
+            // Only the tests already ported (under machine/) and the shared virtual-network driver.
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            kotlin.include("**/machine/**", "*.kt")
+            dependencies { implementation(libs.socket.io.testkit) }
+        }
+        for (name in listOf(
+            "jvmTest",
+            "androidHostTest",
+            "androidDeviceTest",
+            "linuxTest",
+            "macosTest",
+            "socketTest",
+            "monitorReplayTest",
+            "nativeTest",
+            "jsTest",
+            "wasmJsTest",
+        )) {
+            findByName(name)?.kotlin?.exclude("**")
         }
     }
 }

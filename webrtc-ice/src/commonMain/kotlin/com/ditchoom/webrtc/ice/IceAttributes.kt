@@ -3,6 +3,11 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.getUnsignedInt
+import com.ditchoom.buffer.getUnsignedLong
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunAttributeType
 
@@ -37,7 +42,7 @@ public object IceAttributes {
         priority: Long,
         factory: BufferFactory = BufferFactory.Default,
     ): RawAttribute {
-        val value = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+        val value = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         value.writeUInt(priority.toUInt())
         value.resetForRead()
         return RawAttribute.ofRaw(PRIORITY, value).also { value.freeNativeMemory() }
@@ -45,7 +50,7 @@ public object IceAttributes {
 
     /** USE-CANDIDATE (empty value). */
     public fun useCandidate(factory: BufferFactory = BufferFactory.Default): RawAttribute {
-        val value = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val value = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         value.resetForRead()
         value.setLimit(0)
         return RawAttribute.ofRaw(USE_CANDIDATE, value).also { value.freeNativeMemory() }
@@ -68,7 +73,7 @@ public object IceAttributes {
         tieBreaker: TieBreaker,
         factory: BufferFactory,
     ): RawAttribute {
-        val value = factory.allocate(U64_BYTES, ByteOrder.BIG_ENDIAN)
+        val value = factory.allocate(U64_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         value.writeULong(tieBreaker.value.toULong())
         value.resetForRead()
         return RawAttribute.ofRaw(type, value).also { value.freeNativeMemory() }

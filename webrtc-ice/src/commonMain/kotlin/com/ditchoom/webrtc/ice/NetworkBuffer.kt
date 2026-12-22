@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.nativeMemoryAccess
@@ -70,7 +71,7 @@ private val resolvedNetworkBuffer: BufferFactory by lazy {
  * capability flag of its own, so a probe remains the only way to ask it.
  */
 internal fun BufferFactory.backsNativeMemory(): Boolean {
-    val probe: PlatformBuffer = allocate(1)
+    val probe: PlatformBuffer = allocate(1.bytes)
     val isNative = probe.nativeMemoryAccess != null
     probe.freeIfNeeded()
     return isNative

@@ -6,6 +6,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.ice.IceAttributes.asPriority
 import com.ditchoom.webrtc.ice.IceAttributes.asTieBreaker
@@ -193,10 +194,17 @@ public class IceAgent(
             is IceEvent.SetRemoteCredentials -> onSetRemoteCredentials(event.credentials, now, out)
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
+            IceEvent.PathHint -> onPathHint(now)
             IceEvent.Restart -> onRestart(out)
             IceEvent.RollbackRestart -> onRollbackRestart(now, out)
         }
         return out
+    }
+
+    /** A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. */
+    private fun onPathHint(now: Instant) {
+        val nominated = current.selection as? Selection.Nominated ?: return
+        if (nominated.consent.nextCheckAt > now) nominated.consent.nextCheckAt = now
     }
 
     // ---- candidate + credential intake --------------------------------------------------------------
@@ -1117,7 +1125,7 @@ public class IceAgent(
         // `ice-char` (RFC 8445 §5.3, ASCII) in every implementation, so the bound only ever
         // over-allocated, and this buffer comes from the injected factory — on a pooled one, a
         // three-times-oversized request can take a larger chunk class for the whole call.
-        val buffer = config.bufferFactory.allocate(maxOf(1, Utf8.Lenient.size(text)), ByteOrder.BIG_ENDIAN)
+        val buffer = config.bufferFactory.allocate(maxOf(1, Utf8.Lenient.size(text)).bytes, ByteOrder.BIG_ENDIAN)
         buffer.writeText(text, Utf8.Lenient)
         buffer.resetForRead()
         try {

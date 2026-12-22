@@ -161,29 +161,6 @@ public final class com/ditchoom/webrtc/ice/ComponentId : java/lang/Enum {
 	public static fun values ()[Lcom/ditchoom/webrtc/ice/ComponentId;
 }
 
-public abstract interface class com/ditchoom/webrtc/ice/DataCarrier {
-}
-
-public final class com/ditchoom/webrtc/ice/DataCarrier$None : com/ditchoom/webrtc/ice/DataCarrier {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/DataCarrier$None;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/DataCarrier$Riding : com/ditchoom/webrtc/ice/DataCarrier {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/CandidatePair;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getPair ()Lcom/ditchoom/webrtc/ice/CandidatePair;
-	public final fun getPath ()Lcom/ditchoom/webrtc/ice/IceDataPath;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/DatagramBinder {
-	public abstract fun bind (Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
 public final class com/ditchoom/webrtc/ice/Foundation {
 	public static final field Companion Lcom/ditchoom/webrtc/ice/Foundation$Companion;
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/Foundation;
@@ -203,19 +180,6 @@ public final class com/ditchoom/webrtc/ice/Foundation$Companion {
 	public final fun of-bzdhg3Q (Lcom/ditchoom/webrtc/ice/CandidateType;Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceTransport;)Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/ice/GatheredCandidate {
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceCandidate;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/IceCandidate;
-	public final fun component2-VbcWDus ()Ljava/lang/String;
-	public final fun copy-VAlAgi8 (Lcom/ditchoom/webrtc/ice/IceCandidate;Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/GatheredCandidate;
-	public static synthetic fun copy-VAlAgi8$default (Lcom/ditchoom/webrtc/ice/GatheredCandidate;Lcom/ditchoom/webrtc/ice/IceCandidate;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/GatheredCandidate;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCandidate ()Lcom/ditchoom/webrtc/ice/IceCandidate;
-	public final fun getUfrag-VbcWDus ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class com/ditchoom/webrtc/ice/Ice {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/Ice;
 	public static final field MODULE Ljava/lang/String;
@@ -232,34 +196,6 @@ public final class com/ditchoom/webrtc/ice/IceAgent {
 	public final fun getState ()Lcom/ditchoom/webrtc/ice/IceConnectionState;
 	public final fun handle (Lcom/ditchoom/webrtc/ice/IceEvent;Lkotlin/time/Instant;)Ljava/util/List;
 	public final fun nextDeadline (Lkotlin/time/Instant;)Lkotlin/time/Instant;
-}
-
-public final class com/ditchoom/webrtc/ice/IceAgentDriver {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/IceRole;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/DatagramBinder;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/ice/IceConfig;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceRole;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/DatagramBinder;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/ice/IceConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun addRemoteCandidate (Lcom/ditchoom/webrtc/ice/IceCandidate;Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
-	public static synthetic fun addRemoteCandidate$default (Lcom/ditchoom/webrtc/ice/IceAgentDriver;Lcom/ditchoom/webrtc/ice/IceCandidate;Lcom/ditchoom/webrtc/ice/CandidateGeneration;ILjava/lang/Object;)V
-	public final fun appDataTransport ()Lcom/ditchoom/webrtc/ice/IceDataTransport;
-	public final fun close ()V
-	public final fun drop (Lcom/ditchoom/webrtc/ice/IceCandidate;)V
-	public final fun gatherHost (Ljava/lang/String;ILcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun gatherHost$default (Lcom/ditchoom/webrtc/ice/IceAgentDriver;Ljava/lang/String;ILcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public final fun gatherRelay (Lcom/ditchoom/buffer/flow/SocketAddress;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun getLocalCandidateGathered ()Lkotlinx/coroutines/flow/Flow;
-	public final fun getLocalCandidates ()Ljava/util/List;
-	public final fun getLocalCredentials ()Lcom/ditchoom/webrtc/ice/IceCredentials;
-	public final fun getPath ()Lkotlinx/coroutines/flow/StateFlow;
-	public final fun getRelayPermissionRefused ()Lkotlinx/coroutines/flow/Flow;
-	public final fun getRemoteCandidateDiscarded ()Lkotlinx/coroutines/flow/Flow;
-	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
-	public final fun getTransmitFailed ()Lkotlinx/coroutines/flow/Flow;
-	public final fun pathRidesOneOf (Ljava/util/List;)Z
-	public final fun post (Lcom/ditchoom/webrtc/ice/IceEvent;)V
-	public final fun restart ()V
-	public final fun restartAndAwait (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun rollbackRestart (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun setRemoteCredentials (Lcom/ditchoom/webrtc/ice/IceCredentials;)V
-	public final fun start ()V
 }
 
 public final class com/ditchoom/webrtc/ice/IceAttributes {
@@ -403,6 +339,7 @@ public final class com/ditchoom/webrtc/ice/IceCandidateLine {
 }
 
 public final class com/ditchoom/webrtc/ice/IceConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (JLcom/ditchoom/webrtc/stun/StunRetransmitPolicy;JJJLcom/ditchoom/buffer/BufferFactory;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JLcom/ditchoom/webrtc/stun/StunRetransmitPolicy;JJJLcom/ditchoom/buffer/BufferFactory;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
@@ -492,50 +429,6 @@ public final class com/ditchoom/webrtc/ice/IceCredentials$Companion {
 	public final fun random (Lkotlin/random/Random;)Lcom/ditchoom/webrtc/ice/IceCredentials;
 }
 
-public final class com/ditchoom/webrtc/ice/IceDataPath {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun component2 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/IceDataPath;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceDataPath;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceDataPath;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFromBase ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun getTo ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceDataPathKt {
-	public static final fun getCarrier (Lcom/ditchoom/webrtc/ice/IcePath;)Lcom/ditchoom/webrtc/ice/DataCarrier;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/IceDataReadResult {
-}
-
-public final class com/ditchoom/webrtc/ice/IceDataReadResult$Closed : com/ditchoom/webrtc/ice/IceDataReadResult {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceDataReadResult$Closed;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceDataReadResult$Received : com/ditchoom/webrtc/ice/IceDataReadResult {
-	public fun <init> (Lcom/ditchoom/buffer/ReadBuffer;)V
-	public final fun component1 ()Lcom/ditchoom/buffer/ReadBuffer;
-	public final fun copy (Lcom/ditchoom/buffer/ReadBuffer;)Lcom/ditchoom/webrtc/ice/IceDataReadResult$Received;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceDataReadResult$Received;Lcom/ditchoom/buffer/ReadBuffer;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceDataReadResult$Received;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getPacket ()Lcom/ditchoom/buffer/ReadBuffer;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/IceDataTransport {
-	public abstract fun close ()V
-	public abstract fun receive (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun send (Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
 public abstract interface class com/ditchoom/webrtc/ice/IceEvent {
 }
 
@@ -575,6 +468,13 @@ public final class com/ditchoom/webrtc/ice/IceEvent$DatagramReceived : com/ditch
 	public final fun getData ()Lcom/ditchoom/buffer/ReadBuffer;
 	public final fun getLocalBase ()Lcom/ditchoom/webrtc/stun/TransportAddress;
 	public final fun getSource ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/IceEvent$PathHint : com/ditchoom/webrtc/ice/IceEvent {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceEvent$PathHint;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -633,89 +533,28 @@ public final class com/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs : c
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs;
 }
 
-public final class com/ditchoom/webrtc/ice/IceGatheringKt {
-	public static final fun gatherServerReflexive-2AWqQcw (Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/random/Random;JJLcom/ditchoom/buffer/BufferFactory;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun gatherServerReflexive-2AWqQcw$default (Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/random/Random;JJLcom/ditchoom/buffer/BufferFactory;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun getDEFAULT_GATHER_RTO ()J
-	public static final fun getDEFAULT_GATHER_TIMEOUT ()J
-	public static final fun resolveHostCandidate (Lcom/ditchoom/webrtc/ice/MdnsResolver;Lcom/ditchoom/webrtc/ice/CandidateParse$MdnsHost;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/IceGatheringNotice {
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$InterfaceUnusable : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfaceUnusable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfaceUnusable;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfaceUnusable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$InterfacesUnavailable : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfacesUnavailable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfacesUnavailable;Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$InterfacesUnavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$RelayUnavailable : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;
-	public final fun copy (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$RelayUnavailable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$RelayUnavailable;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$RelayUnavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;
-	public final fun getUrl ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$ServerCredentialMissing : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerCredentialMissing;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerCredentialMissing;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerCredentialMissing;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getUrl ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$ServerUnresolved : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUnresolved;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUnresolved;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUnresolved;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getUrl ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected : com/ditchoom/webrtc/ice/IceGatheringNotice {
-	public fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceServerUrlRejection;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/IceServerUrlRejection;
-	public final fun copy (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceServerUrlRejection;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceServerUrlRejection;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/IceServerUrlRejection;
-	public final fun getUrl ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/IceGatheringPolicy {
-	public abstract fun gather (Lcom/ditchoom/webrtc/ice/IceAgentDriver;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+public final class com/ditchoom/webrtc/ice/IceMachine : com/ditchoom/io/datagram/DatagramMachine {
+	public static final field STUN_LAST_FIRST_BYTE I
+	public fun <init> (Lcom/ditchoom/webrtc/ice/IceAgent;Lcom/ditchoom/io/datagram/DatagramMachine;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;)V
+	public final fun addLocalCandidate (Lcom/ditchoom/webrtc/ice/IceCandidate;)V
+	public final fun addRemoteCandidate (Lcom/ditchoom/webrtc/ice/IceCandidate;Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
+	public static synthetic fun addRemoteCandidate$default (Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/webrtc/ice/IceCandidate;Lcom/ditchoom/webrtc/ice/CandidateGeneration;ILjava/lang/Object;)V
+	public final fun drain (Lkotlin/jvm/functions/Function1;)V
+	public final fun getArrivedFrom ()Lcom/ditchoom/io/datagram/PeerKey;
+	public final fun getArrivedOn ()Lcom/ditchoom/io/datagram/PeerKey;
+	public final fun getArrivedOnSelectedPair ()Z
+	public final fun getLocalCredentials ()Lcom/ditchoom/webrtc/ice/IceCredentials;
+	public final fun getPath ()Lcom/ditchoom/webrtc/ice/IcePath;
+	public final fun getRouteMoves ()I
+	public final fun getState ()Lcom/ditchoom/webrtc/ice/IceConnectionState;
+	public final fun hintNetworkChanged ()V
+	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public final fun restart ()V
+	public final fun rollbackRestart ()V
+	public final fun setRemoteCredentials (Lcom/ditchoom/webrtc/ice/IceCredentials;)V
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/IceOutput {
@@ -974,181 +813,12 @@ public final class com/ditchoom/webrtc/ice/IceServerUrlRejection$UnknownScheme :
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/ice/IceTransmitException : java/lang/RuntimeException {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;Ljava/lang/Throwable;)V
-	public fun getCause ()Ljava/lang/Throwable;
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;
-}
-
-public final class com/ditchoom/webrtc/ice/IceTransmitFailure {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;Ljava/lang/Throwable;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;
-	public final fun component3 ()Ljava/lang/Throwable;
-	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;Ljava/lang/Throwable;)Lcom/ditchoom/webrtc/ice/IceTransmitFailure;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceTransmitFailure;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;Ljava/lang/Throwable;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceTransmitFailure;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Ljava/lang/Throwable;
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason;
-	public final fun getTo ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/IceTransmitFailureReason {
-}
-
-public final class com/ditchoom/webrtc/ice/IceTransmitFailureReason$DestinationUnreachable : com/ditchoom/webrtc/ice/IceTransmitFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$DestinationUnreachable;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceTransmitFailureReason$PayloadTooLarge : com/ditchoom/webrtc/ice/IceTransmitFailureReason {
-	public fun <init> (II)V
-	public final fun component1 ()I
-	public final fun component2 ()I
-	public final fun copy (II)Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$PayloadTooLarge;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$PayloadTooLarge;IIILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$PayloadTooLarge;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAttempted ()I
-	public final fun getLimit ()I
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceTransmitFailureReason$Transient : com/ditchoom/webrtc/ice/IceTransmitFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$Transient;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/IceTransmitFailureReason$Unknown : com/ditchoom/webrtc/ice/IceTransmitFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceTransmitFailureReason$Unknown;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class com/ditchoom/webrtc/ice/IceTransport : java/lang/Enum {
 	public static final field Udp Lcom/ditchoom/webrtc/ice/IceTransport;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getToken ()Ljava/lang/String;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/IceTransport;
 	public static fun values ()[Lcom/ditchoom/webrtc/ice/IceTransport;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/InterfaceChangeDetection {
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceChangeDetection$PlatformSignalled : com/ditchoom/webrtc/ice/InterfaceChangeDetection {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/InterfaceChangeDetection$PlatformSignalled;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceChangeDetection$Polled : com/ditchoom/webrtc/ice/InterfaceChangeDetection {
-	public synthetic fun <init> (JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-UwyO8pc ()J
-	public final fun copy-LRDsOJo (J)Lcom/ditchoom/webrtc/ice/InterfaceChangeDetection$Polled;
-	public static synthetic fun copy-LRDsOJo$default (Lcom/ditchoom/webrtc/ice/InterfaceChangeDetection$Polled;JILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceChangeDetection$Polled;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getInterval-UwyO8pc ()J
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/InterfaceChangeTrigger {
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceChangeTrigger$Polled : com/ditchoom/webrtc/ice/InterfaceChangeTrigger {
-	public synthetic fun <init> (JLcom/ditchoom/webrtc/ice/ReactivityDegradation;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-UwyO8pc ()J
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/ReactivityDegradation;
-	public final fun copy-VtjQ1oo (JLcom/ditchoom/webrtc/ice/ReactivityDegradation;)Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Polled;
-	public static synthetic fun copy-VtjQ1oo$default (Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Polled;JLcom/ditchoom/webrtc/ice/ReactivityDegradation;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Polled;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getInterval-UwyO8pc ()J
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/ReactivityDegradation;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceChangeTrigger$Signalled : com/ditchoom/webrtc/ice/InterfaceChangeTrigger {
-	public fun <init> (Lkotlinx/coroutines/flow/Flow;)V
-	public final fun component1 ()Lkotlinx/coroutines/flow/Flow;
-	public final fun copy (Lkotlinx/coroutines/flow/Flow;)Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Signalled;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Signalled;Lkotlinx/coroutines/flow/Flow;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger$Signalled;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getSignals ()Lkotlinx/coroutines/flow/Flow;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/InterfaceEnumerationFailure {
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceEnumerationFailure$EnumerationFailed : com/ditchoom/webrtc/ice/InterfaceEnumerationFailure {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure$EnumerationFailed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure$EnumerationFailed;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure$EnumerationFailed;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDiagnostic ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceEnumerationFailure$NoPlatformApi : com/ditchoom/webrtc/ice/InterfaceEnumerationFailure {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure$NoPlatformApi;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/InterfaceEnumerator {
-	public abstract fun enumerate ()Lcom/ditchoom/webrtc/ice/InterfaceSnapshot;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/InterfaceSnapshot {
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceSnapshot$Enumerated : com/ditchoom/webrtc/ice/InterfaceSnapshot {
-	public fun <init> (Ljava/util/List;)V
-	public final fun component1 ()Ljava/util/List;
-	public final fun copy (Ljava/util/List;)Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Enumerated;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Enumerated;Ljava/util/List;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Enumerated;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getInterfaces ()Ljava/util/List;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/InterfaceSnapshot$Unavailable : com/ditchoom/webrtc/ice/InterfaceSnapshot {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Unavailable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Unavailable;Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/InterfaceSnapshot$Unavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/LocalInterface {
-	public synthetic fun <init> (Ljava/lang/String;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-qtMgfS4 ()Ljava/lang/String;
-	public final fun component2 ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public final fun copy-4I0Bn80 (Ljava/lang/String;Lcom/ditchoom/buffer/flow/SocketAddress;)Lcom/ditchoom/webrtc/ice/LocalInterface;
-	public static synthetic fun copy-4I0Bn80$default (Lcom/ditchoom/webrtc/ice/LocalInterface;Ljava/lang/String;Lcom/ditchoom/buffer/flow/SocketAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/LocalInterface;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public final fun getNetworkId-qtMgfS4 ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsAdvertisement {
@@ -1204,68 +874,6 @@ public final class com/ditchoom/webrtc/ice/MdnsDeclineReason$UnsupportedFamily :
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/ice/MdnsDestination {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsDestination$Multicast : com/ditchoom/webrtc/ice/MdnsDestination {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsDestination$Multicast;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsDestination$Unicast : com/ditchoom/webrtc/ice/MdnsDestination {
-	public fun <init> (Lcom/ditchoom/buffer/flow/SocketAddress;)V
-	public final fun component1 ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public final fun copy (Lcom/ditchoom/buffer/flow/SocketAddress;)Lcom/ditchoom/webrtc/ice/MdnsDestination$Unicast;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsDestination$Unicast;Lcom/ditchoom/buffer/flow/SocketAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsDestination$Unicast;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getTo ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsEndpoint : com/ditchoom/webrtc/ice/MdnsAdvertiser, com/ditchoom/webrtc/ice/MdnsResolver {
-	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/MdnsMulticastBinder;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;JLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/MdnsMulticastBinder;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;JLkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun advertise (Lcom/ditchoom/webrtc/stun/IpAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun close ()V
-	public final fun getAdvertisedNames ()Ljava/util/Set;
-	public fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun withdraw-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsEndpointKt {
-	public static final fun getDEFAULT_MDNS_QUERY_TIMEOUT ()J
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsGroupBinding {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsGroupBinding$Bound : com/ditchoom/webrtc/ice/MdnsGroupBinding {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsGroupSocket;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/MdnsGroupSocket;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/MdnsGroupSocket;)Lcom/ditchoom/webrtc/ice/MdnsGroupBinding$Bound;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsGroupBinding$Bound;Lcom/ditchoom/webrtc/ice/MdnsGroupSocket;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsGroupBinding$Bound;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getSocket ()Lcom/ditchoom/webrtc/ice/MdnsGroupSocket;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsGroupBinding$Unavailable : com/ditchoom/webrtc/ice/MdnsGroupBinding {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsGroupBinding$Unavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsGroupSocket {
-	public fun <init> (Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;)V
-	public final fun getChannel ()Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;
-	public final fun getGroup ()Lcom/ditchoom/buffer/flow/SocketAddress;
-}
-
 public final class com/ditchoom/webrtc/ice/MdnsHostName {
 	public static final field Companion Lcom/ditchoom/webrtc/ice/MdnsHostName$Companion;
 	public static final field SUFFIX Ljava/lang/String;
@@ -1286,364 +894,8 @@ public final class com/ditchoom/webrtc/ice/MdnsHostName$Companion {
 	public final fun random-8rHHD-U (Lkotlin/random/Random;)Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/ice/MdnsMulticastBinder {
-	public abstract fun bind (Lcom/ditchoom/buffer/flow/AddressFamily;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsResolution {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResolution$Resolved : com/ditchoom/webrtc/ice/MdnsResolution {
-	public fun <init> (Lcom/ditchoom/buffer/flow/SocketAddress;)V
-	public final fun component1 ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public final fun copy (Lcom/ditchoom/buffer/flow/SocketAddress;)Lcom/ditchoom/webrtc/ice/MdnsResolution$Resolved;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsResolution$Resolved;Lcom/ditchoom/buffer/flow/SocketAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsResolution$Resolved;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResolution$Unresolved : com/ditchoom/webrtc/ice/MdnsResolution {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsResolution$Unresolved;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsResolver {
-	public abstract fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResponder {
-	public fun <init> ()V
-	public fun <init> (Lcom/ditchoom/buffer/BufferFactory;)V
-	public synthetic fun <init> (Lcom/ditchoom/buffer/BufferFactory;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun addressOf-p44HJuY (Ljava/lang/String;)Lcom/ditchoom/webrtc/stun/IpAddress;
-	public final fun advertise-s_WYxZ0 (Ljava/lang/String;Lcom/ditchoom/webrtc/stun/IpAddress;)V
-	public final fun getAdvertisedNames ()Ljava/util/Set;
-	public final fun respond (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/flow/SocketAddress;)Lcom/ditchoom/webrtc/ice/MdnsResponse;
-	public final fun withdraw-p44HJuY (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsWithdrawal;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResponderKt {
-	public static final field MDNS_UDP_PORT I
-	public static final fun serve (Lcom/ditchoom/webrtc/ice/MdnsResponder;Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun serve$default (Lcom/ditchoom/webrtc/ice/MdnsResponder;Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun serveOne (Lcom/ditchoom/webrtc/ice/MdnsResponder;Lcom/ditchoom/buffer/flow/AddressedDatagramSink;Lcom/ditchoom/buffer/flow/Datagram;Lcom/ditchoom/buffer/flow/SocketAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsResponse {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResponse$Answer : com/ditchoom/webrtc/ice/MdnsResponse {
-	public fun <init> (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/webrtc/ice/MdnsDestination;Ljava/util/List;)V
-	public final fun component1 ()Lcom/ditchoom/buffer/ReadBuffer;
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/MdnsDestination;
-	public final fun component3 ()Ljava/util/List;
-	public final fun copy (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/webrtc/ice/MdnsDestination;Ljava/util/List;)Lcom/ditchoom/webrtc/ice/MdnsResponse$Answer;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsResponse$Answer;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/webrtc/ice/MdnsDestination;Ljava/util/List;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsResponse$Answer;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDestination ()Lcom/ditchoom/webrtc/ice/MdnsDestination;
-	public final fun getNames ()Ljava/util/List;
-	public final fun getPayload ()Lcom/ditchoom/buffer/ReadBuffer;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsResponse$Silent : com/ditchoom/webrtc/ice/MdnsResponse {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsSilenceReason;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/MdnsSilenceReason;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/MdnsSilenceReason;)Lcom/ditchoom/webrtc/ice/MdnsResponse$Silent;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsResponse$Silent;Lcom/ditchoom/webrtc/ice/MdnsSilenceReason;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsResponse$Silent;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/MdnsSilenceReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsSilenceReason {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$Malformed : com/ditchoom/webrtc/ice/MdnsSilenceReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$Malformed;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$NoQuestions : com/ditchoom/webrtc/ice/MdnsSilenceReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$NoQuestions;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$NotAQuery : com/ditchoom/webrtc/ice/MdnsSilenceReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$NotAQuery;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$NotOurs : com/ditchoom/webrtc/ice/MdnsSilenceReason {
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-G48gZ24 ()Ljava/lang/String;
-	public final fun copy-p44HJuY (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$NotOurs;
-	public static synthetic fun copy-p44HJuY$default (Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$NotOurs;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$NotOurs;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getName-G48gZ24 ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsSilenceReason$UnsupportedType : com/ditchoom/webrtc/ice/MdnsSilenceReason {
-	public fun <init> (I)V
-	public final fun component1 ()I
-	public final fun copy (I)Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$UnsupportedType;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$UnsupportedType;IILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsSilenceReason$UnsupportedType;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getQType ()I
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/MdnsWithdrawal {
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsWithdrawal$Goodbye : com/ditchoom/webrtc/ice/MdnsWithdrawal {
-	public synthetic fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/stun/IpAddress;Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-G48gZ24 ()Ljava/lang/String;
-	public final fun component2 ()Lcom/ditchoom/webrtc/stun/IpAddress;
-	public final fun component3 ()Lcom/ditchoom/buffer/ReadBuffer;
-	public final fun copy-pg2avgs (Ljava/lang/String;Lcom/ditchoom/webrtc/stun/IpAddress;Lcom/ditchoom/buffer/ReadBuffer;)Lcom/ditchoom/webrtc/ice/MdnsWithdrawal$Goodbye;
-	public static synthetic fun copy-pg2avgs$default (Lcom/ditchoom/webrtc/ice/MdnsWithdrawal$Goodbye;Ljava/lang/String;Lcom/ditchoom/webrtc/stun/IpAddress;Lcom/ditchoom/buffer/ReadBuffer;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsWithdrawal$Goodbye;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Lcom/ditchoom/webrtc/stun/IpAddress;
-	public final fun getName-G48gZ24 ()Ljava/lang/String;
-	public final fun getPayload ()Lcom/ditchoom/buffer/ReadBuffer;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MdnsWithdrawal$NotAdvertised : com/ditchoom/webrtc/ice/MdnsWithdrawal {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsWithdrawal$NotAdvertised;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/MulticastMdnsEndpointKt {
-	public static final fun MulticastMdnsEndpoint-myKFqkg (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;JLkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/ice/MdnsEndpoint;
-	public static synthetic fun MulticastMdnsEndpoint-myKFqkg$default (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;JLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/MdnsEndpoint;
-}
-
-public final class com/ditchoom/webrtc/ice/MulticastMdnsResolver : com/ditchoom/webrtc/ice/MdnsResolver {
-	public static final field Companion Lcom/ditchoom/webrtc/ice/MulticastMdnsResolver$Companion;
-	public static final field MDNS_GROUP_V4 Ljava/lang/String;
-	public static final field MDNS_GROUP_V6 Ljava/lang/String;
-	public static final field MDNS_PORT I
-	public static final field MDNS_TTL I
-	public synthetic fun <init> (Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/ice/MulticastMdnsResolver$Companion {
-	public final fun getDEFAULT_QUERY_TIMEOUT-UwyO8pc ()J
-}
-
 public final class com/ditchoom/webrtc/ice/NetworkBufferKt {
 	public static final fun networkBuffer ()Lcom/ditchoom/buffer/BufferFactory;
-}
-
-public final class com/ditchoom/webrtc/ice/NetworkId {
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/NetworkId;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/NetworkMonitor {
-	public abstract fun getChanges ()Lkotlinx/coroutines/flow/Flow;
-	public fun getProbeFailures ()Lkotlinx/coroutines/flow/Flow;
-	public abstract fun interfaces ()Ljava/util/List;
-}
-
-public final class com/ditchoom/webrtc/ice/NetworkMonitor$DefaultImpls {
-	public static fun getProbeFailures (Lcom/ditchoom/webrtc/ice/NetworkMonitor;)Lkotlinx/coroutines/flow/Flow;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/NetworkMonitorSupport {
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/NetworkMonitorSupport$Available : com/ditchoom/webrtc/ice/NetworkMonitorSupport {
-	public abstract fun getMonitor ()Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;
-}
-
-public final class com/ditchoom/webrtc/ice/NetworkMonitorSupport$Degraded : com/ditchoom/webrtc/ice/NetworkMonitorSupport$Available {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;Lcom/ditchoom/webrtc/ice/ReactivityDegradation;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;
-	public final fun component2 ()Lcom/ditchoom/webrtc/ice/ReactivityDegradation;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;Lcom/ditchoom/webrtc/ice/ReactivityDegradation;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Degraded;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Degraded;Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;Lcom/ditchoom/webrtc/ice/ReactivityDegradation;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Degraded;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getMonitor ()Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/ReactivityDegradation;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/NetworkMonitorSupport$Unavailable : com/ditchoom/webrtc/ice/NetworkMonitorSupport {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Unavailable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Unavailable;Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Unavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/NetworkMonitorSupport$Watching : com/ditchoom/webrtc/ice/NetworkMonitorSupport$Available {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Watching;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Watching;Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport$Watching;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getMonitor ()Lcom/ditchoom/webrtc/ice/SystemNetworkMonitor;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/ReactivityDegradation {
-}
-
-public final class com/ditchoom/webrtc/ice/ReactivityDegradation$NoAndroidContext : com/ditchoom/webrtc/ice/ReactivityDegradation {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/ReactivityDegradation$NoAndroidContext;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/ReactivityDegradation$NoPlatformSignal : com/ditchoom/webrtc/ice/ReactivityDegradation {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/ReactivityDegradation$NoPlatformSignal;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/RelayGatheringResult {
-}
-
-public final class com/ditchoom/webrtc/ice/RelayGatheringResult$Gathered : com/ditchoom/webrtc/ice/RelayGatheringResult {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/IceCandidate;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/IceCandidate;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/IceCandidate;)Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Gathered;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Gathered;Lcom/ditchoom/webrtc/ice/IceCandidate;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Gathered;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCandidate ()Lcom/ditchoom/webrtc/ice/IceCandidate;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/RelayGatheringResult$Unavailable : com/ditchoom/webrtc/ice/RelayGatheringResult {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;)Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Unavailable;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Unavailable;Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/RelayGatheringResult$Unavailable;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/ServerReflexiveResult {
-}
-
-public final class com/ditchoom/webrtc/ice/ServerReflexiveResult$Discovered : com/ditchoom/webrtc/ice/ServerReflexiveResult {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Discovered;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Discovered;Lcom/ditchoom/webrtc/stun/TransportAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Discovered;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable : com/ditchoom/webrtc/ice/ServerReflexiveResult {
-}
-
-public final class com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$MalformedResponse : com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$MalformedResponse;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$NoResponse : com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$NoResponse;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$Rejected : com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$Rejected;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$SendFailed : com/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable {
-	public fun <init> (Ljava/lang/Throwable;)V
-	public final fun component1 ()Ljava/lang/Throwable;
-	public final fun copy (Ljava/lang/Throwable;)Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$SendFailed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$SendFailed;Ljava/lang/Throwable;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/ServerReflexiveResult$Unavailable$SendFailed;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Ljava/lang/Throwable;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/SocketUdpMdnsBinder : com/ditchoom/webrtc/ice/MdnsMulticastBinder {
-	public fun <init> ()V
-	public fun bind (Lcom/ditchoom/buffer/flow/AddressFamily;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class com/ditchoom/webrtc/ice/SystemIceGatheringKt {
-	public static final fun systemIceGathering (Lcom/ditchoom/webrtc/ice/DatagramBinder;Ljava/util/List;Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;ZLkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/ice/IceGatheringPolicy;
-	public static synthetic fun systemIceGathering$default (Lcom/ditchoom/webrtc/ice/DatagramBinder;Ljava/util/List;Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceGatheringPolicy;
-}
-
-public final class com/ditchoom/webrtc/ice/SystemNetworkMonitor : com/ditchoom/webrtc/ice/NetworkMonitor {
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;Lcom/ditchoom/webrtc/ice/InterfaceChangeTrigger;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun getChanges ()Lkotlinx/coroutines/flow/Flow;
-	public final fun getDetection ()Lcom/ditchoom/webrtc/ice/InterfaceChangeDetection;
-	public final fun getLastSnapshot ()Lkotlinx/coroutines/flow/StateFlow;
-	public fun getProbeFailures ()Lkotlinx/coroutines/flow/Flow;
-	public fun interfaces ()Ljava/util/List;
-	public final fun refresh ()V
-}
-
-public final class com/ditchoom/webrtc/ice/SystemNetworkMonitorKt {
-	public static final fun getDEFAULT_COALESCE_WINDOW ()J
-	public static final fun getDEFAULT_INTERFACE_POLL_INTERVAL ()J
-	public static final fun systemNetworkMonitor-LRDsOJo (J)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport;
-	public static synthetic fun systemNetworkMonitor-LRDsOJo$default (JILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/NetworkMonitorSupport;
-}
-
-public final class com/ditchoom/webrtc/ice/SystemNetworkMonitor_javaMainKt {
-	public static final fun systemInterfaceEnumerator ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerator;
 }
 
 public final class com/ditchoom/webrtc/ice/TieBreaker {
@@ -1666,126 +918,6 @@ public final class com/ditchoom/webrtc/ice/TieBreaker$Companion {
 	public final fun random-mWZnPeY (Lkotlin/random/Random;)J
 }
 
-public final class com/ditchoom/webrtc/ice/TurnAllocation : com/ditchoom/buffer/flow/AddressedDatagramChannel {
-	public static final field V4_SEND_INDICATION_OVERHEAD_BYTES I
-	public static final field V6_SEND_INDICATION_OVERHEAD_BYTES I
-	public synthetic fun <init> (Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Ljava/lang/String;Ljava/lang/String;Lkotlin/random/Random;Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/TurnMaintenance;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcom/ditchoom/buffer/flow/AddressedDatagramChannel;Lcom/ditchoom/buffer/flow/SocketAddress;Ljava/lang/String;Ljava/lang/String;Lkotlin/random/Random;Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/TurnMaintenance;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun allocate-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun allocate-VtjQ1oo$default (Lcom/ditchoom/webrtc/ice/TurnAllocation;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public fun close ()V
-	public fun getCapabilities ()Lcom/ditchoom/buffer/flow/DatagramCapabilities;
-	public fun getLocalAddress ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public fun getMaxWritableSize ()I
-	public final fun getPermissionRefused ()Lkotlinx/coroutines/flow/Flow;
-	public fun isOpen ()Z
-	public fun receive (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun receiveBatch (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun send (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/flow/SocketAddress;Lcom/ditchoom/buffer/flow/DatagramSendOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun sendBatch (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/TurnAllocationResult {
-}
-
-public final class com/ditchoom/webrtc/ice/TurnAllocationResult$Allocated : com/ditchoom/webrtc/ice/TurnAllocationResult {
-	public fun <init> (Lcom/ditchoom/buffer/flow/SocketAddress;)V
-	public final fun component1 ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public final fun copy (Lcom/ditchoom/buffer/flow/SocketAddress;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Allocated;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Allocated;Lcom/ditchoom/buffer/flow/SocketAddress;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Allocated;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getRelayed ()Lcom/ditchoom/buffer/flow/SocketAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable : com/ditchoom/webrtc/ice/TurnAllocationResult {
-}
-
-public final class com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$MalformedResponse : com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$MalformedResponse;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$NoResponse : com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$NoResponse;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$Rejected : com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
-	public final fun copy (Lcom/ditchoom/webrtc/stun/StunErrorCode;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$Rejected;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$Rejected;Lcom/ditchoom/webrtc/stun/StunErrorCode;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$Rejected;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$SendFailed : com/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable {
-	public fun <init> (Ljava/lang/Throwable;)V
-	public final fun component1 ()Ljava/lang/Throwable;
-	public final fun copy (Ljava/lang/Throwable;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$SendFailed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$SendFailed;Ljava/lang/Throwable;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnAllocationResult$Unavailable$SendFailed;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Ljava/lang/Throwable;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/TurnMaintenance {
-}
-
-public final class com/ditchoom/webrtc/ice/TurnMaintenance$None : com/ditchoom/webrtc/ice/TurnMaintenance {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnMaintenance$None;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/TurnMaintenance$Renewing : com/ditchoom/webrtc/ice/TurnMaintenance {
-	public synthetic fun <init> (DJDDILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (DJDDLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()D
-	public final fun component2-UwyO8pc ()J
-	public final fun component3 ()D
-	public final fun component4 ()D
-	public final fun copy-dWUq8MI (DJDD)Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;
-	public static synthetic fun copy-dWUq8MI$default (Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;DJDDILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getPermissionLifetime-UwyO8pc ()J
-	public final fun getPermissionRefreshAt ()D
-	public final fun getRefreshAt ()D
-	public final fun getRetryAt ()D
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/TurnPermissionRefusal {
-	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun component2 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun component3 ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
-	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;)Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
-	public final fun getPeer ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public final fun getRelay ()Lcom/ditchoom/webrtc/stun/TransportAddress;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/UdpDatagramBinderKt {
-	public static final fun udpDatagramBinder ()Lcom/ditchoom/webrtc/ice/DatagramBinder;
-	public static final fun udpDatagramBinder (Lcom/ditchoom/buffer/BufferFactory;)Lcom/ditchoom/webrtc/ice/DatagramBinder;
-}
-
 public final class com/ditchoom/webrtc/ice/Ufrag {
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/Ufrag;
 	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
@@ -1798,30 +930,5 @@ public final class com/ditchoom/webrtc/ice/Ufrag {
 	public fun toString ()Ljava/lang/String;
 	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
 	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/UnsendableBufferFactoryException : java/lang/IllegalArgumentException {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/WireBufferSeam;)V
-	public final fun getSeam ()Lcom/ditchoom/webrtc/ice/WireBufferSeam;
-}
-
-public abstract interface class com/ditchoom/webrtc/ice/WireBufferSeam {
-	public abstract fun getDescription ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/WireBufferSeam$IceBufferFactory : com/ditchoom/webrtc/ice/WireBufferSeam {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/WireBufferSeam$IceBufferFactory;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getDescription ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/ice/WireBufferSeam$MdnsBufferFactory : com/ditchoom/webrtc/ice/WireBufferSeam {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/WireBufferSeam$MdnsBufferFactory;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getDescription ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
 }
 

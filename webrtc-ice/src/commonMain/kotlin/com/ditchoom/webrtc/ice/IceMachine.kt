@@ -1,0 +1,310 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, ExperimentalTime::class)
+
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PayloadLimit
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.stun.toInstant
+import com.ditchoom.webrtc.stun.toNanos
+import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlin.time.ExperimentalTime
+
+/**
+ * An ICE agent (RFC 8445 with trickle, RFC 8838, and consent freshness, RFC 7675) as a socket [DatagramMachine] over a set of
+ * local ends: one link per local candidate base, all added to one `DatagramHost`. The agent is the unchanged sans-io [IceAgent];
+ * this machine only moves bytes between it and the host:
+ *
+ * - STUN datagrams (first byte 0 to 3, RFC 7983) go to the agent with the end they arrived on; what the agent sends leaves from
+ *   the end it names.
+ * - Every other datagram goes to [upper], as a datagram from [upperPeer] to [upperLocal]: two fixed
+ *   names, so a point-to-point machine above (DTLS) never sees an address change. Which local end and which remote address it really
+ *   came from is kept for the call in [arrivedOn] and [arrivedFrom]; the layer above is never denied it.
+ * - [upper] writes through an outlet that sends over whatever pair is selected now. It is flushed only while a pair carries data
+ *   ([IcePath.Nominated] or [IcePath.Restarting]). Its [DatagramOutlet.pathEpoch] moves when the selected pair changes and when the
+ *   link under the selected end changes its own, so a layer above that sized datagrams or timed round trips over the old route
+ *   starts again (RFC 8261 section 6.1 for SCTP, RFC 9147 section 4 for DTLS PMTU).
+ *
+ * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
+ * the next consent check forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
+ * timeout, a failed checklist, or the application's close.
+ *
+ * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
+ * inside one; each is applied at the next flush. [drain] hands the agent's state changes to the application.
+ */
+public class IceMachine(
+    private val agent: IceAgent,
+    private val upper: DatagramMachine,
+    private val upperLocal: PeerKey,
+    private val upperPeer: PeerKey,
+) : DatagramMachine {
+    private val commands = ArrayDeque<IceEvent>()
+    private val transmits = ArrayDeque<IceOutput.Transmit>()
+    private val notices = ArrayDeque<IceOutput>()
+    private val outlet = SelectedPairOutlet()
+
+    /** Where the pair carrying data is now; [IcePath.Unnominated] before the first nomination. */
+    public var path: IcePath = IcePath.Unnominated
+        private set
+
+    /** The agent's connection state. */
+    public val state: IceConnectionState get() = agent.state
+
+    /** The agent's own credentials, for the signaling that carries them to the peer. */
+    public val localCredentials: IceCredentials get() = agent.localCredentials
+
+    /** How many times the pair under [upper] changed, or the link under it changed its own route. */
+    public val routeMoves: Int get() = outlet.moves
+
+    /** The local end the datagram being handed to [upper] arrived on; [PeerKey.Unknown] outside that call. */
+    public var arrivedOn: PeerKey = PeerKey.Unknown
+        private set
+
+    /** The remote address of the datagram being handed to [upper]; [PeerKey.Unknown] outside that call. */
+    public var arrivedFrom: PeerKey = PeerKey.Unknown
+        private set
+
+    /** Whether that datagram came over the pair carrying data now (or the one it replaced), not over another pair. */
+    public var arrivedOnSelectedPair: Boolean = false
+        private set
+
+    private var selected: Selected = Selected.None
+    private var previous: Selected = Selected.None
+
+    public fun addLocalCandidate(candidate: IceCandidate) {
+        commands.addLast(IceEvent.AddLocalCandidate(candidate))
+    }
+
+    public fun addRemoteCandidate(
+        candidate: IceCandidate,
+        generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) {
+        commands.addLast(IceEvent.AddRemoteCandidate(candidate, generation))
+    }
+
+    public fun setRemoteCredentials(credentials: IceCredentials) {
+        commands.addLast(IceEvent.SetRemoteCredentials(credentials))
+    }
+
+    /** Begins an ICE restart (RFC 8445 section 9); data goes on over the selected pair until the new generation nominates. */
+    public fun restart() {
+        commands.addLast(IceEvent.Restart)
+    }
+
+    public fun rollbackRestart() {
+        commands.addLast(IceEvent.RollbackRestart)
+    }
+
+    /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
+    public fun hintNetworkChanged() {
+        commands.addLast(IceEvent.PathHint)
+    }
+
+    /** Hands the connection state changes and discarded candidates the agent reported since the last call to [sink], oldest first. */
+    public fun drain(sink: (IceOutput) -> Unit) {
+        while (notices.isNotEmpty()) sink(notices.removeFirst())
+    }
+
+    private fun apply(outputs: List<IceOutput>) {
+        for (o in outputs) {
+            when (o) {
+                is IceOutput.Transmit -> transmits.addLast(o)
+                is IceOutput.PathChanged -> {
+                    path = o.path
+                    notices.addLast(o)
+                    select(o.path)
+                }
+                else -> notices.addLast(o)
+            }
+        }
+    }
+
+    private fun select(path: IcePath) {
+        val next =
+            when (path) {
+                IcePath.Unnominated -> Selected.None
+                is IcePath.Nominated ->
+                    Selected.Pair(
+                        path.pair.local.base
+                            .toPeerKey(),
+                        path.pair.remote.address
+                            .toPeerKey(),
+                    )
+                is IcePath.Restarting ->
+                    Selected.Pair(
+                        path.previous.local.base
+                            .toPeerKey(),
+                        path.previous.remote.address
+                            .toPeerKey(),
+                    )
+            }
+        if (next == selected) return
+        if (selected is Selected.Pair) previous = selected
+        selected = next
+        outlet.moves++
+    }
+
+    override fun onDatagram(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        if (payload.remaining() == 0) return
+        val first = payload.get(payload.position()).toInt() and 0xFF
+        if (first <= STUN_LAST_FIRST_BYTE) {
+            apply(agent.handle(IceEvent.DatagramReceived(on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()))
+        } else {
+            // Never dropped here, even before this side's own nomination completes (the peer's data can overtake the last check): the layer above is told which local end and which remote address this one came from
+            // ([arrivedOn], [arrivedFrom], valid during this call) and whether that is the pair carrying data ([arrivedOnSelectedPair]).
+            arrivedOn = on
+            arrivedFrom = from
+            arrivedOnSelectedPair = selected.carries(on, from) || previous.carries(on, from)
+            upper.onDatagram(upperPeer, upperLocal, payload, mark, now)
+            arrivedOn = PeerKey.Unknown
+            arrivedFrom = PeerKey.Unknown
+        }
+    }
+
+    override fun onPeerRefused(
+        peer: PeerKey,
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        // A hint, never an end: the checks and the consent clock decide (RFC 7675 section 5.1). It only asks the agent to look
+        // at the selected pair sooner.
+        if (selected.carries(on, peer)) {
+            commands.addLast(IceEvent.PathHint)
+            upper.onPeerRefused(upperPeer, upperLocal, why, now)
+        }
+    }
+
+    override fun onLinkLost(
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        // A local end gone is a hint as well: the pairs through it fail by their own checks and consent, and another end may carry.
+        commands.addLast(IceEvent.PathHint)
+    }
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        val instant = now.toInstant()
+        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
+        val due = agent.nextDeadline(instant)
+        if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant))
+        outlet.bind(out, now)
+        var wake = DatagramWake.Idle
+        if (path != IcePath.Unnominated) {
+            outlet.observeLinkEpoch()
+            wake = upper.onFlush(outlet, now)
+        }
+        while (transmits.isNotEmpty()) {
+            val t = transmits.first()
+            if (out.put(t.to.toPeerKey(), t.fromBase.toPeerKey(), t.data) == Put.Full) break
+            transmits.removeFirst()
+            t.data.freeIfNeeded() // "send it, then release it" (IceOutput.Transmit): put copied it into the host's block
+        }
+        agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        return wake
+    }
+
+    /** The pair that carries [upper]'s datagrams: ends of the local host and the remote address, as socket keys. */
+    private sealed interface Selected {
+        fun carries(
+            local: PeerKey,
+            remote: PeerKey,
+        ): Boolean
+
+        data object None : Selected {
+            override fun carries(
+                local: PeerKey,
+                remote: PeerKey,
+            ): Boolean = false
+        }
+
+        data class Pair(
+            val local: PeerKey,
+            val remote: PeerKey,
+        ) : Selected {
+            override fun carries(
+                local: PeerKey,
+                remote: PeerKey,
+            ): Boolean = this.local == local && this.remote == remote
+        }
+    }
+
+    /** What [upper] writes through: its fixed names mean whatever pair is selected now. */
+    private inner class SelectedPairOutlet : DatagramOutlet {
+        private lateinit var below: DatagramOutlet
+        private var seenLinkEpoch: PathEpoch = PathEpoch.First
+        var moves: Int = 0
+
+        fun bind(
+            out: DatagramOutlet,
+            @Suppress("UNUSED_PARAMETER") at: Nanos,
+        ) {
+            below = out
+        }
+
+        /** The selected end's own epoch moving (its link's route changed) is a route move for [upper] as well. */
+        fun observeLinkEpoch() {
+            val s = selected as? Selected.Pair ?: return
+            val epoch = below.pathEpoch(s.local)
+            if (epoch != seenLinkEpoch) {
+                seenLinkEpoch = epoch
+                moves++
+            }
+        }
+
+        private fun pair(): Selected.Pair? = selected as? Selected.Pair
+
+        override fun buffer(from: PeerKey): WriteBuffer = below.buffer(pair()?.local ?: PeerKey.Unknown)
+
+        override fun cut(
+            to: PeerKey,
+            mark: Ecn,
+        ): Put = pair()?.let { below.cut(it.remote, mark) } ?: Put.Full
+
+        override fun put(
+            to: PeerKey,
+            from: PeerKey,
+            payload: ReadBuffer,
+            mark: Ecn,
+        ): Put = pair()?.let { below.put(it.remote, it.local, payload, mark) } ?: Put.Full
+
+        override fun maxPayload(
+            to: PeerKey,
+            from: PeerKey,
+        ): PayloadLimit = pair()?.let { below.maxPayload(it.remote, it.local) } ?: PayloadLimit.Unknown
+
+        override fun pathEpoch(from: PeerKey): PathEpoch = PathEpoch.First.advancedBy(moves.toUInt())
+
+        override fun routeChanged(from: PeerKey) {
+            moves++
+        }
+    }
+
+    private companion object {
+        /** RFC 7983 section 7: a first byte of 0 to 3 is STUN. */
+        const val STUN_LAST_FIRST_BYTE = 3
+    }
+}

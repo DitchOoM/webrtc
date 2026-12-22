@@ -56,6 +56,13 @@ public sealed interface IceEvent {
     public data object TimerFired : IceEvent
 
     /**
+     * A **hint** that the path may have changed or failed: a network change the system reported, an ICMP error on the selected
+     * pair. It only brings the next consent check (RFC 7675) forward to now; it never fails a pair, revokes consent or ends the
+     * connection, because the signal is old by the time it is read and data may still flow. The agent's own timers decide.
+     */
+    public data object PathHint : IceEvent
+
+    /**
      * Begin an ICE restart (RFC 8445 §9): start a **new generation** with fresh local credentials and
      * tie-breaker, while **retaining** the outgoing one. The driver then re-gathers and re-signals; the
      * peer's new credentials arrive via [SetRemoteCredentials]. Retention is what makes §9's *"during

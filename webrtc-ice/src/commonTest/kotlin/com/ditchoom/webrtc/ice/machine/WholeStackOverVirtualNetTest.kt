@@ -144,7 +144,7 @@ class WholeStackOverVirtualNetTest {
     ): Side {
         val sctp =
             com.ditchoom.webrtc.sctp.machine.SctpMachine(
-                SctpAssociation(SctpConfig(maxPayloadBytes = 1100), Random(seed)),
+                SctpAssociation(SctpConfig(maxPayloadBytes = 1100)),
                 local,
                 remote,
                 PathOverheadBytes(37 + 28),

@@ -129,18 +129,30 @@ public sealed interface TurnChannels {
  * Signals are hints: a refusal the network reports for the server only brings nothing forward and ends nothing; only the
  * server's own answer (a refused Refresh) or a lost local end removes the allocation.
  */
-public class TurnMachine(
+public class TurnMachine internal constructor(
     private val upper: DatagramMachine,
     private val local: PeerKey,
     private val server: PeerKey,
     private val username: String,
     private val password: String,
     private val factory: BufferFactory,
-    private val random: Random = EntropyRandom(),
+    private val random: Random,
     private val maintenance: TurnMaintenance = TurnMaintenance.Renewing(),
     private val channels: TurnChannels = TurnChannels.Bind,
     private val policy: StunRetransmitPolicy = StunRetransmitPolicy(),
 ) : DatagramMachine {
+    public constructor(
+        upper: DatagramMachine,
+        local: PeerKey,
+        server: PeerKey,
+        username: String,
+        password: String,
+        factory: BufferFactory,
+        maintenance: TurnMaintenance = TurnMaintenance.Renewing(),
+        channels: TurnChannels = TurnChannels.Bind,
+        policy: StunRetransmitPolicy = StunRetransmitPolicy(),
+    ) : this(upper, local, server, username, password, factory, EntropyRandom(), maintenance, channels, policy)
+
     /** Where the allocation stands. */
     public var state: TurnState = TurnState.Idle
         private set
@@ -307,7 +319,7 @@ public class TurnMachine(
         kind: Kind,
         attempt: Int,
     ) {
-        val id = TransactionId.random(random)
+        val id = transactionId(random)
         val b =
             when (kind) {
                 Kind.Allocate -> {
@@ -721,7 +733,7 @@ public class TurnMachine(
         val addressBytes = if (v6) ADDRESS_V6_BYTES else ADDRESS_V4_BYTES
         val total = STUN_HEADER_BYTES + TLV_HEADER_BYTES + addressBytes + TLV_HEADER_BYTES + padded
         if (into.remaining() < total) return false
-        val id = TransactionId.random(random)
+        val id = transactionId(random)
         into.writeUShort(SEND_INDICATION_TYPE)
         into.writeUShort((total - STUN_HEADER_BYTES).toUShort())
         into.writeUInt(Stun.MAGIC_COOKIE)

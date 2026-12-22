@@ -12,6 +12,7 @@ import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.sctp.ChecksumVerdict
 import com.ditchoom.webrtc.sctp.DataChunkFlags
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.EntropyRandom
 import com.ditchoom.webrtc.sctp.ErrorCauseCode
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.ForwardTsnStream
@@ -86,13 +87,20 @@ private const val PPID_OFFSET = 12 + 4 + 4 + 2 + 2
  * to that one purpose. The distinction is worth keeping sharp: a probe answers "how big may a datagram
  * be", never "is the peer alive", and nothing here arms a timer on the second question.
  */
-public class SctpAssociation(
+public class SctpAssociation internal constructor(
     private val config: SctpConfig = SctpConfig(),
-    @Suppress("UnseamedEntropy") private val random: Random = Random.Default,
+    private val random: Random,
     private val localPort: UShort = SCTP_DATA_CHANNEL_PORT,
     private val remotePort: UShort = SCTP_DATA_CHANNEL_PORT,
     private val errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
 ) {
+    public constructor(
+        config: SctpConfig = SctpConfig(),
+        localPort: UShort = SCTP_DATA_CHANNEL_PORT,
+        remotePort: UShort = SCTP_DATA_CHANNEL_PORT,
+        errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
+    ) : this(config, EntropyRandom(), localPort, remotePort, errorDetection)
+
     private var _state: SctpAssociationState = SctpAssociationState.Closed
 
     /** The current lifecycle phase (RFC 4960 §4). */

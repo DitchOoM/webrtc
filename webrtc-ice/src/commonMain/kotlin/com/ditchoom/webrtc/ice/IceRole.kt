@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.ice
 
 import kotlin.jvm.JvmInline
+import com.ditchoom.webrtc.stun.TransactionId
 import kotlin.random.Random
 
 /**
@@ -31,8 +32,8 @@ public value class TieBreaker(
     public operator fun compareTo(other: TieBreaker): Int = value.toULong().compareTo(other.value.toULong())
 
     public companion object {
-        /** A fresh tie-breaker from injected entropy (directive #2 — seeded [Random] replays in tests). */
-        public fun random(random: Random): TieBreaker = TieBreaker(random.nextLong())
+        /** A fresh tie-breaker from the agent's random source. */
+        internal fun random(random: Random): TieBreaker = TieBreaker(random.nextLong())
     }
 }
 
@@ -52,8 +53,8 @@ public data class IceCredentials(
         private const val PASSWORD_LENGTH = 24
         private const val ICE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-        /** Fresh credentials from [random] — the seam production wires to `CryptoRandom`, tests to a seed. */
-        public fun random(random: Random): IceCredentials =
+        /** Fresh credentials from the agent's random source. */
+        internal fun random(random: Random): IceCredentials =
             IceCredentials(
                 ufrag = Ufrag(randomIceString(random, UFRAG_LENGTH)),
                 password = IcePassword(randomIceString(random, PASSWORD_LENGTH)),
@@ -65,3 +66,7 @@ public data class IceCredentials(
         ): String = buildString(length) { repeat(length) { append(ICE_CHARS[random.nextInt(ICE_CHARS.length)]) } }
     }
 }
+
+/** A fresh transaction id from this module's own random source. */
+internal fun transactionId(random: Random): TransactionId =
+    TransactionId(random.nextInt().toUInt(), random.nextInt().toUInt(), random.nextInt().toUInt())

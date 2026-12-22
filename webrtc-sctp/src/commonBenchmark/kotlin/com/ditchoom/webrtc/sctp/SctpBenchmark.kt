@@ -13,7 +13,6 @@ import kotlinx.benchmark.Benchmark
 import kotlinx.benchmark.Scope
 import kotlinx.benchmark.Setup
 import kotlinx.benchmark.State
-import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -124,8 +123,8 @@ class SctpBenchmark {
     // The four-way handshake is entirely event-driven (no timers), so pumping each side's outputs into
     // the other until quiescent completes it.
     private fun establish() {
-        sender = SctpAssociation(sendConfig, Random(1))
-        receiver = SctpAssociation(sendConfig, Random(2))
+        sender = SctpAssociation(sendConfig)
+        receiver = SctpAssociation(sendConfig)
         sendsThisAssociation = 0
         pump(fromSender = true, outputs = sender.handle(SctpEvent.Associate, now))
     }

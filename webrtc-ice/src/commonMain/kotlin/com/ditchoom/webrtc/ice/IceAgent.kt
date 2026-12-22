@@ -10,6 +10,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.ice.IceAttributes.asPriority
 import com.ditchoom.webrtc.ice.IceAttributes.asTieBreaker
+import com.ditchoom.webrtc.stun.EntropyRandom
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunAttributeType
@@ -97,15 +98,16 @@ public data class IceConfig(
  * An **untagged** candidate — every peer that carries no ufrag, which is most of them — is applied to
  * the current generation exactly as it always was.
  *
- * Entropy is injected once (the [random] seam, directive #2): it seeds the tie-breaker, the local
- * credentials, and every STUN transaction id, so a scenario replays bit-for-bit — the precondition a
- * timeline shrinker needs. Production wires `CryptoRandom`; tests wire a seeded [Random].
+ * The tie-breaker, the credentials and every transaction id come from the platform's cryptographic source ([EntropyRandom]). Only
+ * this module's tests can put a seeded one in its place, so that a scenario replays bit for bit.
  */
-public class IceAgent(
+public class IceAgent internal constructor(
     initialRole: IceRole,
     private val random: Random,
     private val config: IceConfig = IceConfig(),
 ) {
+    public constructor(initialRole: IceRole, config: IceConfig = IceConfig()) : this(initialRole, EntropyRandom(), config)
+
     private var current: Generation = newGeneration(initialRole)
     private var retained: RetainedGeneration = RetainedGeneration.None
 
@@ -532,7 +534,7 @@ public class IceAgent(
     ) {
         val entry = nominated.entry
         val remote = current.signaledCredentials ?: return
-        val txid = TransactionId.random(random)
+        val txid = transactionId(random)
         val outstanding = nominated.consent.outstanding
         // An unanswered check older than the revocation window can never refresh consent — the pair is
         // revoked by then — so the set is bounded by how many checks fit in that window. Evicting the
@@ -796,7 +798,7 @@ public class IceAgent(
     ) {
         val generation = current
         val remote = generation.signaledCredentials ?: return
-        val txid = TransactionId.random(random)
+        val txid = transactionId(random)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
         val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose))

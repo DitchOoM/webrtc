@@ -29,11 +29,10 @@ public data class TransactionId(
         private const val HEX = 16
         private const val WORD_HEX = 8
 
-        /**
-         * A fresh transaction id from injected entropy (standing directive #2 — the caller passes the
-         * seam; production supplies `CryptoRandom`, tests a seeded [Random], so ids are replayable).
-         */
-        public fun random(random: Random): TransactionId =
+        /** A fresh transaction id from the platform's cryptographic source (RFC 8489 section 5). */
+        public fun fresh(): TransactionId = random(EntropyRandom())
+
+        internal fun random(random: Random): TransactionId =
             TransactionId(random.nextInt().toUInt(), random.nextInt().toUInt(), random.nextInt().toUInt())
     }
 }

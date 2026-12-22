@@ -22,8 +22,11 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.sctp.TransportErrorDetection
+import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpConfig
+import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -82,7 +85,7 @@ internal class MachinePair(
         config: SctpConfig,
         random: Random,
     ): DataChannelMachine =
-        host(DataChannelMachine(local, peer, PathOverheadBytes(28), role, config, random, wake = { signal.trySend(Unit) }), local)
+        host(DataChannelMachine(local, peer, { shape }, role, config, random, TransportErrorDetection.CrcOnly) { signal.trySend(Unit) }, local)
 
     private fun <M : DatagramMachine> host(
         machine: M,
@@ -106,6 +109,7 @@ internal class MachinePair(
         return machine
     }
 
+    private val shape = SctpPathShape(PathAddressFamily.Ipv4, PathOverheadBytes(28))
     private val hostOf = HashMap<PeerKey, DatagramHost>()
 
     /** The network's time is the test scheduler's, in nanoseconds. */

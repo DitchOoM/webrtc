@@ -92,12 +92,10 @@ public value class TlsId(
         /** The [TlsId] for a signaled value, or null if it does not meet the grammar (typed-reject discipline). */
         public fun fromValue(value: String): TlsId? = if (isWellFormed(value)) TlsId(value) else null
 
-        /**
-         * A fresh tls-id from [random] — the seam production wires to `CryptoRandom` and a test to a seed
-         * (standing directive #2). RFC 8842 §5.3 requires a cryptographically random source here, which is
-         * a property of the injected [Random], not of this function.
-         */
-        public fun random(random: Random): TlsId =
+        /** A fresh tls-id from the platform's cryptographic source, as RFC 8842 §5.3 requires. */
+        public fun fresh(): TlsId = random(EntropyRandom())
+
+        internal fun random(random: Random): TlsId =
             TlsId(
                 buildString(GENERATED_LENGTH) {
                     repeat(GENERATED_LENGTH) { append(TLS_ID_CHARS[random.nextInt(TLS_ID_CHARS.length)]) }

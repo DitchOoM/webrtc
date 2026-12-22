@@ -17,20 +17,18 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
-import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.EntropyRandom
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.OutgoingStreamCapacity
-import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
-import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
@@ -39,6 +37,7 @@ import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
+import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import com.ditchoom.webrtc.sctp.association.SctpReliability
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import com.ditchoom.webrtc.sctp.association.SendOrigin
@@ -82,17 +81,31 @@ import kotlin.time.Instant
  * The path (RFC 8261 section 6.1) is read from the outlet each flush: when its epoch changes the association is told its path
  * moved, and the largest packet is its size limit.
  */
-public class DataChannelMachine(
+public class DataChannelMachine internal constructor(
     private val local: PeerKey,
     private val peer: PeerKey,
-    private val pathOverhead: PathOverheadBytes,
+    private val path: () -> SctpPathShape,
     private val role: SctpRole,
-    config: SctpConfig = SctpConfig(),
-    @Suppress("UnseamedEntropy") random: Random = Random.Default,
-    errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
-    private val wake: () -> Unit = {},
+    config: SctpConfig,
+    random: Random,
+    errorDetection: TransportErrorDetection,
+    private val wake: () -> Unit,
 ) : DatagramMachine,
     StreamMux<DataChannelPayload> {
+    /**
+     * @param path what the route in use now is made of; read on the loop, at the first flush and whenever the outlet's epoch moved.
+     * @param wake called, on any thread, when a command waits for the next flush.
+     */
+    public constructor(
+        local: PeerKey,
+        peer: PeerKey,
+        path: () -> SctpPathShape,
+        role: SctpRole,
+        config: SctpConfig = SctpConfig(),
+        errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
+        wake: () -> Unit = {},
+    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, wake)
+
     // The association is sans-io and owns no transport, so what the transport guarantees has to be handed
     // to it (ARCHITECTURE §5.1). This is the only place both are in scope, which is why the wiring lives
     // here rather than in SctpConfig: a transport's integrity guarantee is a fact about the transport, not
@@ -350,10 +363,10 @@ public class DataChannelMachine(
         val epoch = out.pathEpoch(local)
         if (seenEpoch != epoch) {
             seenEpoch = epoch
-            val family = if (peer.family == PeerFamily.V6) PathAddressFamily.Ipv6 else PathAddressFamily.Ipv4
+            val shape = path()
             apply(
                 association.handle(
-                    SctpEvent.PathChanged(SctpPathProfile.Assessed(PathIdentity(pathCount++), family, pathOverhead)),
+                    SctpEvent.PathChanged(SctpPathProfile.Assessed(PathIdentity(pathCount++), shape.family, shape.overhead)),
                     this.now,
                 ),
             )

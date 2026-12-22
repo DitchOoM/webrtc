@@ -96,17 +96,19 @@ public sealed interface JsepError {
  *
  * The offer/answer transition table (RFC 8829 §3.5.1) is enforced in [transitionTo]; an illegal edge
  * is a typed [JsepError.InvalidTransition] output with the state left untouched, never a throw or a
- * silent no-op. Entropy is injected ([random], standing directive #2): the session id in a generated
- * offer's `o=` line comes from it, so ids are `CryptoRandom` in production and replayable in tests.
+ * silent no-op. The session id in a generated offer's `o=` line comes from the
+ * platform's random source; only this module's tests can seed it.
  *
  * [nextDeadline] is always null: JSEP arms no timers of its own (that is the honest single meaning of
  * a null deadline, DESIGN_PRINCIPLES §5). The `now` parameter is part of the uniform core contract and
  * reserved for future time-based signaling (e.g. an ICE-restart backstop).
  */
-public class JsepSession(
+public class JsepSession internal constructor(
     private val random: kotlin.random.Random,
     initialState: SignalingState = SignalingState.Stable,
 ) {
+    public constructor(initialState: SignalingState = SignalingState.Stable) : this(EntropyRandom(), initialState)
+
     public var signalingState: SignalingState = initialState
         private set
 

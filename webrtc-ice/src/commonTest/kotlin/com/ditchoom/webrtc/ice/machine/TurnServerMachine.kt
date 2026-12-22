@@ -34,7 +34,6 @@ import com.ditchoom.webrtc.stun.longTermCredentialKey
 import com.ditchoom.webrtc.stun.ofLifetime
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
-import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -52,7 +51,6 @@ class TurnServerMachine(
     private val realm: String = "turn.test",
     private val lifetime: Duration = 600.seconds,
     private val permissionLifetime: Duration = 300.seconds,
-    private val random: Random = Random(7),
 ) : DatagramMachine {
     private class Alloc(
         val client: PeerKey,
@@ -175,7 +173,7 @@ class TurnServerMachine(
             outs += Out(a.client, serverEnd, buf)
             channelDataOut++
         } else {
-            val id = TransactionId.random(random)
+            val id = TransactionId.fresh()
             val b = StunMessageBuilder.of(StunClass.Indication, StunMethod.Data, id, factory)
             b.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, peer.toTransportAddress(), id, factory))
             b.add(RawAttribute.ofRaw(StunAttributeType.Data, bufferOf(data)))

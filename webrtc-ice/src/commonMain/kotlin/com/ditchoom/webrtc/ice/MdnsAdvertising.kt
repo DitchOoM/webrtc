@@ -31,7 +31,7 @@ public value class MdnsHostName(
          * [random] is the injected entropy seam (standing directive #2) — under `runTest` a seeded `Random`
          * makes the minted name reproducible, which is what lets a name appear in a deterministic fixture.
          */
-        public fun random(random: Random): MdnsHostName {
+        internal fun random(random: Random): MdnsHostName {
             // RFC 4122 §4.4: 122 random bits, with the version (4) and variant (10xx) fields overwritten.
             val msb = (random.nextLong() and VERSION_CLEAR_MASK) or VERSION_4
             val lsb = (random.nextLong() and VARIANT_CLEAR_MASK) or VARIANT_RFC4122

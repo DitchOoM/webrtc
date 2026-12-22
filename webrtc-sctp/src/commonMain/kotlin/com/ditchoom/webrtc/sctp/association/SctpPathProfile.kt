@@ -224,3 +224,9 @@ public sealed interface SctpPathProfile {
             get() = FragmentCeilingBytes.of(family.unprobedPathMtu, overhead)
     }
 }
+
+/** What a route under the association is made of: whose MTU rules it obeys, and what every packet on it pays below SCTP. */
+public data class SctpPathShape(
+    public val family: PathAddressFamily,
+    public val overhead: PathOverheadBytes,
+)

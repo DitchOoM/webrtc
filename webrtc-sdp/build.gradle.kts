@@ -13,6 +13,7 @@ kotlin {
             // the single UTF-8 decode of the datagram, and the size-class allocator for encode).
             api(libs.buffer)
             api(libs.buffer.pool)
+            implementation(libs.socket.sans.io)
         }
     }
 }

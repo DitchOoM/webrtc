@@ -45,11 +45,13 @@ public sealed interface StunResult {
  * 6.2.1 retransmission on the machine's clock) around socket's host. A reply counts only from the address the request went
  * to (RFC 8489 section 6.3.3 leaves that to the client).
  */
-public class StunClientMachine(
+public class StunClientMachine internal constructor(
     private val local: PeerKey,
-    private val random: Random = EntropyRandom(),
+    private val random: Random,
     private val policy: StunRetransmitPolicy = StunRetransmitPolicy(),
 ) : DatagramMachine {
+    public constructor(local: PeerKey, policy: StunRetransmitPolicy = StunRetransmitPolicy()) : this(local, EntropyRandom(), policy)
+
     private class Live(
         val server: PeerKey,
         val tx: StunTransaction,

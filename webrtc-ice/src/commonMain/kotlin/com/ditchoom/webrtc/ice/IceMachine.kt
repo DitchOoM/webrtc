@@ -118,6 +118,11 @@ public class IceMachine(
         return agent.localCredentials
     }
 
+    /** This generation has no local end and none is coming ([IceEvent.NoLocalEnds]). */
+    public fun noLocalEnds() {
+        commands.addLast(IceEvent.NoLocalEnds)
+    }
+
     /** Whether a command waits for the next flush. */
     public val hasCommands: Boolean get() = commands.isNotEmpty()
 

@@ -197,10 +197,28 @@ public class IceAgent internal constructor(
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now)
+            IceEvent.NoLocalEnds -> onNoLocalEnds(now, out)
             IceEvent.Restart -> onRestart(out)
             IceEvent.RollbackRestart -> onRollbackRestart(now, out)
         }
         return out
+    }
+
+    private fun onNoLocalEnds(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        if (generation.selection !is Selection.None || generation.state is IceConnectionState.Failed) return
+        generation.localCandidates.clear()
+        for (entry in generation.checklist) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.clear()
+        if (retained is RetainedGeneration.Retained) {
+            if (generation.establishmentDeadline == null) generation.establishmentDeadline = now + config.establishmentTimeout
+        } else {
+            generation.establishmentDeadline = null
+            transition(IceConnectionState.Failed(IceFailureReason.NoLocalCandidates), out)
+        }
     }
 
     /** A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. */
@@ -492,10 +510,10 @@ public class IceAgent internal constructor(
         if (generation.selected == null && backstop != null && now >= backstop && generation.state !is IceConnectionState.Failed) {
             generation.establishmentDeadline = null
             val reason =
-                if (generation.checklist.isEmpty()) {
-                    IceFailureReason.NoCandidatePairs
-                } else {
-                    IceFailureReason.AllPairsFailed(generation.checklist.size)
+                when {
+                    generation.localCandidates.isEmpty() -> IceFailureReason.NoLocalCandidates
+                    generation.checklist.isEmpty() -> IceFailureReason.NoCandidatePairs
+                    else -> IceFailureReason.AllPairsFailed(generation.checklist.size)
                 }
             transition(IceConnectionState.Failed(reason), out)
         }

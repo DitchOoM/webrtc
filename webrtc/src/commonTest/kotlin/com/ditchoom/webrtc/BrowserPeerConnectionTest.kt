@@ -156,6 +156,22 @@ class BrowserPeerConnectionTest {
             }
         }
 
+    /** A browser hands out whatever it has gathered, a generation before this one's too. */
+    @Test
+    fun aGatheredDescriptionHasTheCandidatesOfItsOwnGeneration() =
+        runTest {
+            val w = world()
+            val sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\na=ice-ufrag:new\r\na=candidate:1\r\n"
+            w.peer.texts["localDescription"] = BrowserText.Of("offer", sdp)
+            w.peer.events.onIceCandidate("candidate:0", "0", 0, "old")
+            w.peer.events.onIceCandidate("", "0", 0, "old")
+            w.peer.events.onIceCandidate("candidate:1", "0", 0, "new")
+            w.peer.events.onIceCandidate("candidate:2", "0", 0, "new")
+            w.peer.events.onIceCandidate("", "0", 0, "new")
+            val offer = w.pc.setLocalDescriptionAndGather()
+            assertEquals(sdp + "a=candidate:2\r\na=end-of-candidates\r\n", offer.sdp)
+        }
+
     @Test
     fun itsEndIsToldAsOurs() =
         runTest {

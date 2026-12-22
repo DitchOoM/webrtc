@@ -25,6 +25,7 @@ import com.ditchoom.buffer.writeUShort
  * slices over the datagram (ARCHITECTURE §6 — never an array), so a `RawAttribute` must not outlive that
  * buffer's scope; the [companion] builders produce caller-owned buffers with zero padding.
  */
+@InternalStunApi
 public class RawAttribute internal constructor(
     public val type: StunAttributeType,
     public val length: Int,
@@ -80,6 +81,7 @@ public class RawAttribute internal constructor(
 
     override fun toString(): String = "RawAttribute(type=0x${type.value.toString(HEX)}, length=$length)"
 
+    @InternalStunApi
     public companion object {
         private const val HASH_SEED = 31
         private const val HEX = 16
@@ -264,10 +266,16 @@ public class RawAttribute internal constructor(
  * A parsed ERROR-CODE (RFC 8489 §14.8): [code] is the composed value (class×100 + number, e.g. 401),
  * [reason] the UTF-8 phrase.
  */
-public data class StunErrorCode(
+public class StunErrorCode(
     public val code: Int,
     public val reason: String,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is StunErrorCode && other.code == code && other.reason == reason
+
+    override fun hashCode(): Int = listOf(code, reason).hashCode()
+
+    override fun toString(): String = "StunErrorCode(code=$code, reason=$reason)"
+}
 
 /**
  * Return this buffer's memory to whatever allocated it, if it is memory we can return at all.

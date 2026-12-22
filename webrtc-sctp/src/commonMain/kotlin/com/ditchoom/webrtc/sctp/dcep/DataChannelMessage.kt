@@ -13,6 +13,7 @@ import com.ditchoom.buffer.readText
 import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.writeUInt
 import com.ditchoom.buffer.writeUShort
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 
 /**
  * A DCEP (Data Channel Establishment Protocol, RFC 8832) control message — the payload of an SCTP DATA
@@ -24,6 +25,7 @@ import com.ditchoom.buffer.writeUShort
  * codec only — the open/ack handshake state machine (which stream to use, even/odd stream selection
  * per RFC 8832 §6) sits above it with the SCTP association.
  */
+@InternalSctpApi
 public sealed interface DataChannelMessage {
     /** The one-byte DCEP message type (RFC 8832 §8.2.1). */
     public val messageType: UByte
@@ -36,6 +38,7 @@ public sealed interface DataChannelMessage {
      * ([channelType]), scheduling [priority], the reliability parameter (see [Reliability]), and the
      * UTF-8 [label] / sub-[protocol].
      */
+    @InternalSctpApi
     public data class Open(
         public val channelType: ChannelType,
         public val priority: UShort,
@@ -80,6 +83,7 @@ public sealed interface DataChannelMessage {
     }
 
     /** DATA_CHANNEL_ACK (message type 0x02, RFC 8832 §5.2) — a single byte confirming an OPEN. */
+    @InternalSctpApi
     public data object Ack : DataChannelMessage {
         override val messageType: UByte get() = ACK_TYPE
 
@@ -92,6 +96,7 @@ public sealed interface DataChannelMessage {
         }
     }
 
+    @InternalSctpApi
     public companion object {
         private const val ACK_TYPE: UByte = 0x02u
         private const val OPEN_TYPE: UByte = 0x03u
@@ -197,32 +202,41 @@ public sealed interface DataChannelMessage {
 /**
  * The outcome of [DataChannelMessage.decode] — a typed reject, never a throw (T0 discipline).
  */
+@InternalSctpApi
 public sealed interface DataChannelDecodeResult {
+    @InternalSctpApi
     public data class Success(
         public val message: DataChannelMessage,
     ) : DataChannelDecodeResult
 
+    @InternalSctpApi
     public data class Reject(
         public val reason: DataChannelRejectReason,
     ) : DataChannelDecodeResult
 }
 
 /** Why a payload is not a well-formed DCEP message. Sealed, exhaustive, typed (directive #3). */
+@InternalSctpApi
 public sealed interface DataChannelRejectReason {
     /** The payload was empty (no message-type byte). */
+    @InternalSctpApi
     public data object Empty : DataChannelRejectReason
 
     /** The message-type byte was neither DATA_CHANNEL_ACK (0x02) nor DATA_CHANNEL_OPEN (0x03). */
+    @InternalSctpApi
     public data class UnknownMessageType(
         public val messageType: UByte,
     ) : DataChannelRejectReason
 
     /** A DATA_CHANNEL_OPEN shorter than its 12-byte fixed header. */
+    @InternalSctpApi
     public data object OpenTooShort : DataChannelRejectReason
 
     /** The declared label + protocol lengths extend past the message. */
+    @InternalSctpApi
     public data object LabelProtocolBeyondMessage : DataChannelRejectReason
 
     /** The label or protocol bytes were not valid UTF-8 (RFC 8832 §5.1). */
+    @InternalSctpApi
     public data object InvalidUtf8 : DataChannelRejectReason
 }

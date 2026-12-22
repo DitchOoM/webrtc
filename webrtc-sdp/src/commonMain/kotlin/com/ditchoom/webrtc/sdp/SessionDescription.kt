@@ -24,6 +24,7 @@ import com.ditchoom.webrtc.sdp.SdpParseResult.Success
  * from there parsing is index-based over that single [CharSequence] and produces line-value substrings
  * only, never a re-encode or per-token buffer.
  */
+@InternalSdpApi
 public class SessionDescription internal constructor(
     override val lines: List<SdpLine>,
     public val mediaDescriptions: List<MediaDescription>,
@@ -116,6 +117,7 @@ public class SessionDescription internal constructor(
         return dest
     }
 
+    @InternalSdpApi
     public companion object {
         /**
          * Parses one SDP document from [source] (from its current position to its limit). Never throws

@@ -4,6 +4,7 @@ import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
 
 /** A TURN server (RFC 8656) and the long-term credential for it. */
+@InternalIceApi
 public class TurnServer(
     public val address: TransportAddress,
     public val username: String,
@@ -28,6 +29,7 @@ public sealed interface CandidateOffer {
  * each from the first of [stunServers] of its family, and a relay for each from every one of [turnServers] of its family. [offer]
  * says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
  */
+@InternalIceApi
 public class GatherPlan(
     public val hosts: List<TransportAddress>,
     public val stunServers: List<TransportAddress> = emptyList(),
@@ -40,6 +42,7 @@ public class GatherPlan(
  * section 9), which exists because the interfaces may have moved. The ends of the outgoing generation stay open until the new one
  * nominates, so a plan names a fresh port each time, or port 0.
  */
+@InternalIceApi
 public fun interface IceGatheringPolicy {
     public suspend fun plan(): GatherPlan
 }

@@ -185,12 +185,14 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
                 // anything. A platform that cannot watch says so in the type, and we refuse rather than
                 // run a lane that would pass by never restarting.
                 when (val support = systemNetworkMonitor()) {
-                    is NetworkMonitorSupport.Available -> support.monitor
+                    is NetworkMonitorSupport.Available -> {
+                        println("[harness] s11: automatic restart armed on the production monitor ($support)")
+                        support.monitor
+                    }
                     is NetworkMonitorSupport.Unavailable ->
                         error("s11 needs a working NetworkMonitor and this platform has none: ${support.reason}")
                 }
             }
-        networkMonitor?.let { println("[harness] s11: automatic restart armed on the production monitor (detection=${it.detection})") }
         val iceRestartPolicy =
             networkMonitor?.let { IceRestartPolicy.OnNetworkChange(it) } ?: IceRestartPolicy.Manual
 

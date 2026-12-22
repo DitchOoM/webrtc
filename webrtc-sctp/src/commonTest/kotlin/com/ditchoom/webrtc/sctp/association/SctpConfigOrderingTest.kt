@@ -2,11 +2,12 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
@@ -83,16 +84,20 @@ class SctpConfigOrderingTest {
         assertTrue(defaults.rtoMin <= defaults.rtoMax, "the default RTO bounds are inverted")
     }
 
-    /**
-     * `copy()` re-runs `init`, which is the half of this that is easy to lose: a data class lets a caller
-     * derive a new config from a valid one, and lowering only the ceiling is exactly how a valid pair
-     * becomes an inverted one in practice — the caller is thinking about one knob, not the relation.
-     */
+    /** The options an application sets one by one are checked together: lowering only one of a pair is how it gets turned round. */
     @Test
-    fun a_copy_that_inverts_a_pair_is_refused_too() {
-        val valid = SctpConfig(rtoMin = 1.seconds, rtoMax = 60.seconds)
-        assertFailsWith<IllegalArgumentException>("copy() must re-check, or the invariant is one hop deep") {
-            valid.copy(rtoMax = 500.milliseconds)
-        }
+    fun options_that_do_not_go_together_are_refused_when_the_config_is_made() {
+        val options = SctpConfig.Builder().apply { sendBufferHighWaterBytes = sendBufferLowWaterBytes - 1 }
+        assertFailsWith<IllegalArgumentException> { options.build(BufferFactory.Default) }
+    }
+
+    @Test
+    fun a_builder_nobody_touched_makes_the_default() {
+        val made = SctpConfig.Builder().build(BufferFactory.Default)
+        val default = SctpConfig()
+        assertEquals(default.sendBufferHighWaterBytes, made.sendBufferHighWaterBytes)
+        assertEquals(default.receiveWindowBytes, made.receiveWindowBytes)
+        assertEquals(default.pathMtu, made.pathMtu)
+        assertEquals(default.zeroChecksum, made.zeroChecksum)
     }
 }

@@ -37,6 +37,7 @@ import kotlin.time.Instant
  * The record overhead is taken off [DatagramOutlet.maxPayload] before the upper machine sees it, and its path epoch is the
  * link's, so a layer above that sizes packets (SCTP) learns of a route change through the same two calls.
  */
+@InternalDtlsApi
 public class DtlsMachine(
     private val engine: DtlsEngine,
     private val role: DtlsRole,

@@ -16,6 +16,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -209,7 +210,10 @@ class SystemNetworkMonitorTest {
                 // other one. On an Android host JVM with no App Startup the honest answer is
                 // Degraded(NoAndroidContext) — a real interface table, read on a timer — and demanding
                 // Watching here would fail a target that is behaving exactly as designed.
-                is NetworkMonitorSupport.Available -> assertRealInterfaceTable(support.monitor.lastSnapshot.value)
+                is NetworkMonitorSupport.Available ->
+                    assertRealInterfaceTable(
+                        assertIs<SystemNetworkMonitor>(support.monitor).lastSnapshot.value,
+                    )
                 is NetworkMonitorSupport.Unavailable ->
                     assertEquals(
                         InterfaceEnumerationFailure.NoPlatformApi,

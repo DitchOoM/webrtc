@@ -16,6 +16,7 @@ import com.ditchoom.webrtc.sctp.EntropyRandom
 import com.ditchoom.webrtc.sctp.ErrorCauseCode
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.ForwardTsnStream
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.OutboundChecksum
 import com.ditchoom.webrtc.sctp.ReConfigParameter
 import com.ditchoom.webrtc.sctp.ReConfigParameterDecode
@@ -87,6 +88,7 @@ private const val PPID_OFFSET = 12 + 4 + 4 + 2 + 2
  * to that one purpose. The distinction is worth keeping sharp: a probe answers "how big may a datagram
  * be", never "is the peer alive", and nothing here arms a timer on the second question.
  */
+@InternalSctpApi
 public class SctpAssociation internal constructor(
     private val config: SctpConfig = SctpConfig(),
     private val random: Random,
@@ -2860,6 +2862,7 @@ public class SctpAssociation internal constructor(
         }
     }
 
+    @InternalSctpApi
     public companion object {
         /** The SCTP port WebRTC data channels use by default (RFC 8831 §6.2). */
         public const val SCTP_DATA_CHANNEL_PORT: UShort = 5000u

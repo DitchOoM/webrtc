@@ -25,12 +25,14 @@ private const val ERROR_CLASS_MASK = 0x07
 private const val BYTE_MASK = 0xFF
 
 /** MAPPED-ADDRESS (RFC 8489 §14.1) — plaintext family/port/address. */
+@InternalStunApi
 public fun RawAttribute.asTransportAddress(): TransportAddress? = decodeAddress(xorWith = null)
 
 /**
  * XOR-MAPPED-ADDRESS (RFC 8489 §14.2) — un-XORs the port with the cookie's high half and the address
  * with the cookie (IPv4) or cookie‖[transactionId] (IPv6).
  */
+@InternalStunApi
 public fun RawAttribute.asXorMappedAddress(transactionId: TransactionId): TransportAddress? = decodeAddress(xorWith = transactionId)
 
 private fun RawAttribute.decodeAddress(xorWith: TransactionId?): TransportAddress? {
@@ -56,6 +58,7 @@ private fun RawAttribute.decodeAddress(xorWith: TransactionId?): TransportAddres
 }
 
 /** ERROR-CODE (RFC 8489 §14.8) → composed code (class×100 + number) and the UTF-8 reason. */
+@InternalStunApi
 public fun RawAttribute.asErrorCode(): StunErrorCode? {
     if (type != StunAttributeType.ErrorCode || length < ERROR_HEADER_BYTES) return null
     val v = value
@@ -69,6 +72,7 @@ public fun RawAttribute.asErrorCode(): StunErrorCode? {
  * are not valid UTF-8. Total by contract (T0): a hostile peer's malformed text is a typed miss, never
  * a throw. Found by the Jazzer lane; regression fixture in `StunMalformedCorpusTest`.
  */
+@InternalStunApi
 public fun RawAttribute.asText(): String? = readUtf8OrNull(value, 0, length)
 
 /**

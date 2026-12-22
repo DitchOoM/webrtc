@@ -43,10 +43,16 @@ import com.ditchoom.webrtc.stun.TransportAddress
  *
  * Compared for equality only. There is no ordering here, and none would mean anything.
  */
-public data class IceDataPath(
+public class IceDataPath(
     public val fromBase: TransportAddress,
     public val to: TransportAddress,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is IceDataPath && other.fromBase == fromBase && other.to == to
+
+    override fun hashCode(): Int = listOf(fromBase, to).hashCode()
+
+    override fun toString(): String = "IceDataPath(fromBase=$fromBase, to=$to)"
+}
 
 /**
  * Whether application traffic has somewhere to go, and if so over which [IceDataPath] — the projection of
@@ -64,6 +70,7 @@ public data class IceDataPath(
 @InternalIceApi
 public sealed interface DataCarrier {
     /** Nothing is nominated: application data has nowhere to go (DTLS/SCTP have not started). */
+    @InternalIceApi
     public data object None : DataCarrier
 
     /**
@@ -88,6 +95,7 @@ public sealed interface DataCarrier {
      * (a relayed path pays a TURN header a host path does not), and it is still printed by [toString] —
      * a field excluded from equality is only a trap while nothing shows it.
      */
+    @InternalIceApi
     public class Riding(
         public val pair: CandidatePair,
     ) : DataCarrier {

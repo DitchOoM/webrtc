@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
  *
  * Nothing here throws. What could not be used is told to [onNotice], and the rest of the plan stands.
  */
+@InternalIceApi
 public fun systemIceGathering(
     iceServers: List<IceServer> = emptyList(),
     offer: CandidateOffer = CandidateOffer.All,

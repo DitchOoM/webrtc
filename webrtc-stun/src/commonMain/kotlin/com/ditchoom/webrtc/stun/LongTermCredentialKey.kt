@@ -35,6 +35,7 @@ private const val FIELD_SEPARATOR = ':'.code.toByte()
  *   cannot leak native memory. Pass a factory only if you own the result's lifetime.
  * @return a read-ready [ReadBuffer] of exactly [Md5Core.MD5_DIGEST_BYTES] bytes.
  */
+@InternalStunApi
 public fun longTermCredentialKey(
     username: String,
     realm: String,

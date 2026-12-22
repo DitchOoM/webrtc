@@ -70,6 +70,58 @@ public sealed interface MediaSection {
     }
 }
 
+/**
+ * An [IceTrickle] as the four fields a browser's `JSON.stringify(event.candidate)` writes and `addIceCandidate` reads (W3C
+ * `RTCIceCandidateInit`). The names are those of the JSON, and as there each of the last three may be missing.
+ *
+ * ```
+ * signaling.send(candidate.toInit())
+ * pc.addIceCandidate(IceCandidateInit(candidate, sdpMid, sdpMLineIndex, usernameFragment).toTrickle())
+ * ```
+ */
+public class IceCandidateInit(
+    /** The `candidate:` line. Empty for the end of the candidates. */
+    public val candidate: String,
+    public val sdpMid: String?,
+    public val sdpMLineIndex: Int?,
+    public val usernameFragment: String?,
+) {
+    /** @throws IllegalArgumentException for a line without [sdpMid] and [sdpMLineIndex], for which a browser throws `TypeError`. */
+    public fun toTrickle(): IceTrickle {
+        require(candidate.isEmpty() || sdpMid != null || sdpMLineIndex != null) { "a candidate needs its sdpMid or its sdpMLineIndex" }
+        return iceTrickleOf(candidate, sdpMid.orEmpty(), sdpMLineIndex ?: 0, usernameFragment.orEmpty())
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is IceCandidateInit &&
+            other.candidate == candidate &&
+            other.sdpMid == sdpMid &&
+            other.sdpMLineIndex == sdpMLineIndex &&
+            other.usernameFragment == usernameFragment
+
+    override fun hashCode(): Int = listOf(candidate, sdpMid, sdpMLineIndex, usernameFragment).hashCode()
+
+    override fun toString(): String =
+        "IceCandidateInit(candidate=$candidate, sdpMid=$sdpMid, sdpMLineIndex=$sdpMLineIndex, usernameFragment=$usernameFragment)"
+}
+
+/** As a browser writes it. */
+public fun IceTrickle.toInit(): IceCandidateInit {
+    val ufrag =
+        when (val g = generation) {
+            is CandidateGeneration.Tagged -> g.ufrag.value
+            CandidateGeneration.Untagged -> null
+        }
+    return when (this) {
+        is IceTrickle.EndOfCandidates -> IceCandidateInit("", null, null, ufrag)
+        is IceTrickle.Candidate ->
+            when (val s = section) {
+                is MediaSection.ByMid -> IceCandidateInit(line, s.mid.value, null, ufrag)
+                is MediaSection.ByIndex -> IceCandidateInit(line, null, s.index, ufrag)
+            }
+    }
+}
+
 /** A browser's `RTCIceCandidate`, whose [mid] and [ufrag] are empty where it has none. */
 internal fun iceTrickleOf(
     line: String,

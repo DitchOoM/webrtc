@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.ReConfigResult
 import com.ditchoom.webrtc.sctp.StreamId
 import kotlin.jvm.JvmInline
@@ -49,11 +50,14 @@ public value class StreamCount(
  * unreachable by the zero-stream aborts on both the INIT and the INIT ACK rather than by a `require`,
  * because [SctpAssociation.handle] is documented never to throw.
  */
+@InternalSctpApi
 public sealed interface OutgoingStreamCapacity {
     /** No association: before the handshake completes, and after any teardown. */
+    @InternalSctpApi
     public data object NotNegotiated : OutgoingStreamCapacity
 
     /** The association settled on [streams] outgoing streams. */
+    @InternalSctpApi
     public data class Negotiated(
         public val streams: StreamCount,
     ) : OutgoingStreamCapacity
@@ -82,9 +86,15 @@ public sealed interface StreamAddOutcome {
     /** The capacity did not change, and [StreamAddOutcome] says why. */
     public sealed interface NotAdded : StreamAddOutcome {
         /** The peer answered, and declined — [result] is its RFC 6525 §4.4 reason. */
-        public data class Answered(
+        public class Answered(
             public val result: ReConfigResult,
-        ) : NotAdded
+        ) : NotAdded {
+            override fun equals(other: Any?): Boolean = other is Answered && other.result == result
+
+            override fun hashCode(): Int = result.hashCode()
+
+            override fun toString(): String = "Answered(result=$result)"
+        }
 
         /**
          * The peer never advertised RE-CONFIG in its INIT/INIT ACK Supported Extensions, so no request was
@@ -118,7 +128,7 @@ public sealed interface StreamGrowthPolicy {
      * (a single request covers every open waiting on it). A batch, rather than one stream per open,
      * because each request is a round trip that RFC 6525 §5.1.2 will not overlap with another.
      */
-    public data class AddStreams(
+    public class AddStreams(
         public val increment: StreamCount,
     ) : StreamGrowthPolicy {
         init {
@@ -126,5 +136,11 @@ public sealed interface StreamGrowthPolicy {
                 increment > StreamCount.None,
             ) { "StreamGrowthPolicy.AddStreams needs a non-zero increment; RFC 6525 §4.5 forbids asking for zero" }
         }
+
+        override fun equals(other: Any?): Boolean = other is AddStreams && other.increment == increment
+
+        override fun hashCode(): Int = increment.hashCode()
+
+        override fun toString(): String = "AddStreams(increment=$increment)"
     }
 }

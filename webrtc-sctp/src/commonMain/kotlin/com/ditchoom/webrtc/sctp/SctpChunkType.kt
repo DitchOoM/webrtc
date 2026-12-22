@@ -8,6 +8,7 @@ import kotlin.jvm.JvmInline
  * ordinals are the 2-bit wire values, so `entries[bits]` decodes directly. Shared by
  * [SctpChunkType.unrecognizedAction] and [ParameterType.unrecognizedAction].
  */
+@InternalSctpApi
 public enum class UnrecognizedAction {
     /** `00` — stop processing this packet/parameter list and discard. */
     StopAndDiscard,
@@ -40,6 +41,7 @@ public enum class UnrecognizedAction {
  * "unknown chunk" policy (RFC 4960 §3.2) discoverable and exhaustive.
  */
 @JvmInline
+@InternalSctpApi
 public value class SctpChunkType(
     public val value: UByte,
 ) {
@@ -47,6 +49,7 @@ public value class SctpChunkType(
     public val unrecognizedAction: UnrecognizedAction
         get() = UnrecognizedAction.ofHighBits(value.toInt() ushr UnrecognizedAction.HIGH_BITS_SHIFT)
 
+    @InternalSctpApi
     public companion object {
         public val Data: SctpChunkType = SctpChunkType(0u)
         public val Init: SctpChunkType = SctpChunkType(1u)

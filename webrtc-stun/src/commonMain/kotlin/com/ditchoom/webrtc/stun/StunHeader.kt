@@ -24,12 +24,14 @@ import com.ditchoom.buffer.codec.annotations.ProtocolMessage
  * attribute extent; the header alone cannot enforce it.
  */
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalStunApi
 public data class StunHeader(
     public val messageType: StunMessageType,
     public val messageLength: UShort,
     public val magicCookie: UInt,
     public val transactionId: TransactionId,
 ) {
+    @InternalStunApi
     public companion object {
         /** Wire size of the header in bytes (RFC 8489 §5). */
         public const val SIZE_BYTES: Int = 20

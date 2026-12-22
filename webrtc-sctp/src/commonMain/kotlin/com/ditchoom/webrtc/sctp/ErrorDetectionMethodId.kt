@@ -17,9 +17,11 @@ import kotlin.jvm.JvmInline
  * "was it present" Boolean.
  */
 @JvmInline
+@InternalSctpApi
 public value class ErrorDetectionMethodId(
     public val value: UInt,
 ) {
+    @InternalSctpApi
     public companion object {
         /** Reserved by RFC 9653 §8, and therefore this library's encoding of "the peer advertised none". */
         public val Reserved: ErrorDetectionMethodId = ErrorDetectionMethodId(0u)

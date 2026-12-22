@@ -26,6 +26,7 @@ import com.ditchoom.webrtc.sctp.SctpDecodeResult.Success
  * [validateChecksum] reads those same bytes in place, via the span [PacketOrigin.Decoded] retains. Build
  * outgoing packets with [SctpPacketBuilder].
  */
+@InternalSctpApi
 public class SctpPacket internal constructor(
     public val header: SctpCommonHeader,
     public val chunks: List<SctpChunk>,
@@ -194,6 +195,7 @@ public class SctpPacket internal constructor(
         return dest
     }
 
+    @InternalSctpApi
     public companion object {
         internal const val CHECKSUM_OFFSET = 8 // byte offset of the checksum field within the common header
 

@@ -20,6 +20,7 @@ import kotlin.jvm.JvmInline
  */
 @JvmInline
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalSctpApi
 public value class Tsn(
     public val value: UInt,
 ) {
@@ -56,6 +57,7 @@ public value class StreamId(
  * by ordered DATA and FORWARD-TSN. Wrapping, but the codec floor treats it as an opaque `UShort`.
  */
 @JvmInline
+@InternalSctpApi
 public value class StreamSequenceNumber(
     public val value: UShort,
 )
@@ -69,6 +71,7 @@ public value class StreamSequenceNumber(
  */
 @JvmInline
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalSctpApi
 public value class VerificationTag(
     public val value: UInt,
 )
@@ -80,9 +83,11 @@ public value class VerificationTag(
  * fragment. Opaque to the codec; the constants are the IANA "WebRTC" allocations.
  */
 @JvmInline
+@InternalSctpApi
 public value class PayloadProtocolId(
     public val value: UInt,
 ) {
+    @InternalSctpApi
     public companion object {
         /** WebRTC DCEP control messages (RFC 8832) — [com.ditchoom.webrtc.sctp.dcep.DataChannelMessage]. */
         public val WebRtcDcep: PayloadProtocolId = PayloadProtocolId(50u)

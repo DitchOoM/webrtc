@@ -17,22 +17,40 @@ public sealed interface IceServerUrlRejection {
     public data object TcpTransportUnsupported : IceServerUrlRejection
 
     /** A scheme that is not `stun:` / `stuns:` / `turn:` / `turns:` at all. */
-    public data class UnknownScheme(
+    public class UnknownScheme(
         public val scheme: String,
-    ) : IceServerUrlRejection
+    ) : IceServerUrlRejection {
+        override fun equals(other: Any?): Boolean = other is UnknownScheme && other.scheme == scheme
+
+        override fun hashCode(): Int = scheme.hashCode()
+
+        override fun toString(): String = "UnknownScheme(scheme=$scheme)"
+    }
 
     /** No host between the scheme and the port, or an unclosed `[` on an IPv6 literal. */
     public data object MalformedAuthority : IceServerUrlRejection
 
     /** A port that is absent after its `:`, non-numeric, signed, or outside 1..65535. */
-    public data class InvalidPort(
+    public class InvalidPort(
         public val text: String,
-    ) : IceServerUrlRejection
+    ) : IceServerUrlRejection {
+        override fun equals(other: Any?): Boolean = other is InvalidPort && other.text == text
+
+        override fun hashCode(): Int = text.hashCode()
+
+        override fun toString(): String = "InvalidPort(text=$text)"
+    }
 
     /** A `?` query that is present but is not the `transport` parameter RFC 7065 §3.1 defines. */
-    public data class UnknownQuery(
+    public class UnknownQuery(
         public val query: String,
-    ) : IceServerUrlRejection
+    ) : IceServerUrlRejection {
+        override fun equals(other: Any?): Boolean = other is UnknownQuery && other.query == query
+
+        override fun hashCode(): Int = query.hashCode()
+
+        override fun toString(): String = "UnknownQuery(query=$query)"
+    }
 }
 
 /**
@@ -41,6 +59,7 @@ public sealed interface IceServerUrlRejection {
  * The host is left **unresolved** on purpose: resolution needs a socket, and this module's `commonMain`
  * is socket-free by design (ARCHITECTURE §11.6). `systemIceGathering()` resolves it at the platform edge.
  */
+@InternalIceApi
 public sealed interface IceServerUrl {
     /** The host as written — a literal or a name, never bracketed even when it is an IPv6 literal. */
     public val host: String
@@ -49,12 +68,14 @@ public sealed interface IceServerUrl {
     public val port: Int
 
     /** A `stun:` server: used for server-reflexive gathering only. */
+    @InternalIceApi
     public data class Stun(
         override val host: String,
         override val port: Int,
     ) : IceServerUrl
 
     /** A `turn:` server over UDP: used for relay gathering, and needs a credential to allocate. */
+    @InternalIceApi
     public data class Turn(
         override val host: String,
         override val port: Int,
@@ -64,6 +85,7 @@ public sealed interface IceServerUrl {
      * A URL this stack declines, with the reason. Carries [host]/[port] as the unusable defaults so the
      * type stays flat; read [reason], not them.
      */
+    @InternalIceApi
     public data class Unsupported(
         public val url: String,
         public val reason: IceServerUrlRejection,
@@ -85,6 +107,7 @@ private const val MAX_PORT = 65535
  * is exactly: `scheme ":" host [":" port] ["?transport=" ("udp" | "tcp")]`, with an IPv6 literal
  * bracketed per RFC 3986 §3.2.2.
  */
+@InternalIceApi
 public fun parseIceServerUrl(url: String): IceServerUrl {
     val schemeEnd = url.indexOf(':')
     if (schemeEnd <= 0) return IceServerUrl.Unsupported(url, IceServerUrlRejection.UnknownScheme(url))
@@ -153,4 +176,5 @@ public fun parseIceServerUrl(url: String): IceServerUrl {
 }
 
 /** Every URL of this server, parsed — order preserved, refusals included as [IceServerUrl.Unsupported]. */
+@InternalIceApi
 public fun IceServer.parseUrls(): List<IceServerUrl> = urls.map { parseIceServerUrl(it) }

@@ -17,9 +17,11 @@ import kotlin.jvm.JvmInline
  * (the exhaustive `when` in this stack lives at the sealed [SctpChunk] layer, which drives behavior).
  */
 @JvmInline
+@InternalSctpApi
 public value class ErrorCauseCode(
     public val value: UShort,
 ) {
+    @InternalSctpApi
     public companion object {
         public val InvalidStreamIdentifier: ErrorCauseCode = ErrorCauseCode(1u)
         public val MissingMandatoryParameter: ErrorCauseCode = ErrorCauseCode(2u)
@@ -46,6 +48,7 @@ public value class ErrorCauseCode(
  * view; [length] excludes padding. On decode both are slices over the datagram (never an array —
  * ARCHITECTURE §6), so a cause must not outlive that buffer's scope.
  */
+@InternalSctpApi
 public class SctpErrorCause internal constructor(
     public val code: ErrorCauseCode,
     public val length: Int,
@@ -68,6 +71,7 @@ public class SctpErrorCause internal constructor(
 
     override fun toString(): String = "SctpErrorCause(code=0x${code.value.toString(HEX)}, length=$length)"
 
+    @InternalSctpApi
     public companion object {
         private const val HASH_SEED = 31
         private const val HEX = 16

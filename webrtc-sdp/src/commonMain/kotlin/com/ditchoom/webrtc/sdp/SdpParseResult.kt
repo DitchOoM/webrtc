@@ -5,11 +5,14 @@ package com.ditchoom.webrtc.sdp
  * throw-through or a crash (T0 discipline / DESIGN_PRINCIPLES §6): a caller `when`s over this
  * exhaustively with no `else`, and a hostile datagram can only ever produce a [Reject].
  */
+@InternalSdpApi
 public sealed interface SdpParseResult {
+    @InternalSdpApi
     public data class Success(
         public val description: SessionDescription,
     ) : SdpParseResult
 
+    @InternalSdpApi
     public data class Reject(
         public val reason: SdpRejectReason,
     ) : SdpParseResult
@@ -62,17 +65,40 @@ public sealed interface SdpRejectReason {
     /** An answer with another ufrag or password than before, to an offer that restarts nothing (RFC 9429 §5.10). The session layer says this. */
     public data object IceRestartNotOffered : SdpRejectReason
 
+    /** Signalling named the description's type with a [word] other than `offer`, `answer` and `pranswer`. The session layer says this. */
+    public class UnknownDescriptionType(
+        public val word: String,
+    ) : SdpRejectReason {
+        override fun equals(other: Any?): Boolean = other is UnknownDescriptionType && other.word == word
+
+        override fun hashCode(): Int = word.hashCode()
+
+        override fun toString(): String = "UnknownDescriptionType(word=$word)"
+    }
+
     /** A line was not of the form `<type>=<value>` with a single-character type (RFC 8866 §5). */
-    public data class MalformedLine(
+    public class MalformedLine(
         public val lineIndex: Int,
         public val line: String,
-    ) : SdpRejectReason
+    ) : SdpRejectReason {
+        override fun equals(other: Any?): Boolean = other is MalformedLine && other.lineIndex == lineIndex && other.line == line
+
+        override fun hashCode(): Int = listOf(lineIndex, line).hashCode()
+
+        override fun toString(): String = "MalformedLine(lineIndex=$lineIndex, line=$line)"
+    }
 
     /** The first line was not a version line `v=…` (RFC 8866 §5.1: `v=` must come first). */
     public data object MissingVersion : SdpRejectReason
 
     /** The version was present but not `0`, the only version this codec speaks (RFC 8866 §5.1). */
-    public data class UnsupportedVersion(
+    public class UnsupportedVersion(
         public val version: String,
-    ) : SdpRejectReason
+    ) : SdpRejectReason {
+        override fun equals(other: Any?): Boolean = other is UnsupportedVersion && other.version == version
+
+        override fun hashCode(): Int = version.hashCode()
+
+        override fun toString(): String = "UnsupportedVersion(version=$version)"
+    }
 }

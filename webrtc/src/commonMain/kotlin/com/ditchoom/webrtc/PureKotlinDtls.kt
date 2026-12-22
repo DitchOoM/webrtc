@@ -11,6 +11,7 @@ import com.ditchoom.webrtc.stun.EntropyRandom
  *
  * The engine is pure Kotlin and runs on every target but the browsers, which bring their own.
  */
+@InternalWebRtcApi
 public class PureKotlinDtls(
     internal val config: DtlsConfig = DtlsConfig(random = EntropyRandom()),
 ) {

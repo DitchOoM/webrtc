@@ -29,6 +29,7 @@ import com.ditchoom.webrtc.stun.StunDecodeResult.Success
  * decoded message must not outlive that datagram's scope. [verifyMessageIntegrity] / [verifyFingerprint]
  * read those same bytes in place. Build outgoing messages with [StunMessageBuilder].
  */
+@InternalStunApi
 public class StunMessage internal constructor(
     public val header: StunHeader,
     public val attributes: List<RawAttribute>,
@@ -228,6 +229,7 @@ public class StunMessage internal constructor(
         return dest
     }
 
+    @InternalStunApi
     public companion object {
         /** FINGERPRINT XOR constant (RFC 8489 §14.7). */
         public const val FINGERPRINT_XOR: UInt = 0x5354554Eu

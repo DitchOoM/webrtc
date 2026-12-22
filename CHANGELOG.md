@@ -6,6 +6,42 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — the public API, before it is frozen (breaking)
+
+- **`webRtc(scope) { … }` is where an application starts, on every platform.** It answers `Available(webRtc)` or `Unavailable(why)`. The
+  `WebRtc` makes connections (`peerConnection()`), owns what they share, and closes them all. Settings that only this library's own stack
+  has are in `ownStack { }`, so nothing is dropped in silence in a browser. `CandidateOffer.RelayedOnly` works in a browser too.
+- **One `DataChannel` type**: `config`, `state`, `bufferedAmount`, `send`, `receiveEach`, `close`, the same object before, during and after the
+  connection.
+- **`receiveEach { message -> }` returns how the channel ended**: `InOrder`, `ConnectionEnded(by)` or `Failed(kind)`. Only the first means that
+  everything arrived. A message is lent for the block, and nothing has to be released.
+- **A connection says which side closed it**: `PeerConnectionState.Closed.Here` or `.ByPeer`.
+- **One exception, `WebRtcException`**, with a sealed `kind`: `UsedWrongly`, `Network`, `Peer`, `ClosedHere`, `Internal`. A browser's errors are
+  in it as well.
+- **A send that throws was not sent**, also when it was cancelled.
+- **`setLocalDescriptionAndGather()`** for signalling without trickle: the description with its candidates in it.
+- **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.
+- **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.AddressesNotTold`, and the
+  setting that changes it.
+- **`diagnostics` is a `SharedFlow`** of the last 64, and says how many a slow reader missed.
+- **What an application does not need takes an opt-in** (`InternalIceApi`, `InternalSctpApi`, …) and is no longer part of the ABI that is kept: 377
+  public classes, before 819. No public type has `copy` or `componentN`; settings are builders.
+
+| Before | Now |
+|---|---|
+| `nativePeerConnection(scope, iceServers, names = …)` | `webRtc(scope) { iceServers = …; ownStack { hostNames = … } }`, then `webRtc.peerConnection()` |
+| `peerConnectionSupport()`, `BrowserDelegated.create(scope, servers)` | the same `webRtc(scope)` |
+| `com.ditchoom.webrtc.IceServer` (a typealias) | `com.ditchoom.webrtc.ice.IceServer` |
+| `onGatheringNotice = { }` | `SessionDiagnostic.CandidateUnavailable` in `pc.diagnostics` |
+| `pc.createDataChannel(DataChannelConfig(label = "chat", delivery = …))` | `pc.createDataChannel("chat") { delivery = … }` |
+| `channel.receive().collect { it.release() }` | `channel.receiveEach { }` |
+| `DataChannelPayload.Binary(bytes)`, `.Text(text)` to send | `channel.send(bytes)`, `channel.send(text)` |
+| `Connection<DataChannelPayload>`, `BufferedDataChannel`, `StreamMux` | `DataChannel` |
+| `PeerConnectionState.Closed` | `Closed.Here`, `Closed.ByPeer` |
+| `JsepStateException`, `SdpFormatException`, `SctpClosedException`, `MessageRefusedException`, … | `WebRtcException` and its `kind` |
+| `pc.signalingState` | `pc.negotiation.value.state` |
+| `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |
+
 ### Changed — negotiation: a description owns what it begins (breaking)
 
 - **`createOffer` and `createAnswer` only write text.** Addresses are opened and candidates gathered when the description is passed to
@@ -22,11 +58,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   Otherwise it is refused and the offer stands. A changed ufrag or password is a restart; it needs not be both.
 - **A lost answer is mended by an offer from either side.** The DTLS role may change until a handshake has completed.
 - **A renegotiation that asks for another DTLS association** closes the one there is, within `gracefulShutdownTimeout`, and then the state
-  says `Failed`. Sends fail, and `receive()` and `incomingDataChannels` complete.
+  says `Failed`. Sends fail, and `receiveEach` and `incomingDataChannels` end.
 - **`EndOfCandidates`** is told when a generation has all its candidates.
 - **At most 32 candidates** wait for a description; what is dropped is a `SessionDiagnostic.RemoteCandidateDiscarded`.
-- **A send says what became of the message**: `SendFailedException.fate` is `NotSent` or `NotAcknowledged`, also in the middle of a
-  shutdown.
 - `close()` closes the connection also when its caller has been cancelled.
 - **Diagnostics name their reasons in this library's words**: `NetworkRefusal` for a socket that could not be opened or a datagram that could
   not be sent. `NameUnresolved` reports a peer's `.local` name without an address, and why.
@@ -48,11 +82,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `pc.setRemoteDescription(SdpType.Answer, sdp)` | `pc.setRemoteDescription(Description.Answer(sdp))` |
 | `pc.setLocalDescription(SdpType.Rollback, "")` | `pc.rollback()` |
 | `pc.addIceCandidate(line)` | `pc.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(mid), generation))` |
-| `pc.localIceCandidates: Flow<String>` | `EventQueue<IceTrickle>`: `collect { }`, or `consumeAsFlow()` for the operators |
-| `pc.incomingDataChannels`, `pc.diagnostics` as a `Flow` | an `EventQueue`; a second reader at a time is refused |
+| `pc.localIceCandidates: Flow<String>` | a `ReceiveChannel<IceTrickle>`: `for (candidate in pc.localIceCandidates)` |
+| `pc.incomingDataChannels` as a `Flow` | a `ReceiveChannel<DataChannel>` |
 | `pc.renegotiationNeeded: Flow<Unit>` | `pc.negotiationNeeded: StateFlow<NegotiationNeed>` |
-| `JsepStateException` or `SctpClosedException` for a closed connection | `PeerConnectionClosedException`, with how it `end`ed |
-| `connection.id` (`-1` without a stream) | `connection.stream`: `ChannelStream.Open(id)` or `ChannelStream.None` |
 | one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
 
 ### Changed — DTLS: strict handshake order and message limits

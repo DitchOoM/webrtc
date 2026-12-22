@@ -20,6 +20,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /** Negotiated DTLS version (RFC 6347 / 9147). [Unknown] covers a value we don't model. */
+@InternalDtlsApi
 public enum class DtlsVersion { Dtls12, Dtls13, Unknown }
 
 /**
@@ -33,6 +34,7 @@ public enum class DtlsVersion { Dtls12, Dtls13, Unknown }
  * affects **only** the DTLS 1.3 path; DTLS 1.2 is P-256-only (its `ServerKeyExchange` is fixed to
  * secp256r1, which is what browsers use for 1.2).
  */
+@InternalDtlsApi
 public enum class KeyExchangeGroup { X25519, Secp256r1 }
 
 /**
@@ -84,6 +86,7 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   still come from buffer-crypto's own CSPRNG, which is not seedable — the documented ±1-datagram
  *   Tier-B drift residue, not a `Random.Default`.)
  */
+@InternalDtlsApi
 public class DtlsConfig(
     public val bufferFactory: BufferFactory = networkBuffer(),
     public val enableDtls13: Boolean = true,
@@ -98,8 +101,10 @@ public class DtlsConfig(
  * data valid in it (DESIGN §4: no boolean/nullable soup). [Handshaking] → [Established] | [Failed];
  * [Closed] after an orderly shutdown. Illegal combinations are unrepresentable.
  */
+@InternalDtlsApi
 public sealed interface DtlsState {
     /** The handshake is in flight; records are still being exchanged. */
+    @InternalDtlsApi
     public object Handshaking : DtlsState
 
     /**
@@ -107,15 +112,18 @@ public sealed interface DtlsState {
      * caller verifies it against the SDP-advertised `a=fingerprint` (webrtc root), since the engine
      * is signaling-agnostic.
      */
+    @InternalDtlsApi
     public class Established(
         public val peerFingerprint: CertificateFingerprint,
         public val negotiatedVersion: DtlsVersion,
     ) : DtlsState
 
     /** An orderly close_notify was completed in both directions (or begun locally). */
+    @InternalDtlsApi
     public object Closed : DtlsState
 
     /** The transport failed with a typed [reason]; terminal. */
+    @InternalDtlsApi
     public class Failed(
         public val reason: DtlsFailureReason,
     ) : DtlsState
@@ -126,6 +134,7 @@ public sealed interface DtlsState {
  * application data produced ([applicationData]), and the resulting [state]. Buffers are owned by the
  * caller after return.
  */
+@InternalDtlsApi
 public class DtlsStep(
     public val records: List<ReadBuffer>,
     public val applicationData: List<ReadBuffer>,
@@ -145,7 +154,7 @@ public class DtlsStep(
  * It negotiates **DTLS 1.3** (`TLS_AES_128_GCM_SHA256`, RFC 9147) by default and falls back to **DTLS 1.2**
  * (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`) — a client picks its version FSM from
  * [DtlsConfig.enableDtls13], a server selects by peeking the peer's ClientHello `supported_versions`.
- * Browsers never construct it — there `peerConnectionSupport()` delegates to the platform
+ * Browsers never construct it — there `webRtc()` delegates to the platform
  * `RTCPeerConnection`. The BoringSSL backend that seeded this seam now lives only in `linuxTest` as a
  * differential-testing oracle (proving byte-level interop in both DTLS 1.2 and 1.3).
  *
@@ -162,6 +171,7 @@ public class DtlsStep(
  * Lifecycle: construct → [start] → feed [onDatagram]/[onTimeout] until [DtlsState.Established] → [send]
  * / receive application data → [beginClose] → [close]. Not thread-safe; confine to one driver coroutine.
  */
+@InternalDtlsApi
 public class DtlsEngine private constructor(
     private val config: DtlsConfig,
     // Not the handshake's: [localFingerprint] is readable before the role is negotiated.

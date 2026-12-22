@@ -27,39 +27,63 @@ public sealed interface DataChannelOpenRefusal {
      * [id] is a legal stream identifier but sits at or above the [capacity] this association negotiated,
      * so the peer would answer data on it with an Invalid Stream Identifier ERROR (RFC 4960 §3.3.10.1).
      */
-    public data class StreamIdOutsideNegotiatedRange(
+    public class StreamIdOutsideNegotiatedRange(
         public val id: StreamId,
         public val capacity: StreamCount,
     ) : DataChannelOpenRefusal {
         override val description: String
             get() = "stream id ${id.value} is outside the ${capacity.value} streams this association negotiated"
+
+        override fun equals(other: Any?): Boolean = other is StreamIdOutsideNegotiatedRange && other.id == id && other.capacity == capacity
+
+        override fun hashCode(): Int = listOf(id, capacity).hashCode()
+
+        override fun toString(): String = "StreamIdOutsideNegotiatedRange(id=$id, capacity=$capacity)"
     }
 
     /** [id] already backs an open data channel. */
-    public data class StreamIdInUse(
+    public class StreamIdInUse(
         public val id: StreamId,
     ) : DataChannelOpenRefusal {
         override val description: String get() = "stream id ${id.value} already backs an open data channel"
+
+        override fun equals(other: Any?): Boolean = other is StreamIdInUse && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+
+        override fun toString(): String = "StreamIdInUse(id=$id)"
     }
 
     /**
      * [id]'s channel is closing: one direction of its RFC 6525 reset has landed and the other has not.
      * Reusing it now would hand a new channel the Stream Sequence Number state of the old one.
      */
-    public data class StreamIdClosing(
+    public class StreamIdClosing(
         public val id: StreamId,
     ) : DataChannelOpenRefusal {
         override val description: String get() = "stream id ${id.value} is mid-close and its state is not yet reset on both sides"
+
+        override fun equals(other: Any?): Boolean = other is StreamIdClosing && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+
+        override fun toString(): String = "StreamIdClosing(id=$id)"
     }
 
     /**
      * [id] is spent for the life of the association: the peer refused to reset it, or cannot reset streams
      * at all, so it still holds Stream Sequence Number state we can never clear (RFC 6525 §5.1).
      */
-    public data class StreamIdBurned(
+    public class StreamIdBurned(
         public val id: StreamId,
     ) : DataChannelOpenRefusal {
         override val description: String get() = "stream id ${id.value} was never reset by the peer and is spent for this association"
+
+        override fun equals(other: Any?): Boolean = other is StreamIdBurned && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+
+        override fun toString(): String = "StreamIdBurned(id=$id)"
     }
 
     /**
@@ -76,9 +100,15 @@ public sealed interface DataChannelOpenRefusal {
      * [StreamIdOutsideNegotiatedRange], which is the same shortage under `StreamGrowthPolicy.Fixed` where
      * nothing was ever asked: one says "we did not ask", the other says "we asked and this is the answer".
      */
-    public data class PeerWouldNotAddStreams(
+    public class PeerWouldNotAddStreams(
         public val refusal: StreamAddOutcome.NotAdded,
     ) : DataChannelOpenRefusal {
         override val description: String get() = "the peer did not add outgoing streams: $refusal"
+
+        override fun equals(other: Any?): Boolean = other is PeerWouldNotAddStreams && other.refusal == refusal
+
+        override fun hashCode(): Int = refusal.hashCode()
+
+        override fun toString(): String = "PeerWouldNotAddStreams(refusal=$refusal)"
     }
 }

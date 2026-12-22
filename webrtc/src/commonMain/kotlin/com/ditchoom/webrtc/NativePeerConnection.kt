@@ -23,6 +23,7 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceCandidateLine
 import com.ditchoom.webrtc.ice.IceCredentials
 import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceGeneration
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceRole
@@ -107,6 +108,7 @@ import kotlin.time.Instant
  * @param gathering which ends, asked once per ICE generation.
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  */
+@InternalWebRtcApi
 @OptIn(ExternalRtcPeerConnectionImplementation::class)
 public class NativePeerConnection(
     private val scope: CoroutineScope,
@@ -373,6 +375,9 @@ public class NativePeerConnection(
 
     private val finished = CompletableDeferred<ConnectionEnd>()
 
+    /** The gathering policy left something out. */
+    internal fun noticed(notice: IceGatheringNotice) = report(SessionDiagnostic.CandidateUnavailable(notice))
+
     /** Returns when the connection is over, however it came to that. */
     internal suspend fun awaitEnd() {
         finished.await()
@@ -480,7 +485,7 @@ public class NativePeerConnection(
             for (gathered in listener.gathered) {
                 when (gathered) {
                     is Gathered.Candidate ->
-                        signal(gathered.candidate, published) { advertiser, name ->
+                        signal(wire, gathered.candidate, published) { advertiser, name ->
                             checkInTheBackground(wire, advertiser, name, gathered.candidate.candidate.address)
                         }
                     is Gathered.End ->
@@ -1150,10 +1155,13 @@ public class NativePeerConnection(
     ) = negotiationLock.withLock { outgoing.tell(ufrag, trickle) }
 
     private suspend fun signal(
+        wire: Wire,
         gathered: GatheredCandidate,
         published: PublishedFoundations,
         named: (MdnsAdvertiser, MdnsHostName) -> Unit,
-    ) = guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published, named) }
+    ) = guarded({
+        report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it))
+    }) { publish(wire, gathered, published, named) }
 
     /** The candidate is out already, under a name. Whether the name is any good is found out beside the session and only reported. */
     private fun checkInTheBackground(
@@ -1171,6 +1179,7 @@ public class NativePeerConnection(
     }
 
     private suspend fun publish(
+        wire: Wire,
         gathered: GatheredCandidate,
         published: PublishedFoundations,
         named: (MdnsAdvertiser, MdnsHostName) -> Unit,
@@ -1180,9 +1189,11 @@ public class NativePeerConnection(
                 val generation = localGenerationOf(gathered.ufrag)
                 val line = IceCandidateLine.format(gathered.candidate, generation, publication.privacy)
                 val section = MediaSection.ByMid(config.dataChannelMid)
+                wire.post { candidateTold() }
                 tell(gathered.ufrag, IceTrickle.Candidate(line, section, generation))
             }
             is Publication.Withhold -> {
+                wire.post { candidateWithheld(publication.why) }
                 val notice = IceGatheringNotice.HostNameUnavailable(gathered.candidate.address, publication.why)
                 report(SessionDiagnostic.CandidateUnavailable(notice))
             }

@@ -39,37 +39,59 @@ import kotlin.time.Instant
  * Timing and buffer seams for an [IceAgent] (all RFC defaults). Injected so a test can compress or
  * stretch the schedule and assert observable state, never a wall-clock budget (directive #4).
  */
-public data class IceConfig(
-    /** Pacing interval Ta (RFC 8445 §14.2) — one new connectivity check is started per tick. */
-    public val ta: Duration = 50.milliseconds,
-    /**
-     * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
-     *
-     * Consent checks deliberately do **not** use it: RFC 7675 §4.1 transmits each consent request once
-     * and paces the next independently, rather than retransmitting one request into a backoff chain.
-     */
-    public val checkPolicy: StunRetransmitPolicy = StunRetransmitPolicy(),
-    /**
-     * The base period between consent checks on the selected pair (RFC 7675 §4.1). Each actual interval is
-     * randomized to 0.8–1.2× this, so the RFC's own default of 5 s yields the 4–6 s spacing it specifies.
-     *
-     * §4.1 also says an implementation MUST NOT configure a period below 4 s. That is a *deployment*
-     * bound, not one this core can enforce: it is a caller-injected seam precisely so a fixture can
-     * compress the whole schedule and still assert observable state under virtual time (directive #4).
-     * The production default is the RFC's.
-     */
-    public val consentInterval: Duration = 5.seconds,
-    /** How long without a consent response before the pair is declared dead (RFC 7675 §4.1). */
-    public val consentTimeout: Duration = 30.seconds,
-    /**
-     * The global establishment failsafe: once checking has begun, if no pair is nominated within this
-     * budget the agent gives up with a typed failure rather than hanging. This is the liveness backstop
-     * (ARCHITECTURE §5.3 #5) that guarantees a terminal state even when the peer wedges nomination, never
-     * nominates, or offers no compatible candidate.
-     */
-    public val establishmentTimeout: Duration = 30.seconds,
-    public val bufferFactory: BufferFactory = networkBuffer(),
-)
+public class IceConfig
+    @InternalIceApi
+    constructor(
+        /** Pacing interval Ta (RFC 8445 §14.2) — one new connectivity check is started per tick. */
+        public val ta: Duration = 50.milliseconds,
+        /**
+         * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
+         *
+         * Consent checks deliberately do **not** use it: RFC 7675 §4.1 transmits each consent request once
+         * and paces the next independently, rather than retransmitting one request into a backoff chain.
+         */
+        @InternalIceApi
+        public val checkPolicy: StunRetransmitPolicy = StunRetransmitPolicy(),
+        /**
+         * The base period between consent checks on the selected pair (RFC 7675 §4.1). Each actual interval is
+         * randomized to 0.8–1.2× this, so the RFC's own default of 5 s yields the 4–6 s spacing it specifies.
+         *
+         * §4.1 also says an implementation MUST NOT configure a period below 4 s. That is a *deployment*
+         * bound, not one this core can enforce: it is a caller-injected seam precisely so a fixture can
+         * compress the whole schedule and still assert observable state under virtual time (directive #4).
+         * The production default is the RFC's.
+         */
+        public val consentInterval: Duration = 5.seconds,
+        /** How long without a consent response before the pair is declared dead (RFC 7675 §4.1). */
+        public val consentTimeout: Duration = 30.seconds,
+        /**
+         * The global establishment failsafe: once checking has begun, if no pair is nominated within this
+         * budget the agent gives up with a typed failure rather than hanging. This is the liveness backstop
+         * (ARCHITECTURE §5.3 #5) that guarantees a terminal state even when the peer wedges nomination, never
+         * nominates, or offers no compatible candidate.
+         */
+        public val establishmentTimeout: Duration = 30.seconds,
+        public val bufferFactory: BufferFactory = networkBuffer(),
+    ) {
+        /** What an application may set. Each option is explained at its property. */
+        public class Builder
+            @InternalIceApi
+            constructor() {
+                private val default = IceConfig()
+                public var consentInterval: Duration = default.consentInterval
+                public var consentTimeout: Duration = default.consentTimeout
+                public var establishmentTimeout: Duration = default.establishmentTimeout
+
+                @InternalIceApi
+                public fun build(bufferFactory: BufferFactory): IceConfig =
+                    IceConfig(
+                        consentInterval = consentInterval,
+                        consentTimeout = consentTimeout,
+                        establishmentTimeout = establishmentTimeout,
+                        bufferFactory = bufferFactory,
+                    )
+            }
+    }
 
 /**
  * How many candidates that came before their description (RFC 8838 section 3.1) are kept before the oldest is dropped. A browser trickles

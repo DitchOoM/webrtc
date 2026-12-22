@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.ice
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 /**
  * The JVM half of the production monitor, on both of its axes — the common shape test accepts either
@@ -30,7 +31,7 @@ class JvmInterfaceEnumeratorTest {
             }
         assertEquals(
             InterfaceChangeDetection.PlatformSignalled,
-            monitor.detection,
+            assertIs<SystemNetworkMonitor>(monitor).detection,
             "the JVM trigger is com.ditchoom:network-monitor, so we are signalled — never polling",
         )
     }

@@ -16,8 +16,10 @@ package com.ditchoom.webrtc.sctp
  * DTLS is the one this library ships (RFC 9653 §6): its records are AEAD-protected, and because a
  * middlebox never sees the SCTP header there is nothing on the path that could object to a zero in it.
  */
+@InternalSctpApi
 public sealed interface TransportErrorDetection {
     /** No guarantee beyond SCTP's own: every packet carries a real CRC32c, in both directions. */
+    @InternalSctpApi
     public data object CrcOnly : TransportErrorDetection
 
     /**
@@ -29,6 +31,7 @@ public sealed interface TransportErrorDetection {
      * compare equal to that absence, and a peer that advertised no method at all would be read as having
      * advertised ours.
      */
+    @InternalSctpApi
     public data class Provided(
         val method: ErrorDetectionMethodId,
     ) : TransportErrorDetection {
@@ -79,11 +82,14 @@ public sealed interface ZeroChecksumPolicy {
  * peer that never agreed to receive one, and the association dies looking exactly like a dead path. With
  * two unrelated types, `validateChecksum(outbound)` and `encode(factory, acceptance)` do not compile.
  */
+@InternalSctpApi
 public sealed interface ZeroChecksumAcceptance {
     /** We advertised nothing, so RFC 4960 §6.8 applies unchanged: a checksum that disagrees is a discard. */
+    @InternalSctpApi
     public data object RequireCrc32c : ZeroChecksumAcceptance
 
     /** We advertised [method] in our INIT or INIT ACK, so a zero checksum from this peer is acceptable. */
+    @InternalSctpApi
     public data class Advertised(
         val method: ErrorDetectionMethodId,
     ) : ZeroChecksumAcceptance
@@ -100,11 +106,14 @@ public sealed interface ZeroChecksumAcceptance {
  *
  * See [ZeroChecksumAcceptance] for why these two are not one type.
  */
+@InternalSctpApi
 public sealed interface OutboundChecksum {
     /** Compute and place a real CRC32c on every packet — the default, and what an unnegotiated peer gets. */
+    @InternalSctpApi
     public data object Crc32c : OutboundChecksum
 
     /** The peer advertised [method] and we support it, so packets not covered by §5.2 may carry a zero. */
+    @InternalSctpApi
     public data class ZeroWherePermitted(
         val method: ErrorDetectionMethodId,
     ) : OutboundChecksum
@@ -120,19 +129,23 @@ public sealed interface OutboundChecksum {
  * `10`, which RFC 9260 defines as skip-this-parameter-and-continue, so a malformed one may not abort the
  * chunk it rode in on.
  */
+@InternalSctpApi
 public sealed interface ZeroChecksumParameterDecode {
     /** Not type 0x8001 at all. */
+    @InternalSctpApi
     public data object NotZeroChecksum : ZeroChecksumParameterDecode
 
     /**
      * Type 0x8001, but not the shape RFC 9653 §4 defines: its Length field "MUST be 8" (a 4-byte TLV
      * header plus the 32-bit EDMID), and [declaredLength] is the wire Length that was there instead.
      */
+    @InternalSctpApi
     public data class Malformed(
         val declaredLength: Int,
     ) : ZeroChecksumParameterDecode
 
     /** The peer will accept a zero checksum from us if we can use error detection [method]. */
+    @InternalSctpApi
     public data class Advertised(
         val method: ErrorDetectionMethodId,
     ) : ZeroChecksumParameterDecode

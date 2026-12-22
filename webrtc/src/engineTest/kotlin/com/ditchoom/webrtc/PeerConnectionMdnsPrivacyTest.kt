@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -133,6 +134,37 @@ class PeerConnectionMdnsPrivacyTest {
             assertNotNull(withTimeoutOrNull(timeout) { f.awaitConnected() }, "her own checks still find the way")
             assertEquals(emptyList(), signalled, "and nothing with her address was signalled")
         }
+
+    /** "No pair worked" would send the reader looking at the network. */
+    @Test
+    fun a_session_that_could_tell_no_address_fails_with_that_as_its_reason() =
+        runTest {
+            val f = peers(advertise = true, groupAvailable = false)
+            val offer = f.alice.setLocalDescription() // and nobody ever answers from an address she knows
+            f.alice.setRemoteDescription(answerTo(offer))
+            val failed = f.alice.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed
+            val reason = assertIs<PeerConnectionFailureReason.AddressesNotTold>(failed.reason)
+            assertEquals(MdnsDeclineReason.GroupUnavailable, reason.why)
+            assertTrue("HostNames.ResolvedOnly" in reason.description, reason.description)
+            assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { f.alice.awaitConnected() }.kind)
+            f.alice.restartIce() // a failure of the network, so there is a way back
+        }
+
+    @Test
+    fun a_session_whose_addresses_were_told_fails_with_the_reason_of_ice() =
+        runTest {
+            val f = peers(advertise = false)
+            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
+            val failed = f.alice.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed
+            assertIs<PeerConnectionFailureReason.Ice>(failed.reason)
+        }
+
+    /** The answer of a peer on another net, which nothing reaches. */
+    private suspend fun TestScope.answerTo(offer: Description): Description {
+        val far = NativePeerConnection(backgroundScope, testNet(), hostAt(BOB_IP, BOB_PORT))
+        far.setRemoteDescription(offer)
+        return far.setLocalDescriptionAndGather()
+    }
 
     @Test
     fun names_nobody_can_ask_for_are_reported_after_the_candidate_went_out_and_the_address_is_never_told() =

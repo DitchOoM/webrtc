@@ -26,9 +26,15 @@ public sealed interface HarnessSupport {
     public data object Available : HarnessSupport
 
     /** No scenario runs here, for [reason]. */
-    public data class Unavailable(
+    public class Unavailable(
         public val reason: HarnessUnavailableReason,
-    ) : HarnessSupport
+    ) : HarnessSupport {
+        override fun equals(other: Any?): Boolean = other is Unavailable && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Unavailable(reason=$reason)"
+    }
 }
 
 /** Why a platform cannot run a scenario. */

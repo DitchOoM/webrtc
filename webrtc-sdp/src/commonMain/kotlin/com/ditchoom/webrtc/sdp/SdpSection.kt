@@ -10,21 +10,25 @@ package com.ditchoom.webrtc.sdp
  * Every interpreter is **null/empty on malformed** (never a throw) and reads from the retained
  * verbatim [lines]; nothing is precomputed, mirroring STUN's on-demand `asXxx` attribute readers.
  */
+@InternalSdpApi
 public sealed interface SdpSection {
     /** The verbatim lines of this section, in order (excluding the `m=` line for a media section). */
     public val lines: List<SdpLine>
 }
 
 /** Every `a=<name>:<value>` value for [name], in document order (property attributes are skipped). */
+@InternalSdpApi
 public fun SdpSection.attributeValues(name: String): List<String> =
     lines.mapNotNull { line ->
         line.attribute()?.takeIf { it.name == name }?.value
     }
 
 /** The first `a=<name>:<value>` value for [name], or null if absent (or the attribute has no value). */
+@InternalSdpApi
 public fun SdpSection.firstAttributeValue(name: String): String? = attributeValues(name).firstOrNull()
 
 /** True if a property (flag) attribute `a=<name>` (no value) is present — e.g. `a=end-of-candidates`. */
+@InternalSdpApi
 public fun SdpSection.hasFlag(name: String): Boolean =
     lines.any { line ->
         val attr = line.attribute()
@@ -32,12 +36,15 @@ public fun SdpSection.hasFlag(name: String): Boolean =
     }
 
 /** The ICE username fragment (`a=ice-ufrag`, RFC 8839 §5.4), or null. */
+@InternalSdpApi
 public fun SdpSection.iceUfrag(): String? = firstAttributeValue("ice-ufrag")
 
 /** The ICE password (`a=ice-pwd`, RFC 8839 §5.4), or null. */
+@InternalSdpApi
 public fun SdpSection.icePwd(): String? = firstAttributeValue("ice-pwd")
 
 /** The negotiated DTLS role (`a=setup`, RFC 8842), or null if absent/unrecognized. */
+@InternalSdpApi
 public fun SdpSection.setup(): SetupRole? = firstAttributeValue("setup")?.let(SetupRole::fromToken)
 
 /**
@@ -50,6 +57,7 @@ public fun SdpSection.setup(): SetupRole? = firstAttributeValue("setup")?.let(Se
  * association identity that cannot be read". A bare flag line (`a=tls-id`, no value) is malformed with an
  * empty value — the grammar requires at least 20 characters.
  */
+@InternalSdpApi
 public fun SdpSection.tlsId(): TlsIdAttribute {
     val raw =
         firstAttributeValue("tls-id")
@@ -61,6 +69,7 @@ public fun SdpSection.tlsId(): TlsIdAttribute {
  * Every `a=fingerprint` (RFC 8122 §5) in this section, each split into hash-function + value; an
  * entry that is not two space-separated fields is dropped (null-on-malformed, applied per line).
  */
+@InternalSdpApi
 public fun SdpSection.fingerprints(): List<Fingerprint> =
     attributeValues("fingerprint").mapNotNull { v ->
         val sp = v.indexOf(' ')

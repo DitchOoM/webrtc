@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.StreamId
 
 /**
@@ -9,29 +10,38 @@ import com.ditchoom.webrtc.sctp.StreamId
  * "established AND closed" style combinations a boolean bag would allow are unrepresentable
  * (DESIGN_PRINCIPLES §4).
  */
+@InternalSctpApi
 public sealed interface SctpAssociationState {
     /** No association — before [SctpEvent.Associate], or after a completed shutdown / abort. */
+    @InternalSctpApi
     public data object Closed : SctpAssociationState
 
     /** Sent INIT, awaiting INIT-ACK (RFC 4960 §4). The active-open side's first wait. */
+    @InternalSctpApi
     public data object CookieWait : SctpAssociationState
 
     /** Sent COOKIE-ECHO, awaiting COOKIE-ACK (RFC 4960 §4). */
+    @InternalSctpApi
     public data object CookieEchoed : SctpAssociationState
 
     /** The four-way handshake completed — user data may flow (RFC 4960 §4). */
+    @InternalSctpApi
     public data object Established : SctpAssociationState
 
     /** A local shutdown was requested; draining outstanding data before SHUTDOWN (RFC 4960 §9.2). */
+    @InternalSctpApi
     public data object ShutdownPending : SctpAssociationState
 
     /** Sent SHUTDOWN, awaiting SHUTDOWN-ACK (RFC 4960 §9.2). */
+    @InternalSctpApi
     public data object ShutdownSent : SctpAssociationState
 
     /** Received the peer's SHUTDOWN; draining our outstanding data before SHUTDOWN-ACK (RFC 4960 §9.2). */
+    @InternalSctpApi
     public data object ShutdownReceived : SctpAssociationState
 
     /** Sent SHUTDOWN-ACK, awaiting SHUTDOWN-COMPLETE (RFC 4960 §9.2). */
+    @InternalSctpApi
     public data object ShutdownAckSent : SctpAssociationState
 }
 
@@ -61,9 +71,15 @@ public sealed interface SctpFailureReason {
      * A handshake chunk was malformed or arrived out of the protocol's expected order in a way that
      * cannot be recovered (e.g. an INIT-ACK with no State Cookie, or a cookie we did not mint).
      */
-    public data class ProtocolViolation(
+    public class ProtocolViolation(
         public val detail: ProtocolViolationKind,
-    ) : SctpFailureReason
+    ) : SctpFailureReason {
+        override fun equals(other: Any?): Boolean = other is ProtocolViolation && other.detail == detail
+
+        override fun hashCode(): Int = detail.hashCode()
+
+        override fun toString(): String = "ProtocolViolation(detail=$detail)"
+    }
 
     /**
      * The peer sent a user message larger than the `a=max-message-size` this endpoint advertised
@@ -78,7 +94,7 @@ public sealed interface SctpFailureReason {
      * the refusal happens as soon as enough of one message has arrived to be certain, and the rest of it
      * never does.
      */
-    public data class PeerMessageTooLarge(
+    public class PeerMessageTooLarge(
         public val streamId: StreamId,
         public val ceilingBytes: Long,
         public val observedBytes: Long,
@@ -88,6 +104,17 @@ public sealed interface SctpFailureReason {
                 "$observedBytes bytes does not exceed the advertised ceiling of $ceilingBytes"
             }
         }
+
+        override fun equals(other: Any?): Boolean =
+            other is PeerMessageTooLarge &&
+                other.streamId == streamId &&
+                other.ceilingBytes == ceilingBytes &&
+                other.observedBytes == observedBytes
+
+        override fun hashCode(): Int = listOf(streamId, ceilingBytes, observedBytes).hashCode()
+
+        override fun toString(): String =
+            "PeerMessageTooLarge(streamId=$streamId, ceilingBytes=$ceilingBytes, observedBytes=$observedBytes)"
     }
 }
 

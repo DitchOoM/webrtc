@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpReliability
 
@@ -10,6 +11,7 @@ import com.ditchoom.webrtc.sctp.association.SctpReliability
  * passive and owns **odd** ones. Modeling it as a two-value enum (not a boolean) keeps call sites
  * self-documenting (DESIGN_PRINCIPLES §3).
  */
+@InternalSctpApi
 public enum class SctpRole {
     /** DTLS client: sends the INIT, uses even DCEP stream ids (RFC 8832 §6). */
     Client,
@@ -42,9 +44,15 @@ public sealed interface ChannelIdentity {
      * negotiated stream count is a separate question answered later — at open time there may be no
      * association yet, and therefore no count to check it against.
      */
-    public data class Negotiated(
+    public class Negotiated(
         public val id: StreamId,
-    ) : ChannelIdentity
+    ) : ChannelIdentity {
+        override fun equals(other: Any?): Boolean = other is Negotiated && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+
+        override fun toString(): String = "Negotiated(id=$id)"
+    }
 }
 
 /**
@@ -53,17 +61,49 @@ public sealed interface ChannelIdentity {
  * are the UTF-8 identifiers the peer sees. This is the value carried in a DATA_CHANNEL_OPEN and
  * reconstructed from one on the receiving side.
  */
-public data class DataChannelConfig(
-    public val label: String = "",
-    public val protocol: String = "",
-    public val delivery: DeliveryOrder = DeliveryOrder.Ordered,
-    public val reliability: SctpReliability = SctpReliability.Reliable,
-    /** DCEP scheduling priority (RFC 8832 §5.1) — opaque to this subset; carried through verbatim. */
-    public val priority: UShort = 0u,
-    /**
-     * Whether this channel's stream id is chosen here and announced with a DCEP OPEN, or agreed out of
-     * band (RFC 8832 §5). Only [ChannelIdentity.InBand] puts anything on the wire, and only it is
-     * reconstructed from a peer's OPEN — a channel arriving from the peer is by definition in band.
-     */
-    public val identity: ChannelIdentity = ChannelIdentity.InBand,
-)
+public class DataChannelConfig
+    @InternalSctpApi
+    constructor(
+        public val label: String = "",
+        public val protocol: String = "",
+        public val delivery: DeliveryOrder = DeliveryOrder.Ordered,
+        public val reliability: SctpReliability = SctpReliability.Reliable,
+        /** DCEP scheduling priority (RFC 8832 §5.1) — opaque to this subset; carried through verbatim. */
+        public val priority: UShort = 0u,
+        /**
+         * Whether this channel's stream id is chosen here and announced with a DCEP OPEN, or agreed out of
+         * band (RFC 8832 §5). Only [ChannelIdentity.InBand] puts anything on the wire, and only it is
+         * reconstructed from a peer's OPEN — a channel arriving from the peer is by definition in band.
+         */
+        public val identity: ChannelIdentity = ChannelIdentity.InBand,
+    ) {
+        override fun equals(other: Any?): Boolean =
+            other is DataChannelConfig &&
+                other.label == label &&
+                other.protocol == protocol &&
+                other.delivery == delivery &&
+                other.reliability == reliability &&
+                other.priority == priority &&
+                other.identity == identity
+
+        override fun hashCode(): Int = listOf(label, protocol, delivery, reliability, priority, identity).hashCode()
+
+        override fun toString(): String =
+            "DataChannelConfig(label=$label, protocol=$protocol, delivery=$delivery, reliability=$reliability, priority=$priority, identity=$identity)"
+
+        /** What a channel may be opened with. Each option is explained at its property. */
+        public class Builder
+            @InternalSctpApi
+            constructor() {
+                private val default = DataChannelConfig()
+                public var protocol: String = default.protocol
+                public var delivery: DeliveryOrder = default.delivery
+                public var reliability: SctpReliability = default.reliability
+                public var priority: UShort = default.priority
+                public var identity: ChannelIdentity = default.identity
+
+                @InternalSctpApi
+                public fun build(label: String): DataChannelConfig =
+                    DataChannelConfig(label, protocol, delivery, reliability, priority, identity)
+            }
+    }

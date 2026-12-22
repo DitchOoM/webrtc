@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.dcep
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.jvm.JvmInline
 
 /**
@@ -9,23 +10,28 @@ import kotlin.jvm.JvmInline
  * preserved by [ChannelType], so nothing is lost). How the OPEN message's 32-bit Reliability Parameter
  * is read depends on which kind this is — hence modeling it as a type, not a boolean pair.
  */
+@InternalSctpApi
 public sealed interface Reliability {
     /** `DATA_CHANNEL_RELIABLE` — every message is delivered; the Reliability Parameter is ignored. */
+    @InternalSctpApi
     public data object Reliable : Reliability
 
     /**
      * `DATA_CHANNEL_PARTIAL_RELIABLE_REXMIT` (RFC 3758 / RFC 8831 §6.4) — the Reliability Parameter is
      * the maximum number of retransmissions before a message is abandoned.
      */
+    @InternalSctpApi
     public data object PartialReliableRetransmit : Reliability
 
     /**
      * `DATA_CHANNEL_PARTIAL_RELIABLE_TIMED` — the Reliability Parameter is the maximum lifetime in
      * milliseconds a message may be retransmitted for before it is abandoned.
      */
+    @InternalSctpApi
     public data object PartialReliableTimed : Reliability
 
     /** A reliability kind this codec does not model; [lowBits] is the raw low-7-bits value. */
+    @InternalSctpApi
     public data class Unknown(
         public val lowBits: Int,
     ) : Reliability
@@ -38,6 +44,7 @@ public sealed interface Reliability {
  * kind.
  */
 @JvmInline
+@InternalSctpApi
 public value class ChannelType(
     public val raw: UByte,
 ) {
@@ -54,6 +61,7 @@ public value class ChannelType(
                 else -> Reliability.Unknown(raw.toInt() and LOW_BITS_MASK)
             }
 
+    @InternalSctpApi
     public companion object {
         private const val UNORDERED_BIT = 0x80
         private const val LOW_BITS_MASK = 0x7F

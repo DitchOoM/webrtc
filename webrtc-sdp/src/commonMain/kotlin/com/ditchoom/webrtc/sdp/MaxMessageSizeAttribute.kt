@@ -34,6 +34,7 @@ private const val SMALLEST_CEILING = 1L
  * Read one with [maxMessageSizeAttribute]. This supersedes [MediaDescription.maxMessageSize], whose
  * `Long?` cannot tell [Absent] from [Malformed] and hands [Unlimited] back as a literal `0`.
  */
+@InternalSdpApi
 public sealed interface MaxMessageSizeAttribute {
     /**
      * No `a=max-message-size` in this section — which RFC 8831 §6.6 gives a defined reading (assume
@@ -44,12 +45,14 @@ public sealed interface MaxMessageSizeAttribute {
      * ceiling *we* advertise. What we send and what we must assume of a silent peer are different
      * numbers, and conflating them is a way to overrun a peer that never claimed more than 64 KiB.
      */
+    @InternalSdpApi
     public data object Absent : MaxMessageSizeAttribute
 
     /**
      * `a=max-message-size:0` — RFC 8841 §6's "the endpoint can handle messages of any size", bounded
      * only by its own resources. The ceiling is absent, not zero.
      */
+    @InternalSdpApi
     public data object Unlimited : MaxMessageSizeAttribute
 
     /**
@@ -58,6 +61,7 @@ public sealed interface MaxMessageSizeAttribute {
      * rather than merely undocumented.
      */
     @JvmInline
+    @InternalSdpApi
     public value class Bytes(
         public val value: Long,
     ) : MaxMessageSizeAttribute {
@@ -76,6 +80,7 @@ public sealed interface MaxMessageSizeAttribute {
      * A caller that treats [Malformed] the way it treats [Absent] is conservative in the safe direction:
      * it refuses messages a peer might well have accepted, rather than sending one it must not.
      */
+    @InternalSdpApi
     public data class Malformed(
         public val value: String,
     ) : MaxMessageSizeAttribute
@@ -94,6 +99,7 @@ public sealed interface MaxMessageSizeAttribute {
  *
  * The first line wins if a section repeats the attribute, matching every other reader here.
  */
+@InternalSdpApi
 public fun MediaDescription.maxMessageSizeAttribute(): MaxMessageSizeAttribute {
     val raw =
         firstAttributeValue(MAX_MESSAGE_SIZE) ?: return when {

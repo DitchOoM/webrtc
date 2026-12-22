@@ -127,6 +127,20 @@ internal val Negotiation.settled: Negotiation.Settled
             Negotiation.Closed -> Negotiation.Settled.Nothing
         }
 
+/** The last description of ours that was applied and not taken back, if there is one. */
+internal val Negotiation.lastLocal: Description?
+    get() =
+        when (this) {
+            is Negotiation.HaveLocalOffer -> offer
+            is Negotiation.HaveLocalPrAnswer -> answer
+            is Negotiation.HaveRemotePrAnswer -> offer
+            is Negotiation.Stable, is Negotiation.HaveRemoteOffer, Negotiation.Closed ->
+                when (val last = settled) {
+                    Negotiation.Settled.Nothing -> null
+                    is Negotiation.Settled.Exchange -> last.local
+                }
+        }
+
 /** This, after a [description] was applied that its state allows. One it does not allow changes nothing. */
 internal fun Negotiation.after(
     by: DescriptionEndpoint,

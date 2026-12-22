@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
+
 /**
  * Why a `send` was refused before anything reached the wire (RFC 8841 §6 / RFC 8831 §6.6): the message
  * is larger than the peer said — or than we may assume — it will accept.
@@ -23,7 +25,7 @@ public sealed interface MessageRefusedReason {
      * The peer advertised [ceilingBytes] in its `a=max-message-size` (RFC 8841 §6) and this message is
      * larger. The promise is explicit and RFC 8831 §6.6 makes exceeding it a MUST NOT.
      */
-    public data class ExceedsAdvertisedLimit(
+    public class ExceedsAdvertisedLimit(
         override val messageBytes: Long,
         public val ceilingBytes: Long,
     ) : MessageRefusedReason {
@@ -32,6 +34,15 @@ public sealed interface MessageRefusedReason {
                 "a message of $messageBytes bytes does not exceed an advertised ceiling of $ceilingBytes"
             }
         }
+
+        override fun equals(other: Any?): Boolean =
+            other is ExceedsAdvertisedLimit &&
+                other.messageBytes == messageBytes &&
+                other.ceilingBytes == ceilingBytes
+
+        override fun hashCode(): Int = listOf(messageBytes, ceilingBytes).hashCode()
+
+        override fun toString(): String = "ExceedsAdvertisedLimit(messageBytes=$messageBytes, ceilingBytes=$ceilingBytes)"
     }
 
     /**
@@ -41,7 +52,7 @@ public sealed interface MessageRefusedReason {
      * The peer may accept it anyway — Pion advertises nothing and reassembles far more than 64 KiB — but
      * an assumption is the only thing available and the safe direction is the conservative one.
      */
-    public data class ExceedsAssumedDefault(
+    public class ExceedsAssumedDefault(
         override val messageBytes: Long,
     ) : MessageRefusedReason {
         init {
@@ -50,6 +61,12 @@ public sealed interface MessageRefusedReason {
                     "${PeerMessageLimit.ASSUMED_DEFAULT_BYTES}"
             }
         }
+
+        override fun equals(other: Any?): Boolean = other is ExceedsAssumedDefault && other.messageBytes == messageBytes
+
+        override fun hashCode(): Int = messageBytes.hashCode()
+
+        override fun toString(): String = "ExceedsAssumedDefault(messageBytes=$messageBytes)"
     }
 
     /**
@@ -62,7 +79,7 @@ public sealed interface MessageRefusedReason {
      * a peer's ceiling can be known by other means — says so with
      * [DataChannelMachine.setPeerMessageLimit] rather than living under this ceiling forever.
      */
-    public data class PeerLimitUnknown(
+    public class PeerLimitUnknown(
         override val messageBytes: Long,
     ) : MessageRefusedReason {
         init {
@@ -70,6 +87,12 @@ public sealed interface MessageRefusedReason {
                 "a message of $messageBytes bytes is safe under every reading and must not be refused"
             }
         }
+
+        override fun equals(other: Any?): Boolean = other is PeerLimitUnknown && other.messageBytes == messageBytes
+
+        override fun hashCode(): Int = messageBytes.hashCode()
+
+        override fun toString(): String = "PeerLimitUnknown(messageBytes=$messageBytes)"
     }
 }
 
@@ -82,6 +105,7 @@ public sealed interface MessageRefusedReason {
  * buffer is never read, let alone consumed. Retrying the same message will fail the same way; sending a
  * smaller one will not.
  */
+@InternalSctpApi
 public class MessageRefusedException(
     public val reason: MessageRefusedReason,
 ) : IllegalArgumentException("data-channel message refused: $reason")

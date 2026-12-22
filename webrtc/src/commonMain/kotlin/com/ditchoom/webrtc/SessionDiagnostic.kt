@@ -64,10 +64,16 @@ public sealed interface SessionDiagnostic {
      * install-time permission, a platform API that is simply absent. Fix the cause and build a new
      * session.
      */
-    public data class NetworkWatcherStopped(
+    public class NetworkWatcherStopped(
         /** What collection raised. Diagnostic payload — never a discriminant; see the type KDoc. */
         public val cause: Throwable,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is NetworkWatcherStopped && other.cause == cause
+
+        override fun hashCode(): Int = cause.hashCode()
+
+        override fun toString(): String = "NetworkWatcherStopped(cause=$cause)"
+    }
 
     /**
      * A trickled remote candidate was deliberately not added to the checklist (RFC 8838 §3.1).
@@ -78,12 +84,21 @@ public sealed interface SessionDiagnostic {
      * trickles candidates for the outgoing generation while the new one is being signaled produces these
      * by design, and they are not a fault.
      */
-    public data class RemoteCandidateDiscarded(
+    public class RemoteCandidateDiscarded(
         /** The `candidate:` line as signaled, verbatim, so it can be matched against the wire. */
         public val candidate: String,
         /** Why the core refused it — exhaustively matchable. */
         public val reason: CandidateDiscardReason,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean =
+            other is RemoteCandidateDiscarded &&
+                other.candidate == candidate &&
+                other.reason == reason
+
+        override fun hashCode(): Int = listOf(candidate, reason).hashCode()
+
+        override fun toString(): String = "RemoteCandidateDiscarded(candidate=$candidate, reason=$reason)"
+    }
 
     /**
      * The OS interface table could not be read, so automatic restart is running on a **stale** view of
@@ -96,10 +111,16 @@ public sealed interface SessionDiagnostic {
      * usually transient; a persistent one means automatic restart is effectively disarmed while still
      * appearing armed.
      */
-    public data class InterfaceProbeFailed(
+    public class InterfaceProbeFailed(
         /** Why the enumeration failed — `NoPlatformApi` is permanent, `EnumerationFailed` may not be. */
         public val reason: InterfaceEnumerationFailure,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is InterfaceProbeFailed && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "InterfaceProbeFailed(reason=$reason)"
+    }
 
     /**
      * The **local socket** refused an outgoing ICE datagram — a connectivity check, a nomination, a
@@ -120,10 +141,16 @@ public sealed interface SessionDiagnostic {
      * A single occurrence is usually transient. A sustained stream means the local send path is broken —
      * a closed or unbound socket, a payload past the interface MTU, a route that went away.
      */
-    public data class TransmitFailed(
+    public class TransmitFailed(
         /** What the network answered. */
         public val why: NetworkRefusal,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is TransmitFailed && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "TransmitFailed(why=$why)"
+    }
 
     /** Gathering did not get a candidate it was asked for. The others stand. */
     public class CandidateUnavailable(
@@ -230,7 +257,7 @@ public sealed interface SessionDiagnostic {
      * family hands out a relay candidate whose own permissions it then refuses. **403 Forbidden** is the
      * other — a policy or quota decision, and permanent for that peer.
      */
-    public data class RelayPermissionRefused(
+    public class RelayPermissionRefused(
         /** Which allocation refused — its relayed address; a dual-stack session holds more than one. */
         public val relay: TransportAddress,
         /** The peer the permission was for. */
@@ -241,7 +268,17 @@ public sealed interface SessionDiagnostic {
          * the server's own and is diagnostic only.
          */
         public val error: StunErrorCode,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean =
+            other is RelayPermissionRefused &&
+                other.relay == relay &&
+                other.peer == peer &&
+                other.error == error
+
+        override fun hashCode(): Int = listOf(relay, peer, error).hashCode()
+
+        override fun toString(): String = "RelayPermissionRefused(relay=$relay, peer=$peer, error=$error)"
+    }
 
     /**
      * Application data stopped riding one ICE path and started riding another — an RFC 8445 §9 restart
@@ -268,10 +305,16 @@ public sealed interface SessionDiagnostic {
      * server-reflexive one over the same socket), and each would otherwise appear here as a migration
      * that cost a healthy path its measurements. See that type.
      */
-    public data class DataPathMigrated(
+    public class DataPathMigrated(
         /** The transmit identity data was riding until now. */
         public val from: IceDataPath,
         /** The transmit identity it rides from now on. */
         public val to: IceDataPath,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is DataPathMigrated && other.from == from && other.to == to
+
+        override fun hashCode(): Int = listOf(from, to).hashCode()
+
+        override fun toString(): String = "DataPathMigrated(from=$from, to=$to)"
+    }
 }

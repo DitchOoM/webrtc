@@ -13,6 +13,5 @@ package com.ditchoom.webrtc.sctp
  * `StreamProcessor`) and the `DataChannel` implementing buffer-flow `StreamMux` are the rest of it:
  * they sit above this codec floor on the DTLS/UDP track and are intentionally out of scope here.
  */
-public object Sctp {
-    public const val MODULE: String = "webrtc-sctp"
-}
+@InternalSctpApi
+public object Sctp

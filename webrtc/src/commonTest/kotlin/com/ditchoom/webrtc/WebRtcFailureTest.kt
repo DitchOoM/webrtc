@@ -2,6 +2,7 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +30,7 @@ class WebRtcFailureTest {
             listOf(
                 PeerConnectionFailureReason.Ice(IceFailureReason.NoCandidatePairs),
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
+                PeerConnectionFailureReason.AddressesNotTold(MdnsDeclineReason.GroupUnavailable, IceFailureReason.NoCandidatePairs),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeFailure),
                 PeerConnectionFailureReason.Sctp(SctpFailureReason.HandshakeTimeout),
@@ -41,6 +43,7 @@ class WebRtcFailureTest {
             val label =
                 when (r) {
                     is PeerConnectionFailureReason.Ice -> "ice"
+                    is PeerConnectionFailureReason.AddressesNotTold -> "not told"
                     is PeerConnectionFailureReason.Dtls -> "dtls"
                     is PeerConnectionFailureReason.Sctp -> "sctp"
                     PeerConnectionFailureReason.BrowserFailed -> "browser"

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.jvm.JvmInline
 
 /** One overrun window is the advertised window itself, which is the smallest ceiling that is not a lie. */
@@ -27,6 +28,7 @@ private const val DEFAULT_OVERRUN_WINDOWS = 2
  * that both frees a held message and later sees it consumed cannot open the window past its capacity.
  */
 @JvmInline
+@InternalSctpApi
 public value class DeliveryReceipt internal constructor(
     public val ticket: Long,
 ) {

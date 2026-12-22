@@ -5,14 +5,13 @@ WebRTC data channels for Kotlin Multiplatform — zero-copy, sans-io, and determ
 `com.ditchoom:webrtc` implements ICE, DTLS, SCTP, DCEP and JSEP/SDP in common Kotlin over the DitchOoM
 `buffer` and `socket` libraries. It is not a libwebrtc wrapper: the protocol cores are ours, sans-io and
 caller-clocked, so a full establishment replays under virtual time on every platform. Browsers are the
-one exception — there `peerConnectionSupport()` delegates to the platform's own `RTCPeerConnection`;
-every other target runs our stack over an injected `IceNetwork`.
+one exception: there a connection is the platform's own `RTCPeerConnection`.
 
-Start at `nativePeerConnection()`, which sets up a session over this host's sockets, `RtcPeerConnection` (the
-session API) and `UdpIceNetwork` in `webrtc-ice` (the sockets, to pass or to replace). A data channel is a
-`Connection<DataChannelPayload>`, where a message is `Text` or `Binary` — the
-distinction RFC 8831 §6.6 draws on the wire, and the one a browser peer reads off `event.data`.
+Start at `webRtc()`, which answers a `WebRtc` or why this platform has none. It makes `RtcPeerConnection`s, and those make `DataChannel`s, whose
+messages are `Text` or `Binary` as in a browser. Errors are one `WebRtcException` with a `kind`. The programs in `webrtc-samples` show each of
+them in use.
 
-Media (RTP/SRTP) is not implemented.
+**Not here:** audio and video, statistics, a range for local ports, ICE-lite, `setConfiguration`, TURN and ICE over TCP or TLS, certificates of
+your own. The `README.md` says what there is in their place.
 
 The project's `README.md` has a quickstart; `ARCHITECTURE.md` explains how the pieces fit and why.

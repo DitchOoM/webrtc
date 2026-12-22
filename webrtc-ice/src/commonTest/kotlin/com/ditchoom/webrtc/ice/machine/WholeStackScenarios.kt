@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalDtlsApi::class, InternalSctpApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
@@ -23,6 +23,7 @@ import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.dtls.InternalDtlsApi
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.ice.ComponentId
 import com.ditchoom.webrtc.ice.Foundation
@@ -37,6 +38,7 @@ import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.IceTransport
 import com.ditchoom.webrtc.ice.TurnMachine
 import com.ditchoom.webrtc.ice.TurnState
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes

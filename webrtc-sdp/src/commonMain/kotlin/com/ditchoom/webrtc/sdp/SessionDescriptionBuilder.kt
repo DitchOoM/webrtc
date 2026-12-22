@@ -11,6 +11,7 @@ package com.ditchoom.webrtc.sdp
  * DTLS parameters it stamps (ufrag, pwd, fingerprint, setup) are supplied by those layers — SDP only
  * lays them out.
  */
+@InternalSdpApi
 public class SessionDescriptionBuilder {
     private val sessionLines = mutableListOf<SdpLine>()
     private val mediaSections = mutableListOf<MediaDescription>()
@@ -62,6 +63,7 @@ public class SessionDescriptionBuilder {
 }
 
 /** Builds one media section for [SessionDescriptionBuilder.media]. Lines are emitted in the order added. */
+@InternalSdpApi
 public class MediaSectionBuilder internal constructor(
     private val mediaValue: String,
 ) {

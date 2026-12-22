@@ -37,6 +37,7 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.testsuite.InternalTestsuiteApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -395,12 +396,10 @@ public class WebRtcHarnessScope internal constructor(
             }
         }
 
-    private suspend fun RtcPeerConnection.awaitPair(): CandidatePair? =
-        // The harness surfaces a plain pair-or-null: a scenario asserts on the pair it got, and "the browser
-        // owns selection internally" is not a case a harness scenario can do anything with.
+    private suspend fun RtcPeerConnection.awaitPair(): CandidatePair =
         when (val path = awaitConnected().path) {
-            SelectedPath.Opaque -> null
             is SelectedPath.Known -> path.pair
+            SelectedPath.Opaque -> error("both peers of a scenario are our own stack, which tells its pair")
         }
 
     private fun TransportAddress.toEndpoint(): HarnessEndpoint = HarnessEndpoint(ip.toString(), port.toInt())
@@ -465,8 +464,9 @@ private val NAT_BOB_PUBLIC = v4(203, 0, 113, 20)
  * and the two [RtcPeerConnection]s for direct data-channel exercise.
  */
 public class WebRtcHarnessConnection internal constructor(
+    @InternalTestsuiteApi
     public val manifest: HarnessManifest,
-    public val selectedPair: CandidatePair?,
+    public val selectedPair: CandidatePair,
     public val offerer: RtcPeerConnection,
     public val answerer: RtcPeerConnection,
 )

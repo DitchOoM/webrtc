@@ -77,8 +77,9 @@ public value class MdnsHostName(
  * Injected, never hardwired: a production actual ([MdnsEndpoint], non-browser targets only) mints
  * a name, starts answering queries for it on `224.0.0.251` / `[ff02::fb]`, and returns the name to publish;
  * a test double returns a scripted name with no socket anywhere. Browsers need no actual — there
- * `peerConnectionSupport()` delegates to `RTCPeerConnection`, which obfuscates its own candidates.
+ * `webRtc()` delegates to `RTCPeerConnection`, which obfuscates its own candidates.
  */
+@InternalIceApi
 public fun interface MdnsAdvertiser {
     /**
      * Begin answering A / AAAA queries for a name bound to [address], and return the name to publish in
@@ -97,11 +98,14 @@ public fun interface MdnsAdvertiser {
 }
 
 /** What an [MdnsAdvertiser.check] found. */
+@InternalIceApi
 public sealed interface MdnsNameCheck {
     /** The question for the name reached the group and was answered, and nothing says that other hosts would fare worse. */
+    @InternalIceApi
     public data object Answered : MdnsNameCheck
 
     /** Peers will likely not find the address behind the name, for [doubt]. */
+    @InternalIceApi
     public class Doubtful(
         public val doubt: MdnsDoubt,
     ) : MdnsNameCheck {
@@ -109,6 +113,7 @@ public sealed interface MdnsNameCheck {
     }
 
     /** There is no such name, or nothing to check it with. */
+    @InternalIceApi
     public data object NotChecked : MdnsNameCheck
 }
 
@@ -137,13 +142,16 @@ public enum class MdnsDoubt {
  * `when`s over it: [Advertised] publishes the name, [Declined] publishes the literal address exactly as it
  * did before mDNS advertising existed.
  */
+@InternalIceApi
 public sealed interface MdnsAdvertisement {
     /** The address is now answerable as [name]; publish that instead of the address. */
+    @InternalIceApi
     public data class Advertised(
         public val name: MdnsHostName,
     ) : MdnsAdvertisement
 
     /** Nothing will answer for this address, so it must be published in the clear. */
+    @InternalIceApi
     public data class Declined(
         public val reason: MdnsDeclineReason,
     ) : MdnsAdvertisement
@@ -174,6 +182,7 @@ public sealed interface MdnsDeclineReason {
  * IP; before we can send checks to it we must resolve it to an address. Injected — a deterministic stub
  * in tests, a real multicast resolver in production — never a hardwired `224.0.0.251` socket in a core.
  */
+@InternalIceApi
 public fun interface MdnsResolver {
     /** Resolve an `<uuid>.local` name to a [MdnsResolution]. */
     public suspend fun resolve(hostname: String): MdnsResolution
@@ -184,13 +193,16 @@ public fun interface MdnsResolver {
  * carries the address it found and a future state (e.g. "resolving") is a new case, not an overloaded
  * `null`. A caller `when`s over it exhaustively.
  */
+@InternalIceApi
 public sealed interface MdnsResolution {
     /** The `.local` name resolved to [address]. */
+    @InternalIceApi
     public data class Resolved(
         public val address: IpAddress,
     ) : MdnsResolution
 
     /** There is no address to be had for the name, for [reason]. */
+    @InternalIceApi
     public class Unresolved(
         public val reason: MdnsUnresolvedReason,
     ) : MdnsResolution {
@@ -223,10 +235,12 @@ public enum class MdnsUnresolvedReason {
 /** What came of looking up a candidate that has a name for an address. */
 @InternalIceApi
 public sealed interface HostCandidateLookup {
+    @InternalIceApi
     public class Found(
         public val candidate: IceCandidate,
     ) : HostCandidateLookup
 
+    @InternalIceApi
     public class NotFound(
         public val reason: MdnsUnresolvedReason,
     ) : HostCandidateLookup

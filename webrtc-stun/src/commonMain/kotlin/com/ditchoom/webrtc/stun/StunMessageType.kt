@@ -9,6 +9,7 @@ import kotlin.jvm.JvmInline
  * A genuinely dataless closed set, so an enum (DESIGN_PRINCIPLES §3); the ordinals are the on-wire
  * 2-bit class values (`0b00 Request … 0b11 ErrorResponse`), which [StunMessageType] relies on.
  */
+@InternalStunApi
 public enum class StunClass {
     Request, // 0b00
     Indication, // 0b01
@@ -22,6 +23,7 @@ public enum class StunClass {
  * rest are TURN (RFC 8656), carried here because TURN rides the same message framing.
  */
 @JvmInline
+@InternalStunApi
 public value class StunMethod(
     public val value: UShort,
 ) {
@@ -29,6 +31,7 @@ public value class StunMethod(
         require(value <= MAX) { "STUN method is 12 bits (0..0x0FFF), got 0x${value.toString(HEX)}" }
     }
 
+    @InternalStunApi
     public companion object {
         /** Widest 12-bit method value. */
         public const val MAX_VALUE: Int = 0x0FFF
@@ -60,6 +63,7 @@ public value class StunMethod(
  */
 @JvmInline
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalStunApi
 public value class StunMessageType(
     public val raw: UShort,
 ) {
@@ -85,6 +89,7 @@ public value class StunMessageType(
             return StunMethod(m.toUShort())
         }
 
+    @InternalStunApi
     public companion object {
         private const val HEX: Int = 16
         private const val TWO_HIGH_BITS = 0xC000

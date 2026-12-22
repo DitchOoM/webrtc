@@ -31,6 +31,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * diagnostics, which cross an API boundary and are only ever read to diagnose. Branch on
  * [StunErrorCode.code]; [StunErrorCode.reason] is the server's own text and is diagnostic only.
  */
+@InternalIceApi
 public data class TurnPermissionRefusal(
     /**
      * The allocation whose permission was refused — its relayed transport address, i.e. the base of the

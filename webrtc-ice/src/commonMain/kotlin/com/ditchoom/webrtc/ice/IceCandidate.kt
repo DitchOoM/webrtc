@@ -79,7 +79,7 @@ public sealed interface IceCandidate {
     public val type: CandidateType
 
     /** A **host** candidate (RFC 8445 §5.1.1.1): a local interface address; its base is itself. */
-    public data class Host(
+    public class Host(
         override val address: TransportAddress,
         override val component: ComponentId,
         override val transport: IceTransport,
@@ -88,6 +88,19 @@ public sealed interface IceCandidate {
     ) : IceCandidate {
         override val base: TransportAddress get() = address
         override val type: CandidateType get() = CandidateType.Host
+
+        override fun equals(other: Any?): Boolean =
+            other is Host &&
+                other.address == address &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority
+
+        override fun hashCode(): Int = listOf(address, component, transport, foundation, priority).hashCode()
+
+        override fun toString(): String =
+            "Host(address=$address, component=$component, transport=$transport, foundation=$foundation, priority=$priority)"
     }
 
     /**
@@ -95,7 +108,7 @@ public sealed interface IceCandidate {
      * server. [address] is the mapped address, [base] the local host we sent from, and [relatedAddress]
      * (the "raddr", §5.1.1.4) is required — a srflx candidate always has one.
      */
-    public data class ServerReflexive(
+    public class ServerReflexive(
         override val address: TransportAddress,
         override val base: TransportAddress,
         override val component: ComponentId,
@@ -105,6 +118,21 @@ public sealed interface IceCandidate {
         public val relatedAddress: TransportAddress,
     ) : IceCandidate {
         override val type: CandidateType get() = CandidateType.ServerReflexive
+
+        override fun equals(other: Any?): Boolean =
+            other is ServerReflexive &&
+                other.address == address &&
+                other.base == base &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, base, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "ServerReflexive(address=$address, base=$base, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     /**
@@ -112,7 +140,7 @@ public sealed interface IceCandidate {
      * inbound connectivity check rather than a STUN server. Same shape as [ServerReflexive] but a
      * distinct type, because its provenance and priority preference differ.
      */
-    public data class PeerReflexive(
+    public class PeerReflexive(
         override val address: TransportAddress,
         override val base: TransportAddress,
         override val component: ComponentId,
@@ -122,13 +150,28 @@ public sealed interface IceCandidate {
         public val relatedAddress: TransportAddress,
     ) : IceCandidate {
         override val type: CandidateType get() = CandidateType.PeerReflexive
+
+        override fun equals(other: Any?): Boolean =
+            other is PeerReflexive &&
+                other.address == address &&
+                other.base == base &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, base, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "PeerReflexive(address=$address, base=$base, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     /**
      * A **relayed** candidate (RFC 8445 §5.1.1.2, RFC 8656): a TURN relayed transport address. Its base
      * is the relayed address itself; [relatedAddress] is the mapped address the allocation was made from.
      */
-    public data class Relayed(
+    public class Relayed(
         override val address: TransportAddress,
         override val component: ComponentId,
         override val transport: IceTransport,
@@ -138,6 +181,20 @@ public sealed interface IceCandidate {
     ) : IceCandidate {
         override val base: TransportAddress get() = address
         override val type: CandidateType get() = CandidateType.Relayed
+
+        override fun equals(other: Any?): Boolean =
+            other is Relayed &&
+                other.address == address &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "Relayed(address=$address, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     public companion object {

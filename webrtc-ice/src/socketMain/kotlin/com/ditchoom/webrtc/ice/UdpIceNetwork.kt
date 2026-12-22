@@ -49,6 +49,7 @@ import kotlin.time.TimeSource
  *
  * @param bufferFactory memory for the sockets' own scratch; it must be memory the platform can send from, as [networkBuffer] is.
  */
+@InternalIceApi
 public class UdpIceNetwork internal constructor(
     private val engine: DatagramEngine,
     private val poller: () -> PollerOpened,

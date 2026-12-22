@@ -2,6 +2,7 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 
 /**
@@ -15,10 +16,36 @@ public sealed interface PeerConnectionFailureReason {
     public val description: String
 
     /** ICE never produced (or lost) a usable candidate pair (RFC 8445 / RFC 7675). */
-    public data class Ice(
+    public class Ice(
         public val reason: IceFailureReason,
     ) : PeerConnectionFailureReason {
         override val description: String get() = "ICE failed: $reason"
+
+        override fun equals(other: Any?): Boolean = other is Ice && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Ice(reason=$reason)"
+    }
+
+    /**
+     * There is no way to the peer, and none of this host's own addresses was told to it: they are hidden behind names
+     * ([HostNames.Published]), and no name could be had for them, for [why]. With `ownStack { hostNames = HostNames.ResolvedOnly }` the
+     * addresses themselves are told; a STUN or TURN server helps as well. [ice] is what came of it. As with [Ice],
+     * [RtcPeerConnection.restartIce] tries again.
+     */
+    public class AddressesNotTold(
+        public val why: MdnsDeclineReason,
+        public val ice: IceFailureReason,
+    ) : PeerConnectionFailureReason {
+        override val description: String
+            get() = "no address of this host was told, because it can get no name ($why); HostNames.ResolvedOnly tells the addresses"
+
+        override fun equals(other: Any?): Boolean = other is AddressesNotTold && other.why == why && other.ice == ice
+
+        override fun hashCode(): Int = why.hashCode() * 31 + ice.hashCode()
+
+        override fun toString(): String = "AddressesNotTold(why=$why, ice=$ice)"
     }
 
     /**
@@ -26,17 +53,29 @@ public sealed interface PeerConnectionFailureReason {
      * webrtc-dtls layer owns this vocabulary — including the RFC 8122 fingerprint verdicts, which the
      * session driver makes because the sans-io engine is signaling-agnostic (see [DtlsFailureReason]).
      */
-    public data class Dtls(
+    public class Dtls(
         public val reason: DtlsFailureReason,
     ) : PeerConnectionFailureReason {
         override val description: String get() = "DTLS failed: $reason"
+
+        override fun equals(other: Any?): Boolean = other is Dtls && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Dtls(reason=$reason)"
     }
 
     /** The SCTP association aborted or never established (RFC 4960 / RFC 3758). */
-    public data class Sctp(
+    public class Sctp(
         public val reason: SctpFailureReason,
     ) : PeerConnectionFailureReason {
         override val description: String get() = "SCTP failed: $reason"
+
+        override fun equals(other: Any?): Boolean = other is Sctp && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Sctp(reason=$reason)"
     }
 
     /** A browser's connection failed, and a browser does not say why. */

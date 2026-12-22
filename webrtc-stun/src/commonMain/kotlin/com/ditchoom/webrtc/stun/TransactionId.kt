@@ -15,6 +15,7 @@ import kotlin.random.Random
  * slice view.
  */
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalStunApi
 public data class TransactionId(
     public val w0: UInt,
     public val w1: UInt,
@@ -25,6 +26,7 @@ public data class TransactionId(
 
     private fun UInt.toHexPadded(): String = toString(HEX).padStart(WORD_HEX, '0')
 
+    @InternalStunApi
     public companion object {
         private const val HEX = 16
         private const val WORD_HEX = 8

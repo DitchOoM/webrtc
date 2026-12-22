@@ -9,6 +9,7 @@ package com.ditchoom.webrtc.sdp
  * SCTP-specific readers ([sctpPort], [maxMessageSizeAttribute]) and the trickle-ICE readers
  * ([candidates], [hasEndOfCandidates]) cover the JSEP data-channel attributes (RFC 8841 / RFC 8839).
  */
+@InternalSdpApi
 public class MediaDescription internal constructor(
     /** The verbatim `m=` line (its [SdpLine.type] is always `'m'`). */
     public val media: SdpLine,

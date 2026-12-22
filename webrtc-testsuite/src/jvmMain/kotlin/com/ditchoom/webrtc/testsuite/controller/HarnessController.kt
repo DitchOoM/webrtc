@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.testsuite.controller
 
+import com.ditchoom.webrtc.testsuite.InternalTestsuiteApi
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
 
@@ -16,6 +17,7 @@ import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
  * behavior, same relay policy, same impairment) instead of drifting apart. It does **not** launch
  * docker — bringing the L2 stack up remains the bash harness's job.
  */
+@InternalTestsuiteApi
 public object HarnessController {
     /**
      * The `run-interop.sh` NAT profile name for [type] (`port-restricted` / `address-restricted` /
@@ -70,6 +72,7 @@ public object HarnessController {
 }
 
 /** The ICE transport policy `run-interop.sh` understands: `all` candidates, or `relay`-only. */
+@InternalTestsuiteApi
 public enum class IcePolicy(
     public val wireName: String,
 ) {
@@ -82,6 +85,7 @@ public enum class IcePolicy(
  * `NAT_A_PROFILE` / `NAT_B_PROFILE` (`null` = no NAT container), `ICE_POLICY`, and an optional netem
  * argument string ([netem], `null` = clean link).
  */
+@InternalTestsuiteApi
 public data class L2ScenarioDescriptor(
     public val natAProfile: String?,
     public val natBProfile: String?,

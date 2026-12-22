@@ -18,8 +18,10 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 
 /** What happened to one Binding transaction of a [StunClientMachine]. */
+@InternalStunApi
 public sealed interface StunResult {
     /** The server [server] answered at [at]; [mapped] is the address it saw us at. */
+    @InternalStunApi
     public class Done(
         public val server: PeerKey,
         public val mapped: TransportAddress?,
@@ -27,12 +29,14 @@ public sealed interface StunResult {
     ) : StunResult
 
     /** No answer after Rc requests and the final Rm wait. */
+    @InternalStunApi
     public class TimedOut(
         public val server: PeerKey,
         public val at: Nanos,
     ) : StunResult
 
     /** The network refused the request: [why]. */
+    @InternalStunApi
     public class Refused(
         public val server: PeerKey,
         public val why: DatagramRefusal,
@@ -45,6 +49,7 @@ public sealed interface StunResult {
  * 6.2.1 retransmission on the machine's clock) around socket's host. A reply counts only from the address the request went
  * to (RFC 8489 section 6.3.3 leaves that to the client).
  */
+@InternalStunApi
 public class StunClientMachine internal constructor(
     private val local: PeerKey,
     private val random: Random,
@@ -170,6 +175,7 @@ public class StunClientMachine internal constructor(
 }
 
 /** A STUN server answering Binding requests with the source address it saw (RFC 8489 section 6.3.1). */
+@InternalStunApi
 public class StunServerMachine(
     private val software: String? = null,
     private val integrityKey: (() -> ReadBuffer)? = null,
@@ -215,13 +221,13 @@ public class StunServerMachine(
         on: PeerKey,
         why: DatagramRefusal.PeerRefusal,
         now: Nanos,
-    ) = Unit
+    ): Unit = Unit
 
     override fun onLinkLost(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
-    ) = Unit
+    ): Unit = Unit
 
     override fun onFlush(
         out: DatagramOutlet,

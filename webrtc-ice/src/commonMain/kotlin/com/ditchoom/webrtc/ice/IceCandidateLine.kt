@@ -259,9 +259,11 @@ public object IceCandidateLine {
 @InternalIceApi
 public sealed interface CandidatePrivacy {
     /** Address, related address and foundation exactly as gathered — the behaviour before #88, and the default. */
+    @InternalIceApi
     public data object Disclosed : CandidatePrivacy
 
     /** The candidate as gathered, but for its related address, which is written as the unspecified address and port 0 (RFC 8839 section 5.1). */
+    @InternalIceApi
     public data object RelatedHidden : CandidatePrivacy
 
     /**
@@ -270,6 +272,7 @@ public sealed interface CandidatePrivacy {
      * it behaves as [Redacted], because a reflexive or relayed address hides nothing and no peer could
      * resolve a `.local` for one.
      */
+    @InternalIceApi
     public data class Obfuscated(
         public val name: MdnsHostName,
         public val foundation: Foundation,
@@ -280,6 +283,7 @@ public sealed interface CandidatePrivacy {
      * gathered one and the `raddr` redacted to the unspecified address of its family — what a reflexive or
      * relayed candidate publishes in a session that obfuscates, and what Chrome emits unconditionally.
      */
+    @InternalIceApi
     public data class Redacted(
         public val foundation: Foundation,
     ) : CandidatePrivacy
@@ -299,6 +303,7 @@ public sealed interface CandidateParse {
      * the ICE generation the line claimed it belongs to (RFC 8838 §3.1) — [CandidateGeneration.Untagged]
      * for the great majority of lines, which carry no `ufrag` attribute at all.
      */
+    @InternalIceApi
     public data class Parsed(
         public val candidate: IceCandidate,
         public val generation: CandidateGeneration = CandidateGeneration.Untagged,
@@ -310,6 +315,7 @@ public sealed interface CandidateParse {
      * candidate line unobfuscated — only the address is hidden — so the resolved IP is combined with this
      * [port] and these RFC 8445 fields to form the eventual host candidate.
      */
+    @InternalIceApi
     public data class MdnsHost(
         public val hostname: String,
         public val port: Int,
@@ -320,6 +326,7 @@ public sealed interface CandidateParse {
     ) : CandidateParse
 
     /** The line was malformed, or an unsupported/illegal candidate (e.g. non-UDP, or a `.local` non-host). */
+    @InternalIceApi
     public data object Reject : CandidateParse
 }
 

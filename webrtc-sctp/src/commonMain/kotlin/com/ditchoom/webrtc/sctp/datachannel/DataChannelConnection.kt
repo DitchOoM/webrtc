@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlinx.coroutines.channels.Channel
@@ -25,6 +26,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * shutdown. Whatever it throws, a cancellation included, the message was not sent: [SctpClosedException] when this channel or the
  * association is over or shutting down, [MessageRefusedException] when the peer would not take it.
  */
+@InternalSctpApi
 public class DataChannelConnection internal constructor(
     public val streamId: StreamId,
     public val config: DataChannelConfig,

@@ -7,11 +7,6 @@ import kotlin.test.assertTrue
 
 class SctpTest {
     @Test
-    fun moduleMarkerIsWired() {
-        assertEquals("webrtc-sctp", Sctp.MODULE)
-    }
-
-    @Test
     fun streamIdEnforcesU16Range() {
         assertFailsWith<IllegalArgumentException> { StreamId(70_000) }
     }

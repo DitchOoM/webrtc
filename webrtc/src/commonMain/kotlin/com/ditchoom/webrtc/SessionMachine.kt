@@ -21,6 +21,7 @@ import com.ditchoom.webrtc.ice.GatheringSink
 import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidateLine
 import com.ditchoom.webrtc.ice.IceConnectionState
+import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatherer
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceGeneration
@@ -32,6 +33,7 @@ import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.asNetworkRefusal
@@ -242,6 +244,8 @@ internal class SessionMachine(
         now: Nanos,
     ): GatheringRound {
         gatherer.restart(host, now, generation)
+        candidatesTold = 0
+        tellings = Tellings.Something
         derive()
         return gatherer.round
     }
@@ -298,6 +302,36 @@ internal class SessionMachine(
         derive()
         events.onConcluded(end)
         loop.stop()
+    }
+
+    /** What the peer was told of our addresses. */
+    private sealed interface Tellings {
+        /** At least one candidate, or none was withheld. */
+        data object Something : Tellings
+
+        class Nothing(
+            val why: MdnsDeclineReason,
+        ) : Tellings
+
+        fun reasonOf(ice: IceFailureReason): PeerConnectionFailureReason =
+            when (this) {
+                Something -> PeerConnectionFailureReason.Ice(ice)
+                is Nothing -> PeerConnectionFailureReason.AddressesNotTold(why, ice)
+            }
+    }
+
+    private var tellings: Tellings = Tellings.Something
+    private var candidatesTold = 0
+
+    /** The peer is told a candidate of ours. */
+    fun candidateTold() {
+        candidatesTold++
+        tellings = Tellings.Something
+    }
+
+    /** One is not told, because its address can get no name. */
+    fun candidateWithheld(why: MdnsDeclineReason) {
+        if (candidatesTold == 0) tellings = Tellings.Nothing(why)
     }
 
     // ------------------------------------------------------------------------------------------------ gathering
@@ -396,7 +430,7 @@ internal class SessionMachine(
         val state =
             when {
                 ended is Verdict.Final -> ended.end.state()
-                iceState is IceConnectionState.Failed -> PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(iceState.reason))
+                iceState is IceConnectionState.Failed -> PeerConnectionState.Failed(tellings.reasonOf(iceState.reason))
                 association != Association.Up -> PeerConnectionState.Connecting
                 path is IcePath.Nominated -> PeerConnectionState.Connected(SelectedPath.Known(path.pair))
                 path is IcePath.Restarting -> PeerConnectionState.Restarting(SelectedPath.Known(path.previous))

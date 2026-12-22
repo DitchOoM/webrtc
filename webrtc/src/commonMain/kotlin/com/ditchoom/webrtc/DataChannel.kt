@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
  * the connection is up, while it is and after its end, whichever side opened it and on every platform.
  *
  * ```
- * val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
+ * val chat = pc.createDataChannel("chat")
  * chat.send("hello")                                   // waits until the peer is there
  * val end = chat.receiveEach { message ->              // until the channel is over
  *     if (message is ReceivedMessage.Text) show(message.text)

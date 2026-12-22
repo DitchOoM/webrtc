@@ -47,6 +47,7 @@ internal sealed interface PacketOrigin {
  * that reads as a bug forever after. Naming it now also means Track H adds a *producer* for an existing
  * variant instead of reshaping a sealed hierarchy that public API already depends on.
  */
+@InternalSctpApi
 public sealed interface ChecksumVerdict {
     /**
      * Whether the packet may be processed.
@@ -58,6 +59,7 @@ public sealed interface ChecksumVerdict {
     public val accepted: Boolean
 
     /** The recomputed CRC32c matched the value on the wire. */
+    @InternalSctpApi
     public data object Verified : ChecksumVerdict {
         override val accepted: Boolean get() = true
     }
@@ -70,6 +72,7 @@ public sealed interface ChecksumVerdict {
      * **Nothing produces this yet.** It is declared ahead of its producer deliberately; see the class
      * KDoc.
      */
+    @InternalSctpApi
     public data object AcceptedZero : ChecksumVerdict {
         override val accepted: Boolean get() = true
     }
@@ -79,6 +82,7 @@ public sealed interface ChecksumVerdict {
      * silently** — it is not an error to report to the peer, because a corrupt packet's source address
      * and verification tag are exactly as untrustworthy as its payload.
      */
+    @InternalSctpApi
     public data object Mismatch : ChecksumVerdict {
         override val accepted: Boolean get() = false
     }
@@ -88,6 +92,7 @@ public sealed interface ChecksumVerdict {
      * [Mismatch]: a received packet can never be this, so seeing it means a caller asked a question about
      * a packet that was never on a network.
      */
+    @InternalSctpApi
     public data object NotFromWire : ChecksumVerdict {
         override val accepted: Boolean get() = false
     }

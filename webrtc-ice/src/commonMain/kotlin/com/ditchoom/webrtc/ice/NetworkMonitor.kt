@@ -12,10 +12,16 @@ public value class NetworkId(
 )
 
 /** An address of a local interface; its port says nothing. */
-public data class LocalInterface(
+public class LocalInterface(
     public val networkId: NetworkId,
     public val address: TransportAddress,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is LocalInterface && other.networkId == networkId && other.address == address
+
+    override fun hashCode(): Int = listOf(networkId, address).hashCode()
+
+    override fun toString(): String = "LocalInterface(networkId=$networkId, address=$address)"
+}
 
 /**
  * Which addresses this host has, and when that changes. A change is a **hint**: it brings a consent check forward and may lead the
@@ -51,13 +57,16 @@ public fun IcePath.ridesOneOf(interfaces: List<LocalInterface>): Boolean =
  * carrying our selected pair is gone"*, so a failed probe reported as an empty list would restart ICE on
  * a perfectly healthy session, every time the platform signalled.
  */
+@InternalIceApi
 public sealed interface InterfaceSnapshot {
     /** The OS interface table, as read. May legitimately be empty (a host with every interface down). */
+    @InternalIceApi
     public data class Enumerated(
         public val interfaces: List<LocalInterface>,
     ) : InterfaceSnapshot
 
     /** The table could not be read — see the exhaustive [reason]. Never an empty [Enumerated]. */
+    @InternalIceApi
     public data class Unavailable(
         public val reason: InterfaceEnumerationFailure,
     ) : InterfaceSnapshot
@@ -79,9 +88,15 @@ public sealed interface InterfaceEnumerationFailure {
      * The platform has an enumeration API and this call failed (a `getifaddrs` errno, a JVM
      * `SocketException`). [diagnostic] is prose for a log, never a discriminant — branch on the type.
      */
-    public data class EnumerationFailed(
+    public class EnumerationFailed(
         public val diagnostic: String,
-    ) : InterfaceEnumerationFailure
+    ) : InterfaceEnumerationFailure {
+        override fun equals(other: Any?): Boolean = other is EnumerationFailed && other.diagnostic == diagnostic
+
+        override fun hashCode(): Int = diagnostic.hashCode()
+
+        override fun toString(): String = "EnumerationFailed(diagnostic=$diagnostic)"
+    }
 }
 
 /**
@@ -97,6 +112,7 @@ public sealed interface InterfaceEnumerationFailure {
  * provide. Socket supplies the *trigger* ([InterfaceChangeTrigger.Signalled]); this supplies the
  * addresses. The two halves are why this file exists alongside the dependency rather than instead of it.
  */
+@InternalIceApi
 public fun interface InterfaceEnumerator {
     /** Read the interface table now. Must not throw: a failure is an [InterfaceSnapshot.Unavailable]. */
     public fun enumerate(): InterfaceSnapshot

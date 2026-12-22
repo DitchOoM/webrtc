@@ -1,6 +1,8 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.sdp.AppliedSdpType
+import com.ditchoom.webrtc.sdp.SdpRejectReason
+import com.ditchoom.webrtc.sdp.SdpType
 
 /**
  * A session description as it crosses the application's signalling (W3C `RTCSessionDescription`): what it is, and its SDP text. A rollback
@@ -9,7 +11,7 @@ import com.ditchoom.webrtc.sdp.AppliedSdpType
 public sealed interface Description {
     public val sdp: String
 
-    /** What it is, as a value; its `sdpType.token` is the word a browser uses. */
+    /** What it is, as a value. [typeName] is the word for it. */
     public val type: AppliedSdpType
 
     /** An offer: the first of an exchange. */
@@ -55,6 +57,22 @@ public sealed interface Description {
     }
 
     public companion object {
+        /**
+         * The description a signalling message carries, from its two texts: [type] is `offer`, `answer` or `pranswer`, as in a browser's
+         * `RTCSessionDescription`. [typeName] and [sdp] are the way back.
+         *
+         * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly.UnusableDescription] for any other word. The text itself is read when
+         *   the description is applied.
+         */
+        public fun of(
+            type: String,
+            sdp: String,
+        ): Description {
+            val known =
+                SdpType.fromToken(type)?.let { AppliedSdpType.of(it) } ?: throw unusable(SdpRejectReason.UnknownDescriptionType(type))
+            return of(known, sdp)
+        }
+
         /** The description a signalling message with a type and a text carries. */
         public fun of(
             type: AppliedSdpType,
@@ -67,3 +85,6 @@ public sealed interface Description {
             }
     }
 }
+
+/** `offer`, `answer` or `pranswer`: the word for it in signalling and in a browser. */
+public val Description.typeName: String get() = type.sdpType.token

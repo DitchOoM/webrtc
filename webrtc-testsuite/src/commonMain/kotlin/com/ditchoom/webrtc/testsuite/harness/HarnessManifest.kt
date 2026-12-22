@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.testsuite.harness
 
+import com.ditchoom.webrtc.testsuite.InternalTestsuiteApi
+
 /**
  * The resolved description of a [withWebRtcHarness] scenario topology — the deterministic-vnet analogue
  * of socket's container `/describe` manifest. Where socket's manifest is fetched over HTTP from a
@@ -11,6 +13,7 @@ package com.ditchoom.webrtc.testsuite.harness
  * A consumer never constructs one; it is handed the resolved manifest by
  * [WebRtcHarnessScope.establish] / [WebRtcHarnessConnection.manifest].
  */
+@InternalTestsuiteApi
 public data class HarnessManifest(
     /** The NAT behavior both peers sit behind. */
     public val natType: NatType,

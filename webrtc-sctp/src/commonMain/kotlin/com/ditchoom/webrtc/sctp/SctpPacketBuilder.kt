@@ -10,6 +10,7 @@ import com.ditchoom.buffer.managed
  * — it is computed and placed by [SctpPacket.encode] over the serialized bytes, so a built packet is
  * always emitted with a correct checksum.
  */
+@InternalSctpApi
 public class SctpPacketBuilder(
     private val sourcePort: UShort,
     private val destinationPort: UShort,

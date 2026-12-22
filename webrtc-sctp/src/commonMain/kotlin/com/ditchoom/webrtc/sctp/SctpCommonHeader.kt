@@ -26,12 +26,14 @@ import com.ditchoom.buffer.codec.annotations.ProtocolMessage
  * carries the bytes.
  */
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalSctpApi
 public data class SctpCommonHeader(
     public val sourcePort: UShort,
     public val destinationPort: UShort,
     public val verificationTag: VerificationTag,
     public val checksum: UInt,
 ) {
+    @InternalSctpApi
     public companion object {
         /** Wire size of the common header in bytes (RFC 4960 §3.1). */
         public const val SIZE_BYTES: Int = 12

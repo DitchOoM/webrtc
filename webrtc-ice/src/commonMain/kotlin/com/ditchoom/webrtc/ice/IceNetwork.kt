@@ -31,6 +31,7 @@ import kotlin.time.Duration
  */
 @OptIn(ExperimentalSubclassOptIn::class)
 @SubclassOptInRequired(InternalIceApi::class)
+@InternalIceApi
 public interface IceNetwork {
     /** What one loop opens its ends through and waits on. */
     @InternalIceApi
@@ -93,11 +94,13 @@ public enum class EndFragmentation {
 /** What [LoopNetwork.open] did. */
 @InternalIceApi
 public sealed interface EndOpened {
+    @InternalIceApi
     public class Opened(
         public val local: TransportAddress,
         public val link: DatagramLink,
     ) : EndOpened
 
+    @InternalIceApi
     public class Refused(
         public val why: DatagramRefusal,
     ) : EndOpened
@@ -106,12 +109,14 @@ public sealed interface EndOpened {
 /** What [LoopNetwork.openGroup] did. */
 @InternalIceApi
 public sealed interface GroupOpened {
+    @InternalIceApi
     public class Opened(
         public val local: TransportAddress,
         public val link: DatagramLink,
         public val reach: GroupReach,
     ) : GroupOpened
 
+    @InternalIceApi
     public class Refused(
         public val why: DatagramRefusal,
     ) : GroupOpened
@@ -177,6 +182,7 @@ public interface LoopEnding {
     public fun release()
 
     /** Nothing to say. */
+    @InternalIceApi
     public object AtOnce : LoopEnding {
         override val budget: Duration get() = Duration.ZERO
 

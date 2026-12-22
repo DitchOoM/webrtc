@@ -55,7 +55,11 @@ kotlin {
         compilations.getByName("test").defaultSourceSet.kotlin.srcDir("src/commonSharedTest/kotlin")
     }
 
-    compilerOptions { optIn.add("com.ditchoom.webrtc.ice.InternalIceApi") }
+    compilerOptions {
+        // It drives the parts of the stack one by one, as no application does.
+        optIn.addAll(listOf("Stun", "Sdp", "Dtls", "Ice", "Sctp").map { "com.ditchoom.webrtc.${it.lowercase()}.Internal${it}Api" })
+        optIn.addAll("com.ditchoom.webrtc.InternalWebRtcApi", "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi")
+    }
 
     jvm {
         // The shared harness code is compiled into the jvm main/test compilations too (per-target KSP, as

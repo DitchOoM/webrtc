@@ -50,6 +50,7 @@ public enum class SetupRole(
  * the SDP-line representation only — the DTLS layer owns certificate identity; here it is a pair
  * of text fields interpreted from the attribute value, kept exactly as written for round-trip fidelity.
  */
+@InternalSdpApi
 public data class Fingerprint(
     public val hashFunction: String,
     public val value: String,
@@ -69,6 +70,7 @@ public data class Fingerprint(
  * [TlsIdAttribute]); the constructor is for values already known to be well-formed.
  */
 @JvmInline
+@InternalSdpApi
 public value class TlsId(
     public val value: String,
 ) {
@@ -76,6 +78,7 @@ public value class TlsId(
         require(isWellFormed(value)) { "tls-id must be at least $MIN_LENGTH SDP token characters (RFC 8842 §5.3)" }
     }
 
+    @InternalSdpApi
     public companion object {
         /** RFC 8842 §5.3: `tls-id-value = 20*(token-char)` — at least 20 characters. */
         public const val MIN_LENGTH: Int = 20
@@ -127,16 +130,20 @@ public value class TlsId(
  * - [Malformed] — the line is there but its value does not meet the §5.3 grammar. A **typed reject**, never
  *   a throw (T0 discipline): the raw text rides along as a diagnostic, never as a discriminant.
  */
+@InternalSdpApi
 public sealed interface TlsIdAttribute {
     /** No `a=tls-id` in this section — the peer says nothing about DTLS association identity. */
+    @InternalSdpApi
     public data object Absent : TlsIdAttribute
 
     /** A well-formed `a=tls-id`. */
+    @InternalSdpApi
     public data class Present(
         public val tlsId: TlsId,
     ) : TlsIdAttribute
 
     /** An `a=tls-id` whose value is not `20*(token-char)`; [value] is the verbatim text, a diagnostic only. */
+    @InternalSdpApi
     public data class Malformed(
         public val value: String,
     ) : TlsIdAttribute

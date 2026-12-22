@@ -13,6 +13,7 @@ import kotlin.jvm.JvmInline
  * chunk re-encodes byte-for-byte.
  */
 @JvmInline
+@InternalSctpApi
 public value class DataChunkFlags(
     public val raw: UByte,
 ) {
@@ -31,6 +32,7 @@ public value class DataChunkFlags(
     /** True when both `B` and `E` are set — the chunk carries a complete, unfragmented user message. */
     public val unfragmented: Boolean get() = beginning && ending
 
+    @InternalSctpApi
     public companion object {
         private const val E_BIT = 0x01
         private const val B_BIT = 0x02
@@ -67,6 +69,7 @@ private const val PAD_ALIGNMENT = 4
  * chunk length can express. Zero is legal and is a 4-byte chunk that says nothing — the degenerate probe.
  */
 @JvmInline
+@InternalSctpApi
 public value class PadBytes(
     public val value: Int,
 ) {
@@ -77,12 +80,14 @@ public value class PadBytes(
 }
 
 /** One Gap Ack Block of a SACK (RFC 4960 §3.3.4): TSN offsets relative to the Cumulative TSN Ack. */
+@InternalSctpApi
 public data class GapAckBlock(
     public val start: UShort,
     public val end: UShort,
 )
 
 /** One `(stream, ssn)` entry of a FORWARD-TSN chunk (RFC 3758 §3.2). */
+@InternalSctpApi
 public data class ForwardTsnStream(
     public val streamId: StreamId,
     public val streamSequenceNumber: StreamSequenceNumber,
@@ -101,6 +106,7 @@ public data class ForwardTsnStream(
  * byte-for-byte; reserved flag bits on the flagless chunks are canonicalized to zero (RFC 4960: a
  * sender sets them to 0).
  */
+@InternalSctpApi
 public sealed interface SctpChunk {
     /** The chunk type octet (RFC 4960 §3.2). */
     public val type: SctpChunkType
@@ -115,6 +121,7 @@ public sealed interface SctpChunk {
     public fun writeValue(dest: WriteBuffer)
 
     /** DATA (type 0, RFC 4960 §3.3.1) — a fragment of a user message with its ordering + PPID. */
+    @InternalSctpApi
     public data class Data(
         public val flags: DataChunkFlags,
         public val tsn: Tsn,
@@ -137,6 +144,7 @@ public sealed interface SctpChunk {
     }
 
     /** INIT (type 1, RFC 4960 §3.3.2) — the first handshake chunk with its variable parameters. */
+    @InternalSctpApi
     public data class Init(
         public val initiateTag: VerificationTag,
         public val advertisedReceiverWindow: UInt,
@@ -149,7 +157,7 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = 0u
         override val valueSize: Int get() = INIT_FIXED_BYTES + tlvWireSize(parameters.map { it.paddedValue.remaining() })
 
-        override fun writeValue(dest: WriteBuffer) =
+        override fun writeValue(dest: WriteBuffer): Unit =
             writeInitFixedAndParams(dest, initiateTag, advertisedReceiverWindow, outboundStreams, inboundStreams, initialTsn, parameters)
 
         /** Whether this INIT advertised Forward-TSN support (RFC 3758 §3.1). */
@@ -157,6 +165,7 @@ public sealed interface SctpChunk {
     }
 
     /** INIT-ACK (type 2, RFC 4960 §3.3.3) — same body shape as INIT; carries the State Cookie parameter. */
+    @InternalSctpApi
     public data class InitAck(
         public val initiateTag: VerificationTag,
         public val advertisedReceiverWindow: UInt,
@@ -169,7 +178,7 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = 0u
         override val valueSize: Int get() = INIT_FIXED_BYTES + tlvWireSize(parameters.map { it.paddedValue.remaining() })
 
-        override fun writeValue(dest: WriteBuffer) =
+        override fun writeValue(dest: WriteBuffer): Unit =
             writeInitFixedAndParams(dest, initiateTag, advertisedReceiverWindow, outboundStreams, inboundStreams, initialTsn, parameters)
 
         /** The State Cookie parameter (RFC 4960 §3.3.3.1) an INIT-ACK must carry, or null if absent. */
@@ -177,6 +186,7 @@ public sealed interface SctpChunk {
     }
 
     /** SACK (type 3, RFC 4960 §3.3.4) — cumulative ack + gap-ack blocks + duplicate TSNs. */
+    @InternalSctpApi
     public data class Sack(
         public val cumulativeTsnAck: Tsn,
         public val advertisedReceiverWindow: UInt,
@@ -201,6 +211,7 @@ public sealed interface SctpChunk {
     }
 
     /** HEARTBEAT (type 4, RFC 4960 §3.3.5) — carries the opaque Heartbeat Info parameter to echo. */
+    @InternalSctpApi
     public data class Heartbeat(
         public val info: SctpParameter,
     ) : SctpChunk {
@@ -208,10 +219,11 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = 0u
         override val valueSize: Int get() = TLV_HEADER_BYTES + info.paddedValue.remaining()
 
-        override fun writeValue(dest: WriteBuffer) = writeParameter(dest, info)
+        override fun writeValue(dest: WriteBuffer): Unit = writeParameter(dest, info)
     }
 
     /** HEARTBEAT-ACK (type 5, RFC 4960 §3.3.6) — echoes the HEARTBEAT's Heartbeat Info parameter. */
+    @InternalSctpApi
     public data class HeartbeatAck(
         public val info: SctpParameter,
     ) : SctpChunk {
@@ -219,10 +231,11 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = 0u
         override val valueSize: Int get() = TLV_HEADER_BYTES + info.paddedValue.remaining()
 
-        override fun writeValue(dest: WriteBuffer) = writeParameter(dest, info)
+        override fun writeValue(dest: WriteBuffer): Unit = writeParameter(dest, info)
     }
 
     /** ABORT (type 6, RFC 4960 §3.3.7) — teardown with zero or more error causes; the `T` bit. */
+    @InternalSctpApi
     public data class Abort(
         public val verificationTagReflected: Boolean,
         public val causes: List<SctpErrorCause>,
@@ -237,6 +250,7 @@ public sealed interface SctpChunk {
     }
 
     /** SHUTDOWN (type 7, RFC 4960 §3.3.8) — begins graceful teardown with the cumulative TSN ack. */
+    @InternalSctpApi
     public data class Shutdown(
         public val cumulativeTsnAck: Tsn,
     ) : SctpChunk {
@@ -250,6 +264,7 @@ public sealed interface SctpChunk {
     }
 
     /** SHUTDOWN-ACK (type 8, RFC 4960 §3.3.9) — acknowledges a SHUTDOWN; no body. */
+    @InternalSctpApi
     public data object ShutdownAck : SctpChunk {
         override val type: SctpChunkType get() = SctpChunkType.ShutdownAck
         override val flagsByte: UByte get() = 0u
@@ -259,6 +274,7 @@ public sealed interface SctpChunk {
     }
 
     /** ERROR (type 9, RFC 4960 §3.3.10) — operational error report carrying error causes. */
+    @InternalSctpApi
     public data class Error(
         public val causes: List<SctpErrorCause>,
     ) : SctpChunk {
@@ -272,6 +288,7 @@ public sealed interface SctpChunk {
     }
 
     /** COOKIE-ECHO (type 10, RFC 4960 §3.3.11) — echoes the opaque State Cookie back to the peer. */
+    @InternalSctpApi
     public data class CookieEcho(
         public val cookie: ReadBuffer,
     ) : SctpChunk {
@@ -279,10 +296,11 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = 0u
         override val valueSize: Int get() = cookie.remaining()
 
-        override fun writeValue(dest: WriteBuffer) = writeView(dest, cookie)
+        override fun writeValue(dest: WriteBuffer): Unit = writeView(dest, cookie)
     }
 
     /** COOKIE-ACK (type 11, RFC 4960 §3.3.12) — completes the four-way handshake; no body. */
+    @InternalSctpApi
     public data object CookieAck : SctpChunk {
         override val type: SctpChunkType get() = SctpChunkType.CookieAck
         override val flagsByte: UByte get() = 0u
@@ -292,6 +310,7 @@ public sealed interface SctpChunk {
     }
 
     /** SHUTDOWN-COMPLETE (type 14, RFC 4960 §3.3.13) — final teardown chunk; the `T` bit, no body. */
+    @InternalSctpApi
     public data class ShutdownComplete(
         public val verificationTagReflected: Boolean,
     ) : SctpChunk {
@@ -311,6 +330,7 @@ public sealed interface SctpChunk {
      * byte-for-byte even when it carries a parameter this codec does not interpret. Read the typed
      * view with [reConfigParameters] / [SctpParameter.asReConfigParameter].
      */
+    @InternalSctpApi
     public data class ReConfig(
         public val parameters: List<SctpParameter>,
     ) : SctpChunk {
@@ -336,6 +356,7 @@ public sealed interface SctpChunk {
             for (p in parameters) writeParameter(dest, p)
         }
 
+        @InternalSctpApi
         public companion object {
             /** Builds a RE-CONFIG from typed parameters (RFC 6525 §3.1 allows one or two). */
             public fun of(vararg parameters: ReConfigParameter): ReConfig = ReConfig(parameters.map { it.toParameter() })
@@ -355,6 +376,7 @@ public sealed interface SctpChunk {
      * process the rest of the packet is also what RFC 4960 §3.2 prescribes — which is precisely how a
      * *peer* that has never heard of RFC 4820 still answers our probe.
      */
+    @InternalSctpApi
     public data class Pad(
         public val padding: PadBytes,
     ) : SctpChunk {
@@ -370,6 +392,7 @@ public sealed interface SctpChunk {
     }
 
     /** FORWARD-TSN (type 192, RFC 3758 §3.2) — advances the cumulative TSN past abandoned messages. */
+    @InternalSctpApi
     public data class ForwardTsn(
         public val newCumulativeTsn: Tsn,
         public val streams: List<ForwardTsnStream>,
@@ -392,6 +415,7 @@ public sealed interface SctpChunk {
      * compatibility). Carries the raw [type], [flags], and a zero-copy [value] view; re-encodes exactly.
      * A receiver consults [SctpChunkType.unrecognizedAction] to decide what to do with it.
      */
+    @InternalSctpApi
     public data class Unrecognized(
         override val type: SctpChunkType,
         public val flags: UByte,
@@ -400,9 +424,10 @@ public sealed interface SctpChunk {
         override val flagsByte: UByte get() = flags
         override val valueSize: Int get() = value.remaining()
 
-        override fun writeValue(dest: WriteBuffer) = writeView(dest, value)
+        override fun writeValue(dest: WriteBuffer): Unit = writeView(dest, value)
     }
 
+    @InternalSctpApi
     public companion object {
         private const val DATA_FIXED_BYTES = 12 // TSN(4) + stream id(2) + SSN(2) + PPID(4)
         private const val INIT_FIXED_BYTES = 16 // initiate tag(4) + a_rwnd(4) + out streams(2) + in streams(2) + initial TSN(4)

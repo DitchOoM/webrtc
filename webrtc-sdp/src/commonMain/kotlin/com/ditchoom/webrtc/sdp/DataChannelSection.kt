@@ -18,8 +18,10 @@ package com.ditchoom.webrtc.sdp
  * caller has to handle (a peer negotiating media only), and a `?:` at each call site is where a default
  * gets invented locally and inconsistently.
  */
+@InternalSdpApi
 public sealed interface DataChannelSection {
     /** The `m=application … webrtc-datachannel` section (RFC 8841 §4) this description carries. */
+    @InternalSdpApi
     public data class Present(
         public val media: MediaDescription,
     ) : DataChannelSection
@@ -29,6 +31,7 @@ public sealed interface DataChannelSection {
      * *omits* an attribute: nothing here made any statement about SCTP at all, so RFC 8831 §6.6's
      * assumed default does not apply — there is no association for it to be a default of.
      */
+    @InternalSdpApi
     public data object Absent : DataChannelSection
 }
 
@@ -41,6 +44,7 @@ public sealed interface DataChannelSection {
  * first such section wins if a description somehow carries two, matching every other reader in this
  * module; a description with two SCTP associations is not something JSEP produces.
  */
+@InternalSdpApi
 public fun SessionDescription.dataChannelSection(): DataChannelSection {
     val media = mediaDescriptions.firstOrNull { it.mediaLine()?.isDataChannel == true }
     return if (media == null) DataChannelSection.Absent else DataChannelSection.Present(media)

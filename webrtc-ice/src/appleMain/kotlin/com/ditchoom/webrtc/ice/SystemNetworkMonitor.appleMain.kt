@@ -41,6 +41,7 @@ import platform.posix.sockaddr_in6
  * the convention plugin), so it is compiled — and its `nativeTest` fixture, `PosixInterfaceEnumeratorTest`,
  * is run — by the `build-apple` CI job, never on a Linux developer machine.
  */
+@InternalIceApi
 public actual fun systemInterfaceEnumerator(): InterfaceEnumerator = PosixInterfaceEnumerator
 
 internal object PosixInterfaceEnumerator : InterfaceEnumerator {

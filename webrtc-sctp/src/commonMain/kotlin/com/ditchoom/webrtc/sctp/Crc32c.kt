@@ -25,6 +25,7 @@ import com.ditchoom.buffer.managed
  * Appendix B): [SctpPacket] owns that field placement and the "checksum region is zeroed while
  * computing" rule; this file owns only the arithmetic.
  */
+@InternalSctpApi
 public object Crc32c {
     /** Castagnoli polynomial in reversed (LSB-first) bit order — the reflected form the table walk uses. */
     private const val REVERSED_POLYNOMIAL: Int = 0x82F63B78.toInt()

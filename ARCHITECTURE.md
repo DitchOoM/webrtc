@@ -28,9 +28,8 @@ here the protocol cores are **ours**, which is what buys §5.1.
 ### 1.1 The browser exception
 
 A browser page has no raw UDP. That is physics, not an API gap, so it is the one place we wrap rather
-than reimplement: `peerConnectionSupport()` returns a `BrowserDelegated` value whose `create()` is
-backed by the platform's own `RTCPeerConnection`. The result implements the same `RtcPeerConnection`
-interface as the native stack, so everything above the branch is shared code.
+than reimplement: there `webRtc()` makes connections that are the page's own `RTCPeerConnection`s. They
+implement the same `RtcPeerConnection` interface as the native stack, so there is no branch in an application.
 
 The same constraint shapes the dependency graph: the sans-io cores are `commonMain` with no socket
 dependency at all, so `webrtc-stun`, `webrtc-sdp`, and the ICE/SCTP/DTLS cores compile and run
@@ -39,8 +38,7 @@ everywhere — browsers included — and only the platform-edge actuals (§4) ar
 ## 2. Scope
 
 Data channels: ICE + DTLS + SCTP + DCEP + JSEP/SDP. That is the part of WebRTC with no codec or
-hardware dependency, and it slots into the existing `StreamMux`/`MultiplexingTransport` world, so
-MQTT/RPC/codec consumers ride a peer-to-peer data channel with no new API.
+hardware dependency.
 
 Media (RTP/RTCP/SRTP) is a later phase: packetization and crypto would be pure common Kotlin over
 `buffer-crypto`, while codec encode/decode stays platform-native and outside this library permanently.
@@ -73,18 +71,16 @@ change-trigger halves of `systemNetworkMonitor()`.
 - `RtcPeerConnection` is a **Layer-2 session**: `establish` is signaling-shaped, not host:port-shaped,
   so WebRTC is only ever a session type and never pretends to be a `Transport.connect(host, port)` —
   that would lie about addressing.
-- A data channel **is** a buffer-flow `Connection<DataChannelPayload>`. Anything written against
-  `StreamMux`-style mux code runs over WebRTC unchanged, once it names the message kind: a payload is
-  `Text` or `Binary`, which is the distinction RFC 8831 §6.6 draws on the wire (PPID 51 vs 53) and the
-  one a browser peer sees as `String` vs `ArrayBuffer` on `event.data`. `Binary` carries the buffer
-  itself and is never copied; `Text` carries characters, so a message claiming to be a string cannot
-  hold bytes that are not valid UTF-8.
-- Capability by type, no stubs: `peerConnectionSupport()` is sealed, so the browser/native branch is
-  exhaustive at compile time and there is no runtime "unsupported operation" for a statically
-  impossible call.
-- **One thrown vocabulary.** Everything maps into socket's `SocketException` hierarchy with exhaustive
-  sealed causes — `IceFailureReason.NoCandidatePairs`, `.ConsentExpired`, and so on. Strings are
-  diagnostics, never discriminants.
+- A data channel is one type on every platform, `DataChannel`, before the connection is up, while it is and after. A message
+  is `Text` or `Binary`, the distinction RFC 8831 §6.6 draws on the wire (PPID 51 vs 53) and the one a browser peer sees as
+  `String` vs `ArrayBuffer` on `event.data`. A received one is lent for the length of a block; `copy()` keeps it.
+- Capability by type, no stubs: `webRtc()` answers `Available` or `Unavailable(why)`, so a platform without WebRTC is known
+  before anything is built on it, and there is no runtime "unsupported operation".
+- What an application uses has no marker. What the modules share is marked (`InternalIceApi` and its like), takes an opt-in and
+  is in no ABI dump; `webrtc-samples` opts in to nothing, so it fails to compile when something an application needs is marked.
+- **One thrown vocabulary.** `WebRtcException`, whose sealed `kind` says whose matter it is: used wrongly, the network, the
+  peer, closed here, or a fault of this library. The typed reasons (`IceFailureReason.NoCandidatePairs` and so on) are in it.
+  Strings are diagnostics, never discriminants.
 - Non-fatal observations that are not lifecycle states get their own stream, `diagnostics`, rather than
   being folded into `PeerConnectionState` — a session that dropped a peer's malformed candidate is
   still genuinely `Connected`, and making "connected" mean two things would cost more than it saves.
@@ -283,10 +279,10 @@ about the private network. We resolve a peer's names **and** publish our own, be
 the clear would make a page using this library strictly less private than the same page using
 `RTCPeerConnection`.
 
-What a session does is a choice with three names, `HostNames` in `nativePeerConnection(…)`:
+What a session does is a choice with three names, `HostNames` in `ownStack { }`:
 
 - **`Published`, the default**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
-  without a name is left out and reported, never told instead.
+  without a name is left out and reported, never told instead; a session that failed with none told says that (`AddressesNotTold`).
 - **`ResolvedOnly`**: the peer is told this host's addresses; its own names are looked up.
 - **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
 
@@ -340,5 +336,5 @@ connectivity substrate — gather once, punch once, demux the established path. 
 cannot participate.
 
 Sockets are therefore a parameter everywhere: a session opens its ends through an `IceNetwork` and names no socket type. `UdpIceNetwork`
-is the operating system's and the default of `nativePeerConnection(…)`; the tests use a virtual one; one that hands out ends of a socket
+is the operating system's, one for all sessions of a `WebRtc`; the tests use a virtual one; one that hands out ends of a socket
 shared with QUIC-P2P is a third implementation of the same interface.

@@ -1,17 +1,22 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** How an association ended. */
+@InternalSctpApi
 public sealed interface AssociationEnd {
     /** One of the two shut it down (RFC 4960 section 9.2), and everything that was sent before had arrived. */
+    @InternalSctpApi
     public data object InOrder : AssociationEnd
 
     /** What carried it is gone, without a shutdown. */
+    @InternalSctpApi
     public data object LinkLost : AssociationEnd
 
     /** It failed, for [reason]. */
+    @InternalSctpApi
     public class Failed(
         public val reason: SctpFailureReason,
     ) : AssociationEnd {
@@ -24,14 +29,18 @@ public sealed interface AssociationEnd {
 }
 
 /** How a data channel ended. */
+@InternalSctpApi
 public sealed interface ChannelEnding {
     /** [DataChannelConnection.close]. */
+    @InternalSctpApi
     public data object ClosedHere : ChannelEnding
 
     /** The peer has reset its stream (RFC 8831 section 6.7), after everything it had sent on it. */
+    @InternalSctpApi
     public data object ClosedByPeer : ChannelEnding
 
     /** It never opened. */
+    @InternalSctpApi
     public class Refused(
         public val refusal: DataChannelOpenRefusal,
     ) : ChannelEnding {
@@ -43,6 +52,7 @@ public sealed interface ChannelEnding {
     }
 
     /** Nobody closed it: its association ended under it. */
+    @InternalSctpApi
     public class AssociationOver(
         public val end: AssociationEnd,
     ) : ChannelEnding {
@@ -55,6 +65,7 @@ public sealed interface ChannelEnding {
 }
 
 /** Hears what becomes of one data channel, on the machine's loop except where said. It must not block. */
+@InternalSctpApi
 public interface ChannelListener {
     /** Where the machine writes how much the channel has queued. */
     public val bufferedAmount: MutableStateFlow<BufferedAmount>
@@ -69,6 +80,7 @@ public interface ChannelListener {
 }
 
 /** Hears of the channels the peer opens, on the machine's loop. It must not block. */
+@InternalSctpApi
 public interface ChannelArrivals {
     /** The peer opens a channel. The answer hears of it from now on, and of its opening next. */
     public fun onChannel(config: DataChannelConfig): ChannelListener
@@ -78,6 +90,7 @@ public interface ChannelArrivals {
 }
 
 /** What a send throws whose channel or association is over: nothing of the message was sent. */
+@InternalSctpApi
 public class SctpClosedException(
     public val ending: ChannelEnding,
     cause: Throwable? = null,

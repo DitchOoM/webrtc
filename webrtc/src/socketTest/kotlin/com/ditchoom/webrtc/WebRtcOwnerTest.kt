@@ -1,0 +1,77 @@
+package com.ditchoom.webrtc
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** What an application gets from [webRtc], over this platform's own sockets. The watchdog only ends a test that hangs. */
+class WebRtcOwnerTest {
+    private fun check(test: suspend (CoroutineScope) -> Unit) =
+        runBlocking {
+            withTimeout(60.seconds) {
+                val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
+                test(scope)
+                scope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+
+    private fun make(scope: CoroutineScope): WebRtc =
+        assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { hostNames = HostNames.ResolvedOnly } }).webRtc
+
+    @Test
+    fun closing_ends_every_connection_started_or_not_and_leaves_the_scope_alone() =
+        check { scope ->
+            val webRtc = make(scope)
+            val untouched = webRtc.peerConnection()
+            val offering = webRtc.peerConnection()
+            offering.createDataChannel("chat")
+            offering.setLocalDescription()
+            webRtc.close()
+            assertEquals(PeerConnectionState.Closed.Here, untouched.connectionState.value)
+            assertEquals(PeerConnectionState.Closed.Here, offering.connectionState.value)
+            assertTrue(scope.isActive)
+            webRtc.close()
+            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.ClosedHere, assertFailsWith<WebRtcException> { webRtc.peerConnection() }.kind)
+        }
+
+    @Test
+    fun cancelling_the_scope_ends_a_connection_that_never_began() =
+        check { scope ->
+            val own = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+            val pc = make(own).peerConnection()
+            own.coroutineContext.job.cancelAndJoin()
+            assertEquals(PeerConnectionState.Closed.Here, pc.connectionState.value)
+        }
+
+    /** The one that is closed by itself leaves nothing behind in the owner, and the others go on. */
+    @Test
+    fun one_connection_ends_without_the_others() =
+        check { scope ->
+            val webRtc = make(scope)
+            val alice = webRtc.peerConnection()
+            val bob = webRtc.peerConnection()
+            webRtc.peerConnection().close()
+            scope.launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate) }
+            scope.launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate) }
+            val chat = alice.createDataChannel("chat")
+            bob.setRemoteDescription(alice.setLocalDescription())
+            alice.setRemoteDescription(bob.setLocalDescription())
+            chat.send("hello")
+            assertEquals("hello", bob.incomingDataChannels.receive().nextText())
+            alice.close()
+            assertEquals(PeerConnectionState.Closed.ByPeer, bob.connectionState.first { it is PeerConnectionState.Closed })
+            webRtc.close()
+        }
+}

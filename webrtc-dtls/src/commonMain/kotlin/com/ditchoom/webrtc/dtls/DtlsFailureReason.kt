@@ -14,20 +14,20 @@ package com.ditchoom.webrtc.dtls
  */
 public sealed interface DtlsFailureReason {
     /** *(engine)* The handshake did not complete — a fatal alert, bad flight, or version/cipher mismatch. */
-    public object HandshakeFailure : DtlsFailureReason
+    public data object HandshakeFailure : DtlsFailureReason
 
     /** *(driver)* The handshake did not complete within its budget (`DtlsConfig.handshakeTimeout`). */
-    public object HandshakeTimeout : DtlsFailureReason
+    public data object HandshakeTimeout : DtlsFailureReason
 
     /** *(engine)* The peer completed the handshake but presented no certificate to fingerprint (RFC 8827). */
-    public object PeerCertificateMissing : DtlsFailureReason
+    public data object PeerCertificateMissing : DtlsFailureReason
 
     /**
      * *(driver)* The peer's certificate did not match the `a=fingerprint` its SDP advertised (RFC 8122).
      * The signaling channel and the data path are bound by that digest, so a mismatch is an attack or a
      * mis-signaled session — never recoverable, always fatal to the connection.
      */
-    public object FingerprintMismatch : DtlsFailureReason
+    public data object FingerprintMismatch : DtlsFailureReason
 
     /**
      * *(driver)* A renegotiation asked us to flip DTLS roles. Per RFC 8842 §5.5 an endpoint that does not
@@ -37,7 +37,7 @@ public sealed interface DtlsFailureReason {
      * opposite of the role we already resolved is therefore asking for a fresh association, which we do
      * not support. Refused with a reason rather than silently ignored and left to hang.
      */
-    public object RoleChangeOnRenegotiation : DtlsFailureReason
+    public data object RoleChangeOnRenegotiation : DtlsFailureReason
 
     /**
      * *(driver)* A renegotiation asked for a **new** DTLS association outright: the peer's `a=tls-id`
@@ -52,10 +52,10 @@ public sealed interface DtlsFailureReason {
      * the attribute is optional) can never produce this: continuity is then read off the unchanged
      * `a=fingerprint`, exactly as before.
      */
-    public object NewAssociationRequested : DtlsFailureReason
+    public data object NewAssociationRequested : DtlsFailureReason
 
     /** *(engine)* A record-layer error after the handshake (decrypt failure / malformed record). */
-    public object RecordLayerError : DtlsFailureReason
+    public data object RecordLayerError : DtlsFailureReason
 
     /**
      * *(engine)* A TLS 1.3 downgrade was detected: our 1.3-capable client offered DTLS 1.3 but received a
@@ -63,7 +63,7 @@ public sealed interface DtlsFailureReason {
      * (`DOWNGRD\x01` / `DOWNGRD\x00`). A conformant 1.3-capable server sets that sentinel when it negotiates
      * down, so its presence after we offered 1.3 means an active attacker stripped our 1.3 offer — fatal.
      */
-    public object DowngradeDetected : DtlsFailureReason
+    public data object DowngradeDetected : DtlsFailureReason
 
     /**
      * *(engine)* This platform cannot run the handshake. Only **js/wasmJs** ever report it, and only for
@@ -71,21 +71,28 @@ public sealed interface DtlsFailureReason {
      * agreement there is WebCrypto, which is suspend-only. Every non-browser target has the pure-Kotlin
      * engine in `commonMain`, so none of them can produce this.
      *
-     * In a browser it is unreachable by construction — `peerConnectionSupport()` delegates to
+     * In a browser it is unreachable by construction — `webRtc()` delegates to
      * `RTCPeerConnection` and the engine is never driven. Under **Node** it is reachable, and it is the
      * concrete reason a Node session cannot establish: there is no `RTCPeerConnection` to delegate to,
      * so the native path runs and stops here. (Node's own `crypto.createECDH()` is synchronous, so this
      * is closable upstream rather than a platform limit.)
      */
-    public object BackendUnavailable : DtlsFailureReason
+    public data object BackendUnavailable : DtlsFailureReason
 
     /** *(engine)* An unexpected backend/library failure; [diagnostic] is a non-discriminant human aid. */
-    public data class Internal(
-        val diagnostic: String,
-    ) : DtlsFailureReason
+    public class Internal(
+        public val diagnostic: String,
+    ) : DtlsFailureReason {
+        override fun equals(other: Any?): Boolean = other is Internal && other.diagnostic == diagnostic
+
+        override fun hashCode(): Int = diagnostic.hashCode()
+
+        override fun toString(): String = "Internal(diagnostic=$diagnostic)"
+    }
 }
 
 /** Thrown when a DTLS backend cannot be constructed or driven; carries a typed [reason]. */
+@InternalDtlsApi
 public class DtlsException(
     public val reason: DtlsFailureReason,
     message: String? = null,

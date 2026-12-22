@@ -29,6 +29,7 @@ public sealed interface InterfaceChangeTrigger {
      * on collection and unregisters when the collector is cancelled, so teardown rides structured
      * cancellation rather than a `close()` a caller can forget.
      */
+    @InternalIceApi
     public data class Signalled(
         public val signals: Flow<Unit>,
     ) : InterfaceChangeTrigger
@@ -39,6 +40,7 @@ public sealed interface InterfaceChangeTrigger {
      * *here* is what makes that possible without a second derivation, since this is the one value that
      * already knows.
      */
+    @InternalIceApi
     public data class Polled(
         public val interval: Duration,
         public val reason: ReactivityDegradation,
@@ -98,6 +100,7 @@ public sealed interface ReactivityDegradation {
  * and that is invisible from here by design. Never claiming *signalled* where we are in fact polling is
  * the property that must hold; naming the concrete mechanism is a bonus we decline to buy at that price.
  */
+@InternalIceApi
 public sealed interface InterfaceChangeDetection {
     /**
      * A platform monitor signals us and **we never poll**. Note this describes *our* side of the seam:
@@ -106,9 +109,11 @@ public sealed interface InterfaceChangeDetection {
      * we are signalled by its poller. So this promises "we do not poll", not "the OS pushes"; the latter
      * is socket's to state, and it does not yet expose it.
      */
+    @InternalIceApi
     public data object PlatformSignalled : InterfaceChangeDetection
 
     /** No platform monitor is available here at all — this monitor re-reads every [interval] itself. */
+    @InternalIceApi
     public data class Polled(
         public val interval: Duration,
     ) : InterfaceChangeDetection
@@ -181,6 +186,7 @@ internal fun <M> platformMonitorSignals(
  * platform and cancelling it is what unregisters; this is built for the one collector a session has
  * ([IceRestartPolicy.OnNetworkChange] collects it once).
  */
+@InternalIceApi
 public class SystemNetworkMonitor
     @InternalIceApi
     constructor(
@@ -329,13 +335,19 @@ public sealed interface NetworkMonitorSupport {
      * is answered by the trigger and can change with a `Context` install or a JDK upgrade.
      */
     public sealed interface Available : NetworkMonitorSupport {
-        public val monitor: SystemNetworkMonitor
+        public val monitor: NetworkMonitor
     }
 
     /** Fully reactive: a platform signal drives [monitor] and it never polls. */
-    public data class Watching(
-        override val monitor: SystemNetworkMonitor,
-    ) : Available
+    public class Watching(
+        override val monitor: NetworkMonitor,
+    ) : Available {
+        override fun equals(other: Any?): Boolean = other is Watching && other.monitor == monitor
+
+        override fun hashCode(): Int = monitor.hashCode()
+
+        override fun toString(): String = "Watching(monitor=$monitor)"
+    }
 
     /**
      * [monitor] works, but nothing pushes to it here, so it re-reads the interface table on a timer. The
@@ -345,15 +357,27 @@ public sealed interface NetworkMonitorSupport {
      * [IceRestartPolicy.OnNetworkChange]. The interval is deliberately not duplicated onto this state;
      * [SystemNetworkMonitor.detection] carries it, and is the single place it is stated.
      */
-    public data class Degraded(
-        override val monitor: SystemNetworkMonitor,
+    public class Degraded(
+        override val monitor: NetworkMonitor,
         public val reason: ReactivityDegradation,
-    ) : Available
+    ) : Available {
+        override fun equals(other: Any?): Boolean = other is Degraded && other.monitor == monitor && other.reason == reason
+
+        override fun hashCode(): Int = listOf(monitor, reason).hashCode()
+
+        override fun toString(): String = "Degraded(monitor=$monitor, reason=$reason)"
+    }
 
     /** This platform cannot watch interfaces — see the typed [reason]. Automatic restart is off. */
-    public data class Unavailable(
+    public class Unavailable(
         public val reason: InterfaceEnumerationFailure,
-    ) : NetworkMonitorSupport
+    ) : NetworkMonitorSupport {
+        override fun equals(other: Any?): Boolean = other is Unavailable && other.reason == reason
+
+        override fun hashCode(): Int = reason.hashCode()
+
+        override fun toString(): String = "Unavailable(reason=$reason)"
+    }
 }
 
 /**
@@ -361,6 +385,7 @@ public sealed interface NetworkMonitorSupport {
  * surfaces as a burst of callbacks; this collapses them into a single enumeration. Tens of milliseconds
  * — long enough to absorb a burst, far too short to be a polling interval in disguise.
  */
+@InternalIceApi
 public val DEFAULT_COALESCE_WINDOW: Duration = 20.milliseconds
 
 /**
@@ -369,6 +394,7 @@ public val DEFAULT_COALESCE_WINDOW: Duration = 20.milliseconds
  * consent lifetime, so a flip is noticed while the old path is still nominally alive. Where a signal
  * exists this is unused, and detection latency is the platform's rather than this number's.
  */
+@InternalIceApi
 public val DEFAULT_INTERFACE_POLL_INTERVAL: Duration = 5.seconds
 
 /**

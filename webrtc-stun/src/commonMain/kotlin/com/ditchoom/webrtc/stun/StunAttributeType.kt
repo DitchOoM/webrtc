@@ -9,6 +9,7 @@ import kotlin.jvm.JvmInline
  * unprocessable — versus **comprehension-optional** (0x8000–0xFFFF) — an unknown one is skipped.
  */
 @JvmInline
+@InternalStunApi
 public value class StunAttributeType(
     public val value: UShort,
 ) {
@@ -16,6 +17,7 @@ public value class StunAttributeType(
     public val isComprehensionRequired: Boolean
         get() = value < COMPREHENSION_OPTIONAL_BASE
 
+    @InternalStunApi
     public companion object {
         private const val COMPREHENSION_OPTIONAL_BASE: UShort = 0x8000u
 

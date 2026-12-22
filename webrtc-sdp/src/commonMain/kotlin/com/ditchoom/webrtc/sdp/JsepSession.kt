@@ -21,10 +21,13 @@ public enum class DescriptionEndpoint {
  * type should never have permitted. Neither is constructible now: an `Apply` carries an [AppliedSdpType]
  * (never rollback) and a non-null description, and a `Rollback` carries nothing because it needs nothing.
  */
+@InternalSdpApi
 public sealed interface JsepEvent {
     /** Set the **local** description: apply one, or roll the pending offer back (RFC 9429 §4.1.10.2). */
+    @InternalSdpApi
     public sealed interface SetLocalDescription : JsepEvent {
         /** Apply a local offer/answer/provisional answer. */
+        @InternalSdpApi
         public data class Apply(
             public val type: AppliedSdpType,
             public val description: SessionDescription,
@@ -34,38 +37,46 @@ public sealed interface JsepEvent {
          * Discard the pending offer, whichever side made it, and restore the last stable pair: the effect is the same through either call
          * (RFC 9429 §5.7). Carries no description.
          */
+        @InternalSdpApi
         public data object Rollback : SetLocalDescription
     }
 
     /** Set the **remote** description: apply one, or roll the pending offer back. */
+    @InternalSdpApi
     public sealed interface SetRemoteDescription : JsepEvent {
         /** Apply a remote offer/answer/provisional answer. */
+        @InternalSdpApi
         public data class Apply(
             public val type: AppliedSdpType,
             public val description: SessionDescription,
         ) : SetRemoteDescription
 
         /** The same as [SetLocalDescription.Rollback]. */
+        @InternalSdpApi
         public data object Rollback : SetRemoteDescription
     }
 
     /** Close the session — every subsequent description event is rejected [JsepError.SessionClosed]. */
+    @InternalSdpApi
     public data object Close : JsepEvent
 }
 
 /** A side effect / observation emitted from [JsepSession.handle]. */
+@InternalSdpApi
 public sealed interface JsepOutput {
     /**
      * A description was accepted and is now the effective local/remote description. Its [type] is an
      * [AppliedSdpType]: a rollback applies nothing, so this output is never emitted for one and cannot
      * claim to have been.
      */
+    @InternalSdpApi
     public data class DescriptionApplied(
         public val endpoint: DescriptionEndpoint,
         public val type: AppliedSdpType,
     ) : JsepOutput
 
     /** The signaling state changed (emitted only on an actual change, W3C `signalingstatechange`). */
+    @InternalSdpApi
     public data class SignalingStateChanged(
         public val from: SignalingState,
         public val to: SignalingState,
@@ -75,18 +86,23 @@ public sealed interface JsepOutput {
      * A remote offer met our own unanswered one (glare), which was rolled back first, as the W3C's `setRemoteDescription` does. It
      * comes before the outputs of the offer itself.
      */
+    @InternalSdpApi
     public data object LocalOfferRolledBack : JsepOutput
 
     /** The event was rejected; the state is unchanged. The reason is typed, never a string (directive #3). */
+    @InternalSdpApi
     public data class Rejected(
         public val error: JsepError,
     ) : JsepOutput
 }
 
 /** What [JsepSession.check] says. */
+@InternalSdpApi
 public sealed interface JsepCheck {
+    @InternalSdpApi
     public data object Legal : JsepCheck
 
+    @InternalSdpApi
     public class Refused(
         public val error: JsepError,
     ) : JsepCheck {
@@ -101,11 +117,21 @@ public sealed interface JsepCheck {
 /** Why a JSEP event was rejected — a sealed, exhaustive vocabulary (DESIGN_PRINCIPLES §6). */
 public sealed interface JsepError {
     /** The (endpoint, type) is not a legal edge out of [from] in the offer/answer table (RFC 8829 §3.5.1). */
-    public data class InvalidTransition(
+    public class InvalidTransition(
         public val from: SignalingState,
         public val endpoint: DescriptionEndpoint,
         public val type: SdpType,
-    ) : JsepError
+    ) : JsepError {
+        override fun equals(other: Any?): Boolean =
+            other is InvalidTransition &&
+                other.from == from &&
+                other.endpoint == endpoint &&
+                other.type == type
+
+        override fun hashCode(): Int = listOf(from, endpoint, type).hashCode()
+
+        override fun toString(): String = "InvalidTransition(from=$from, endpoint=$endpoint, type=$type)"
+    }
 
     /** The session is [SignalingState.Closed]. */
     public data object SessionClosed : JsepError
@@ -139,6 +165,7 @@ public sealed interface JsepError {
  * a null deadline, DESIGN_PRINCIPLES §5). The `now` parameter is part of the uniform core contract and
  * reserved for future time-based signaling (e.g. an ICE-restart backstop).
  */
+@InternalSdpApi
 public class JsepSession internal constructor(
     private val random: kotlin.random.Random,
     initialState: SignalingState = SignalingState.Stable,

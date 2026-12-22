@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.ice.CandidateGeneration
-import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.DescriptionEndpoint
@@ -253,17 +252,9 @@ internal class BrowserPeerConnection(
 
     override suspend fun addIceCandidate(candidate: IceTrickle) {
         checkLive()
-        val ufrag = (candidate.generation as? CandidateGeneration.Tagged)?.ufrag ?: Ufrag("")
+        val init = candidate.toInit()
         val answer =
-            when (candidate) {
-                is IceTrickle.Candidate -> {
-                    val mid = (candidate.section as? MediaSection.ByMid)?.mid?.value.orEmpty()
-                    val index = (candidate.section as? MediaSection.ByIndex)?.index ?: NONE
-                    peer.addIceCandidate(candidate.line, mid, index, ufrag.value)
-                }
-                // An empty line ends the generation, in every section when none is named.
-                is IceTrickle.EndOfCandidates -> peer.addIceCandidate("", "", NONE, ufrag.value)
-            }
+            peer.addIceCandidate(init.candidate, init.sdpMid.orEmpty(), init.sdpMLineIndex ?: NONE, init.usernameFragment.orEmpty())
         if (answer is BrowserAnswer.Refused) {
             checkLive()
             throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(answer.name)), BrowserRefusal(answer))
@@ -281,3 +272,14 @@ internal class BrowserPeerConnection(
         val NOTHING_APPLIED = WebRtcErrorKind.UsedWrongly.RefusedByBrowser(BrowserError.Other)
     }
 }
+
+/** @throws WebRtcException when the browser does not make the peer it is asked for, because of an ICE server it cannot read for example. */
+internal fun browserPeerConnection(
+    scope: CoroutineScope,
+    peer: () -> BrowserPeer,
+): RtcPeerConnection =
+    try {
+        BrowserPeerConnection(scope, peer())
+    } catch (e: BrowserRefusal) {
+        throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(e.answer.name)), e)
+    }

@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.InterfaceChangeTrigger
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
 import com.ditchoom.webrtc.ice.InterfaceEnumerator

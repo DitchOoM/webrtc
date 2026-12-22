@@ -19,6 +19,7 @@ import kotlin.time.Instant
 // field copies each way and nothing to keep in agreement with an engine.
 
 /** The key of this address on a link: IPv4 `a.b.c.d` as `0xAABBCCDD`, IPv6 as two network-order words. */
+@InternalStunApi
 public fun TransportAddress.toPeerKey(): PeerKey =
     when (val a = ip) {
         is IpAddress.V4 -> PeerKey.v4(port.toInt(), a.bits)
@@ -26,6 +27,7 @@ public fun TransportAddress.toPeerKey(): PeerKey =
     }
 
 /** This key as an address. @throws IllegalArgumentException for a key with no address (a socket not yet bound). */
+@InternalStunApi
 public fun PeerKey.toTransportAddress(): TransportAddress =
     when (family) {
         PeerFamily.V4 -> TransportAddress(IpAddress.V4(ipv4), port.toUShort())
@@ -36,15 +38,18 @@ public fun PeerKey.toTransportAddress(): TransportAddress =
 private val EPOCH: Instant = Instant.fromEpochSeconds(0)
 
 /** A machine's clock reading as the instant the cores are called with (the same origin every time). */
+@InternalStunApi
 public fun Nanos.toInstant(): Instant = EPOCH + raw.nanoseconds
 
 /** The core's instant as a machine clock reading. */
+@InternalStunApi
 public fun Instant.toNanos(): Nanos = Nanos((this - EPOCH).inWholeNanoseconds)
 
 /**
  * The production source of the cores' injected `Random`: socket's [SystemEntropy], the only generator production code draws
  * from. A test passes its own seeded `Random` where a constructor takes one; nothing in a main source set seeds.
  */
+@InternalStunApi
 public class EntropyRandom : Random() {
     private val entropy = SystemEntropy.shared
 

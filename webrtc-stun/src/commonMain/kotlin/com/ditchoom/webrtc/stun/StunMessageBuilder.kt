@@ -25,6 +25,7 @@ import com.ditchoom.buffer.writeUShort
  *
  * The message is the only thing allocated, unless it outgrows the usual size. [encode] hands it over and ends the builder.
  */
+@InternalStunApi
 public class StunMessageBuilder(
     messageType: StunMessageType,
     transactionId: TransactionId,
@@ -196,6 +197,7 @@ public class StunMessageBuilder(
         out[LENGTH_AT + 1] = length.toByte()
     }
 
+    @InternalStunApi
     public companion object {
         /** A connectivity check with its credentials, integrity value and fingerprint, and the usual names, fits. */
         private const val USUAL_BYTES = 192

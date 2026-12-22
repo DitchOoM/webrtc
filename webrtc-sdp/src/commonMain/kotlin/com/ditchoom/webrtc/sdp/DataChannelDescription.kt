@@ -6,6 +6,7 @@ package com.ditchoom.webrtc.sdp
  * are produced by the ICE and DTLS layers — out of scope for this module; SDP only carries
  * them. The SCTP values default to the JSEP/browser norms.
  */
+@InternalSdpApi
 public data class DataChannelParameters(
     public val iceUfrag: String,
     public val icePwd: String,
@@ -31,6 +32,7 @@ public data class DataChannelParameters(
      */
     public val tlsId: TlsId? = null,
 ) {
+    @InternalSdpApi
     public companion object {
         /** RFC 8831 §5: the default SCTP port for a data channel. */
         public const val DEFAULT_SCTP_PORT: Int = 5000
@@ -53,6 +55,7 @@ public data class DataChannelParameters(
  * (the [sessionId]) is generated upstream by the injected seam ([JsepSession.createOffer]). Round-trips
  * through [SessionDescription.parse] unchanged.
  */
+@InternalSdpApi
 public fun dataChannelDescription(
     params: DataChannelParameters,
     sessionId: String,

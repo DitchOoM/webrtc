@@ -6,6 +6,7 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 
 /** The mDNS UDP port (RFC 6762 §5) — the single source of the number for both halves of the protocol. */
+@InternalIceApi
 public const val MDNS_UDP_PORT: Int = 5353
 
 /** RFC 1035 §3.2.3 QTYPE `*` — a querier asking for every record we hold under a name. */
@@ -184,6 +185,7 @@ internal class MdnsResponder(
 @InternalIceApi
 public sealed interface MdnsResponse {
     /** Send [payload] to [destination]; it answers for [names], all of which are ours. */
+    @InternalIceApi
     public data class Answer(
         public val payload: ReadBuffer,
         public val destination: MdnsDestination,
@@ -191,6 +193,7 @@ public sealed interface MdnsResponse {
     ) : MdnsResponse
 
     /** Say nothing, because of [reason]. The common case on a shared group, and never an error. */
+    @InternalIceApi
     public data class Silent(
         public val reason: MdnsSilenceReason,
     ) : MdnsResponse
@@ -200,11 +203,13 @@ public sealed interface MdnsResponse {
 @InternalIceApi
 public sealed interface MdnsDestination {
     /** Straight back to a one-shot legacy querier's ephemeral port. */
+    @InternalIceApi
     public data class Unicast(
         public val to: TransportAddress,
     ) : MdnsDestination
 
     /** The link-local mDNS group, where every resolver on the link can cache it. */
+    @InternalIceApi
     public data object Multicast : MdnsDestination
 }
 
@@ -215,23 +220,28 @@ public sealed interface MdnsDestination {
 @InternalIceApi
 public sealed interface MdnsSilenceReason {
     /** A response, or a non-QUERY opcode. Most of what lands on a shared group; entirely routine. */
+    @InternalIceApi
     public data object NotAQuery : MdnsSilenceReason
 
     /** Truncated, over-long, or corrupt. A typed reject of a datagram anything on the link could have sent. */
+    @InternalIceApi
     public data object Malformed : MdnsSilenceReason
 
     /** A well-formed query that asked nothing at all. */
+    @InternalIceApi
     public data object NoQuestions : MdnsSilenceReason
 
     /**
      * The name asked about is not one we advertise. The privacy-critical refusal: a responder that answered
      * here would be speaking for a host it is not, on a link it merely shares.
      */
+    @InternalIceApi
     public data class NotOurs(
         public val name: MdnsHostName,
     ) : MdnsSilenceReason
 
     /** Ours, but asked for a record type we do not hold for it (an A where we have only a AAAA, PTR, SRV…). */
+    @InternalIceApi
     public data class UnsupportedType(
         public val qType: Int,
     ) : MdnsSilenceReason

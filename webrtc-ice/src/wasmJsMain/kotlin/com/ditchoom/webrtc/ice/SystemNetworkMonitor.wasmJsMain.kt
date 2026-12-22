@@ -7,5 +7,6 @@ package com.ditchoom.webrtc.ice
  * [InterfaceEnumerationFailure.NoPlatformApi] so [systemNetworkMonitor] hands back
  * [NetworkMonitorSupport.Unavailable] rather than a monitor that silently never fires.
  */
+@InternalIceApi
 public actual fun systemInterfaceEnumerator(): InterfaceEnumerator =
     InterfaceEnumerator { InterfaceSnapshot.Unavailable(InterfaceEnumerationFailure.NoPlatformApi) }

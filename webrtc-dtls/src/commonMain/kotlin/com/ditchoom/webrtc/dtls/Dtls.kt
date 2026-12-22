@@ -2,12 +2,8 @@ package com.ditchoom.webrtc.dtls
 
 import kotlin.jvm.JvmInline
 
-/** Module marker. The DTLS surface is [DtlsEngine] — a pure-Kotlin, caller-clocked sans-io endpoint. */
-public object Dtls {
-    public const val MODULE: String = "webrtc-dtls"
-}
-
 /** DTLS role in the handshake — exactly two, so dispatch is total and no boolean flag is needed. */
+@InternalDtlsApi
 public enum class DtlsRole {
     Client,
     Server,
@@ -20,6 +16,7 @@ public enum class DtlsRole {
  * [sdp] renders the RFC 8122 `a=fingerprint` form (`sha-256 AB:CD:…`).
  */
 @JvmInline
+@InternalDtlsApi
 public value class CertificateFingerprint private constructor(
     public val sha256Hex: String,
 ) {
@@ -35,6 +32,7 @@ public value class CertificateFingerprint private constructor(
     public val sdp: String
         get() = "sha-256 $sdpValue"
 
+    @InternalDtlsApi
     public companion object {
         private const val DIGEST_HEX_LENGTH = 64 // 32 SHA-256 bytes
 

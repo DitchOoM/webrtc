@@ -7,6 +7,7 @@ import kotlin.time.Duration
  * A browser cannot see the machine's interfaces and Node has no ICE agent of ours, so js and wasm always answer
  * [InterfaceEnumerationFailure.NoPlatformApi].
  */
+@InternalIceApi
 public expect fun systemInterfaceEnumerator(): InterfaceEnumerator
 
 /**

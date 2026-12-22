@@ -16,6 +16,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
@@ -39,6 +40,7 @@ import kotlin.time.Instant
  * where output is written. The machine reads the path's epoch each flush; when it changes, the association is told its path
  * moved (RFC 8261 section 6.1) with an identity of its own count, so PMTU probing and the retransmission budget start again.
  */
+@InternalSctpApi
 public class SctpMachine(
     private val association: SctpAssociation,
     private val local: PeerKey,
@@ -111,7 +113,8 @@ public class SctpMachine(
         on: PeerKey,
         why: DatagramRefusal.PeerRefusal,
         now: Nanos,
-    ) = // A too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest.
+    ): Unit =
+        // A too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest.
         Unit
 
     override fun onLinkLost(

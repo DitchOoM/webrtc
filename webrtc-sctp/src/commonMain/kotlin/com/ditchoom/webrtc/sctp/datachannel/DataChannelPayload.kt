@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 
 /**
  * One data-channel message, and which kind of message it is (RFC 8831 §6.6).
@@ -34,6 +35,7 @@ import com.ditchoom.buffer.freeIfNeeded
  * matching on the variant — the asymmetry is real, and making every call site remember it is how the
  * leaks in `TurnAllocation` happened.
  */
+@InternalSctpApi
 public sealed interface DataChannelPayload {
     /**
      * How many bytes this message occupies on the wire — the number RFC 8841 §6's `a=max-message-size`
@@ -54,6 +56,7 @@ public sealed interface DataChannelPayload {
      * A binary message — `WebRTC Binary` (PPID 53), or `WebRTC Binary Empty` (57) when [bytes] has no
      * remaining bytes. The buffer is the message: it is transmitted as-is and never decoded.
      */
+    @InternalSctpApi
     public class Binary(
         public val bytes: ReadBuffer,
     ) : DataChannelPayload {
@@ -70,6 +73,7 @@ public sealed interface DataChannelPayload {
      * A text message — `WebRTC String` (PPID 51), or `WebRTC String Empty` (56) when [text] is empty.
      * Encoded to UTF-8 once, at the send seam, using the stack's configured buffer factory.
      */
+    @InternalSctpApi
     public class Text(
         public val text: CharSequence,
     ) : DataChannelPayload {

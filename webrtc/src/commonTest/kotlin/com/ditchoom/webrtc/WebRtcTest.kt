@@ -5,11 +5,6 @@ import kotlin.test.assertEquals
 
 class WebRtcTest {
     @Test
-    fun moduleMarkerIsWired() {
-        assertEquals("webrtc", WebRtc.MODULE)
-    }
-
-    @Test
     fun stateTransitionsAreTyped() {
         val state: PeerConnectionState = PeerConnectionState.Connected(SelectedPath.Opaque)
         val label =

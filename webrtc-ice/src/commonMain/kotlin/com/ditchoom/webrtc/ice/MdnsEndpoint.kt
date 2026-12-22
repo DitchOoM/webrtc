@@ -16,8 +16,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** The two IP address families. */
+@InternalIceApi
 public enum class IpFamily { V4, V6 }
 
+@InternalIceApi
 public val IpAddress.ipFamily: IpFamily
     get() =
         when (this) {
@@ -44,6 +46,7 @@ internal val IpFamily.mdnsGroup: IpAddress
  *
  * The group's end is opened by the first call that needs it. Where it cannot be, [advertise] declines and [resolve] finds nothing.
  */
+@InternalIceApi
 public class MdnsEndpoint internal constructor(
     scope: CoroutineScope,
     network: IceNetwork,
@@ -278,7 +281,9 @@ public class MdnsEndpoint internal constructor(
  * How long [MdnsEndpoint.check] waits, on the endpoint's clock: for its own answer, which has no network to cross, and on Android for a sign
  * of any other host as well.
  */
+@InternalIceApi
 public val NAME_CHECK_TIME: Duration = 2.seconds
 
 /** How long a query waits for an answer on each family; a host on the link answers well under a second. */
+@InternalIceApi
 public val DEFAULT_MDNS_QUERY_TIMEOUT: Duration = 2.seconds

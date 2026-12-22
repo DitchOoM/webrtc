@@ -7,6 +7,8 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.ice.CandidateOffer
+import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.StreamId
@@ -43,8 +45,9 @@ private fun answerOf(outcome: JsString): BrowserAnswer {
 /** `RTCPeerConnection`, by hand. @throws BrowserRefusal when the browser does not make one of [iceServers]. */
 internal class WasmPeer(
     iceServers: List<IceServer>,
+    candidates: CandidateOffer,
 ) : BrowserPeer {
-    private val pc: JsRtcPeerConnection = construct(iceServers)
+    private val pc: JsRtcPeerConnection = construct(iceServers, candidates)
 
     override val signalingState: String get() = jsSignalingState(pc).toString()
 
@@ -107,10 +110,13 @@ internal class WasmPeer(
 
     override fun close() = jsClosePeer(pc)
 
-    private fun construct(iceServers: List<IceServer>): JsRtcPeerConnection {
+    private fun construct(
+        iceServers: List<IceServer>,
+        candidates: CandidateOffer,
+    ): JsRtcPeerConnection {
         var why = BrowserAnswer.Refused("Error", "")
         val made =
-            jsNewPeer(iceServersJson(iceServers).toJsString()) { name, message ->
+            jsNewPeer(configJson(iceServers, candidates).toJsString()) { name, message ->
                 why = BrowserAnswer.Refused(name.toString(), message.toString())
             }
         return made ?: throw BrowserRefusal(why)
@@ -168,9 +174,14 @@ private class WasmChannel(
 }
 
 // RTCConfiguration { iceServers: [{ urls, username?, credential? }] } as JSON (parsed in the bridge).
-private fun iceServersJson(iceServers: List<IceServer>): String =
+private fun configJson(
+    iceServers: List<IceServer>,
+    candidates: CandidateOffer,
+): String =
     buildString {
-        append("{\"iceServers\":[")
+        append('{')
+        if (candidates == CandidateOffer.RelayedOnly) append("\"iceTransportPolicy\":\"relay\",")
+        append("\"iceServers\":[")
         iceServers.forEachIndexed { i, server ->
             if (i > 0) append(',')
             append("{\"urls\":[")

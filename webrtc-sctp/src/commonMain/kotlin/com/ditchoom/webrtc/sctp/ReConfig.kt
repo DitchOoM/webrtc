@@ -51,6 +51,7 @@ import kotlin.jvm.JvmInline
  */
 @JvmInline
 @ProtocolMessage(wireOrder = Endianness.Big)
+@InternalSctpApi
 public value class ReConfigRequestSequenceNumber(
     public val value: UInt,
 ) {
@@ -120,6 +121,7 @@ public enum class ReConfigResult(
  * which is what keeps a decoded chunk re-encoding byte-for-byte even when it carries a parameter this
  * model does not interpret.
  */
+@InternalSctpApi
 public sealed interface ReConfigParameter {
     /** The RFC 6525 §4 parameter type this variant encodes to. */
     public val type: ParameterType
@@ -141,6 +143,7 @@ public sealed interface ReConfigParameter {
      * An empty [streams] list means **every** outgoing stream (RFC 6525 §4.1) — kept in the type via
      * [resetsAllStreams], because "reset nothing" is not a thing the wire can say.
      */
+    @InternalSctpApi
     public data class OutgoingSsnReset(
         public val requestSequenceNumber: ReConfigRequestSequenceNumber,
         public val responseSequenceNumber: ReConfigRequestSequenceNumber,
@@ -169,6 +172,7 @@ public sealed interface ReConfigParameter {
      * Incoming SSN Reset Request (RFC 6525 §4.2) — "reset **your** outgoing streams". Decoded and
      * answered, never originated (see the file header). An empty [streams] means all.
      */
+    @InternalSctpApi
     public data class IncomingSsnReset(
         public val requestSequenceNumber: ReConfigRequestSequenceNumber,
         public val streams: List<StreamId>,
@@ -189,6 +193,7 @@ public sealed interface ReConfigParameter {
      * congestion controller's outstanding-bytes accounting and FORWARD-TSN together, and no peer in
      * the WebRTC profile asks for it.
      */
+    @InternalSctpApi
     public data class SsnTsnReset(
         public val requestSequenceNumber: ReConfigRequestSequenceNumber,
     ) : ReConfigParameter {
@@ -205,6 +210,7 @@ public sealed interface ReConfigParameter {
      * one nullable *pair* rather than two independent nullable TSNs, so "one present, one absent" is
      * unrepresentable in the model — the wire type keeps them separate because the wire does.
      */
+    @InternalSctpApi
     public data class Response(
         public val responseSequenceNumber: ReConfigRequestSequenceNumber,
         public val result: ReConfigResult,
@@ -226,6 +232,7 @@ public sealed interface ReConfigParameter {
     }
 
     /** Add Outgoing Streams Request (RFC 6525 §4.5). Decoded and refused, never originated. */
+    @InternalSctpApi
     public data class AddOutgoingStreams(
         public val requestSequenceNumber: ReConfigRequestSequenceNumber,
         public val count: UShort,
@@ -237,6 +244,7 @@ public sealed interface ReConfigParameter {
     }
 
     /** Add Incoming Streams Request (RFC 6525 §4.6). Decoded and refused, never originated. */
+    @InternalSctpApi
     public data class AddIncomingStreams(
         public val requestSequenceNumber: ReConfigRequestSequenceNumber,
         public val count: UShort,
@@ -251,6 +259,7 @@ public sealed interface ReConfigParameter {
      * The two TSNs a Re-configuration Response carries in its long form (RFC 6525 §4.4) — always both
      * or neither, which is why they are one type rather than two nullable fields.
      */
+    @InternalSctpApi
     public data class TsnPair(
         public val senderNextTsn: Tsn,
         public val receiverNextTsn: Tsn,
@@ -348,13 +357,16 @@ internal data class AddStreamsWire(
  * handling (ignore vs. answer with an error), and collapsing them into `null` would make the
  * association guess. Parse failure is never a throw (T0 discipline).
  */
+@InternalSctpApi
 public sealed interface ReConfigParameterDecode {
     /** The parameter was a well-formed RFC 6525 §4 parameter. */
+    @InternalSctpApi
     public data class Interpreted(
         public val parameter: ReConfigParameter,
     ) : ReConfigParameterDecode
 
     /** The parameter type is not one of the six RFC 6525 §4 types — not an error, just not ours. */
+    @InternalSctpApi
     public data object NotReConfig : ReConfigParameterDecode
 
     /**
@@ -362,6 +374,7 @@ public sealed interface ReConfigParameterDecode {
      * shape — a truncated value, a stream-id run that is not a whole number of ids, or (for a
      * response) a Result field that is not an assigned RFC 6525 §4.4 value.
      */
+    @InternalSctpApi
     public data class Malformed(
         public val type: ParameterType,
         public val reason: ReConfigMalformedReason,
@@ -369,18 +382,22 @@ public sealed interface ReConfigParameterDecode {
 }
 
 /** Why an RFC 6525 §4 parameter body was rejected. Sealed — the discriminant is the type, never a string. */
+@InternalSctpApi
 public sealed interface ReConfigMalformedReason {
     /** The value region was shorter than the parameter's fixed prefix, or not its exact fixed size. */
+    @InternalSctpApi
     public data class WrongLength(
         public val actual: Int,
     ) : ReConfigMalformedReason
 
     /** A reset request's trailing region was not a whole number of 2-byte stream ids. */
+    @InternalSctpApi
     public data class RaggedStreamList(
         public val trailingBytes: Int,
     ) : ReConfigMalformedReason
 
     /** A response carried a Result field that is not an assigned RFC 6525 §4.4 value. */
+    @InternalSctpApi
     public data class UnassignedResult(
         public val wireValue: UInt,
     ) : ReConfigMalformedReason
@@ -394,6 +411,7 @@ public sealed interface ReConfigMalformedReason {
  * Lengths are validated *before* the generated codec runs — which is also what distinguishes the
  * response's short form from its long one — so the codec only ever sees a body it can read.
  */
+@InternalSctpApi
 public fun SctpParameter.asReConfigParameter(): ReConfigParameterDecode =
     when (type) {
         ParameterType.OutgoingSsnResetRequest -> decodeOutgoingSsnReset()

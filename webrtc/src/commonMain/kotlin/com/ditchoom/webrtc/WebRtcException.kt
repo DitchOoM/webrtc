@@ -163,7 +163,10 @@ internal fun ConnectionEnd.kind(): WebRtcErrorKind =
 
 internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
     when (this) {
-        is PeerConnectionFailureReason.Ice, PeerConnectionFailureReason.BrowserFailed -> WebRtcErrorKind.Network(this)
+        is PeerConnectionFailureReason.Ice,
+        is PeerConnectionFailureReason.AddressesNotTold,
+        PeerConnectionFailureReason.BrowserFailed,
+        -> WebRtcErrorKind.Network(this)
         is PeerConnectionFailureReason.Internal -> WebRtcErrorKind.Internal(this)
         is PeerConnectionFailureReason.Dtls ->
             when (reason) {

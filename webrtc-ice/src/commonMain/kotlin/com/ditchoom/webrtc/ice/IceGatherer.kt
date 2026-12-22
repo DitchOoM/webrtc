@@ -472,7 +472,7 @@ public class IceGatherer(
         on: PeerKey,
         why: DatagramRefusal.PeerRefusal,
         now: Nanos,
-    ) = bottom.onPeerRefused(peer, on, why, now)
+    ): Unit = bottom.onPeerRefused(peer, on, why, now)
 
     override fun onLinkLost(
         on: PeerKey,

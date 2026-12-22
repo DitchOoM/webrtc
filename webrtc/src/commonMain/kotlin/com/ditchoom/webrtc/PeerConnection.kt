@@ -19,12 +19,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What to gather, asked once per ICE generation. Lives in `webrtc-ice`, beside what carries it out.
- */
-public typealias IceGatheringPolicy = com.ditchoom.webrtc.ice.IceGatheringPolicy
-
-/**
- * When a [NativePeerConnection] restarts ICE by itself (RFC 8445 §9). A sealed choice rather than a
+ * When a connection restarts ICE by itself (RFC 8445 §9). A sealed choice rather than a
  * `Boolean` plus a nullable monitor, which could encode "automatic restarts enabled, nothing to watch".
  *
  * The monitor is the **webrtc-owned** [NetworkMonitor] seam rather than socket's, and for a reason that
@@ -81,6 +76,7 @@ public sealed interface IceRestartPolicy {
  * PeerConnectionConfig.Default.withSctp(sctp).withIceRestartPolicy(policy)
  * ```
  */
+@InternalWebRtcApi
 public class PeerConnectionConfig private constructor(
     public val iceConfig: IceConfig,
     public val sctpConfig: SctpConfig,
@@ -95,16 +91,11 @@ public class PeerConnectionConfig private constructor(
     /**
      * Resolves a peer's `<uuid>.local` mDNS host candidate (RFC 8838 privacy) to an address before a
      * connectivity check is sent to it. The `commonMain` default is a **no-op** — it resolves nothing, so
-     * a `.local` candidate is not used and [SessionDiagnostic.NameUnresolved] says so. Tests inject a deterministic stub. Never a hardwired `224.0.0.251` socket in the
-     * session core.
+     * a `.local` candidate is not used and [SessionDiagnostic.NameUnresolved] says so. Tests inject a deterministic stub. Never a hardwired
+     * `224.0.0.251` socket in the session core.
      *
      * On a platform that ships one, build a real endpoint with `MdnsEndpoint(scope, network)` and pass it
      * through [withMulticastMdns], which wires this **and** [mdnsAdvertising] from the same object.
-     *
-     * (This KDoc used to say "Platform `peerConnectionSupport()` factories inject a real multicast
-     * resolver". They do not, and never did: `peerConnectionSupport()` returns the marker
-     * [PeerConnectionSupport.Native] on every non-browser target and builds no config at all. Corrected
-     * rather than deleted, because webrtc#100 was written on top of that sentence — see the issue.)
      */
     public val mdnsResolver: MdnsResolver,
     /**
@@ -187,6 +178,7 @@ public class PeerConnectionConfig private constructor(
             mdnsAdvertising,
         )
 
+    @InternalWebRtcApi
     public companion object {
         /** What each option is unless it is changed; see the option. */
         public val Default: PeerConnectionConfig =
@@ -224,8 +216,10 @@ public class PeerConnectionConfig private constructor(
  * — and the same field is the opt-out the issue asks for, for a consumer on a trusted LAN who does not want
  * the extra resolution round trip, or for a deterministic lane that must assert on a literal address.
  */
+@InternalWebRtcApi
 public sealed interface MdnsAdvertisePolicy {
     /** Publish host candidates with their literal addresses. The behaviour before #88, and the default. */
+    @InternalWebRtcApi
     public data object Disabled : MdnsAdvertisePolicy
 
     /**
@@ -239,6 +233,7 @@ public sealed interface MdnsAdvertisePolicy {
      * a server-reflexive candidate's related address *is* the host address the name exists to hide, sitting
      * in the clear two fields further along the very same line.
      */
+    @InternalWebRtcApi
     public class Advertise(
         public val advertiser: MdnsAdvertiser,
     ) : MdnsAdvertisePolicy {
@@ -260,6 +255,7 @@ public sealed interface MdnsAdvertisePolicy {
  * `a=ice-ufrag`, every candidate it trickles would be held for a generation that never arrives — and the
  * remedy is to stop believing tags on that link, not to keep emitting our own into the void.
  */
+@InternalWebRtcApi
 public sealed interface TrickleGenerationPolicy {
     /**
      * Stamp the local ICE generation's ufrag on every candidate we trickle, and honour the one a peer
@@ -267,6 +263,7 @@ public sealed interface TrickleGenerationPolicy {
      * libwebrtc has done for years, the extension attribute is ignorable by grammar (RFC 8839 §5.1), and
      * it is the only thing that makes a candidate crossing an ICE restart placeable rather than guessable.
      */
+    @InternalWebRtcApi
     public data object Tagged : TrickleGenerationPolicy
 
     /**
@@ -275,6 +272,7 @@ public sealed interface TrickleGenerationPolicy {
      * whichever generation is current, so a restart falls back on in-order signaling plus peer-reflexive
      * learning (RFC 8445 §7.3.1.3), which is what it relied on before.
      */
+    @InternalWebRtcApi
     public data object Untagged : TrickleGenerationPolicy
 }
 
@@ -321,7 +319,7 @@ public interface RtcPeerConnection {
 
     /**
      * What this side trickles to the peer (W3C `onicecandidate`): each candidate as it is gathered, and the end of them, once per ICE
-     * generation. Whoever cannot trickle waits for that end.
+     * generation. Whoever cannot trickle calls [setLocalDescriptionAndGather].
      *
      * ```
      * scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
@@ -374,7 +372,7 @@ public interface RtcPeerConnection {
      * Opens a data channel (RFC 8832). It is handed out at once, before the connection is up and after, and opens when it can. A channel that
      * cannot be opened, because its id is taken for example, says so in [DataChannel.state] and to whoever sends or receives on it.
      */
-    public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): DataChannel
+    public suspend fun createDataChannel(config: DataChannelConfig): DataChannel
 
     /**
      * Writes an SDP offer (RFC 9429 §4.1.8) and changes nothing: no address is opened and nothing is gathered until it is passed to
@@ -466,11 +464,27 @@ public interface RtcPeerConnection {
     public suspend fun restartIce()
 
     /**
-     * Ends the connection and gives everything back: the peer is told, within [PeerConnectionConfig.gracefulShutdownTimeout]. It does so
+     * Ends the connection and gives everything back: the peer is told, within [OwnStackConfig.gracefulShutdownTimeout]. It does so
      * also for a caller that has been cancelled, so `finally { close() }` is enough. A second call does nothing.
      */
     public suspend fun close()
 }
+
+/**
+ * Opens a data channel called [label] ([RtcPeerConnection.createDataChannel]).
+ *
+ * ```
+ * val chat = pc.createDataChannel("chat")
+ * val positions = pc.createDataChannel("positions") {
+ *     delivery = DeliveryOrder.Unordered
+ *     reliability = SctpReliability.MaxRetransmits(0)
+ * }
+ * ```
+ */
+public suspend fun RtcPeerConnection.createDataChannel(
+    label: String = "",
+    configure: DataChannelConfig.Builder.() -> Unit = {},
+): DataChannel = createDataChannel(DataChannelConfig.Builder().apply(configure).build(label))
 
 /**
  * Waits until the connection is up. Waiting for the state alone would wait for ever for one that has failed.
@@ -495,5 +509,6 @@ public suspend fun RtcPeerConnection.awaitConnected(): PeerConnectionState.Conne
  * for, and the peer's names are resolved. One object for both, because two would mean two ends on the group and two sets of names,
  * which tells an observer that they belong to one host.
  */
+@InternalWebRtcApi
 public fun PeerConnectionConfig.withMulticastMdns(endpoint: MdnsEndpoint): PeerConnectionConfig =
     withMdnsResolver(endpoint).withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(endpoint))

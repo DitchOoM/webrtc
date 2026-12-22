@@ -135,7 +135,7 @@ private fun SessionDescription.transportSections(spokesman: Spokesman): List<Sdp
 /** The ICE credentials of the data channel's transport, or null when one of the two is missing where the other one is. */
 internal fun SessionDescription.iceCredentials(spokesman: Spokesman): IceCredentials? {
     val section = transportSections(spokesman).firstOrNull { it.iceUfrag() != null || it.icePwd() != null } ?: return null
-    return IceCredentials(Ufrag(section.iceUfrag() ?: return null), IcePassword(section.icePwd() ?: return null))
+    return IceCredentials(Ufrag(section.iceUfrag()?.ifEmpty { null } ?: return null), IcePassword(section.icePwd() ?: return null))
 }
 
 /** The `a=setup` of the data channel's transport, or null when there is none. */

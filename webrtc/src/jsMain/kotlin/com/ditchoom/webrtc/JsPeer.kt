@@ -5,6 +5,8 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.webrtc.ice.CandidateOffer
+import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.StreamId
@@ -52,8 +54,9 @@ private suspend fun promised(
 /** `RTCPeerConnection`, by hand. @throws BrowserRefusal when the browser does not make one of [iceServers]. */
 internal class JsPeer(
     iceServers: List<IceServer>,
+    candidates: CandidateOffer,
 ) : BrowserPeer {
-    private val pc: dynamic = construct(iceServers)
+    private val pc: dynamic = construct(iceServers, candidates)
 
     override val signalingState: String get() = pc.signalingState.unsafeCast<String>()
 
@@ -161,7 +164,10 @@ internal class JsPeer(
         pc.close()
     }
 
-    private fun construct(iceServers: List<IceServer>): dynamic {
+    private fun construct(
+        iceServers: List<IceServer>,
+        candidates: CandidateOffer,
+    ): dynamic {
         val config = obj()
         val servers = js("[]")
         for (server in iceServers) {
@@ -179,6 +185,7 @@ internal class JsPeer(
             servers.push(entry)
         }
         config.iceServers = servers
+        if (candidates == CandidateOffer.RelayedOnly) config.iceTransportPolicy = "relay"
         return try {
             js("new RTCPeerConnection(config)")
         } catch (e: dynamic) {

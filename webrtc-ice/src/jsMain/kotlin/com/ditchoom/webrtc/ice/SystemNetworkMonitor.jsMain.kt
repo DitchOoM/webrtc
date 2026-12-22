@@ -8,7 +8,7 @@ package com.ditchoom.webrtc.ice
  * Two reasons, and the second is the decisive one:
  *
  *  1. **A browser page cannot enumerate NICs**, by design — and does not need to: on a browser
- *     `peerConnectionSupport()` returns `BrowserDelegated`, so ICE (including restarting it on a network
+ *     a connection is the browser's own, so ICE (including restarting it on a network
  *     change) is the platform `RTCPeerConnection`'s job, not ours.
  *  2. **There is no raw-UDP `AddressedDatagramChannel` actual on js at all** — `socket-udp` publishes no js
  *     artifact (see `webrtc-ice/build.gradle.kts`), so even under Node, where `os.networkInterfaces()`
@@ -17,7 +17,8 @@ package com.ditchoom.webrtc.ice
  *
  * If a js UDP actual ever lands, this is the file that changes: Node's `os.networkInterfaces()` is a
  * direct fit for [InterfaceSnapshot.Enumerated], guarded by a runtime Node check so the same
- * compilation still loads in a browser (the pattern `peerConnectionSupport()` already uses).
+ * compilation still loads in a browser (the pattern `webRtc()` already uses).
  */
+@InternalIceApi
 public actual fun systemInterfaceEnumerator(): InterfaceEnumerator =
     InterfaceEnumerator { InterfaceSnapshot.Unavailable(InterfaceEnumerationFailure.NoPlatformApi) }

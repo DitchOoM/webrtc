@@ -29,6 +29,7 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.EntropyRandom
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
@@ -86,6 +87,7 @@ import kotlin.time.Instant
  * The path (RFC 8261 section 6.1) is read from the outlet each flush: when its epoch changes the association is told its path
  * moved, and the largest packet is its size limit.
  */
+@InternalSctpApi
 public class DataChannelMachine internal constructor(
     private val local: PeerKey,
     private val peer: PeerKey,
@@ -352,7 +354,7 @@ public class DataChannelMachine internal constructor(
         on: PeerKey,
         why: DatagramRefusal.PeerRefusal,
         now: Nanos,
-    ) = Unit // a too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest
+    ): Unit = Unit // a too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest
 
     override fun onLinkLost(
         on: PeerKey,

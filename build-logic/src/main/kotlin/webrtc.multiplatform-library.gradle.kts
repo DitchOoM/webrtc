@@ -80,6 +80,14 @@ val androidNamespace = "com.ditchoom." + name.replace('-', '.')
 // else, so a dump made on Linux replaces them instead of keeping them. What is missing is a socket release on a repository the Mac can
 // resolve every target from, Linux included.
 apiValidation {
+    // What is marked is no part of what this library promises, so it is in no dump.
+    nonPublicMarkers.addAll(listOf("Stun", "Sdp", "Dtls", "Ice", "Sctp").map { "com.ditchoom.webrtc.${it.lowercase()}.Internal${it}Api" })
+    nonPublicMarkers.addAll(listOf("com.ditchoom.webrtc.InternalWebRtcApi", "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi"))
+    // Written by the codec generator, which cannot mark them. Their signatures name marked types, so using one takes the opt-in all the same.
+    ignoredClasses.addAll(
+        listOf("SctpCommonHeader", "Tsn", "VerificationTag", "ReConfigRequestSequenceNumber").map { "com.ditchoom.webrtc.sctp.${it}Codec" } +
+            listOf("StunHeader", "StunMessageType", "TransactionId").map { "com.ditchoom.webrtc.stun.${it}Codec" },
+    )
     klib {
         enabled = false
     }
@@ -113,8 +121,32 @@ repositories {
 
 val withLinuxTargets = providers.gradleProperty("webrtc.linux").orNull != "false"
 
+// The markers of what the modules share and an application does not need. Every module of this library opts in to those it can see.
+val internalMarkers =
+    mapOf(
+        "webrtc-stun" to listOf("webrtc-stun"),
+        "webrtc-sdp" to listOf("webrtc-sdp"),
+        "webrtc-dtls" to listOf("webrtc-dtls"),
+        "webrtc-ice" to listOf("webrtc-stun", "webrtc-ice"),
+        "webrtc-sctp" to listOf("webrtc-sctp"),
+        "webrtc" to listOf("webrtc-stun", "webrtc-sdp", "webrtc-dtls", "webrtc-ice", "webrtc-sctp", "webrtc"),
+        "webrtc-testsuite" to listOf("webrtc-stun", "webrtc-sdp", "webrtc-dtls", "webrtc-ice", "webrtc-sctp", "webrtc", "webrtc-testsuite"),
+    ).mapValues { (_, modules) -> modules.map(::internalMarkerOf) }
+
+fun internalMarkerOf(module: String): String =
+    when (module) {
+        "webrtc" -> "com.ditchoom.webrtc.InternalWebRtcApi"
+        "webrtc-testsuite" -> "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi"
+        else -> module.removePrefix("webrtc-").let { "com.ditchoom.webrtc.$it.Internal${it.replaceFirstChar(Char::uppercase)}Api" }
+    }
+
 kotlin {
     jvmToolchain(21)
+
+    // Nothing becomes public by leaving a word out.
+    explicitApi()
+
+    compilerOptions { optIn.addAll(internalMarkers.getValue(project.name)) }
 
     // Android as a first-class KMP target (new AGP KMP-library DSL). namespace / compileSdk / minSdk
     // are the only Android facts a library needs; the plugin publishes the release variant itself, so

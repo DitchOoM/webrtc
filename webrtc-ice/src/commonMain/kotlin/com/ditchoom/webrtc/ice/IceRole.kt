@@ -49,6 +49,7 @@ public data class IceCredentials(
     public val ufrag: Ufrag,
     public val password: IcePassword,
 ) {
+    @InternalIceApi
     public companion object {
         // RFC 8445 §5.3: ufrag >= 4 chars, pwd >= 22 chars, drawn from the ICE-char set (RFC 3986
         // unreserved plus '+' and '/'). These are the minimum lengths; longer is fine.
@@ -78,6 +79,7 @@ public data class IceCredentials(
 public class IceGeneration internal constructor(
     public val credentials: IceCredentials,
 ) {
+    @InternalIceApi
     public companion object {
         public fun fresh(): IceGeneration = random(EntropyRandom())
 

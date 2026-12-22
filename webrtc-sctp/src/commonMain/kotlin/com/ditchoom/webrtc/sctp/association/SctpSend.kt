@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
@@ -21,17 +22,29 @@ public sealed interface SctpReliability {
      * The message is abandoned once any of its fragments has been retransmitted [maxRetransmits] times
      * without being acknowledged (RFC 3758; `DATA_CHANNEL_PARTIAL_RELIABLE_REXMIT`).
      */
-    public data class MaxRetransmits(
+    public class MaxRetransmits(
         public val maxRetransmits: Int,
-    ) : SctpReliability
+    ) : SctpReliability {
+        override fun equals(other: Any?): Boolean = other is MaxRetransmits && other.maxRetransmits == maxRetransmits
+
+        override fun hashCode(): Int = maxRetransmits.hashCode()
+
+        override fun toString(): String = "MaxRetransmits(maxRetransmits=$maxRetransmits)"
+    }
 
     /**
      * The message is abandoned once [maxLifetime] has elapsed since it was first handed to the
      * association, regardless of retransmission count (RFC 3758; `DATA_CHANNEL_PARTIAL_RELIABLE_TIMED`).
      */
-    public data class MaxLifetime(
+    public class MaxLifetime(
         public val maxLifetime: Duration,
-    ) : SctpReliability
+    ) : SctpReliability {
+        override fun equals(other: Any?): Boolean = other is MaxLifetime && other.maxLifetime == maxLifetime
+
+        override fun hashCode(): Int = maxLifetime.hashCode()
+
+        override fun toString(): String = "MaxLifetime(maxLifetime=$maxLifetime)"
+    }
 }
 
 /**
@@ -46,6 +59,7 @@ public sealed interface SctpReliability {
  * An enum rather than a sealed hierarchy: neither case carries data, the set is closed by what can put a
  * chunk on a data channel at all, and the discriminant IS the whole fact (DESIGN_PRINCIPLES §3).
  */
+@InternalSctpApi
 public enum class SendOrigin {
     /** A message the application handed to `send()`. Counted by `bufferedAmount`. */
     Application,
@@ -60,6 +74,7 @@ public enum class SendOrigin {
  * whose message it is ([origin]). The message bytes ride the [SctpEvent.SendMessage] event; this is the
  * metadata.
  */
+@InternalSctpApi
 public data class SctpSendOptions(
     public val streamId: com.ditchoom.webrtc.sctp.StreamId,
     public val payloadProtocolId: com.ditchoom.webrtc.sctp.PayloadProtocolId,

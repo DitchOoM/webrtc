@@ -6,6 +6,8 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.stun.StunDecodeResult
+import com.ditchoom.webrtc.stun.StunMessage
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -15,10 +17,19 @@ import kotlin.time.Instant
 /** Two agents without sockets or coroutines, and a wire between them that delivers what [arrives] lets through. */
 internal class TwoAgents(
     private val latency: Duration,
+    config: IceConfig = IceConfig(),
+    /** Who begins as the controlling one. */
+    aliceIs: IceRole = IceRole.Controlling,
     private val arrives: (from: TransportAddress, to: TransportAddress) -> Boolean,
 ) {
-    val alice = IceAgent(IceRole.Controlling, Random(1), IceConfig())
-    val bob = IceAgent(IceRole.Controlled, Random(2), IceConfig())
+    val alice = IceAgent(aliceIs, Random(1), config)
+    val bob = IceAgent(aliceIs.opposite, Random(2), config)
+
+    /** Takes the checks that nominate off the wire. */
+    var losesNominations = false
+
+    /** Sees every message that is sent, where from, and a copy of its bytes. */
+    var watches: (TransportAddress, StunMessage, ReadBuffer) -> Unit = { _, _, _ -> }
 
     private class Underway(
         val at: Instant,
@@ -67,18 +78,21 @@ internal class TwoAgents(
         return true
     }
 
-    private fun handle(
+    fun handle(
         agent: IceAgent,
         event: IceEvent,
     ) {
         for (output in agent.handle(event, now)) {
-            if (output is IceOutput.Transmit && arrives(output.fromBase, output.to)) {
-                // A copy: the agent may take its buffer back before the datagram arrives.
-                val copy = BufferFactory.managed().allocate(output.data.remaining().bytes)
-                copy.write(output.data.slice())
-                copy.resetForRead()
-                wire += Underway(now + latency, if (agent === alice) bob else alice, output.fromBase, output.to, copy)
-            }
+            if (output !is IceOutput.Transmit) continue
+            // A copy: the agent may take its buffer back before the datagram arrives.
+            val copy = BufferFactory.managed().allocate(output.data.remaining().bytes)
+            copy.write(output.data.slice())
+            copy.resetForRead()
+            val message = (StunMessage.decode(copy.slice()) as StunDecodeResult.Success).message
+            watches(output.fromBase, message, copy.slice())
+            val nominates = message.attributes.any { it.type == IceAttributes.USE_CANDIDATE }
+            if (!arrives(output.fromBase, output.to) || (losesNominations && nominates)) continue
+            wire += Underway(now + latency, if (agent === alice) bob else alice, output.fromBase, output.to, copy)
         }
     }
 

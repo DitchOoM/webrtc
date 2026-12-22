@@ -126,6 +126,11 @@ internal data class AssociationDeadlines(
     val sack: Deadline = Deadline.Unarmed,
     /** T2-shutdown (RFC 4960 §9.2): SHUTDOWN / SHUTDOWN-ACK retransmission. */
     val shutdown: Deadline = Deadline.Unarmed,
+    /**
+     * T5-shutdown-guard (RFC 9260 section 9.2): the end of the whole shutdown. [shutdown] begins anew with everything the peer still sends, so it
+     * is not one.
+     */
+    val shutdownGuard: Deadline = Deadline.Unarmed,
     /** The RFC 6525 §5.1.2 reconfiguration-request retransmit timer. */
     val reConfig: Deadline = Deadline.Unarmed,
     /**
@@ -156,7 +161,7 @@ internal data class AssociationDeadlines(
      */
     fun earliest(): Deadline {
         var soonest: Deadline = Deadline.Unarmed
-        for (candidate in listOf(handshake, t3, sack, shutdown, reConfig, probe, zeroWindowProbe)) {
+        for (candidate in listOf(handshake, t3, sack, shutdown, shutdownGuard, reConfig, probe, zeroWindowProbe)) {
             val current = soonest
             soonest =
                 when {

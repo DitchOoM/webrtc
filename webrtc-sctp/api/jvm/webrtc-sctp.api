@@ -308,6 +308,13 @@ public final class com/ditchoom/webrtc/sctp/association/SctpFailureReason$Retran
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sctp/association/SctpFailureReason$ShutdownTimeout : com/ditchoom/webrtc/sctp/association/SctpFailureReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason$ShutdownTimeout;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/sctp/association/StreamAddOutcome {
 }
 

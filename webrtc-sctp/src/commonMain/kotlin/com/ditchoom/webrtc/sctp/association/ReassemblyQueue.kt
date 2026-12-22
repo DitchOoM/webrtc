@@ -737,10 +737,13 @@ internal class ReassemblyQueue(
                 )
             i++
         }
-        val dups = duplicates.toList()
+        return SctpChunk.Sack(cumulativeTsn, advertisedWindow, gaps, duplicates.toList())
+    }
+
+    /** What [buildSack] made has gone out: the duplicates are reported (RFC 9260 section 6.2). */
+    fun sackSent() {
         duplicates.clear()
         sackImmediatelyRequested = false
-        return SctpChunk.Sack(cumulativeTsn, advertisedWindow, gaps, dups)
     }
 
     // Advance the cumulative TSN over the contiguous prefix of the gap map (RFC 4960 §6.2).

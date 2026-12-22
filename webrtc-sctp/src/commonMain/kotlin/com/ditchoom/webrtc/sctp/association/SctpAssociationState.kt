@@ -57,6 +57,9 @@ public sealed interface SctpFailureReason {
     /** The retransmission error counter crossed Association.Max.Retrans (RFC 4960 §8.1). */
     public data object RetransmissionLimitReached : SctpFailureReason
 
+    /** The peer went on without completing our shutdown for five times RTO.Max (RFC 9260 section 9.2, T5-shutdown-guard). */
+    public data object ShutdownTimeout : SctpFailureReason
+
     /** INIT / COOKIE-ECHO exceeded Max.Init.Retransmits without a response (RFC 4960 §4). */
     public data object HandshakeTimeout : SctpFailureReason
 

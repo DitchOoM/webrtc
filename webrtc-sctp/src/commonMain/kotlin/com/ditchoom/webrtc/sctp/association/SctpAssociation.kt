@@ -905,7 +905,7 @@ public class SctpAssociation internal constructor(
             room -= bytes
             return true
         }
-        val again = rq.inFlight().takeWhile(::fits)
+        val again = rq.inFlight().filter { rq.mayGoAgain(it, now) }.takeWhile(::fits)
         var flight = rq.outstandingBytes
         val allowed = minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())
         val fresh =
@@ -2413,6 +2413,7 @@ public class SctpAssociation internal constructor(
     }
 
     private fun sackSent() {
+        tcb.liveOrElse { return }.reassembly.sackSent()
         packetsSinceSack = 0
         deadlines = deadlines.copy(sack = Deadline.Unarmed)
     }
@@ -2437,19 +2438,22 @@ public class SctpAssociation internal constructor(
         if (_state != SctpAssociationState.Established) return
         transition(SctpAssociationState.ShutdownPending, out)
         maybeCompleteShutdown(now, out)
-        askForTheLastSack(out)
+        askForTheLastSack(now, out)
     }
 
     /**
      * The shutdown waits until everything is acknowledged, and the peer may sit on the last SACK for 200 ms or more. A duplicate it has to
      * acknowledge at once (RFC 9260 section 6.2), so the last chunk goes out once more; if it had been lost, this is it. It is one more packet on
      * the way, so it goes only where our congestion window and the peer's receive window have room for a new one, and once: a shutdown is asked for
-     * once. When more waits to be sent, the last of that asks instead ([packetOf]).
+     * once. It counts among the repeats that the message may have. When more waits to be sent, the last of that asks instead ([packetOf]).
      */
-    private fun askForTheLastSack(out: MutableList<SctpOutput>) {
+    private fun askForTheLastSack(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
         if (_state != SctpAssociationState.ShutdownPending || pendingSend.isNotEmpty()) return
         val rq = tcb.liveOrElse { return }.retransmission
-        val last = rq.inFlight().lastOrNull() ?: return
+        val last = rq.inFlight().lastOrNull()?.takeIf { rq.mayGoAgain(it, now) } ?: return
         if (rq.outstandingBytes + last.bytes > minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())) return
         val packet = withData(listOf(last)) { chunks -> encodePacket(chunks.map(::askingForSack), peerVerificationTag) }
         rq.markSentAgain(last)
@@ -2470,6 +2474,7 @@ public class SctpAssociation internal constructor(
                     emitPacket(listOf(SctpChunk.Shutdown(reassembly.cumulativeTsn)), peerVerificationTag, out)
                     transition(SctpAssociationState.ShutdownSent, out)
                     armShutdown(now)
+                    deadlines = deadlines.copy(shutdownGuard = Deadline.At(now + config.rtoMax * 5))
                 }
             SctpAssociationState.ShutdownReceived ->
                 if (drained) acknowledgeShutdown(now, out)
@@ -2547,6 +2552,10 @@ public class SctpAssociation internal constructor(
         if (deadlines.handshake.dueAt(now)) onHandshakeTimeout(now, out)
         if (deadlines.t3.dueAt(now)) onT3Timeout(now, out)
         if (deadlines.sack.dueAt(now)) emitSack(out)
+        if (deadlines.shutdownGuard.dueAt(now)) {
+            onShutdownGuard(out)
+            return
+        }
         if (deadlines.shutdown.dueAt(now)) onShutdownTimeout(now, out)
         if (deadlines.reConfig.dueAt(now)) onReConfigTimeout(now, out)
         // The persist timer (RFC 4960 §6.1 rule A): disarm, then let `trySend` decide whether the window is
@@ -2690,6 +2699,11 @@ public class SctpAssociation internal constructor(
                 true
             }
         }
+
+    private fun onShutdownGuard(out: MutableList<SctpOutput>) {
+        emitPacket(listOf(SctpChunk.Abort(verificationTagReflected = false, causes = emptyList())), peerVerificationTag, out)
+        fail(SctpFailureReason.ShutdownTimeout, out)
+    }
 
     private fun onShutdownTimeout(
         now: Instant,

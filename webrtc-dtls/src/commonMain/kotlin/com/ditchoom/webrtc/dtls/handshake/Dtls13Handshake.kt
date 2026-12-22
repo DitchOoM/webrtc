@@ -37,6 +37,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeReassembler
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.HeldRecords
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.ServerHello
@@ -46,7 +47,6 @@ import com.ditchoom.webrtc.dtls.wire.TlsAlert
 import com.ditchoom.webrtc.dtls.wire.sliceOf
 import com.ditchoom.webrtc.dtls.wire.u16
 import com.ditchoom.webrtc.dtls.wire.u8
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -87,6 +87,9 @@ internal class Dtls13Handshake(
     private val reassembler = HandshakeReassembler(factory)
     private val transcript = TranscriptHash(factory, dtls13 = true)
 
+    /** Protected records that overtook the ServerHello. */
+    private val held = HeldRecords(factory)
+
     // The groups this RUNTIME can actually do, in our preference order. Curve support is a runtime
     // property rather than a platform one — see [EcdheKeyExchange.isAvailable] for the Android case that
     // made that concrete — so every decision below (what we advertise, what we key-share, what we accept,
@@ -113,8 +116,7 @@ internal class Dtls13Handshake(
 
     // Retransmission (RFC 9147 §5.8): the last flight + a backoff timer.
     private var lastFlight: List<FlightItem>? = null
-    private var retransmitDeadline: Instant? = null
-    private var retransmitBackoff = INITIAL_RETRANSMIT
+    private val timer = RetransmitTimer()
 
     // Set within one onDatagram when, AFTER we reached Established, a handshake record arrives that the peer
     // has sent before — meaning the peer is still handshaking and retransmitting its flight, i.e. our final flight
@@ -124,9 +126,9 @@ internal class Dtls13Handshake(
     private var peerRetransmitAfterEstablished = false
 
     // The clock instant of our most recent post-Established last-flight retransmit. We rate-limit that
-    // response (below) to at most once per INITIAL_RETRANSMIT so two peers that BOTH finished cannot echo
+    // response (below) to at most once per the timer's initial interval so two peers that BOTH finished cannot echo
     // each other's re-sent flights forever: if our final flight was truly lost the peer retransmits on its
-    // own timer (spaced ≥ INITIAL_RETRANSMIT) and each retransmit still draws a response, but the peer's
+    // own timer (spaced ≥ the timer's initial interval) and each retransmit still draws a response, but the peer's
     // immediate echo of OUR re-send (arriving within the interval — sub-RTT ≪ 1 s) is suppressed, so the
     // mutual handshake-record storm dies after one exchange instead of saturating the transport and
     // starving the SCTP handshake that rides above it (the impaired-lane stall the DTLS+SCTP repro caught).
@@ -178,6 +180,7 @@ internal class Dtls13Handshake(
         val appData = mutableListOf<ReadBuffer>()
         peerRetransmitAfterEstablished = false
         walkRecords(datagram, out, appData, now)
+        if (phase !is Dtls13Phase.AwaitServerHello) held.release { walkRecords(it, out, appData, now) }
         // The peer retransmitted its handshake flight after we finished → our final flight was lost.
         // Retransmit it (RFC 6347 §4.2.4 / RFC 9147 §5.8.1) so the peer can complete, instead of sitting
         // Established while it retransmits into the void until its handshake budget expires. The handshake
@@ -185,7 +188,7 @@ internal class Dtls13Handshake(
         // sound; each retransmit gets fresh record sequence numbers via emit().
         if (peerRetransmitAfterEstablished && phase is Dtls13Phase.Established) {
             val last = lastEstablishedResendAt
-            if (last == null || now - last >= INITIAL_RETRANSMIT) {
+            if (last == null || now - last >= timer.initial) {
                 lastFlight?.let { flight ->
                     for (item in flight) out += emit(item)
                     lastEstablishedResendAt = now
@@ -193,26 +196,24 @@ internal class Dtls13Handshake(
             }
         }
         // Keep our retransmit timer armed while we are still handshaking with an unacked flight. Every
-        // reassembled message calls cancelRetransmit(), so receiving a PARTIAL peer flight (e.g. their
+        // reassembled message calls the timer, so receiving a PARTIAL peer flight (e.g. their
         // Certificate but not yet their Finished — the Finished was lost) leaves us with progress but NO
         // armed timer, and we stop retransmitting our own flight. Without this re-arm a lost final message
         // deadlocks both sides: we go silent, the peer waits. Reset the backoff to the initial interval —
         // receiving new handshake bytes is genuine progress, so retry promptly rather than at a grown delay.
-        if (isHandshaking() && lastFlight != null && retransmitDeadline == null) {
-            retransmitBackoff = INITIAL_RETRANSMIT
-            retransmitDeadline = now + retransmitBackoff
+        if (isHandshaking() && lastFlight != null && timer.deadline == null) {
+            timer.restart(now)
         }
         return step(out, appData)
     }
 
     override fun onTimeout(now: Instant): DtlsStep {
         if (!isHandshaking()) return step(emptyList(), emptyList())
-        val deadline = retransmitDeadline ?: return step(emptyList(), emptyList())
+        val deadline = timer.deadline ?: return step(emptyList(), emptyList())
         if (now < deadline) return step(emptyList(), emptyList())
         val flight = lastFlight ?: return step(emptyList(), emptyList())
         val out = flight.map { emit(it) }.toMutableList()
-        retransmitBackoff = minOf(retransmitBackoff * 2, MAX_RETRANSMIT)
-        retransmitDeadline = now + retransmitBackoff
+        timer.repeated(now)
         return step(out, emptyList())
     }
 
@@ -243,7 +244,7 @@ internal class Dtls13Handshake(
         return step(out, emptyList())
     }
 
-    override fun nextDeadline(now: Instant): Instant? = if (isHandshaking()) retransmitDeadline else null
+    override fun nextDeadline(now: Instant): Instant? = if (isHandshaking()) timer.deadline else null
 
     /**
      * Release everything this FSM holds — key material, retained handshake artifacts, the transcript, the
@@ -259,6 +260,7 @@ internal class Dtls13Handshake(
         lastFlight = null
         transcript.close()
         reassembler.close()
+        held.close()
         schedule.close()
     }
 
@@ -315,7 +317,12 @@ internal class Dtls13Handshake(
         now: Instant,
     ) {
         when (epochBits) {
-            EPOCH_HANDSHAKE -> handshakeProtection()?.open(datagram, start, end)?.let { onHandshakeEpoch(it, out, now) }
+            EPOCH_HANDSHAKE ->
+                if (phase is Dtls13Phase.AwaitServerHello) {
+                    held.hold(datagram, start, end)
+                } else {
+                    handshakeProtection()?.open(datagram, start, end)?.let { onHandshakeEpoch(it, out, now) }
+                }
             EPOCH_APP -> applicationProtection()?.open(datagram, start, end)?.let { onApplicationEpoch(it, appData) }
             else -> Unit
         }
@@ -414,7 +421,7 @@ internal class Dtls13Handshake(
                 // The body is this block's to free (see HandshakeReassembler.offer). Everything a handler keeps past
                 // the call it has COPIED, so this is the message's last reader, also after the handshake ended.
                 try {
-                    cancelRetransmit()
+                    timer.answered(now)
                     handle(message, out, now)
                 } finally {
                     message.body.freeIfNeeded()
@@ -444,7 +451,10 @@ internal class Dtls13Handshake(
             is Dtls13Phase.AuthenticatingClient,
             -> rightEpoch && !hello
             is Dtls13Phase.Established -> {
-                if (rightEpoch && reassembler.isRetransmission(fragment)) peerRetransmitAfterEstablished = true
+                // In DTLS 1.3 the client sends the last flight, so only it may have to send it again. A finished
+                // peer that answered too would be answered in turn, for ever where the round trip exceeds the limit on it.
+                val repeated = rightEpoch && reassembler.isRetransmission(fragment)
+                if (repeated && role == DtlsRole.Client) peerRetransmitAfterEstablished = true
                 false
             }
             Dtls13Phase.NotStarted, is Dtls13Phase.Ended -> false
@@ -1086,8 +1096,7 @@ internal class Dtls13Handshake(
         // client's ClientHello, dropped the moment its auth flight replaced it.
         lastFlight?.forEach { it.payload.freeIfNeeded() }
         lastFlight = flight
-        retransmitBackoff = INITIAL_RETRANSMIT
-        retransmitDeadline = now + retransmitBackoff
+        timer.sent(now)
     }
 
     private fun emit(item: FlightItem): ReadBuffer =
@@ -1104,7 +1113,7 @@ internal class Dtls13Handshake(
         keys: HandshakeKeys,
         application: ApplicationKeys,
     ) {
-        cancelRetransmit()
+        timer.stop()
         val state = DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls13)
         phase = Dtls13Phase.Established(peer, keys, application, state)
     }
@@ -1113,7 +1122,8 @@ internal class Dtls13Handshake(
 
     /** Terminal: the keys go now, so nothing after this can use them. */
     private fun end(state: DtlsState) {
-        cancelRetransmit()
+        timer.stop()
+        held.close()
         phase.release()
         phase = Dtls13Phase.Ended(state)
     }
@@ -1131,10 +1141,6 @@ internal class Dtls13Handshake(
         records: List<ReadBuffer>,
         appData: List<ReadBuffer>,
     ): DtlsStep = DtlsStep(records, appData, stateNow())
-
-    private fun cancelRetransmit() {
-        retransmitDeadline = null
-    }
 
     // ── downgrade protection (RFC 8446 §4.1.3) ─────────────────────────────────────────────────────
 
@@ -1237,8 +1243,6 @@ internal class Dtls13Handshake(
         const val DTLS_EPOCH_OFFSET = 3
         const val DTLS_LENGTH_OFFSET = 11 // uint16 length in the 13-byte plaintext record header
         const val MAX_MESSAGE_BYTES = 4096
-        val INITIAL_RETRANSMIT = 1.seconds // RFC 6347/9147 initial retransmit timer
-        val MAX_RETRANSMIT = 60.seconds
         const val SERVER_CONTEXT = "TLS 1.3, server CertificateVerify"
         const val CLIENT_CONTEXT = "TLS 1.3, client CertificateVerify"
 

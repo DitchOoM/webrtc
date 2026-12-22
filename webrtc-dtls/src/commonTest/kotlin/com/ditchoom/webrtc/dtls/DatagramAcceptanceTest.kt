@@ -494,6 +494,33 @@ class DatagramAcceptanceTest {
         assertSame(secureRandom, DtlsConfig().random)
     }
 
+    /** A ClientHello is never for a client and a ServerHello never for a server: dropped, and the handshake goes on. */
+    @Test
+    fun a_hello_in_the_wrong_direction_is_dropped() =
+        bothVersions { dtls13 ->
+            val identity = SelfSignedCertificate.generate(managed, Random(9))
+            val clientHello =
+                if (dtls13) {
+                    ScriptedPeer13(
+                        DtlsRole.Client,
+                        identity,
+                    ).clientHello()
+                } else {
+                    ScriptedPeer12(DtlsRole.Client, identity).clientHello()
+                }
+            val serverHello =
+                if (dtls13) {
+                    ScriptedPeer13(
+                        DtlsRole.Server,
+                        identity,
+                    ).serverHello()
+                } else {
+                    ScriptedPeer12(DtlsRole.Server, identity).serverHello()
+                }
+            establish(dtls13, toServer = onceBefore(listOf(serverHello)), toClient = onceBefore(listOf(clientHello)))
+                .assertWorks("a hello in the wrong direction")
+        }
+
     // ── loss, duplication and reordering of every datagram ─────────────────────────────────────────
 
     @Test

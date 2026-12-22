@@ -18,6 +18,7 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -48,7 +49,7 @@ internal class ImpairedIceNetwork(
     var duplicated: Int = 0
         private set
 
-    override fun enter(): ParkedLoop = ImpairedLoop(under.enter() as ParkedLoop)
+    override fun enter(): LoopNetwork = under.enter().wrapping { ImpairedLoop(it) }
 
     private class Held(
         val due: Long,

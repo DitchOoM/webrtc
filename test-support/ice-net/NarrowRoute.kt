@@ -13,6 +13,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -36,7 +37,7 @@ internal class NarrowRoute(
     var lost = 0
         private set
 
-    override fun enter(): ParkedLoop = Loop(under.enter() as ParkedLoop)
+    override fun enter(): LoopNetwork = under.enter().wrapping { Loop(it) }
 
     private inner class Loop(
         private val inner: ParkedLoop,

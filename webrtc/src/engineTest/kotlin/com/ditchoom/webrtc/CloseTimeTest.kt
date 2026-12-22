@@ -16,7 +16,11 @@ class CloseTimeTest {
     private fun closing(before: suspend (DataChannel) -> Unit): Long {
         var took = -1L
         runTest {
-            val net = VirtualIceNetwork(BufferFactory.Default, latencyNanos = 10_000_000) { currentTime * 1_000_000 }
+            val net =
+                VirtualIceNetwork(BufferFactory.Default, latencyNanos = 10_000_000, outside = backgroundScope) {
+                    currentTime *
+                        1_000_000
+                }
             val alice = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
             val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { true } }

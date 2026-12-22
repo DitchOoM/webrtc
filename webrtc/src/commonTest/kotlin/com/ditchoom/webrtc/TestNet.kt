@@ -26,7 +26,7 @@ internal fun TestScope.testNet(
     loss: Double = 0.0,
     seed: Long = 0L,
 ): VirtualIceNetwork =
-    VirtualIceNetwork(factory) { currentTime * 1_000_000 }.also {
+    VirtualIceNetwork(factory, outside = backgroundScope) { currentTime * 1_000_000 }.also {
         val random = Random(seed)
         if (loss > 0.0) it.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> random.nextDouble() < loss }
     }

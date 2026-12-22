@@ -28,6 +28,7 @@ import com.ditchoom.webrtc.ice.GroupOpened
 import com.ditchoom.webrtc.ice.GroupReach
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
+import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.stun.IpAddress
@@ -36,10 +37,13 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.yield
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.nanoseconds
 
 /**
@@ -49,6 +53,8 @@ import kotlin.time.Duration.Companion.nanoseconds
 internal class VirtualIceNetwork(
     private val factory: BufferFactory,
     latencyNanos: Long = 0,
+    /** Where the network turns the machines, if it does ([VirtualLoops]). */
+    private val outside: CoroutineScope? = null,
     private val clockNanos: () -> Long,
 ) : IceNetwork {
     val net = VirtualDatagramNet(factory, latencyNanos)
@@ -88,12 +94,25 @@ internal class VirtualIceNetwork(
         for (loop in loops) loop.wake()
     }
 
-    override fun enter(): ParkedLoop = Loop(emptyList()).also { loops += it }
+    /** A network that turns the machines has a thread of its own for the rest as well. */
+    override val setup: CoroutineContext
+        get() = if (turnsThem()) checkNotNull(outside).coroutineContext.minusKey(Job) else EmptyCoroutineContext
+
+    private fun turnsThem() = outside != null && VirtualLoops.turnedBy == VirtualLoops.TurnedBy.Network
+
+    override fun enter(): LoopNetwork = enter(emptyList())
+
+    private fun enter(ips: List<IpAddress>): LoopNetwork {
+        val loop = Loop(ips).also { loops += it }
+        return if (turnsThem()) HostedLoop(loop, checkNotNull(outside), factory) else loop
+    }
 
     /** This network as a host with the addresses [ips] sees it, one of a family: only such a host can join a group. */
     fun hostAt(vararg ips: IpAddress): IceNetwork =
         object : IceNetwork {
-            override fun enter(): ParkedLoop = Loop(ips.toList()).also { loops += it }
+            override val setup: CoroutineContext get() = this@VirtualIceNetwork.setup
+
+            override fun enter(): LoopNetwork = enter(ips.toList())
         }
 
     /** Decides which hosts send to a group and reach nobody, themselves included, and are not told. */

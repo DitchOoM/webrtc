@@ -29,6 +29,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -111,7 +112,7 @@ internal class NatSite(
     /** Every external address this NAT ever mapped, in order. */
     val mapped = ArrayList<TransportAddress>()
 
-    override fun enter(): ParkedLoop = NatLoop(outside.enter() as ParkedLoop)
+    override fun enter(): LoopNetwork = outside.enter().wrapping { NatLoop(it) }
 
     private inner class NatLoop(
         private val outer: ParkedLoop,

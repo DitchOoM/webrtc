@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class)
+@file:OptIn(InternalDatagramLoopApi::class, ExperimentalAtomicApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -27,6 +27,8 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import com.ditchoom.udp.DatagramLoop as SharedLoop
 import com.ditchoom.udp.LoopCommand as SharedLoopCommand
@@ -34,7 +36,7 @@ import com.ditchoom.udp.LoopCommand as SharedLoopCommand
 /**
  * The operating system's UDP sockets as an [IceNetwork], on the system's monotonic clock. One network serves any number of sessions.
  *
- * Its sessions run on four threads at most, which they share, and never on the application's dispatcher: their sockets, their cryptography and
+ * Its sessions run on two threads at most, which they share, and never on the application's dispatcher: their sockets, their cryptography and
  * their waiting are all there, so an application's scope may be the main thread's. A thread is started when the first session needs it, and
  * [close] ends them.
  *
@@ -62,8 +64,11 @@ public class UdpIceNetwork internal constructor(
     }
 }
 
-/** A handshake takes milliseconds of one, and every session on it waits meanwhile. */
-private const val THREADS = 4
+/**
+ * A handshake takes milliseconds of one, and every session on it waits meanwhile, so one is too few. With 200 pairs opened at once on 8 cores of
+ * Linux, two were as fast as four (2.5 to 2.7 s) and faster than one (2.9 to 3.5) or eight (2.8 to 3.0).
+ */
+private const val THREADS = 2
 
 internal fun loopsOfThisHost(factory: BufferFactory): DatagramLoops =
     when (val found = DatagramEngines.ofThisHost(factory)) {
@@ -81,7 +86,7 @@ private class UdpEnds(
 
     override fun now(): Nanos = clock.now()
 
-    /** On the machine's thread: binding a socket for any peer waits for nothing. */
+    /** On the machine's thread, so where the system takes long to bind a socket, the other sessions of that thread wait as well. */
     override fun open(
         at: TransportAddress,
         fragmentation: EndFragmentation,
@@ -183,6 +188,22 @@ private class Hosted(
                 override fun gone(how: LoopEnd) = command.ended()
             },
         )
+
+    /** One command for every [wake], and whether it is on its way. */
+    private val nudge =
+        object : SharedLoopCommand {
+            val posted = AtomicBoolean(false)
+
+            /** The machine is flushed after it. What is new from here on needs another one. */
+            override fun run(
+                host: DatagramHost,
+                now: Nanos,
+            ) = posted.store(false)
+        }
+
+    override fun wake() {
+        if (nudge.posted.compareAndSet(expectedValue = false, newValue = true)) on.post(nudge)
+    }
 
     override fun close() = on.close()
 }

@@ -463,13 +463,13 @@ public class NativePeerConnection(
 
     /**
      * Runs [block] beside the loop, until it is done or the session is over. What the application's code throws in it goes to [failed]. Its
-     * own time limits are among that: only a cancellation of the session's is one.
+     * own time limits are among that: only a cancellation of the session's is one. Off the scope's thread, which may be waiting for its end.
      */
     private fun Wire.helper(
         failed: (Throwable) -> Unit,
         block: suspend () -> Unit,
     ): Job =
-        CoroutineScope(scope.coroutineContext + listener.helpers).launch {
+        CoroutineScope(scope.coroutineContext + network.setup + listener.helpers).launch {
             guarded(failed) { block() }
         }
 

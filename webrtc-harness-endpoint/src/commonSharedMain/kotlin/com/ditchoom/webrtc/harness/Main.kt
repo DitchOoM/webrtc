@@ -367,6 +367,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // vanish. Idempotent, so the offerer's s6 close phase has usually already done this.
         pc.close()
         bg.cancel()
+        network.close()
         sigOut.close()
         sigIn.close()
         if (ok) 0 else 1

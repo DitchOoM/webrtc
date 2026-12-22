@@ -25,6 +25,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -44,12 +45,17 @@ class RealUdpLoopbackTest {
         at: TransportAddress = addressOf("127.0.0.1", 0),
     ) = NativePeerConnection(
         scope = scope,
-        network = UdpIceNetwork(factory),
+        network = network,
         gathering = IceGatheringPolicy { GatherPlan(listOf(at)) },
         dtls = PureKotlinDtls(DtlsConfig(bufferFactory = factory)),
         config =
             PeerConnectionConfig.Default.withIce(IceConfig(bufferFactory = factory)).withSctp(SctpConfig(bufferFactory = factory)),
     )
+
+    private val network = UdpIceNetwork(factory)
+
+    @AfterTest
+    fun endTheNetworksThreads() = network.close()
 
     private fun check(test: suspend (CoroutineScope) -> Unit) =
         runBlocking {
@@ -95,7 +101,7 @@ class RealUdpLoopbackTest {
     @Test
     fun a_taken_port_is_a_notice_with_its_reason_and_the_session_ends() =
         check { scope ->
-            val holder = UdpIceNetwork(factory).enter()
+            val holder = network.enter()
             val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0), EndFragmentation.Allowed))
             val pc = session(scope, held.local)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)

@@ -20,6 +20,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
@@ -79,10 +80,15 @@ class RealUdpTransferTest {
         }
     }
 
+    private val network = UdpIceNetwork()
+
+    @AfterTest
+    fun endTheNetworksThreads() = network.close()
+
     private fun session(scope: CoroutineScope) =
         NativePeerConnection(
             scope = scope,
-            network = UdpIceNetwork(),
+            network = network,
             gathering = IceGatheringPolicy { GatherPlan(listOf(addressOf("127.0.0.1", 0))) },
             dtls = PureKotlinDtls(),
         )

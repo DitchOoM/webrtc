@@ -12,6 +12,8 @@ import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
@@ -50,7 +52,8 @@ internal class SessionNames(
                 is Endpoint.Open -> e.mdns
                 Endpoint.NotNeededYet -> {
                     val life = Job(scope.coroutineContext[Job])
-                    scope.launch {
+                    // Unconfined: the scope's own thread may be waiting for this end.
+                    scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
                         try {
                             session.await().awaitEnd()
                         } finally {

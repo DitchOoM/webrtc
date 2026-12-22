@@ -9,6 +9,7 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,8 +78,9 @@ internal class OwnStack(
             )
         names.belongTo(session)
         session.makeCertificate()
-        // A session has a loop of its own only from its first description on, and before that it ends with the scope as well.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // A session has a loop of its own only from its first description on, and before that it ends with the scope as well. Unconfined, because
+        // the scope's own thread may be waiting for exactly this: `runBlocking { webRtc.close() }`.
+        scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
             try {
                 session.awaitEnd()
             } finally {

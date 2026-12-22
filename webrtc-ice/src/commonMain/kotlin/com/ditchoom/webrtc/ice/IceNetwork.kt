@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -109,6 +110,9 @@ public interface HostedMachine {
     /** Runs [command] on the machine's thread and flushes the machine after it, or tells it that there is no machine any more. */
     public fun post(command: LoopCommand)
 
+    /** Flushes the machine soon. Calls that come before it does count as one, and none of them makes anything. */
+    public fun wake()
+
     /** Ends the machine. From inside its own flush, what that flush wrote still goes to the sockets. */
     public fun close()
 }
@@ -191,6 +195,9 @@ public interface GroupReach {
 public interface DatagramLoop {
     /** Runs [command] on the loop before its next turn, or tells it that the loop has ended ([LoopCommand.ended]). */
     public fun post(command: LoopCommand)
+
+    /** Flushes the machine soon: something it reads for itself is new. Calls that come before it does count as one. */
+    public fun wake()
 
     /** Begins the loop's ending; [join] waits for it. */
     public fun stop()
@@ -303,6 +310,8 @@ private class DrivenLoop(
     override fun post(command: LoopCommand) {
         if (commands.trySend(command).isSuccess) network.wake() else command.ended()
     }
+
+    override fun wake() = network.wake()
 
     override fun stop() = job.cancel()
 
@@ -425,8 +434,9 @@ private fun hostOutside(
             attempt(tell) { network.close() }
             loop.over.complete(Unit)
         }
-    // Undispatched: a scope that was cancelled before still ends the machine, and waits for it.
-    loop.job = scope.launch(start = CoroutineStart.UNDISPATCHED) { loop.live(machine) }
+    // Undispatched: a scope that was cancelled before still ends the machine, and waits for it. Unconfined: whoever stops the loop may be holding
+    // the scope's own thread until it has ended (`runBlocking { pc.close() }` on a main thread), so the goodbye must not wait for that thread.
+    loop.job = scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { loop.live(machine) }
     return loop
 }
 
@@ -436,6 +446,8 @@ private class OutsideLoop : DatagramLoop {
     val over = CompletableDeferred<Unit>()
 
     override fun post(command: LoopCommand) = hosted.post(command)
+
+    override fun wake() = hosted.wake()
 
     override fun stop() = job.cancel()
 

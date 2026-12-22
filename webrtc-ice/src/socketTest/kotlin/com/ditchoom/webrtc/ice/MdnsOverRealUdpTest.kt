@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -38,7 +39,13 @@ class MdnsOverRealUdpTest {
             InterfaceSnapshot.Enumerated(all.filter { it.networkId == id })
         }
 
-    private fun network() = UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = loopback)
+    private val networks = ArrayList<UdpIceNetwork>()
+
+    @AfterTest
+    fun endTheNetworksThreads() = networks.forEach { it.close() }
+
+    private fun network(enumerator: InterfaceEnumerator = loopback) =
+        UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = enumerator).also { networks += it }
 
     private fun CoroutineScope.endpoint(family: IpFamily) =
         MdnsEndpoint(
@@ -91,7 +98,7 @@ class MdnsOverRealUdpTest {
     fun aHostWithoutAnInterfaceOfTheFamilyRefusesTheGroupAndClosesWhatItOpened() =
         runBlocking {
             val none = InterfaceEnumerator { InterfaceSnapshot.Enumerated(emptyList()) }
-            val loop = UdpIceNetwork(lazy { loopsOfThisHost(factory) }, enumerator = none).enter()
+            val loop = network(none).enter()
             val refused = assertIs<GroupOpened.Refused>(loop.openGroup(IpFamily.V4.mdnsGroup, 5353u))
             assertEquals(DatagramRefusal.Group.NoSuchInterface, refused.why)
             loop.close()

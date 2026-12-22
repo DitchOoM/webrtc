@@ -17,7 +17,8 @@ import kotlinx.coroutines.withContext
  * The [IceGatheringPolicy] an application uses: an end on each address of this host, and the servers of [iceServers].
  *
  * ```kotlin
- * val pc = NativePeerConnection(scope, UdpIceNetwork(), systemIceGathering(iceServers))
+ * val network = UdpIceNetwork() // one for the process: its threads end with network.close()
+ * val pc = NativePeerConnection(scope, network, systemIceGathering(iceServers))
  * ```
  *
  * Interfaces and names are read again for every plan: an ICE restart exists because they may have changed (RFC 8445 section 9). Ports

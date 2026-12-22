@@ -37,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -100,7 +101,7 @@ class UdpIceNetworkTest {
         val loops = loopsOfThisHost(factory)
         check(UdpIceNetwork(lazyOf(loops))) { network ->
             val servers = List(40) { Driving(this, network, loopback, factory) { StunServerMachine() } }
-            assertEquals(4, loops.running)
+            assertEquals(2, loops.running)
             for (server in servers) askedAndAnswered(network, server.end.local)
             for (server in servers) server.loop.stop()
             for (server in servers) server.loop.join()
@@ -222,6 +223,47 @@ class UdpIceNetworkTest {
             machine.loop.join()
             machine.machine.released.await()
         }
+
+    /** Any number of wakes while the thread is busy are one flush, and the next one after it is another. */
+    @Test
+    fun wakesThatComeBeforeTheFlushAreOne() =
+        check { network ->
+            val flushes = Counting()
+            val one = Driving(this, network, loopback, factory) { flushes }
+            one.onLoop { _, _ -> }
+            val held = CompletableDeferred<Unit>()
+            val go = Job()
+            one.loop.post(
+                LoopCommand { _, _ ->
+                    held.complete(Unit)
+                    runBlocking { go.join() }
+                },
+            )
+            held.await()
+            val before = flushes.count
+            repeat(1_000) { one.loop.wake() }
+            go.complete()
+            one.onLoop { _, _ -> }
+            one.onLoop { _, _ -> }
+            val after = one.onLoop { _, _ -> flushes.count }
+            assertTrue(after - before in 1..6, "$before, then $after")
+            one.loop.wake()
+            while (one.onLoop { _, _ -> flushes.count } == after) yield()
+            one.loop.stop()
+            one.loop.join()
+        }
+
+    private class Counting(
+        private val inner: StunServerMachine = StunServerMachine(),
+    ) : DatagramMachine by inner {
+        var count = 0
+            private set
+
+        override fun onFlush(
+            out: DatagramOutlet,
+            now: Nanos,
+        ): DatagramWake = inner.onFlush(out, now).also { count++ }
+    }
 
     @Test
     fun closingTheNetworkEndsWhatStillRunsOnIt() =

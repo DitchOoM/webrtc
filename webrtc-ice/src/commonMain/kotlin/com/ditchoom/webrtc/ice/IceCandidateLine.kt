@@ -58,7 +58,7 @@ public object IceCandidateLine {
             }
         val foundation =
             when (privacy) {
-                CandidatePrivacy.Disclosed -> candidate.foundation
+                CandidatePrivacy.Disclosed, CandidatePrivacy.RelatedHidden -> candidate.foundation
                 is CandidatePrivacy.Obfuscated -> privacy.foundation
                 is CandidatePrivacy.Redacted -> privacy.foundation
             }
@@ -258,6 +258,9 @@ public object IceCandidateLine {
 public sealed interface CandidatePrivacy {
     /** Address, related address and foundation exactly as gathered — the behaviour before #88, and the default. */
     public data object Disclosed : CandidatePrivacy
+
+    /** The candidate as gathered, but for its related address, which is written as the unspecified address and port 0 (RFC 8839 section 5.1). */
+    public data object RelatedHidden : CandidatePrivacy
 
     /**
      * Publish [name] in place of the connection address, [foundation] in place of the gathered one, and

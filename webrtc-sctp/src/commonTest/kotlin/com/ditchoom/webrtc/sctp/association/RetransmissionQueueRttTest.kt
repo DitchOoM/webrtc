@@ -68,6 +68,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = transmittedAt + pathRtt,
                 epoch = epoch,
+                recovering = false,
             )
 
         assertEquals(pathRtt, outcome.rttSample, "RTT must be measured from transmission, not from enqueue")
@@ -88,6 +89,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = epoch,
+                recovering = false,
             )
 
         assertNull(outcome.rttSample, "a retransmitted chunk cannot be attributed to one transmission")
@@ -149,6 +151,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = epoch.next(),
+                recovering = false,
             )
 
         assertNull(
@@ -177,6 +180,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = later,
+                recovering = false,
             )
 
         assertEquals(pathRtt, outcome.rttSample, "a chunk sent and acked on one path must still sample it")

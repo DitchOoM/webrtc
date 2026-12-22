@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.Tsn
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
@@ -84,16 +85,38 @@ internal class CongestionControl(
 
     private var partialBytesAcked = 0
 
+    private sealed interface FastRecovery {
+        data object None : FastRecovery
+
+        /** Until everything up to [exit] is acknowledged. */
+        data class Until(
+            val exit: Tsn,
+        ) : FastRecovery
+    }
+
+    private var recovery: FastRecovery = FastRecovery.None
+
+    /** Whether the window was cut for a loss whose flight is not acknowledged yet (RFC 9260 section 7.2.4). */
+    val isRecovering: Boolean get() = recovery is FastRecovery.Until
+
+    /** The peer has everything up to [tsn]. */
+    fun onCumulativeAck(tsn: Tsn) {
+        when (val r = recovery) {
+            FastRecovery.None -> Unit
+            is FastRecovery.Until -> if (r.exit == tsn || r.exit.sackPrecedes(tsn)) recovery = FastRecovery.None
+        }
+    }
+
     /**
      * Grow cwnd for [bytesAcked] newly-acknowledged bytes (RFC 4960 §7.2.1/§7.2.2). [fullyUtilized] is
      * whether cwnd was being fully used before this ack — the RFC only grows the window when the sender
-     * was actually cwnd-limited, so an idle sender does not inflate cwnd.
+     * was actually cwnd-limited, so an idle sender does not inflate cwnd, and not during a fast recovery.
      */
     fun onDataAcked(
         bytesAcked: Int,
         fullyUtilized: Boolean,
     ) {
-        if (bytesAcked <= 0 || !fullyUtilized) return
+        if (bytesAcked <= 0 || !fullyUtilized || isRecovering) return
         if (cwnd <= ssthresh) {
             // Slow start: increase by min(bytes acked, MTU) per SACK that advances the cum ack.
             cwnd += minOf(bytesAcked, mtu)
@@ -107,15 +130,18 @@ internal class CongestionControl(
         }
     }
 
-    /** T3-rtx timeout collapse (RFC 4960 §7.2.3): ssthresh = max(cwnd/2, 4*MTU), cwnd = MTU. */
+    /** T3-rtx timeout collapse (RFC 4960 §7.2.3): ssthresh = max(cwnd/2, 4*MTU), cwnd = MTU. It ends a fast recovery: slow start repairs from here. */
     fun onTimeout() {
         ssthresh = maxOf(cwnd / 2, MIN_SSTHRESH_MTUS * mtu)
         cwnd = mtu
         partialBytesAcked = 0
+        recovery = FastRecovery.None
     }
 
-    /** Fast-retransmit collapse (RFC 4960 §7.2.4): ssthresh = max(cwnd/2, 4*MTU), cwnd = ssthresh. */
-    fun onFastRetransmit() {
+    /** Fast-retransmit collapse (RFC 9260 section 7.2.4): ssthresh = max(cwnd/2, 4*MTU), cwnd = ssthresh. Once for everything sent up to [upTo]. */
+    fun onFastRetransmit(upTo: Tsn) {
+        if (isRecovering) return
+        recovery = FastRecovery.Until(upTo)
         ssthresh = maxOf(cwnd / 2, MIN_SSTHRESH_MTUS * mtu)
         cwnd = ssthresh
         partialBytesAcked = 0

@@ -56,6 +56,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
   chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
   for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
+- **After a silence only what is missing is sent again.** A chunk goes again after three acknowledgements that bring news from behind it, once, and
+  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over, where it took 23,800.
 - **Firefox 162 connects.** It takes no candidate whose foundation is not made of letters, digits, `+` and `/` (RFC 8839 section 5.1), and says nothing. Ours had
   colons and dots in it, unless `HostNames.Published` was set.
 - **`a=tls-id` is written with the characters RFC 8842 allows.** It could have a dot in it, and a peer's with a slash was not taken. No peer we test with

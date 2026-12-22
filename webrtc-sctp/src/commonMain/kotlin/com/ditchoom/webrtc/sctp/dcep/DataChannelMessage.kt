@@ -1,22 +1,18 @@
 package com.ditchoom.webrtc.sctp.dcep
 
-import com.ditchoom.buffer.writeText
-
-import com.ditchoom.buffer.readText
-
-import com.ditchoom.buffer.writeUShort
-
-import com.ditchoom.buffer.writeUInt
-
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.DecodedText
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.readText
+import com.ditchoom.buffer.writeText
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeUShort
 
 /**
  * A DCEP (Data Channel Establishment Protocol, RFC 8832) control message — the payload of an SCTP DATA

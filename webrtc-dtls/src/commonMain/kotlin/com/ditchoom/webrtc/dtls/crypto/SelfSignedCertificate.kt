@@ -1,9 +1,9 @@
 package com.ditchoom.webrtc.dtls.crypto
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.EcdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.Sha256Digest

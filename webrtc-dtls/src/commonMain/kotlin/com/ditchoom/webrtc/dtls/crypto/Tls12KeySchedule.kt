@@ -1,13 +1,13 @@
 package com.ditchoom.webrtc.dtls.crypto
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.HmacSha256Mac
-import com.ditchoom.buffer.secure
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.secure
 
 /**
  * The TLS 1.2 PRF and the DTLS 1.2 key schedule for the WebRTC cipher suite

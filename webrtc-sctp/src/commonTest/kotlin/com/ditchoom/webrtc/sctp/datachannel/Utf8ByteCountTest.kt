@@ -4,14 +4,13 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.writeText
-
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

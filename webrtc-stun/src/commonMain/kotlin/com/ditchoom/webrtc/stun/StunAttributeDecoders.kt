@@ -1,12 +1,12 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.getUnsignedLong
-import com.ditchoom.buffer.getUnsignedInt
-import com.ditchoom.buffer.getUnsignedShort
-import com.ditchoom.buffer.readText
 import com.ditchoom.buffer.DecodedText
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.getUnsignedInt
+import com.ditchoom.buffer.getUnsignedLong
+import com.ditchoom.buffer.getUnsignedShort
+import com.ditchoom.buffer.readText
 
 /**
  * Typed interpreters for a [RawAttribute]'s zero-copy value view (RFC 8489 §14). Each returns `null`

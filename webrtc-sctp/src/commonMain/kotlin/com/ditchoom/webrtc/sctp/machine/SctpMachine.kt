@@ -16,11 +16,11 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
-import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile

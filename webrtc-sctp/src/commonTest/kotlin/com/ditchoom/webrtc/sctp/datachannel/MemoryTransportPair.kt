@@ -2,11 +2,11 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel

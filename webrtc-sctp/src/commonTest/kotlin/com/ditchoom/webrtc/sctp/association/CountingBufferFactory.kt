@@ -1,8 +1,7 @@
 package com.ditchoom.webrtc.sctp.association
 
-import com.ditchoom.buffer.ByteCount
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 

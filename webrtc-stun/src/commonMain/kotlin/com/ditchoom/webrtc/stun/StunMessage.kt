@@ -1,13 +1,12 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.writeUShort
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.crc32
@@ -16,6 +15,7 @@ import com.ditchoom.buffer.crypto.HMAC_SHA256_BYTES
 import com.ditchoom.buffer.crypto.HmacSha1Mac
 import com.ditchoom.buffer.crypto.HmacSha256Mac
 import com.ditchoom.buffer.crypto.constantTimeEquals
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.stun.StunDecodeResult.Reject
 import com.ditchoom.webrtc.stun.StunDecodeResult.Success
 

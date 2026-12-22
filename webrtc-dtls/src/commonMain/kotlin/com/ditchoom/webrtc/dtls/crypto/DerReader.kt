@@ -1,9 +1,9 @@
 package com.ditchoom.webrtc.dtls.crypto
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 
 /**
  * A minimal DER *reader* — only enough to walk a certificate's SEQUENCE structure and lift out the

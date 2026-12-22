@@ -1,9 +1,9 @@
 package com.ditchoom.webrtc.dtls.handshake
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.Sha256Digest
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage

@@ -1,9 +1,9 @@
 package com.ditchoom.webrtc.sdp
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertIs

@@ -1,14 +1,13 @@
 package com.ditchoom.webrtc.sctp
 
-import com.ditchoom.buffer.readText
-
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.encodeHexInto
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.readText
 
 // Shared test helpers for the SCTP codec tests — buffer construction and a reference CRC32c.
 

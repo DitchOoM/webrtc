@@ -2,11 +2,11 @@
 
 package com.ditchoom.webrtc.dtls.handshake
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.EcdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.KeyAgreementCurve

@@ -1,13 +1,12 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.pool.BufferPool
+import com.ditchoom.buffer.writeText
 import kotlin.test.Test
 import kotlin.test.assertTrue
 

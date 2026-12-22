@@ -1,17 +1,17 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.writeULong
-import com.ditchoom.buffer.writeUInt
-import com.ditchoom.buffer.writeUShort
-import com.ditchoom.buffer.writeUByte
-import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
+import com.ditchoom.buffer.writeUByte
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
+import com.ditchoom.buffer.writeUShort
 
 /**
  * One STUN attribute as a **type + zero-copy value view** (RFC 8489 §14). The TLV framing (2-byte

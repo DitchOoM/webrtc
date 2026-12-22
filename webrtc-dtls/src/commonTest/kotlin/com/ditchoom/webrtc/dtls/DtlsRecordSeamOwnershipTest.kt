@@ -2,10 +2,10 @@
 
 package com.ditchoom.webrtc.dtls
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.random.Random
 import kotlin.test.Test

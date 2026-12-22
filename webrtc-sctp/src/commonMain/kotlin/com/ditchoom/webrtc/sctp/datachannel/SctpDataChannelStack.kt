@@ -2,16 +2,14 @@
 
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.writeText
-
-import com.ditchoom.buffer.readText
-
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.DecodedText
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.readText
+import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId

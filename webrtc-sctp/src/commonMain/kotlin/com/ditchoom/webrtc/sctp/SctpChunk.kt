@@ -1,12 +1,10 @@
 package com.ditchoom.webrtc.sctp
 
-import com.ditchoom.buffer.writeUShort
-
-import com.ditchoom.buffer.writeUInt
-
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeUShort
 import kotlin.jvm.JvmInline
 
 /**

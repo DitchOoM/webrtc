@@ -4,6 +4,8 @@ package com.ditchoom.webrtc.stun
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramRefusal
@@ -11,8 +13,6 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.datagramsim.MS
-import com.ditchoom.datagramsim.run
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -83,7 +83,13 @@ class StunMachineOverVirtualNetTest {
         val refused = c.results.filterIsInstance<StunResult.Refused>().single()
         assertEquals(dead, refused.server)
         assertTrue(refused.why is DatagramRefusal.NoRoute)
-        assertEquals(server, c.results.filterIsInstance<StunResult.Done>().single().server)
+        assertEquals(
+            server,
+            c.results
+                .filterIsInstance<StunResult.Done>()
+                .single()
+                .server,
+        )
     }
 
     @Test

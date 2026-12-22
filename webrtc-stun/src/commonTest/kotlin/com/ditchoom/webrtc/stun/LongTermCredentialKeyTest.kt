@@ -1,6 +1,5 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.toReadBuffer
 import kotlin.test.Test

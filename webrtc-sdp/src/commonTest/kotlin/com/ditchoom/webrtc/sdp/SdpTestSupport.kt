@@ -1,12 +1,11 @@
 package com.ditchoom.webrtc.sdp
 
-import com.ditchoom.buffer.writeText
-
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 
 /**
  * Shared fixtures for the SDP T0 floor (ARCHITECTURE §7 / TESTING.md): real-world data-channel offers/answers

@@ -232,7 +232,6 @@ public class DtlsMachine(
         /** Header, explicit nonce and tag of a DTLS 1.2 AES-GCM record (the largest of the two versions). */
         const val RECORD_OVERHEAD_BYTES = 37
         const val MAX_QUEUED_RECORDS = 64
-
     }
 }
 

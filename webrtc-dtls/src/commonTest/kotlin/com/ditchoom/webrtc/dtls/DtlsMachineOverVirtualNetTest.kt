@@ -4,18 +4,18 @@ package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.io.InternalIoApi
-import com.ditchoom.io.datagram.DatagramHost
-import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
-import com.ditchoom.sansio.ExperimentalSansIoApi
-import com.ditchoom.sansio.Nanos
 import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,13 +51,15 @@ class DtlsMachineOverVirtualNetTest {
         version13: Boolean = true,
     ): World {
         val net = VirtualDatagramNet(factory, latencyNanos = latencyMillis * MS)
+
         fun side(
             role: DtlsRole,
             local: PeerKey,
             peer: PeerKey,
             n: Int,
         ): Side {
-            val config = DtlsConfig(bufferFactory = factory, enableDtls13 = version13, maxDatagramSize = 1200, random = Random(seed * 10 + n))
+            val config =
+                DtlsConfig(bufferFactory = factory, enableDtls13 = version13, maxDatagramSize = 1200, random = Random(seed * 10 + n))
             val upper = PayloadPeer(local, peer)
             val machine = DtlsMachine(DtlsEngine(config), role, local, peer, upper, factory, 1200)
             val link = ImpairedLink(net, net.link(local), factory, impairment)
@@ -67,7 +69,8 @@ class DtlsMachineOverVirtualNetTest {
         return World(net, side(DtlsRole.Client, clientKey, serverKey, 1), side(DtlsRole.Server, serverKey, clientKey, 2))
     }
 
-    private fun World.established(): Boolean = client.machine.state is DtlsState.Established && server.machine.state is DtlsState.Established
+    private fun World.established(): Boolean =
+        client.machine.state is DtlsState.Established && server.machine.state is DtlsState.Established
 
     private fun bytesOf(n: Int): ByteArray = ByteArray(40) { (n + it).toByte() }
 
@@ -80,8 +83,16 @@ class DtlsMachineOverVirtualNetTest {
             w.server.upper.send(bytesOf(100 + i))
         }
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.client.upper.received.size == 10 && w.server.upper.received.size == 10 })
-        assertEquals((0 until 10).map { bytesOf(it).toList() }, w.server.upper.received.map { it.bytes.toList() })
-        assertEquals((0 until 10).map { bytesOf(100 + it).toList() }, w.client.upper.received.map { it.bytes.toList() })
+        assertEquals(
+            (0 until 10).map { bytesOf(it).toList() },
+            w.server.upper.received
+                .map { it.bytes.toList() },
+        )
+        assertEquals(
+            (0 until 10).map { bytesOf(100 + it).toList() },
+            w.client.upper.received
+                .map { it.bytes.toList() },
+        )
     }
 
     @Test
@@ -105,12 +116,23 @@ class DtlsMachineOverVirtualNetTest {
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         val rnd = Random(99)
         // From now on: each datagram is delayed 0..30 ms (so later ones overtake earlier ones) and a third are sent twice.
-        val chaos = Impairment { _, _, _, _ -> if (rnd.nextInt(3) == 0) Fate.Twice(rnd.nextLong(30) * MS, rnd.nextLong(30) * MS) else Fate.After(rnd.nextLong(30) * MS) }
+        val chaos =
+            Impairment { _, _, _, _ ->
+                if (rnd.nextInt(3) ==
+                    0
+                ) {
+                    Fate.Twice(rnd.nextLong(30) * MS, rnd.nextLong(30) * MS)
+                } else {
+                    Fate.After(rnd.nextLong(30) * MS)
+                }
+            }
         w.links.forEach { it.impairment = chaos }
         for (i in 0 until 40) w.client.upper.send(bytesOf(i))
         // Everything in flight lands within 30 ms, so a quiet network (nothing left to deliver) is the end of the run.
         w.net.run(w.hosts, impaired = w.links, limit = Nanos(5_000 * MS)) { false }
-        val got = w.server.upper.received.map { it.bytes[0].toInt() }
+        val got =
+            w.server.upper.received
+                .map { it.bytes[0].toInt() }
         assertEquals((0 until 40).toList(), got.sorted(), "each datagram once, the duplicates dropped by the replay window")
         assertNotEquals((0 until 40).toList(), got, "the delays must have reordered something")
     }
@@ -120,13 +142,21 @@ class DtlsMachineOverVirtualNetTest {
         val w = world()
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         w.net.run(w.hosts, impaired = w.links) { false } // settle
-        val before = w.client.upper.limits.last()
-        w.client.link.inner.changeRoute(900)
-        w.server.link.inner.changeRoute(900)
+        val before =
+            w.client.upper.limits
+                .last()
+        w.client.link.inner
+            .changeRoute(900)
+        w.server.link.inner
+            .changeRoute(900)
         w.client.upper.send(bytesOf(1))
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.server.upper.received.size == 1 })
         assertEquals(2, w.client.upper.epochs.size, "the epoch changed once under the link: ${w.client.upper.epochs}")
         assertEquals(1200 - 37, before)
-        assertEquals(900 - 37, w.client.upper.limits.last())
+        assertEquals(
+            900 - 37,
+            w.client.upper.limits
+                .last(),
+        )
     }
 }

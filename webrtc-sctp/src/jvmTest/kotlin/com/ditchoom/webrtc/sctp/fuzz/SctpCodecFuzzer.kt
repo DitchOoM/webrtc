@@ -1,8 +1,8 @@
 package com.ditchoom.webrtc.sctp.fuzz
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.ReConfigParameterDecode
 import com.ditchoom.webrtc.sctp.SctpChunk

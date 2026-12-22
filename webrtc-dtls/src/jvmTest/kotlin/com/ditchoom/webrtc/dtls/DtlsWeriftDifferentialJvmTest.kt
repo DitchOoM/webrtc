@@ -2,10 +2,10 @@
 
 package com.ditchoom.webrtc.dtls
 
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import java.io.File
 import java.net.DatagramPacket

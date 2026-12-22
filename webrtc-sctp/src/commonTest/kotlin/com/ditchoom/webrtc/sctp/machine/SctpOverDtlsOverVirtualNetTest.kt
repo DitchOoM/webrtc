@@ -72,13 +72,15 @@ class SctpOverDtlsOverVirtualNetTest {
     ): World {
         lateinit var net: VirtualDatagramNet
         net = VirtualDatagramNet(factory, latencyNanos = latencyMillis * MS)
+
         fun side(
             role: DtlsRole,
             local: PeerKey,
             peer: PeerKey,
             seed: Int,
         ): Side {
-            val sctp = SctpMachine(SctpAssociation(SctpConfig(maxPayloadBytes = 1100), Random(seed)), local, peer, PathOverheadBytes(37 + 28))
+            val sctp =
+                SctpMachine(SctpAssociation(SctpConfig(maxPayloadBytes = 1100), Random(seed)), local, peer, PathOverheadBytes(37 + 28))
             val dtlsConfig = DtlsConfig(bufferFactory = factory, maxDatagramSize = 1200, random = Random(seed + 100))
             val dtls = DtlsMachine(DtlsEngine(dtlsConfig), role, local, peer, sctp, factory, 1200)
             val link = ImpairedLink(net, net.link(local), factory, impairment)
@@ -118,9 +120,14 @@ class SctpOverDtlsOverVirtualNetTest {
     private fun World.runUntil(
         limitMillis: Long = 600_000,
         done: () -> Boolean,
-    ): Boolean = net.run(hosts, limit = Nanos(limitMillis * MS), impaired = links, beforeTurn = { collect() }) { collect(); done() }
+    ): Boolean =
+        net.run(hosts, limit = Nanos(limitMillis * MS), impaired = links, beforeTurn = { collect() }) {
+            collect()
+            done()
+        }
 
-    private fun World.established() = client.sctp.state == SctpAssociationState.Established && server.sctp.state == SctpAssociationState.Established
+    private fun World.established() =
+        client.sctp.state == SctpAssociationState.Established && server.sctp.state == SctpAssociationState.Established
 
     private fun World.send(count: Int) {
         for (i in 0 until count) client.sctp.send(SctpSendOptions(stream, PayloadProtocolId.WebRtcBinary), message(i))
@@ -142,13 +149,17 @@ class SctpOverDtlsOverVirtualNetTest {
     @Test
     fun lossReorderAndDuplicatesAreRepairedByTheTimersAndTheMessagesStayOrderedAndOnce() {
         val rnd = Random(7)
-        val w = world(impairment = Impairment { _, _, _, _ ->
-            when (rnd.nextInt(10)) {
-                0, 1 -> Fate.Lost // 20% lost
-                2 -> Fate.Twice(rnd.nextLong(40) * MS, rnd.nextLong(40) * MS)
-                else -> Fate.After(rnd.nextLong(40) * MS) // up to 40 ms of extra delay: later datagrams overtake earlier ones
-            }
-        })
+        val w =
+            world(
+                impairment =
+                    Impairment { _, _, _, _ ->
+                        when (rnd.nextInt(10)) {
+                            0, 1 -> Fate.Lost // 20% lost
+                            2 -> Fate.Twice(rnd.nextLong(40) * MS, rnd.nextLong(40) * MS)
+                            else -> Fate.After(rnd.nextLong(40) * MS) // up to 40 ms of extra delay: later datagrams overtake earlier ones
+                        }
+                    },
+            )
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() }, "the handshakes finish on their retransmission timers")
         w.send(30)
@@ -164,8 +175,10 @@ class SctpOverDtlsOverVirtualNetTest {
         assertTrue(w.runUntil { w.established() })
         w.send(10)
         assertTrue(w.runUntil { w.server.received.size == 10 })
-        w.client.link.inner.changeRoute(1280)
-        w.server.link.inner.changeRoute(1280)
+        w.client.link.inner
+            .changeRoute(1280)
+        w.server.link.inner
+            .changeRoute(1280)
         for (i in 10 until 20) w.client.sctp.send(SctpSendOptions(stream, PayloadProtocolId.WebRtcBinary), message(i))
         assertTrue(
             w.runUntil { w.server.received.size == 20 },

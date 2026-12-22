@@ -1,17 +1,17 @@
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.writeUInt
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crc32
 import com.ditchoom.buffer.crypto.HMAC_SHA1_BYTES
 import com.ditchoom.buffer.crypto.HMAC_SHA256_BYTES
 import com.ditchoom.buffer.crypto.hmacSha1
 import com.ditchoom.buffer.crypto.hmacSha256
+import com.ditchoom.buffer.writeUInt
 
 /**
  * Assembles an outgoing STUN message (RFC 8489). Add attributes in wire order, then optionally

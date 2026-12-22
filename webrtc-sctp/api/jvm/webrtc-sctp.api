@@ -472,17 +472,19 @@ public final class com/ditchoom/webrtc/sctp/ReConfigRequestSequenceNumber {
 	public final synthetic fun unbox-impl ()I
 }
 
-public final class com/ditchoom/webrtc/sctp/ReConfigRequestSequenceNumberCodec : com/ditchoom/buffer/codec/Codec {
+public final class com/ditchoom/webrtc/sctp/ReConfigRequestSequenceNumberCodec : com/ditchoom/buffer/codec/BoundedCodec, com/ditchoom/buffer/codec/FrameDetector {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/ReConfigRequestSequenceNumberCodec;
 	public synthetic fun decode (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)Ljava/lang/Object;
 	public fun decode-P55HpF0 (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)I
 	public synthetic fun encode (Lcom/ditchoom/buffer/WriteBuffer;Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)V
 	public fun encode-6YfHNE4 (Lcom/ditchoom/buffer/WriteBuffer;ILcom/ditchoom/buffer/codec/EncodeContext;)V
-	public fun peekFrameSize (Lcom/ditchoom/buffer/stream/StreamProcessor;I)Lcom/ditchoom/buffer/codec/PeekResult;
+	public fun frameSize-OQSauW0 (Lcom/ditchoom/buffer/stream/StreamProcessor;I)J
+	public fun getMax-6dmygjs ()J
+	public fun getWireSize-sJ9U0M0 ()J
 	public synthetic fun sizeHint (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)I
 	public fun sizeHint-d-a4XsQ (ILcom/ditchoom/buffer/codec/EncodeContext;)I
-	public synthetic fun wireSize (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
-	public fun wireSize-d-a4XsQ (ILcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
+	public synthetic fun wireSize-fFbuUVc (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)J
+	public fun wireSize-ud0zVcg (ILcom/ditchoom/buffer/codec/EncodeContext;)J
 }
 
 public final class com/ditchoom/webrtc/sctp/ReConfigResult : java/lang/Enum {
@@ -872,17 +874,19 @@ public final class com/ditchoom/webrtc/sctp/SctpCommonHeader {
 public final class com/ditchoom/webrtc/sctp/SctpCommonHeader$Companion {
 }
 
-public final class com/ditchoom/webrtc/sctp/SctpCommonHeaderCodec : com/ditchoom/buffer/codec/Codec {
+public final class com/ditchoom/webrtc/sctp/SctpCommonHeaderCodec : com/ditchoom/buffer/codec/BoundedCodec, com/ditchoom/buffer/codec/FrameDetector {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/SctpCommonHeaderCodec;
 	public fun decode (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)Lcom/ditchoom/webrtc/sctp/SctpCommonHeader;
 	public synthetic fun decode (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)Ljava/lang/Object;
 	public fun encode (Lcom/ditchoom/buffer/WriteBuffer;Lcom/ditchoom/webrtc/sctp/SctpCommonHeader;Lcom/ditchoom/buffer/codec/EncodeContext;)V
 	public synthetic fun encode (Lcom/ditchoom/buffer/WriteBuffer;Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)V
-	public fun peekFrameSize (Lcom/ditchoom/buffer/stream/StreamProcessor;I)Lcom/ditchoom/buffer/codec/PeekResult;
+	public fun frameSize-OQSauW0 (Lcom/ditchoom/buffer/stream/StreamProcessor;I)J
+	public fun getMax-6dmygjs ()J
+	public fun getWireSize-sJ9U0M0 ()J
 	public fun sizeHint (Lcom/ditchoom/webrtc/sctp/SctpCommonHeader;Lcom/ditchoom/buffer/codec/EncodeContext;)I
 	public synthetic fun sizeHint (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)I
-	public fun wireSize (Lcom/ditchoom/webrtc/sctp/SctpCommonHeader;Lcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
-	public synthetic fun wireSize (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
+	public fun wireSize-fFbuUVc (Lcom/ditchoom/webrtc/sctp/SctpCommonHeader;Lcom/ditchoom/buffer/codec/EncodeContext;)J
+	public synthetic fun wireSize-fFbuUVc (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)J
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/SctpDecodeResult {
@@ -1110,17 +1114,19 @@ public final class com/ditchoom/webrtc/sctp/Tsn {
 	public final synthetic fun unbox-impl ()I
 }
 
-public final class com/ditchoom/webrtc/sctp/TsnCodec : com/ditchoom/buffer/codec/Codec {
+public final class com/ditchoom/webrtc/sctp/TsnCodec : com/ditchoom/buffer/codec/BoundedCodec, com/ditchoom/buffer/codec/FrameDetector {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/TsnCodec;
 	public synthetic fun decode (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)Ljava/lang/Object;
 	public fun decode-Fcmy8lU (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)I
 	public synthetic fun encode (Lcom/ditchoom/buffer/WriteBuffer;Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)V
 	public fun encode-9IcOWGo (Lcom/ditchoom/buffer/WriteBuffer;ILcom/ditchoom/buffer/codec/EncodeContext;)V
-	public fun peekFrameSize (Lcom/ditchoom/buffer/stream/StreamProcessor;I)Lcom/ditchoom/buffer/codec/PeekResult;
+	public fun frameSize-OQSauW0 (Lcom/ditchoom/buffer/stream/StreamProcessor;I)J
+	public fun getMax-6dmygjs ()J
+	public fun getWireSize-sJ9U0M0 ()J
 	public synthetic fun sizeHint (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)I
 	public fun sizeHint-pjLGDmc (ILcom/ditchoom/buffer/codec/EncodeContext;)I
-	public synthetic fun wireSize (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
-	public fun wireSize-pjLGDmc (ILcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
+	public fun wireSize-Fv7jdTw (ILcom/ditchoom/buffer/codec/EncodeContext;)J
+	public synthetic fun wireSize-fFbuUVc (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)J
 }
 
 public final class com/ditchoom/webrtc/sctp/UnrecognizedAction : java/lang/Enum {
@@ -1147,17 +1153,19 @@ public final class com/ditchoom/webrtc/sctp/VerificationTag {
 	public final synthetic fun unbox-impl ()I
 }
 
-public final class com/ditchoom/webrtc/sctp/VerificationTagCodec : com/ditchoom/buffer/codec/Codec {
+public final class com/ditchoom/webrtc/sctp/VerificationTagCodec : com/ditchoom/buffer/codec/BoundedCodec, com/ditchoom/buffer/codec/FrameDetector {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/VerificationTagCodec;
 	public synthetic fun decode (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)Ljava/lang/Object;
 	public fun decode-tLOyLUw (Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/buffer/codec/DecodeContext;)I
 	public synthetic fun encode (Lcom/ditchoom/buffer/WriteBuffer;Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)V
 	public fun encode-4BptKuQ (Lcom/ditchoom/buffer/WriteBuffer;ILcom/ditchoom/buffer/codec/EncodeContext;)V
-	public fun peekFrameSize (Lcom/ditchoom/buffer/stream/StreamProcessor;I)Lcom/ditchoom/buffer/codec/PeekResult;
+	public fun frameSize-OQSauW0 (Lcom/ditchoom/buffer/stream/StreamProcessor;I)J
+	public fun getMax-6dmygjs ()J
+	public fun getWireSize-sJ9U0M0 ()J
 	public synthetic fun sizeHint (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)I
 	public fun sizeHint-d25ApmA (ILcom/ditchoom/buffer/codec/EncodeContext;)I
-	public synthetic fun wireSize (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
-	public fun wireSize-d25ApmA (ILcom/ditchoom/buffer/codec/EncodeContext;)Lcom/ditchoom/buffer/codec/WireSize;
+	public fun wireSize-4HQOJfo (ILcom/ditchoom/buffer/codec/EncodeContext;)J
+	public synthetic fun wireSize-fFbuUVc (Ljava/lang/Object;Lcom/ditchoom/buffer/codec/EncodeContext;)J
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/ZeroChecksumAcceptance {
@@ -1383,6 +1391,7 @@ public abstract interface class com/ditchoom/webrtc/sctp/association/PathMtuPoli
 }
 
 public final class com/ditchoom/webrtc/sctp/association/PathMtuPolicy$Discover : com/ditchoom/webrtc/sctp/association/PathMtuPolicy {
+	public fun <init> ()V
 	public synthetic fun <init> (IIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (IIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-eOjVlzU ()I
@@ -1525,6 +1534,7 @@ public final class com/ditchoom/webrtc/sctp/association/ReceiveOverrunWindows$Co
 public final class com/ditchoom/webrtc/sctp/association/SctpAssociation {
 	public static final field Companion Lcom/ditchoom/webrtc/sctp/association/SctpAssociation$Companion;
 	public static final field SCTP_DATA_CHANNEL_PORT S
+	public fun <init> ()V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;SSLcom/ditchoom/webrtc/sctp/TransportErrorDetection;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;SSLcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun close ()Ljava/util/List;
@@ -1596,6 +1606,7 @@ public final class com/ditchoom/webrtc/sctp/association/SctpAssociationState$Shu
 }
 
 public final class com/ditchoom/webrtc/sctp/association/SctpConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (JJJIIIIIJSSIIILcom/ditchoom/buffer/BufferFactory;ILcom/ditchoom/webrtc/sctp/association/ReceiveMessageLimit;Lcom/ditchoom/webrtc/sctp/association/StreamGrowthPolicy;Lcom/ditchoom/webrtc/sctp/ZeroChecksumPolicy;Lcom/ditchoom/webrtc/sctp/association/PathMtuPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JJJIIIIIJSSIIILcom/ditchoom/buffer/BufferFactory;ILcom/ditchoom/webrtc/sctp/association/ReceiveMessageLimit;Lcom/ditchoom/webrtc/sctp/association/StreamGrowthPolicy;Lcom/ditchoom/webrtc/sctp/ZeroChecksumPolicy;Lcom/ditchoom/webrtc/sctp/association/PathMtuPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
@@ -2193,7 +2204,7 @@ public final class com/ditchoom/webrtc/sctp/datachannel/BufferedAmount$Companion
 	public final fun getZERO-QLi-VWg ()J
 }
 
-public abstract interface class com/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel : com/ditchoom/buffer/flow/Connection {
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel : com/ditchoom/webrtc/sctp/datachannel/Connection {
 	public fun awaitBufferedAmountLow-Y-iGCb8 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/sctp/datachannel/BufferedDataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun getBufferedAmount ()Lkotlinx/coroutines/flow/StateFlow;
@@ -2225,7 +2236,13 @@ public final class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity$Negotiat
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Connection : com/ditchoom/webrtc/sctp/datachannel/Receiver, com/ditchoom/webrtc/sctp/datachannel/Sender {
+	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getId ()J
+}
+
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/SctpReliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/SctpReliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -2359,8 +2376,8 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayload$Text 
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayloadKt {
-	public static final fun send (Lcom/ditchoom/buffer/flow/Connection;Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun send (Lcom/ditchoom/buffer/flow/Connection;Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/Connection;Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/Connection;Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/MessageRefusedException : java/lang/IllegalArgumentException {
@@ -2451,12 +2468,16 @@ public final class com/ditchoom/webrtc/sctp/datachannel/PeerMessageLimit$Unlimit
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Receiver {
+	public abstract fun receive ()Lkotlinx/coroutines/flow/Flow;
+}
+
 public final class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
 	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
 }
 
-public final class com/ditchoom/webrtc/sctp/datachannel/SctpDataChannelStack : com/ditchoom/buffer/flow/StreamMux {
+public final class com/ditchoom/webrtc/sctp/datachannel/SctpDataChannelStack : com/ditchoom/webrtc/sctp/datachannel/StreamMux {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/SctpDatagramTransport;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;)V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/SctpDatagramTransport;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -2488,6 +2509,24 @@ public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enu
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
 	public static fun values ()[Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
+}
+
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Sender {
+	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getId ()J
+	public abstract fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/Sender$DefaultImpls {
+	public static fun close (Lcom/ditchoom/webrtc/sctp/datachannel/Sender;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun getId (Lcom/ditchoom/webrtc/sctp/datachannel/Sender;)J
+}
+
+public abstract interface class com/ditchoom/webrtc/sctp/datachannel/StreamMux {
+	public abstract fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun acceptUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun openBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun openUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/sctp/dcep/ChannelType {
@@ -2656,5 +2695,20 @@ public final class com/ditchoom/webrtc/sctp/dcep/Reliability$Unknown : com/ditch
 	public final fun getLowBits ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/machine/SctpMachine : com/ditchoom/io/datagram/DatagramMachine {
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpAssociation;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun associate ()V
+	public final fun consumed-SHYFsf8 (J)V
+	public final fun drain (Lkotlin/jvm/functions/Function1;)V
+	public final fun getPathsSeen ()I
+	public final fun getState ()Lcom/ditchoom/webrtc/sctp/association/SctpAssociationState;
+	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public final fun send (Lcom/ditchoom/webrtc/sctp/association/SctpSendOptions;Lcom/ditchoom/buffer/ReadBuffer;)V
+	public final fun shutdown ()V
 }
 

@@ -37,6 +37,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeReassembler
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.HeldRecords
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.ServerHello
@@ -46,7 +47,6 @@ import com.ditchoom.webrtc.dtls.wire.SrtpProtectionProfile
 import com.ditchoom.webrtc.dtls.wire.TlsAlert
 import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
 import com.ditchoom.webrtc.dtls.wire.u16
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -82,6 +82,9 @@ internal class Dtls12Handshake(
     private val reassembler = HandshakeReassembler(factory)
     private val transcript = TranscriptHash(factory)
 
+    /** A Finished that overtook the message its keys come from. */
+    private val held = HeldRecords(factory)
+
     private val ecdhe: EcdheKeyExchange = EcdheKeyExchange.generate()
 
     private var phase: Dtls12Phase = Dtls12Phase.NotStarted
@@ -109,8 +112,7 @@ internal class Dtls12Handshake(
 
     // ── retransmission (RFC 6347 §4.2.4): last flight + a backoff timer ───────────────────────────
     private var lastFlight: List<FlightItem>? = null
-    private var retransmitDeadline: Instant? = null
-    private var retransmitBackoff = INITIAL_RETRANSMIT
+    private val timer = RetransmitTimer()
 
     // Set within one onDatagram when a handshake record arrives AFTER we reached Established — the peer is
     // still handshaking and retransmitting, i.e. our final flight was lost (in DTLS 1.2 the SERVER sends the
@@ -119,7 +121,7 @@ internal class Dtls12Handshake(
     private var peerRetransmitAfterEstablished = false
 
     // The clock instant of our most recent post-Established last-flight retransmit. Rate-limits that
-    // response (below) to at most once per INITIAL_RETRANSMIT so two finished peers cannot echo each other's
+    // response (below) to at most once per the timer's initial interval so two finished peers cannot echo each other's
     // re-sent flights forever: a genuinely lost final flight draws the peer's timer-spaced (≥ 1 s) retransmit
     // — each still answered — but the peer's immediate echo of our own re-send (sub-RTT ≪ 1 s) is suppressed,
     // so the mutual handshake-record storm dies after one exchange instead of starving the SCTP handshake
@@ -161,55 +163,71 @@ internal class Dtls12Handshake(
         now: Instant,
     ): DtlsStep {
         if (phase is Dtls12Phase.Ended) return step(emptyList(), emptyList())
-        val records = DtlsRecord.decodeAll(datagram) ?: return step(emptyList(), emptyList())
         val out = mutableListOf<ReadBuffer>()
         val appData = mutableListOf<ReadBuffer>()
         peerRetransmitAfterEstablished = false
-        // Each `rec.fragment` is a view over `datagram` — a reference on a pooled chunk, and this loop's to
-        // return.
-        try {
-            for (rec in records) {
-                when (rec.contentType) {
-                    ContentType.Handshake -> processHandshakeRecord(rec, out, now)
-                    ContentType.ApplicationData -> openApplicationData(rec)?.let { appData += it }
-                    ContentType.Alert -> onAlert(rec)
-                    else -> Unit // ChangeCipherSpec (the epoch is in each record's own header), or an unknown type
-                }
-                if (phase is Dtls12Phase.Ended) break
-            }
-        } finally {
-            records.releaseDecodedViews()
-        }
+        processRecords(datagram, out, appData, now)
+        if (protection() != null) held.release { processRecords(it, out, appData, now) }
         // Retransmit our last flight if the peer is still handshaking after we established (RFC 6347 §4.2.4),
-        // rate-limited to once per INITIAL_RETRANSMIT so two finished peers don't echo forever (see the field).
+        // rate-limited to once per the timer's initial interval so two finished peers don't echo forever (see the field).
         if (peerRetransmitAfterEstablished && phase is Dtls12Phase.Established) {
             val last = lastEstablishedResendAt
-            if (last == null || now - last >= INITIAL_RETRANSMIT) {
+            if (last == null || now - last >= timer.initial) {
                 lastFlight?.let { flight ->
                     for (item in flight) out += emit(item)
                     lastEstablishedResendAt = now
                 }
             }
         }
-        // Keep our retransmit timer armed while still handshaking with an unacked flight: cancelRetransmit()
+        // Keep our retransmit timer armed while still handshaking with an unacked flight: the timer
         // (after processing) drops it, so a PARTIAL peer flight would otherwise leave us with progress but no
         // timer — we would stop retransmitting and deadlock on a lost final message. Reset to the initial
         // interval since new handshake bytes are genuine progress.
-        if (isHandshaking() && lastFlight != null && retransmitDeadline == null) {
-            retransmitBackoff = INITIAL_RETRANSMIT
-            retransmitDeadline = now + retransmitBackoff
+        if (isHandshaking() && lastFlight != null && timer.deadline == null) {
+            timer.restart(now)
         }
         return step(out, appData)
     }
 
+    private fun processRecords(
+        datagram: ReadBuffer,
+        out: MutableList<ReadBuffer>,
+        appData: MutableList<ReadBuffer>,
+        now: Instant,
+    ) {
+        val records = DtlsRecord.decodeAll(datagram) ?: return
+        // Each `rec.fragment` is a view over `datagram` — a reference on a pooled chunk, and this loop's to
+        // return.
+        try {
+            var start = datagram.position()
+            for (rec in records) {
+                val end = start + rec.wireSize
+                when (rec.contentType) {
+                    ContentType.Handshake ->
+                        if (rec.epoch == EPOCH_1 && isHandshaking() && protection() == null) {
+                            held.hold(datagram, start, end)
+                        } else {
+                            processHandshakeRecord(rec, out, now)
+                        }
+                    ContentType.ApplicationData -> openApplicationData(rec)?.let { appData += it }
+                    ContentType.Alert -> onAlert(rec)
+                    else -> Unit // ChangeCipherSpec (the epoch is in each record's own header), or an unknown type
+                }
+                if (phase is Dtls12Phase.Ended) break
+                start = end
+            }
+        } finally {
+            records.releaseDecodedViews()
+        }
+    }
+
     override fun onTimeout(now: Instant): DtlsStep {
         if (!isHandshaking()) return step(emptyList(), emptyList())
-        val deadline = retransmitDeadline ?: return step(emptyList(), emptyList())
+        val deadline = timer.deadline ?: return step(emptyList(), emptyList())
         if (now < deadline) return step(emptyList(), emptyList())
         val flight = lastFlight ?: return step(emptyList(), emptyList())
         val out = flight.map { emit(it) }.toMutableList()
-        retransmitBackoff = minOf(retransmitBackoff * 2, MAX_RETRANSMIT)
-        retransmitDeadline = now + retransmitBackoff
+        timer.repeated(now)
         return step(out, emptyList())
     }
 
@@ -255,7 +273,7 @@ internal class Dtls12Handshake(
         return step(out, emptyList())
     }
 
-    override fun nextDeadline(now: Instant): Instant? = if (isHandshaking()) retransmitDeadline else null
+    override fun nextDeadline(now: Instant): Instant? = if (isHandshaking()) timer.deadline else null
 
     override fun exportKeyingMaterial(
         label: String,
@@ -288,6 +306,7 @@ internal class Dtls12Handshake(
         lastFlight = null
         transcript.close()
         reassembler.close()
+        held.close()
     }
 
     private fun clientRandom(hellos: Hellos): ReadBuffer = if (role == DtlsRole.Client) localRandom else hellos.peerRandom
@@ -346,7 +365,7 @@ internal class Dtls12Handshake(
                 // The body is this block's to free (see HandshakeReassembler.offer). Everything a handler keeps past
                 // the call it has COPIED, so this is the message's last reader, also after the handshake ended.
                 try {
-                    cancelRetransmit()
+                    timer.answered(now)
                     handle(message, out, now)
                 } finally {
                     message.body.freeIfNeeded()
@@ -382,7 +401,10 @@ internal class Dtls12Handshake(
             -> rightEpoch && fromPeer
             is Dtls12Phase.AwaitFinished -> rightEpoch && finished
             is Dtls12Phase.Established -> {
-                if (rightEpoch && reassembler.isRetransmission(fragment)) peerRetransmitAfterEstablished = true
+                // In DTLS 1.2 the server sends the last flight, so only it may have to send it again. A finished
+                // peer that answered too would be answered in turn, for ever where the round trip exceeds the limit on it.
+                val repeated = rightEpoch && reassembler.isRetransmission(fragment)
+                if (repeated && role == DtlsRole.Server) peerRetransmitAfterEstablished = true
                 false
             }
             Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> false
@@ -877,8 +899,7 @@ internal class Dtls12Handshake(
         // reference (see the DTLS 1.3 twin).
         lastFlight?.forEach { it.payload.freeIfNeeded() }
         lastFlight = flight
-        retransmitBackoff = INITIAL_RETRANSMIT
-        retransmitDeadline = now + retransmitBackoff
+        timer.sent(now)
     }
 
     private fun emit(item: FlightItem): ReadBuffer =
@@ -947,7 +968,7 @@ internal class Dtls12Handshake(
         peer: AuthenticatedPeer,
         keys: SessionKeys,
     ) {
-        cancelRetransmit()
+        timer.stop()
         phase = Dtls12Phase.Established(peer, keys, DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls12))
     }
 
@@ -955,7 +976,8 @@ internal class Dtls12Handshake(
 
     /** Terminal: the keys go now, so nothing after this can use them. */
     private fun end(state: DtlsState) {
-        cancelRetransmit()
+        timer.stop()
+        held.close()
         phase.release()
         phase = Dtls12Phase.Ended(state)
     }
@@ -973,10 +995,6 @@ internal class Dtls12Handshake(
         records: List<ReadBuffer>,
         appData: List<ReadBuffer>,
     ): DtlsStep = DtlsStep(records, appData, stateNow())
-
-    private fun cancelRetransmit() {
-        retransmitDeadline = null
-    }
 
     // ── extension builders ───────────────────────────────────────────────────────────────────────
 
@@ -1150,7 +1168,5 @@ internal class Dtls12Handshake(
                 SrtpProtectionProfile.AeadAes128Gcm.value,
                 SrtpProtectionProfile.Aes128CmHmacSha1_80.value,
             )
-        val INITIAL_RETRANSMIT = 1.seconds // RFC 6347/9147 initial retransmit timer
-        val MAX_RETRANSMIT = 60.seconds
     }
 }

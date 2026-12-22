@@ -98,6 +98,9 @@ public sealed interface CandidateDiscardReason {
 
     /** It names a section of the peer's description that is not carried by the data channel's transport, or that is not there. */
     public data object OtherTransport : CandidateDiscardReason
+
+    /** The peer has signaled a hundred for this generation already, more than a host with many interfaces and relays has. */
+    public data object TooMany : CandidateDiscardReason
 }
 
 /**

@@ -16,6 +16,13 @@ public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$SupersededGene
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$TooMany : com/ditchoom/webrtc/ice/CandidateDiscardReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/CandidateDiscardReason$TooMany;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$UnappliedGenerationOverflow : com/ditchoom/webrtc/ice/CandidateDiscardReason {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
 	public fun equals (Ljava/lang/Object;)Z

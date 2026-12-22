@@ -107,6 +107,11 @@ class RestartPolicyTest {
             addresses.value = ips.toList()
         }
 
+        /** Nothing it sends arrives. */
+        fun isNotHeard() {
+            net.net.dropRule = VirtualDatagramNet.DropRule { from, _, _ -> from.toTransportAddress().ip == addressOf(WIFI, 0).ip }
+        }
+
         fun has(vararg ips: String) {
             net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> ips.none { it != LOOPBACK } }
             addresses.value = ips.toList()
@@ -296,6 +301,61 @@ class RestartPolicyTest {
                 .first { it is PeerConnectionState.Connected }
             assertEquals(1, phone.asked.size)
             assertTrue(currentTimeSince(phone) < 4_000, "it took ${currentTimeSince(phone)} ms")
+        }
+
+    /** The system refuses nothing, and nothing comes any more. */
+    @Test
+    fun anAddressThatFallsSilentIsLeftForAnother() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            phone.connect()
+            for ((from, to) in listOf(WIFI to MOBILE, MOBILE to WIFI)) {
+                phone.hasButOnly(works = from, WIFI, MOBILE)
+                passes(20.seconds)
+                phone.clear()
+                phone.hasButOnly(works = to, WIFI, MOBILE)
+                phone.peers.alice.connectionState
+                    .first { it !is PeerConnectionState.Connected }
+                phone.peers.alice.connectionState
+                    .first { it is PeerConnectionState.Connected }
+                assertEquals(1, phone.asked.size, "from $from")
+                // The next consent check is at most six seconds away (RFC 7675 section 5.1), and has three to be answered.
+                assertTrue(currentTimeSince(phone) < 9_500, "from $from it took ${currentTimeSince(phone)} ms")
+            }
+        }
+
+    /** Our checks do not arrive, and the peer's messages do: consent decides about that (RFC 7675 section 5.1), and not we. */
+    @Test
+    fun whileThePeerIsHeardAnUnansweredCheckIsNoReasonToMove() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            phone.connect()
+            val fromBob = phone.peers.bob.createDataChannel(DataChannelConfig(label = "news"))
+            fromBob.openId()
+            phone.hasButOnly(works = WIFI, WIFI, MOBILE)
+            phone.clear()
+            phone.isNotHeard()
+            repeat(100) {
+                fromBob.send("$it")
+                passes(100.milliseconds)
+            }
+            assertEquals(emptyList(), phone.asked)
+        }
+
+    /** Less than three seconds of silence are a lift or a tunnel. */
+    @Test
+    fun aShortSilenceIsNoReasonToMove() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            phone.connect()
+            phone.clear()
+            repeat(20) {
+                phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
+                passes(2_400.milliseconds)
+                phone.hasButOnly(works = WIFI, WIFI, MOBILE)
+                passes(7.seconds + (it * 130).milliseconds)
+            }
+            assertEquals(emptyList(), phone.asked)
         }
 
     /** With nowhere else to go it stays, and goes when there is somewhere. */

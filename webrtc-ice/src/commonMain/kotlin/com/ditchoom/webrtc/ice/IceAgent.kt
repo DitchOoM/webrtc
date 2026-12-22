@@ -914,6 +914,19 @@ public class IceAgent internal constructor(
     private fun nextConsentDelay(): Duration =
         config.consentInterval * (MIN_CONSENT_JITTER + random.nextDouble() * (MAX_CONSENT_JITTER - MIN_CONSENT_JITTER))
 
+    /** Whether any check for consent has no answer yet. Asked at every flush. */
+    internal val awaitsConsent: Boolean get() = (current.selection as? Selection.Nominated)?.consent?.outstanding?.isNotEmpty() == true
+
+    /** The first check for consent that has no answer and went out after [heard], when the peer was last heard on the pair in use. */
+    internal fun unansweredSince(heard: Instant): LastCheck =
+        (current.selection as? Selection.Nominated)
+            ?.consent
+            ?.outstanding
+            ?.values
+            ?.firstOrNull { it > heard }
+            ?.let(LastCheck::At)
+            ?: LastCheck.None
+
     private fun maxOutstandingConsentChecks(): Int {
         val closestSpacing = config.consentInterval * MIN_CONSENT_JITTER
         if (closestSpacing <= Duration.ZERO) return CONSENT_OUTSTANDING_CEILING
@@ -2061,8 +2074,8 @@ public class IceAgent internal constructor(
         var settled: Boolean = false,
     )
 
-    /** When the last check for consent went out. */
-    private sealed interface LastCheck {
+    /** When a check for consent went out. */
+    internal sealed interface LastCheck {
         data object None : LastCheck
 
         class At(

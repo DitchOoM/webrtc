@@ -64,6 +64,7 @@ class TurnServerMachine(
     }
 
     private class Alloc(
+        val txid: com.ditchoom.webrtc.stun.TransactionId,
         val user: String,
         val client: PeerKey,
         val relayEnd: PeerKey,
@@ -301,25 +302,31 @@ class TurnServerMachine(
         val a = allocs[client]
         when (method) {
             StunMethod.Allocate -> {
-                if (a != null) {
+                // A retransmission (the same transaction id) is answered with the same success again (RFC 8489 section 6.3.2); any other
+                // Allocate on a live allocation is a mismatch.
+                if (a != null && a.txid != m.transactionId) {
                     outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
                     return
                 }
-                if (quota is AllocationQuota.PerUser && allocs.values.count { it.user == user } >= quota.allocations) {
-                    quotaRefusals++
-                    outs += Out(client, serverEnd, error(m, 486, "Allocation Quota Reached", withChallenge = false))
-                    return
-                }
-                val end = free.removeFirstOrNull()
-                if (end == null) {
-                    outs += Out(client, serverEnd, error(m, 508, "Insufficient Capacity", withChallenge = false))
-                    return
-                }
-                val created = Alloc(user, client, end, now + lifetime.inWholeNanoseconds)
-                allocs[client] = created
-                byRelay[end] = created
-                allocationsMade++
-                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, end.toTransportAddress(), m.transactionId, factory))
+                val live =
+                    a ?: run {
+                        if (quota is AllocationQuota.PerUser && allocs.values.count { it.user == user } >= quota.allocations) {
+                            quotaRefusals++
+                            outs += Out(client, serverEnd, error(m, 486, "Allocation Quota Reached", withChallenge = false))
+                            return
+                        }
+                        val end = free.removeFirstOrNull()
+                        if (end == null) {
+                            outs += Out(client, serverEnd, error(m, 508, "Insufficient Capacity", withChallenge = false))
+                            return
+                        }
+                        val created = Alloc(m.transactionId, user, client, end, now + lifetime.inWholeNanoseconds)
+                        allocs[client] = created
+                        byRelay[end] = created
+                        allocationsMade++
+                        created
+                    }
+                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, live.relayEnd.toTransportAddress(), m.transactionId, factory))
                 ok.add(RawAttribute.ofLifetime(lifetime.inWholeSeconds.toUInt(), factory))
                 ok.add(RawAttribute.ofXorMappedAddress(client.toTransportAddress(), m.transactionId, factory))
             }

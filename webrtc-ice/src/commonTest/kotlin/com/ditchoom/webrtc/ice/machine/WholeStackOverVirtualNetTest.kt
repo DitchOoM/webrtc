@@ -517,7 +517,9 @@ class WholeStackOverVirtualNetTest {
         w.signalWithRelay()
         w.openChannel()
         val first = w.alice.selected!!
-        assertTrue(first.local is IceCandidate.Host, "the direct pair wins while it works: $first")
+        // With a datagram lost at the start the relayed pair may be the first one nominated; the switch below is then from the relay to a
+        // fresh relay generation, and the clean run is where the direct pair must win.
+        if (k < 0) assertTrue(first.local is IceCandidate.Host, "the direct pair wins while it works: $first")
         val relayedBefore = w.server!!.relayedToPeers
         val movesBefore = w.alice.ice.routeMoves
         w.send(w.alice, 0 until 40)

@@ -16,33 +16,49 @@ on:
           - cancel
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   complete-release:
     name: Complete Release
-    if: github.event.inputs.action == 'complete'
+    if: inputs.action == 'complete'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # gh release edit / delete
+    environment: release  # holds the Maven Central / signing secrets; required reviewer + branch rule are set on the environment
     env:
+      INPUT_VERSION: ${{ inputs.version }}
       MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
       MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
     steps:
+      - name: Require the release environment's secrets
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          missing=""
+          for n in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD; do
+            [ -n "${!n}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::No value for:$missing. Add them as secrets of the 'release' environment (Settings > Environments > release)."
+            exit 1
+          fi
+
       - name: Extract deployment ID from draft release
         id: extract
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${{ github.event.inputs.version }}"
+          version="$INPUT_VERSION"
           tag="v${version}"
 
-          # Get draft release body
           body=$(gh release view "$tag" --repo="$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || echo "")
           if [ -z "$body" ]; then
             echo "Release ${tag} not found"
             exit 1
           fi
 
-          # Extract deployment ID from "**Deployment ID:** `<id>`"
           deployment_id=$(echo "$body" | grep -oP 'Deployment ID:\*\* `\K[^`]+')
           if [ -z "$deployment_id" ]; then
             echo "Could not extract deployment ID from release notes"
@@ -55,9 +71,10 @@ jobs:
           echo "Deployment ID: ${deployment_id}"
 
       - name: Publish deployment
+        env:
+          DEPLOYMENT_ID: ${{ steps.extract.outputs.deployment-id }}
         run: |
           TOKEN=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64)
-          DEPLOYMENT_ID="${{ steps.extract.outputs.deployment-id }}"
 
           echo "Publishing deployment ${DEPLOYMENT_ID}..."
           HTTP_CODE=$(curl -s -w "%{http_code}" -o /tmp/publish-response.txt \
@@ -72,9 +89,10 @@ jobs:
           echo "Publish request accepted"
 
       - name: Poll until published
+        env:
+          DEPLOYMENT_ID: ${{ steps.extract.outputs.deployment-id }}
         run: |
           TOKEN=$(echo -n "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" | base64)
-          DEPLOYMENT_ID="${{ steps.extract.outputs.deployment-id }}"
           MAX_ATTEMPTS=50
           ATTEMPT=0
 
@@ -113,13 +131,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${{ github.event.inputs.version }}"
+          version="$INPUT_VERSION"
           tag="v${version}"
           maven_url="https://central.sonatype.com/artifact/com.ditchoom/webrtc/${version}"
 
-          # Get existing release body and strip staging notes
           body=$(gh release view "$tag" --repo="$GITHUB_REPOSITORY" --json body -q .body)
-          # Keep only the first line (PR link) and add Maven Central link
           pr_line=$(echo "$body" | head -1)
 
           gh release edit "$tag" \
@@ -137,20 +153,37 @@ jobs:
 
   cancel-release:
     name: Cancel Release
-    if: github.event.inputs.action == 'cancel'
+    if: inputs.action == 'cancel'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # gh release edit / delete
+    environment: release  # holds the Maven Central / signing secrets; required reviewer + branch rule are set on the environment
     env:
+      INPUT_VERSION: ${{ inputs.version }}
       MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
       MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
     steps:
+      - name: Require the release environment's secrets
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          missing=""
+          for n in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD; do
+            [ -n "${!n}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::No value for:$missing. Add them as secrets of the 'release' environment (Settings > Environments > release)."
+            exit 1
+          fi
+
       - name: Extract deployment ID and drop deployment
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${{ github.event.inputs.version }}"
+          version="$INPUT_VERSION"
           tag="v${version}"
 
-          # Get draft release body
           release_info=$(gh release view "$tag" --repo="$GITHUB_REPOSITORY" --json isDraft,body 2>/dev/null || echo "not_found")
           if [ "$release_info" = "not_found" ]; then
             echo "Release ${tag} not found. Nothing to cancel."
@@ -163,7 +196,6 @@ jobs:
             exit 1
           fi
 
-          # Extract deployment ID
           body=$(echo "$release_info" | jq -r .body)
           deployment_id=$(echo "$body" | grep -oP 'Deployment ID:\*\* `\K[^`]+')
 
@@ -183,7 +215,6 @@ jobs:
             echo "No deployment ID found in release notes, skipping drop"
           fi
 
-          # Delete the draft release
           gh release delete "$tag" --repo="$GITHUB_REPOSITORY" --yes
           echo "Draft release ${tag} deleted!"
           echo "No git tag was created. No artifacts were published to Maven Central."

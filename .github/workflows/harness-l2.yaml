@@ -50,6 +50,9 @@ on:
       - 'gradle/libs.versions.toml'
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   build-peer:
     name: "cross-build peer (x64 → x64 + arm64)"
@@ -65,17 +68,19 @@ jobs:
     # while undiagnosed. 90 leaves room for the cold path to be slow without being wrong.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # temurin, not zulu — see the note in build-linux.yaml (tool-cache hit, no CDN fetch).
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6.3.0
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
 
       # linuxArm64's BoringSSL is cross-compiled with the aarch64 GNU toolchain (webrtc-dtls'
       # buildBoringsslSslArm64); the runner doesn't ship it. linuxX64 uses the native gcc already present.
@@ -85,7 +90,7 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 
       - name: Cache Konan
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.konan
           key: konan-harness-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
@@ -103,7 +108,7 @@ jobs:
       # Common ancestor `…/build/bin` is stripped by upload-artifact@v4, so the artifact holds
       # linuxX64/… and linuxArm64/… — the l2 job downloads it back under …/build/bin.
       - name: Upload peer binaries
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: peer-binaries
           path: |
@@ -114,7 +119,7 @@ jobs:
 
       # The JVM peer jar — a separate artifact (arch-independent; every jvm-* lane on either arch uses it).
       - name: Upload JVM peer jar
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: peer-jar
           path: webrtc-harness-endpoint/build/libs/webrtc-harness-peer-all.jar
@@ -148,19 +153,21 @@ jobs:
     # (Manual) stands, so no other lane's behaviour changed.
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # No gradle / Kotlin-Native on this job — it RUNS the cross-built binary (works on the arm64 host,
       # which cannot build one). Docker builds the coturn/rendezvous/nat images natively for its arch.
       - name: Download peer binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: peer-binaries
           path: webrtc-harness-endpoint/build/bin
 
       # The arch-independent JVM jar (for the jvm-native / jvm-pion lanes).
       - name: Download JVM peer jar
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: peer-jar
           path: webrtc-harness-endpoint/build/libs
@@ -223,7 +230,7 @@ jobs:
         # writes test-harness/diag/** ONLY on a scenario failure (gating OR non-gating), so its presence is the
         # true "something failed" signal; a fully-green run leaves no diag dir and uploads nothing.
         if: ${{ failure() || hashFiles('test-harness/diag/**') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: l2-harness-diag-${{ matrix.arch.name }}-${{ matrix.ipfamily }}
           path: |
@@ -261,17 +268,19 @@ jobs:
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Download peer binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: peer-binaries
           path: webrtc-harness-endpoint/build/bin
 
       # The arch-independent JVM jar (the jvm-<browser> lanes; harmless for the native lanes).
       - name: Download JVM peer jar
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: peer-jar
           path: webrtc-harness-endpoint/build/libs
@@ -302,7 +311,7 @@ jobs:
           docker network rm v6probe
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       # Pre-build the browser image WITH a gha layer cache and load it into the daemon under compose's
       # default image name (webrtc-l2-harness-<service>), so the interop step reuses it (no rebuild). The
@@ -321,7 +330,7 @@ jobs:
       # browser jobs moved 30 -> 45 to keep room for the interop step after two build attempts.
       - name: Build browser image (gha-cached)
         id: browser_build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         timeout-minutes: 16
         continue-on-error: true
         with:
@@ -341,7 +350,7 @@ jobs:
       # (fast, not at the job timeout).
       - name: Build browser image (retry — no cache export)
         if: steps.browser_build.outcome == 'failure'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         timeout-minutes: 16
         with:
           context: test-harness/browser
@@ -379,7 +388,7 @@ jobs:
         # See the l2 job's upload step: non-gating v6/dual lanes exit 0, so gate on the presence of the
         # diag bundle (written only on a scenario failure), not just `failure()`, or the bundle never uploads.
         if: ${{ failure() || hashFiles('test-harness/diag/**') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: l2-browser-diag-${{ matrix.browser }}-${{ matrix.peer }}-${{ matrix.arch.name }}-${{ matrix.ipfamily }}
           path: |
@@ -407,10 +416,12 @@ jobs:
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Download peer binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: peer-binaries
           path: webrtc-harness-endpoint/build/bin
@@ -422,14 +433,14 @@ jobs:
         run: sudo sysctl -w net.bridge.bridge-nf-call-iptables=0 net.bridge.bridge-nf-call-ip6tables=0 || true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       # Prebuild the browser image and load it under the compose default name for the mdns SERVICE
       # (webrtc-l2-harness-<engine>_mdns), so HARNESS_NO_BROWSER_BUILD=1 reuses it. Same gha cache scope as
       # l2-browser (per {engine × arch}) — the image is identical, only the loaded tag differs.
       - name: Build browser image (gha-cached)
         id: browser_build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         timeout-minutes: 16
         continue-on-error: true
         with:
@@ -443,7 +454,7 @@ jobs:
 
       - name: Build browser image (retry — no cache export)
         if: steps.browser_build.outcome == 'failure'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         timeout-minutes: 16
         with:
           context: test-harness/browser
@@ -466,7 +477,7 @@ jobs:
         # NON-GATING lane (exits 0 even on a warn), so gate on the presence of the diag bundle — written only
         # on a scenario failure — not just `failure()`, else the bundle for the informational lane never uploads.
         if: ${{ failure() || hashFiles('test-harness/diag/**') != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: l2-mdns-diag-${{ matrix.browser }}-${{ matrix.arch.name }}
           path: |

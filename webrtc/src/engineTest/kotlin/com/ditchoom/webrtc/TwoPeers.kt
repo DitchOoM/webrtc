@@ -32,15 +32,17 @@ internal class TwoPeers(
         bobsPlans: IceGatheringPolicy = GenerationalGathering(BOB, 5000),
     ) : this(scope, net, NativePeerConnection(scope, net, alicesPlans), NativePeerConnection(scope, net, bobsPlans))
 
+    /** Takes the channels bob is offered, until there will be no more. */
+    val accepting = scope.launch { bob.incomingDataChannels.collect { c -> scope.launch { echoOn(c) } } }
+
     init {
         scope.launch {
             alice.localIceCandidates.collect {
-                toldByAlice += it
+                if (it is IceTrickle.Candidate) toldByAlice += it.line
                 bob.addIceCandidate(it)
             }
         }
         scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
-        scope.launch { bob.incomingDataChannels.collect { c -> scope.launch { echoOn(c) } } }
     }
 
     /** Until the channel is over, which may be between a message and its echo. */
@@ -125,4 +127,4 @@ internal fun valueOf(
 internal fun CoroutineScope.launchCollect(
     from: NativePeerConnection,
     into: MutableList<String>,
-) = launch { from.localIceCandidates.collect { into += it } }
+) = launch { from.candidateLines.collect { into += it } }

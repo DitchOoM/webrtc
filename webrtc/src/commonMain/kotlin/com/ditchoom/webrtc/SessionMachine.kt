@@ -33,6 +33,7 @@ import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
+import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.carrier
 import com.ditchoom.webrtc.ice.ridesOneOf
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
@@ -52,6 +53,9 @@ internal interface SessionEvents {
     fun onState(state: PeerConnectionState)
 
     fun onGathered(candidate: GatheredCandidate)
+
+    /** The generation of [ufrag] gets no more of them. */
+    fun onGathered(ufrag: Ufrag)
 
     fun onDiagnostic(diagnostic: SessionDiagnostic)
 
@@ -270,6 +274,8 @@ internal class SessionMachine(
     // ------------------------------------------------------------------------------------------------ gathering
 
     override fun onGathered(gathered: GatheredCandidate) = events.onGathered(gathered)
+
+    override fun onGathered(ufrag: Ufrag) = events.onGathered(ufrag)
 
     override fun onNotice(notice: IceGatheringNotice) = events.onDiagnostic(SessionDiagnostic.CandidateUnavailable(notice))
 

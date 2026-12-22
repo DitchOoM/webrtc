@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
@@ -16,7 +15,6 @@ import com.ditchoom.webrtc.sdp.Mid
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -328,11 +326,14 @@ public interface RtcPeerConnection {
      */
     public val negotiation: StateFlow<Negotiation>
 
-    /** Local ICE candidates as they are gathered, as `candidate:` lines to trickle to the peer (onicecandidate). */
-    public val localIceCandidates: Flow<String>
+    /**
+     * What this side trickles to the peer (W3C `onicecandidate`): each candidate as it is gathered, and the end of them, once per ICE
+     * generation. Whoever cannot trickle waits for that end.
+     */
+    public val localIceCandidates: EventQueue<IceTrickle>
 
     /** Data channels the peer opened (W3C `ondatachannel`). */
-    public val incomingDataChannels: Flow<Connection<DataChannelPayload>>
+    public val incomingDataChannels: EventQueue<Connection<DataChannelPayload>>
 
     /**
      * Fires when the session needs the app to run a new offer/answer round (W3C `negotiationneeded`).
@@ -359,14 +360,12 @@ public interface RtcPeerConnection {
      * not anyone is listening, so a caller that starts collecting after `setLocalDescription` still sees
      * what happened during start-up — which matters because
      * [SessionDiagnostic.NetworkWatcherStopped] is emitted from inside the first ICE start, a race no
-     * caller can reliably win. The cost is that this is a hand-off, not a broadcast: a second collector
-     * competes with the first rather than seeing a copy. Fan out in your own code if you need that.
+     * caller can reliably win.
      *
-     * Defaults to empty, which is the honest answer for a delegating implementation: a browser's
-     * `RTCPeerConnection` owns its own restarts and candidate filtering, so this session has nothing it
-     * observed to report.
+     * A browser's connection has none: its `RTCPeerConnection` owns its own restarts and candidate filtering, so there is nothing this
+     * library observed to report.
      */
-    public val diagnostics: Flow<SessionDiagnostic> get() = emptyFlow()
+    public val diagnostics: EventQueue<SessionDiagnostic>
 
     /** Open a data channel (RFC 8832). Returns immediately; the channel becomes live once SCTP is up. */
     public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): Connection<DataChannelPayload>
@@ -425,32 +424,15 @@ public interface RtcPeerConnection {
     public suspend fun rollback()
 
     /**
-     * Add a trickled remote `candidate:` line (RFC 8838) belonging to the ICE generation named by
-     * [generation] (RFC 8838 §3.1). A malformed line is ignored.
+     * Gives the session what the peer trickled (RFC 8838). A line that cannot be read is ignored; so is one for a section that the data
+     * channel's transport does not carry, and one for an ICE generation the peer has left, and [diagnostics] reports both.
      *
-     * [generation] is this API's [`usernameFragment`][CandidateGeneration.Tagged]: the W3C
-     * `RTCIceCandidateInit` carries the ufrag beside the line for exactly this reason, and a browser
-     * backend forwards it there verbatim. Passing [CandidateGeneration.Untagged] — what the single-argument
-     * overload does — falls back to whatever the line itself carries (libwebrtc has stamped a `ufrag`
-     * extension attribute on its candidate lines for years), and if the line carries none either, the
-     * candidate is applied to the current generation exactly as it always was.
+     * One that comes before its description is kept until that is applied, the newest 32 of them. A browser keeps those of a generation it
+     * does not know yet as well, but refuses every candidate that comes before the first remote description.
      *
-     * Naming the generation is what lets a candidate that crosses an ICE restart on the wire be *routed*
-     * rather than guessed at: one for a superseded generation is discarded on purpose, and one for a
-     * generation whose offer has not arrived yet is held until it does, instead of being applied to the
-     * outgoing generation and lost with it.
+     * Throws [IllegalStateException] on a closed connection.
      */
-    public suspend fun addIceCandidate(
-        candidate: String,
-        generation: CandidateGeneration,
-    )
-
-    /**
-     * Add a trickled remote `candidate:` line whose ICE generation is whatever the line itself says
-     * (RFC 8838 §3.1), or the current one if it says nothing — the shape every peer that predates the tag
-     * uses, and the behaviour this API has always had.
-     */
-    public suspend fun addIceCandidate(candidate: String): Unit = addIceCandidate(candidate, CandidateGeneration.Untagged)
+    public suspend fun addIceCandidate(candidate: IceTrickle)
 
     /**
      * Request an ICE restart (W3C `restartIce()`, RFC 8445 §9). Records the intent; the **next**

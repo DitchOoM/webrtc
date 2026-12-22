@@ -187,7 +187,7 @@ class PeerConnectionTrickleGenerationTest {
 
         init {
             scope.launch {
-                from.localIceCandidates.collect { line -> if (open) to.addIceCandidate(line) else held += line }
+                from.candidateLines.collect { line -> if (open) to.addIceCandidate(line) else held += line }
             }
         }
 

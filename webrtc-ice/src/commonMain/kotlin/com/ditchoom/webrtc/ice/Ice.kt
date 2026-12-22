@@ -81,6 +81,9 @@ public sealed interface CandidateDiscardReason {
         /** Which generation it is for; [CandidateGeneration.Untagged] when it came before any description and does not say. */
         public val generation: CandidateGeneration,
     ) : CandidateDiscardReason
+
+    /** It names a section of the peer's description that is not carried by the data channel's transport, or that is not there. */
+    public data object OtherTransport : CandidateDiscardReason
 }
 
 /**

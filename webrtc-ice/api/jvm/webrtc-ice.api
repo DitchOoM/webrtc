@@ -1,6 +1,13 @@
 public abstract interface class com/ditchoom/webrtc/ice/CandidateDiscardReason {
 }
 
+public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$OtherTransport : com/ditchoom/webrtc/ice/CandidateDiscardReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/CandidateDiscardReason$OtherTransport;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$SupersededGeneration : com/ditchoom/webrtc/ice/CandidateDiscardReason {
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-VbcWDus ()Ljava/lang/String;
@@ -282,6 +289,7 @@ public final class com/ditchoom/webrtc/ice/GatheringRound {
 public abstract interface class com/ditchoom/webrtc/ice/GatheringSink {
 	public abstract fun later (Lcom/ditchoom/webrtc/ice/LoopCommand;)V
 	public abstract fun onGathered (Lcom/ditchoom/webrtc/ice/GatheredCandidate;)V
+	public abstract fun onGathered-n5OP7yU (Ljava/lang/String;)V
 	public abstract fun onNotice (Lcom/ditchoom/webrtc/ice/IceGatheringNotice;)V
 	public abstract fun onRelayRefusal (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;)V
 }

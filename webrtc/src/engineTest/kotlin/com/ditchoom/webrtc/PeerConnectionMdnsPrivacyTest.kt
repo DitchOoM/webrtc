@@ -79,7 +79,7 @@ class PeerConnectionMdnsPrivacyTest {
             val f = peers(advertise = true)
             f.negotiate()
 
-            val line = assertNotNull(withTimeoutOrNull(timeout) { f.alice.localIceCandidates.first() }, "alice signaled a candidate")
+            val line = assertNotNull(withTimeoutOrNull(timeout) { f.alice.candidateLines.first() }, "alice signaled a candidate")
             assertTrue(".local " in line, "the host candidate publishes a name, not an address: $line")
             assertTrue(ALICE_IP !in line, "and the private address is nowhere on the line — not even in the foundation: $line")
 
@@ -100,7 +100,7 @@ class PeerConnectionMdnsPrivacyTest {
             val f = peers(advertise = false)
             f.negotiate()
 
-            val line = assertNotNull(withTimeoutOrNull(timeout) { f.alice.localIceCandidates.first() })
+            val line = assertNotNull(withTimeoutOrNull(timeout) { f.alice.candidateLines.first() })
             assertTrue("$ALICE_IP " in line, "the default publishes the host address exactly as it always did: $line")
             assertTrue(".local" !in line, "and mints no name: $line")
         }
@@ -110,13 +110,14 @@ class PeerConnectionMdnsPrivacyTest {
         runTest {
             val f = peers(advertise = true, groupAvailable = false)
             val signalled = mutableListOf<String>()
-            backgroundScope.launch { f.alice.localIceCandidates.collect { signalled += it } }
+            backgroundScope.launch { f.alice.candidateLines.collect { signalled += it } }
             f.negotiate()
 
             val missing =
                 assertNotNull(
                     withTimeoutOrNull(timeout) {
                         f.alice.diagnostics
+                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.CandidateUnavailable>()
                             .first()
                     },

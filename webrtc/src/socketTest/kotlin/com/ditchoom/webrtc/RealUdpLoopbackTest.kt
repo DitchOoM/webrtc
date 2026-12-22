@@ -98,7 +98,11 @@ class RealUdpLoopbackTest {
             val pc = session(scope, held.local)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
 
-            val missing = pc.diagnostics.filterIsInstance<SessionDiagnostic.CandidateUnavailable>().first()
+            val missing =
+                pc.diagnostics
+                    .consumeAsFlow()
+                    .filterIsInstance<SessionDiagnostic.CandidateUnavailable>()
+                    .first()
             val notice = assertIs<IceGatheringNotice.AddressUnusable>(missing.notice)
             assertEquals(held.local, notice.address)
             assertEquals("InUse", notice.why.toString())

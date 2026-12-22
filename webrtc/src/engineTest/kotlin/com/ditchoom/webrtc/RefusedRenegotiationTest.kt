@@ -81,11 +81,12 @@ class RefusedRenegotiationTest {
         val hers = p.connect()
         assertEquals("before", TwoPeers.echo(hers, "before"))
         val his = p.bob.createDataChannel(DataChannelConfig(label = "his"))
-        backgroundScope.launch {
-            p.alice.incomingDataChannels.collect { c ->
-                c.receive().collect { heardByAlice += it.contentAsString() }
+        val alicesAccepting =
+            backgroundScope.launch {
+                p.alice.incomingDataChannels.collect { c ->
+                    c.receive().collect { heardByAlice += it.contentAsString() }
+                }
             }
-        }
         his.send(DataChannelPayload.Text("before"))
         testScheduler.advanceTimeBy(1_000)
         assertEquals(listOf("before"), heardByAlice)
@@ -97,7 +98,7 @@ class RefusedRenegotiationTest {
                 Refuser.Offerer -> p.alice to hers
             }
         val ended = async { channel.receive().toList() }
-        val noMore = async { refusing.incomingDataChannels.toList() }
+        val accepting = if (refuser == Refuser.Answerer) p.accepting else alicesAccepting
         testScheduler.runCurrent()
 
         val offer = p.alice.createOffer().sdp
@@ -119,7 +120,7 @@ class RefusedRenegotiationTest {
         assertFailsWith<SctpClosedException> { refusing.createDataChannel(DataChannelConfig(label = "another")) }
         testScheduler.runCurrent()
         assertTrue(ended.isCompleted, "$demand at $refuser: its channel is over")
-        assertTrue(noMore.isCompleted, "$demand at $refuser: no channel comes any more")
+        assertTrue(accepting.isCompleted, "$demand at $refuser: no channel comes any more")
         val other = if (refuser == Refuser.Answerer) p.alice else p.bob
         assertEquals(PeerConnectionState.Closed, other.connectionState.value, "$demand at $refuser: the other one is told")
         delay(60_000)

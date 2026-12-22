@@ -31,6 +31,7 @@ import com.ditchoom.webrtc.ice.ReflexiveFailure
 import com.ditchoom.webrtc.ice.TurnFailure
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.TurnServer
+import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
@@ -103,6 +104,12 @@ class IceGathererTest {
         }
 
         override fun onRelayRefusal(refusal: TurnPermissionRefusal) = Unit
+
+        val complete = ArrayList<Ufrag>()
+
+        override fun onGathered(ufrag: Ufrag) {
+            complete += ufrag
+        }
 
         override fun onNotice(notice: IceGatheringNotice) {
             notices += notice

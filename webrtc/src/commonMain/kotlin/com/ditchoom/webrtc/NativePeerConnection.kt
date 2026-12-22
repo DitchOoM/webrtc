@@ -256,22 +256,25 @@ public class NativePeerConnection(
      */
     public val peerMessageLimit: StateFlow<PeerMessageLimit> get() = _peerMessageLimit
 
-    private class LocalCandidate(
+    /** What one of our generations has for the peer. */
+    private class LocalTrickle(
         val ufrag: Ufrag,
-        val line: String,
+        val trickle: IceTrickle,
     )
 
-    private val localCandidateChannel = Channel<LocalCandidate>(Channel.UNLIMITED)
+    private val localTrickle = Channel<LocalTrickle>(Channel.UNLIMITED)
 
     /** The generations of ours that an applied description announces. A candidate of any other is not told, however long it waited. */
     private val announcedUfrags = MutableStateFlow<Set<Ufrag>>(emptySet())
 
-    override val localIceCandidates: Flow<String>
-        get() = localCandidateChannel.receiveAsFlow().filter { it.ufrag in announcedUfrags.value }.map { it.line }
+    override val localIceCandidates: EventQueue<IceTrickle> =
+        SingleReader(localTrickle.receiveAsFlow().filter { it.ufrag in announcedUfrags.value }.map { it.trickle })
 
     private val channelsUp = CompletableDeferred<ChannelsUp>()
 
-    override val incomingDataChannels: Flow<Connection<DataChannelPayload>> =
+    override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(acceptedChannels())
+
+    private fun acceptedChannels(): Flow<Connection<DataChannelPayload>> =
         flow {
             when (val up = channelsUp.await()) {
                 ChannelsUp.Never -> Unit
@@ -303,7 +306,7 @@ public class NativePeerConnection(
 
     // Buffered from the start, so that nothing said during the first negotiation is missed; bounded, because the peer can cause them.
     private val diagnosticChannel = Channel<SessionDiagnostic>(DIAGNOSTIC_BUFFER, BufferOverflow.DROP_OLDEST)
-    override val diagnostics: Flow<SessionDiagnostic> get() = diagnosticChannel.receiveAsFlow()
+    override val diagnostics: EventQueue<SessionDiagnostic> = SingleReader(diagnosticChannel.receiveAsFlow())
 
     private fun report(diagnostic: SessionDiagnostic) {
         diagnosticChannel.trySend(diagnostic)
@@ -327,10 +330,23 @@ public class NativePeerConnection(
 
     private fun heldCandidates() =
         HeldCandidates {
-            report(SessionDiagnostic.RemoteCandidateDiscarded(it.line, CandidateDiscardReason.UnappliedGenerationOverflow(it.generation)))
+            val dropped = it.candidate
+            val reason = CandidateDiscardReason.UnappliedGenerationOverflow(dropped.generation)
+            report(SessionDiagnostic.RemoteCandidateDiscarded(dropped.line, reason))
         }
 
     // ------------------------------------------------------------------------------------------------ the wire
+
+    /** What the loop has for the coroutine that signals. */
+    private sealed interface Gathered {
+        class Candidate(
+            val candidate: GatheredCandidate,
+        ) : Gathered
+
+        class End(
+            val ufrag: Ufrag,
+        ) : Gathered
+    }
 
     /** Hears one [SessionMachine], on its loop. */
     private inner class Listener(
@@ -340,7 +356,7 @@ public class NativePeerConnection(
         private var voice = Voice.Heard
 
         val ended = CompletableDeferred<Remaining>()
-        val gathered = Channel<GatheredCandidate>(Channel.UNLIMITED)
+        val gathered = Channel<Gathered>(Channel.UNLIMITED)
 
         /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
         fun silence() {
@@ -352,7 +368,11 @@ public class NativePeerConnection(
         }
 
         override fun onGathered(candidate: GatheredCandidate) {
-            gathered.trySend(candidate)
+            gathered.trySend(Gathered.Candidate(candidate))
+        }
+
+        override fun onGathered(ufrag: Ufrag) {
+            gathered.trySend(Gathered.End(ufrag))
         }
 
         override fun onDiagnostic(diagnostic: SessionDiagnostic) {
@@ -399,7 +419,7 @@ public class NativePeerConnection(
         finished.complete(Unit)
         refused.complete(Unit)
         noChannels()
-        localCandidateChannel.close()
+        localTrickle.close()
         renegotiationChannel.close()
         _connectionState.value = last
         _signalingState.value = SignalingState.Closed
@@ -489,7 +509,13 @@ public class NativePeerConnection(
         announcedUfrags.update { it + generation.credentials.ufrag }
         wire.helper(::report) {
             val published = PublishedFoundations()
-            for (candidate in listener.gathered) signal(candidate, published)
+            for (gathered in listener.gathered) {
+                when (gathered) {
+                    is Gathered.Candidate -> signal(gathered.candidate, published)
+                    is Gathered.End ->
+                        localTrickle.trySend(LocalTrickle(gathered.ufrag, IceTrickle.EndOfCandidates(localGenerationOf(gathered.ufrag))))
+                }
+            }
         }
         wire.helper(::report) { bindWaitingChannels() }
         when (val policy = config.iceRestartPolicy) {
@@ -1004,9 +1030,8 @@ public class NativePeerConnection(
                 wire.post { setPeerMessageLimit(limit.value) }
             }
         }
-        for (line in peer.candidates) addRemoteCandidate(wire, trickled(line, CandidateGeneration.Tagged(peer.credentials.ufrag)))
-        early.release { addRemoteCandidate(wire, it) }
-        heard.release { addRemoteCandidate(wire, it) }
+        for (line in peer.candidates) addRemoteCandidate(wire, parsed(line, CandidateGeneration.Tagged(peer.credentials.ufrag)))
+        for (held in listOf(early, heard)) held.release { addIfCarried(wire, peer, it) }
     }
 
     /** What a later description asks of the association there is. */
@@ -1039,31 +1064,49 @@ public class NativePeerConnection(
         }
     }
 
-    override suspend fun addIceCandidate(
-        candidate: String,
-        generation: CandidateGeneration,
-    ): Unit =
+    override suspend fun addIceCandidate(candidate: IceTrickle): Unit =
         negotiationLock.withLock {
             if (finished.isCompleted) throw JsepStateException(JsepError.SessionClosed)
-            val trickled = trickled(candidate, generation)
-            val p = proposal
-            // A candidate for the offer that waits for our answer goes the way of that offer.
-            val forTheirOffer = p is Proposal.TheirOffer && trickled.mayBelongTo(p.peer.credentials.ufrag)
-            when (val a = agreed) {
-                Agreed.Nothing -> (if (p is Proposal.TheirOffer && forTheirOffer) p.heard else early).hold(trickled)
-                is Agreed.Session -> {
-                    val waits = p is Proposal.TheirOffer && forTheirOffer && p.peer.restartSince(a.peer)
-                    if (waits) p.heard.hold(trickled)
-                    // One that names no generation may as well be a late one of the current.
-                    if (!waits || trickled.generation == CandidateGeneration.Untagged) addRemoteCandidate(a.wire, trickled)
-                }
+            when (candidate) {
+                is IceTrickle.Candidate -> hear(TrickledCandidate(candidate.section, parsed(candidate.line, candidate.generation)))
+                // The agent gives up at its own time and not before, because the peer's checks can show an address that no candidate named
+                // (RFC 8863).
+                is IceTrickle.EndOfCandidates -> Unit
             }
         }
 
-    private fun trickled(
+    private fun hear(trickled: TrickledCandidate) {
+        val p = proposal
+        // A candidate for the offer that waits for our answer goes the way of that offer.
+        val forTheirOffer = p is Proposal.TheirOffer && trickled.candidate.mayBelongTo(p.peer.credentials.ufrag)
+        when (val a = agreed) {
+            Agreed.Nothing -> (if (p is Proposal.TheirOffer && forTheirOffer) p.heard else early).hold(trickled)
+            is Agreed.Session -> {
+                val waits = p is Proposal.TheirOffer && forTheirOffer && p.peer.restartSince(a.peer)
+                if (waits) p.heard.hold(trickled)
+                // One that names no generation may as well be a late one of the current.
+                if (!waits || trickled.candidate.generation == CandidateGeneration.Untagged) addIfCarried(a.wire, a.peer, trickled)
+            }
+        }
+    }
+
+    /** Gives the agent a candidate when it is for the transport that [peer]'s description has the data channel on. */
+    private fun addIfCarried(
+        wire: Wire,
+        peer: PeerTerms,
+        trickled: TrickledCandidate,
+    ) {
+        if (peer.carries(trickled.section)) {
+            addRemoteCandidate(wire, trickled.candidate)
+        } else {
+            report(SessionDiagnostic.RemoteCandidateDiscarded(trickled.candidate.line, CandidateDiscardReason.OtherTransport))
+        }
+    }
+
+    private fun parsed(
         line: String,
         explicit: CandidateGeneration,
-    ): TrickledCandidate {
+    ): RemoteCandidate {
         val parsed = IceCandidateLine.parseLine(line)
         val onTheLine =
             when (parsed) {
@@ -1071,13 +1114,13 @@ public class NativePeerConnection(
                 is CandidateParse.MdnsHost -> parsed.generation
                 CandidateParse.Reject -> CandidateGeneration.Untagged
             }
-        return TrickledCandidate(line, parsed, generationOf(explicit, onTheLine))
+        return RemoteCandidate(line, parsed, generationOf(explicit, onTheLine))
     }
 
     /** Gives the agent a remote candidate, after looking its name up if it has one. A line that cannot be read is ignored. */
     private fun addRemoteCandidate(
         wire: Wire,
-        trickled: TrickledCandidate,
+        trickled: RemoteCandidate,
     ) {
         when (val parsed = trickled.parsed) {
             is CandidateParse.Parsed -> wire.post { agent.addRemoteCandidate(parsed.candidate, trickled.generation) }
@@ -1137,8 +1180,10 @@ public class NativePeerConnection(
     ) {
         when (val publication = publicationOf(gathered, published)) {
             is Publication.Send -> {
-                val line = IceCandidateLine.format(gathered.candidate, localGenerationOf(gathered.ufrag), publication.privacy)
-                localCandidateChannel.trySend(LocalCandidate(gathered.ufrag, line))
+                val generation = localGenerationOf(gathered.ufrag)
+                val line = IceCandidateLine.format(gathered.candidate, generation, publication.privacy)
+                val section = MediaSection.ByMid(config.dataChannelMid)
+                localTrickle.trySend(LocalTrickle(gathered.ufrag, IceTrickle.Candidate(line, section, generation)))
             }
             is Publication.Withhold -> {
                 val notice = IceGatheringNotice.HostNameUnavailable(gathered.candidate.address, publication.why)

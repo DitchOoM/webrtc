@@ -25,6 +25,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.khronos.webgl.ArrayBuffer
 import org.khronos.webgl.Uint8Array
@@ -100,24 +101,34 @@ private fun rollbackDescription(): dynamic {
     return d
 }
 
-private fun iceCandidateInit(
-    candidate: String,
-    generation: CandidateGeneration,
-): dynamic {
+private fun iceCandidateInit(trickle: IceTrickle): dynamic {
     val c: dynamic = js("({})")
-    c.candidate = candidate
-    // Match by m-line index only (a single m=application section): hardcoding sdpMid="0" would make the
-    // browser reject a candidate when the remote description used a different mid.
-    c.sdpMLineIndex = 0
-    // RFC 8838 §3.1's generation tag is `RTCIceCandidateInit.usernameFragment` in the W3C API, so it is
-    // forwarded verbatim rather than re-encoded onto the line. Untagged leaves the field absent (`null`
-    // means "this generation", per spec) — which is what every caller that never heard of the tag sends.
-    when (generation) {
+    when (trickle) {
+        is IceTrickle.Candidate -> {
+            c.candidate = trickle.line
+            when (val section = trickle.section) {
+                is MediaSection.ByMid -> c.sdpMid = section.mid.value
+                is MediaSection.ByIndex -> c.sdpMLineIndex = section.index
+            }
+        }
+        // An empty line ends the generation, in every section when none is named.
+        is IceTrickle.EndOfCandidates -> c.candidate = ""
+    }
+    // An absent `usernameFragment` means "this generation", per spec.
+    when (val generation = trickle.generation) {
         CandidateGeneration.Untagged -> Unit
         is CandidateGeneration.Tagged -> c.usernameFragment = generation.ufrag.value
     }
     return c
 }
+
+private fun iceTrickleOf(candidate: dynamic): IceTrickle =
+    iceTrickleOf(
+        line = candidate.candidate.unsafeCast<String>(),
+        mid = candidate.sdpMid.unsafeCast<String?>().orEmpty(),
+        index = candidate.sdpMLineIndex.unsafeCast<Int?>() ?: 0,
+        ufrag = candidate.usernameFragment.unsafeCast<String?>().orEmpty(),
+    )
 
 // Forward the DataChannelConfig into an RTCDataChannelInit so ordered/reliability/protocol are honored,
 // not silently dropped to the browser defaults (ordered + reliable).
@@ -194,11 +205,13 @@ private class BrowserPeerConnection(
             BrowserText.Of(description.type.unsafeCast<String>(), description.sdp.unsafeCast<String>())
         }
 
-    private val candidateChannel = Channel<String>(Channel.UNLIMITED)
-    override val localIceCandidates: Flow<String> get() = candidateChannel.receiveAsFlow()
+    private val candidateChannel = Channel<IceTrickle>(Channel.UNLIMITED)
+    override val localIceCandidates: EventQueue<IceTrickle> = SingleReader(candidateChannel.receiveAsFlow())
+
+    override val diagnostics: EventQueue<SessionDiagnostic> = SingleReader(emptyFlow())
 
     private val dataChannelChannel = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
-    override val incomingDataChannels: Flow<Connection<DataChannelPayload>> get() = dataChannelChannel.receiveAsFlow()
+    override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(dataChannelChannel.receiveAsFlow())
 
     private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
     override val renegotiationNeeded: Flow<Unit> get() = renegotiationChannel.receiveAsFlow()
@@ -207,7 +220,8 @@ private class BrowserPeerConnection(
         pc.onnegotiationneeded = { _: dynamic -> renegotiationChannel.trySend(Unit) }
         pc.onicecandidate = { event: dynamic ->
             val candidate = event.candidate
-            if (candidate != null) candidateChannel.trySend(candidate.candidate.unsafeCast<String>())
+            // The null one after the last end only says that the ends have been said.
+            if (candidate != null) candidateChannel.trySend(iceTrickleOf(candidate))
         }
         pc.ondatachannel = { event: dynamic -> dataChannelChannel.trySend(BrowserDataChannel(event.channel)) }
         pc.onconnectionstatechange = { _: dynamic -> _connectionState.value = mapConnectionState(pc.connectionState.unsafeCast<String>()) }
@@ -264,11 +278,8 @@ private class BrowserPeerConnection(
         readNegotiation()
     }
 
-    override suspend fun addIceCandidate(
-        candidate: String,
-        generation: CandidateGeneration,
-    ) {
-        pc.addIceCandidate(iceCandidateInit(candidate, generation)).unsafeCast<Promise<dynamic>>().await()
+    override suspend fun addIceCandidate(candidate: IceTrickle) {
+        pc.addIceCandidate(iceCandidateInit(candidate)).unsafeCast<Promise<dynamic>>().await()
     }
 
     // 1:1 with the native stack, which is why restartIce() was specified as deferred-intent rather than

@@ -6,10 +6,13 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.webrtc.PureKotlinDtls
 import com.ditchoom.webrtc.IceRestartPolicy
+import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.MdnsAdvertisePolicy
 import com.ditchoom.webrtc.Description
+import com.ditchoom.webrtc.IceTrickle
+import com.ditchoom.webrtc.MediaSection
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionState
@@ -45,7 +48,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -408,7 +414,7 @@ private suspend fun runOfferer(
 
     bg.launch {
         var i = 0
-        pc.localIceCandidates.collect {
+        pc.candidateLines().collect {
             forensics.recordCandidate(Origin.Local, CandidateLine(it))
             if (expectedCarrier != null && connectionAddressOf(it) == expectedCarrier) publicAddressSeen.complete(Unit)
             outbox.trySend(OutboundRecord(Slot.OffererCandidate, RecordId(i++), it))
@@ -497,7 +503,7 @@ private suspend fun runOfferer(
                 for (c in cands) {
                     forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                     trickle.read(CandidateLine(c))
-                    pc.addIceCandidate(c)
+                    pc.addIceCandidate(candidateOf(c))
                 }
             }
             // The orchestrator's carrier-switch record — polled here, on the ONE consumer of this socket,
@@ -660,7 +666,7 @@ private suspend fun runAnswerer(
     answerRound(pc, forensics, outbox, INITIAL_ROUND, offer)
     bg.launch {
         var i = 0
-        pc.localIceCandidates.collect {
+        pc.candidateLines().collect {
             forensics.recordCandidate(Origin.Local, CandidateLine(it))
             outbox.trySend(OutboundRecord(Slot.AnswererCandidate, RecordId(i++), it))
         }
@@ -715,7 +721,7 @@ private suspend fun runAnswerer(
             for (c in cands) {
                 forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                 trickle.read(CandidateLine(c))
-                pc.addIceCandidate(c)
+                pc.addIceCandidate(candidateOf(c))
             }
             delay(POLL_INTERVAL)
         }
@@ -775,6 +781,12 @@ private suspend fun runAnswerer(
     println("[harness] close-summary: observed=${terminal ?: "<nothing within $CLOSE_OBSERVE_WAIT>"} clean=${terminal is PeerConnectionState.Closed}")
     return true
 }
+
+/** The mailbox carries lines and nothing else, and every description here has one section: the data channel's. */
+private fun candidateOf(line: String): IceTrickle = IceTrickle.Candidate(line, MediaSection.ByIndex(0), CandidateGeneration.Untagged)
+
+private fun NativePeerConnection.candidateLines(): Flow<String> =
+    localIceCandidates.consumeAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
 
 /**
  * Apply one round's [offer] and publish the answer under the SAME record id, so both peers' rounds line up
@@ -948,7 +960,7 @@ private suspend fun reattribute(
 ) {
     if (buffered.isEmpty()) return
     println("[harness] re-applying ${buffered.size} candidate(s) recorded under the previous description to the generation the new one named")
-    for (line in buffered) pc.addIceCandidate(line.text)
+    for (line in buffered) pc.addIceCandidate(candidateOf(line.text))
 }
 
 /** One observed [PeerConnectionState] transition and [at] how long after the session started it happened. */

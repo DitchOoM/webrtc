@@ -133,6 +133,7 @@ class PeerConnectionRestartTest {
             val migrations = MutableStateFlow<List<SessionDiagnostic.DataPathMigrated>>(emptyList())
             backgroundScope.launch {
                 f.alice.diagnostics
+                    .consumeAsFlow()
                     .filterIsInstance<SessionDiagnostic.DataPathMigrated>()
                     .collect { migrations.value = migrations.value + it }
             }
@@ -394,6 +395,7 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
+                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.NetworkWatcherStopped>()
                             .first()
                     },
@@ -439,6 +441,7 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
+                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.RemoteCandidateDiscarded>()
                             .first()
                     },
@@ -489,6 +492,7 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
+                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.InterfaceProbeFailed>()
                             .first()
                     },

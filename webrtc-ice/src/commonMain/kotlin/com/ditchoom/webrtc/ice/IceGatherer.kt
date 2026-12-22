@@ -45,6 +45,9 @@ public interface GatheringSink {
     /** [gathered] was given to the agent and can be signalled. */
     public fun onGathered(gathered: GatheredCandidate)
 
+    /** The generation of [ufrag] gets no candidate any more: its plan is carried out, and every server has answered or will not. */
+    public fun onGathered(ufrag: Ufrag)
+
     public fun onNotice(notice: IceGatheringNotice)
 
     /** A TURN server will not relay to a peer. */
@@ -135,6 +138,9 @@ public class IceGatherer(
     /** Whether a generation may still get an end. */
     private enum class Supply { PlanAwaited, PlanCarriedOut, NothingLeftTold }
 
+    /** Whether the session knows that a generation has all its candidates. */
+    private enum class EndOfCandidates { NotYet, Told }
+
     private class Generation(
         val round: GatheringRound,
         val ufrag: Ufrag,
@@ -143,6 +149,10 @@ public class IceGatherer(
         val hosts = ArrayList<TransportAddress>()
         val relays = ArrayList<Relay>()
         val lost = HashSet<TransportAddress>()
+
+        /** Ends whose STUN server has not answered yet. */
+        val asking = HashSet<TransportAddress>()
+        var end = EndOfCandidates.NotYet
         var supply = Supply.PlanAwaited
     }
 
@@ -220,6 +230,13 @@ public class IceGatherer(
         for (g in gathering()) tellWhenNothingIsLeft(g)
     }
 
+    private fun tellWhenComplete(g: Generation) {
+        if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited) return
+        if (g.asking.any { it !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
+        g.end = EndOfCandidates.Told
+        sink.onGathered(g.ufrag)
+    }
+
     private fun tellWhenNothingIsLeft(g: Generation) {
         if (g.supply != Supply.PlanCarriedOut || g.hosts.any { it !in g.lost }) return
         if (g.relays.any { it.turn.state != TurnState.Released && it.turn.state !is TurnState.Failed }) return
@@ -244,7 +261,10 @@ public class IceGatherer(
                     preferences[local.toPeerKey()] = preference
                     give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
                     val stun = plan.stunServers.firstOrNull { it.ip.family == local.ip.family }
-                    if (stun != null) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
+                    if (stun != null) {
+                        generation.asking += local
+                        reflexive.ask(local.toPeerKey(), stun.toPeerKey())
+                    }
                     openRelays(generation, local, plan, host)
                 }
             }
@@ -476,6 +496,7 @@ public class IceGatherer(
     ): DatagramWake {
         val wake = bottom.onFlush(out, now)
         val settled = settle(now)
+        for (g in gathering()) tellWhenComplete(g)
         tellWhenNothingIsLeft()
         return if (ice.hasCommands) DatagramWake.at(now) else wake.earlier(settled)
     }
@@ -525,6 +546,7 @@ public class IceGatherer(
         val local = answer.local.toTransportAddress()
         val server = answer.server.toTransportAddress()
         val generation = gathering().firstOrNull { local in it.hosts } ?: return
+        generation.asking -= local
         when (answer) {
             // Seen from outside as it is: no translation on the way, and a second name for the host candidate (RFC 8445 section 5.1.3).
             is ReflexiveAnswer.Mapped ->

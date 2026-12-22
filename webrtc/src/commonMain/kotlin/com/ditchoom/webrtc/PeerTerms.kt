@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.DataChannelSection
 import com.ditchoom.webrtc.sdp.Fingerprint
 import com.ditchoom.webrtc.sdp.MediaDescription
+import com.ditchoom.webrtc.sdp.Mid
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpSection
 import com.ditchoom.webrtc.sdp.SessionDescription
@@ -31,7 +32,21 @@ internal class PeerTerms private constructor(
     val messageLimit: Declared<PeerMessageLimit>,
     /** The `a=candidate` values, which belong to the generation of [credentials] whatever they say themselves. */
     val candidates: List<String>,
+    private val transport: TransportSections,
 ) {
+    /** The sections the data channel's transport carries: its own and those bundled with it. */
+    private class TransportSections(
+        val mids: Set<Mid>,
+        val indexes: Set<Int>,
+    )
+
+    /** Whether a candidate for [section] is one for the data channel's transport. */
+    fun carries(section: MediaSection): Boolean =
+        when (section) {
+            is MediaSection.ByMid -> section.mid in transport.mids
+            is MediaSection.ByIndex -> section.index in transport.indexes
+        }
+
     /** An attribute a description may leave out; what it then means is the reader's to say. */
     sealed interface Declared<out T> {
         data object Not : Declared<Nothing>
@@ -48,7 +63,7 @@ internal class PeerTerms private constructor(
     fun after(earlier: PeerTerms): PeerTerms =
         when (tlsId) {
             is Declared.As -> this
-            Declared.Not -> PeerTerms(credentials, setup, earlier.tlsId, fingerprints, messageLimit, candidates)
+            Declared.Not -> PeerTerms(credentials, setup, earlier.tlsId, fingerprints, messageLimit, candidates, transport)
         }
 
     companion object {
@@ -75,7 +90,15 @@ internal class PeerTerms private constructor(
                         .map { it.candidates() }
                         .firstOrNull { it.isNotEmpty() }
                         .orEmpty(),
+                transport = description.sectionsOfTheTransport(),
             )
+        }
+
+        private fun SessionDescription.sectionsOfTheTransport(): TransportSections {
+            val data = dataSection()
+            val mids = bundleGroups().firstOrNull { data?.mid() in it }?.toSet() ?: setOfNotNull(data?.mid())
+            val indexes = mediaDescriptions.indices.filter { mediaDescriptions[it] === data || mediaDescriptions[it].mid() in mids }.toSet()
+            return TransportSections(mids, indexes)
         }
 
         private fun <T : Any> declared(value: T?): Declared<T> = if (value == null) Declared.Not else Declared.As(value)
@@ -91,13 +114,16 @@ internal enum class Spokesman {
     TaggedSection,
 }
 
+/** The data channel's section, or the first one of a description that has none. */
+private fun SessionDescription.dataSection(): MediaDescription? =
+    when (val section = dataChannelSection()) {
+        is DataChannelSection.Present -> section.media
+        DataChannelSection.Absent -> mediaDescriptions.firstOrNull()
+    }
+
 /** Where the transport of the data channel is described, the one that counts first; the session speaks for sections that say nothing. */
 private fun SessionDescription.transportSections(spokesman: Spokesman): List<SdpSection> {
-    val data =
-        when (val section = dataChannelSection()) {
-            is DataChannelSection.Present -> section.media
-            DataChannelSection.Absent -> mediaDescriptions.firstOrNull()
-        }
+    val data = dataSection()
     val mid = data?.mid()
     val tagged = bundleGroups().firstOrNull { mid in it }?.firstOrNull()?.let(::mediaFor)
     return when (spokesman) {

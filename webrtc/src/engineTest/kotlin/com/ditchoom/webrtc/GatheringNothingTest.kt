@@ -68,7 +68,7 @@ class GatheringNothingTest {
             val two = IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.1", 4000), addressOf("10.0.0.1", 4001))) }
             val pc = NativePeerConnection(backgroundScope, net, two)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
-            pc.localIceCandidates.first()
+            pc.candidateLines.first()
             net.takeDown(addressOf("10.0.0.1", 4000))
             testScheduler.runCurrent()
             assertEquals(PeerConnectionState.Connecting, pc.connectionState.value)

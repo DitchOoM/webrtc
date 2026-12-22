@@ -25,6 +25,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
@@ -95,17 +96,21 @@ private class WasmBrowserPeerConnection(
         return if (type.isEmpty()) BrowserText.None else BrowserText.Of(type, jsDescriptionSdp(pc, getter.toJsString()).toString())
     }
 
-    private val candidateChannel = Channel<String>(Channel.UNLIMITED)
-    override val localIceCandidates: Flow<String> get() = candidateChannel.receiveAsFlow()
+    private val candidateChannel = Channel<IceTrickle>(Channel.UNLIMITED)
+    override val localIceCandidates: EventQueue<IceTrickle> = SingleReader(candidateChannel.receiveAsFlow())
+
+    override val diagnostics: EventQueue<SessionDiagnostic> = SingleReader(emptyFlow())
 
     private val dataChannelChannel = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
-    override val incomingDataChannels: Flow<Connection<DataChannelPayload>> get() = dataChannelChannel.receiveAsFlow()
+    override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(dataChannelChannel.receiveAsFlow())
 
     private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
     override val renegotiationNeeded: Flow<Unit> get() = renegotiationChannel.receiveAsFlow()
 
     init {
-        jsOnIceCandidate(pc) { line -> candidateChannel.trySend(line.toString()) }
+        jsOnIceCandidate(pc) { line, mid, index, ufrag ->
+            candidateChannel.trySend(iceTrickleOf(line.toString(), mid.toString(), index, ufrag.toString()))
+        }
         jsOnNegotiationNeeded(pc) { renegotiationChannel.trySend(Unit) }
         jsOnDataChannel(pc) { dc -> dataChannelChannel.trySend(WasmBrowserDataChannel(dc)) }
         jsOnConnectionStateChange(pc) { s -> _connectionState.value = mapConnectionState(s.toString()) }
@@ -148,19 +153,22 @@ private class WasmBrowserPeerConnection(
         readNegotiation()
     }
 
-    override suspend fun addIceCandidate(
-        candidate: String,
-        generation: CandidateGeneration,
-    ) {
-        // RFC 8838 §3.1's tag is `RTCIceCandidateInit.usernameFragment`; `null` is the spec's own "this
-        // generation", so untagged crosses the boundary as a null and the call is byte-identical to the
-        // one this made before the tag existed.
+    override suspend fun addIceCandidate(candidate: IceTrickle) {
+        // An absent `usernameFragment` means "this generation", per spec.
         val ufrag =
-            when (generation) {
+            when (val generation = candidate.generation) {
                 CandidateGeneration.Untagged -> null
                 is CandidateGeneration.Tagged -> generation.ufrag.value.toJsString()
             }
-        jsAddIceCandidate(pc, candidate.toJsString(), ufrag).await<JsAny?>()
+        when (candidate) {
+            is IceTrickle.Candidate ->
+                when (val section = candidate.section) {
+                    is MediaSection.ByMid -> jsAddIceCandidate(pc, candidate.line.toJsString(), section.mid.value.toJsString(), null, ufrag)
+                    is MediaSection.ByIndex -> jsAddIceCandidate(pc, candidate.line.toJsString(), null, section.index.toJsNumber(), ufrag)
+                }
+            // An empty line ends the generation, in every section when none is named.
+            is IceTrickle.EndOfCandidates -> jsAddIceCandidate(pc, "".toJsString(), null, null, ufrag)
+        }.await<JsAny?>()
     }
 
     // 1:1 with the native stack, which is why restartIce() was specified as deferred-intent rather than
@@ -351,10 +359,14 @@ private external fun jsRtcPeerConnectionAvailable(): Boolean
 @JsFun("(cfgJson) => new RTCPeerConnection(JSON.parse(cfgJson))")
 private external fun jsNewRtcPeerConnection(cfgJson: JsString): JsRtcPeerConnection
 
-@JsFun("(pc, cb) => { pc.onicecandidate = (e) => { if (e.candidate) cb(e.candidate.candidate); }; }")
+// The null candidate after the last end only says that the ends have been said.
+@JsFun(
+    "(pc, cb) => { pc.onicecandidate = (e) => { const c = e.candidate; " +
+        "if (c) cb(c.candidate, c.sdpMid || '', c.sdpMLineIndex || 0, c.usernameFragment || ''); }; }",
+)
 private external fun jsOnIceCandidate(
     pc: JsRtcPeerConnection,
-    cb: (JsString) -> Unit,
+    cb: (JsString, JsString, Int, JsString) -> Unit,
 )
 
 @JsFun("(pc, cb) => { pc.ondatachannel = (e) => cb(e.channel); }")
@@ -422,10 +434,14 @@ private external fun jsSetRemoteDescription(
     sdp: JsString,
 ): Promise<JsAny?>
 
-@JsFun("(pc, cand, ufrag) => pc.addIceCandidate({ candidate: cand, sdpMLineIndex: 0, usernameFragment: ufrag })")
+@JsFun(
+    "(pc, line, mid, index, ufrag) => pc.addIceCandidate({ candidate: line, sdpMid: mid, sdpMLineIndex: index, usernameFragment: ufrag })",
+)
 private external fun jsAddIceCandidate(
     pc: JsRtcPeerConnection,
-    cand: JsString,
+    line: JsString,
+    mid: JsString?,
+    index: JsNumber?,
     ufrag: JsString?,
 ): Promise<JsAny?>
 

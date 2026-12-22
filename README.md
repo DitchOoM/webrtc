@@ -68,9 +68,9 @@ scope.launch { signaling.remoteCandidates.collect { pc.addIceCandidate(it) } }
 pc.connectionState.first { it is PeerConnectionState.Connected }
 ```
 
-**Signaling is a seam, never an implementation.** Descriptions and candidates cross as SDP text and
-`candidate:` lines — the exact currency a browser `RTCPeerConnection` speaks — and how they reach the
-peer is yours. WebRTC standardizes no signaling protocol, and keeping it out is also what makes the
+**Signaling is a seam, never an implementation.** A `Description` is an SDP text and its type, an
+`IceTrickle` a `candidate:` line with its section and its ICE generation — the exact currency a browser
+`RTCPeerConnection` speaks — and how they reach the peer is yours. WebRTC standardizes no signaling protocol, and keeping it out is also what makes the
 offer/answer machine testable without a network.
 
 ### Sending and receiving

@@ -79,7 +79,7 @@ class RelayedOnlyTest {
             // Signalling, with a peer that keeps every line it is given.
             val given = ArrayList<String>()
             backgroundScope.launch {
-                alice.localIceCandidates.collect {
+                alice.candidateLines.collect {
                     given += it
                     bob.addIceCandidate(it)
                 }
@@ -120,7 +120,7 @@ class RelayedOnlyTest {
             val net = scene.net
             val alice = NativePeerConnection(backgroundScope, net, relayedOnly())
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
-            alice.localIceCandidates.first()
+            alice.candidateLines.first()
             val relayEnd = net.everOpened.single { it.ip == local.ip }
 
             val prober = PayloadPeer(addressOf("10.0.0.77", 6000).toPeerKey(), relayEnd.toPeerKey())
@@ -140,7 +140,7 @@ class RelayedOnlyTest {
             val scene = scene()
             val alice = NativePeerConnection(backgroundScope, scene.net, relayedOnly(withTurn = false))
             val lines = ArrayList<String>()
-            backgroundScope.launch { alice.localIceCandidates.collect { lines += it } }
+            backgroundScope.launch { alice.candidateLines.collect { lines += it } }
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } }
             assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)

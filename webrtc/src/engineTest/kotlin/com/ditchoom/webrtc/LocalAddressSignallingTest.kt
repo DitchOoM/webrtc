@@ -42,7 +42,7 @@ class LocalAddressSignallingTest {
                     config = PeerConnectionConfig.Default.withMulticastMdns(names),
                 )
             val lines = ArrayList<String>()
-            backgroundScope.launch { pc.localIceCandidates.collect { lines += it } }
+            backgroundScope.launch { pc.candidateLines.collect { lines += it } }
             // The first request is lost, so the second one goes out through the translation.
             net.net.dropRule = VirtualDatagramNet.DropRule { _, to, index -> index == 0 && to == stun.toPeerKey() }
             pc.setLocalDescription(com.ditchoom.webrtc.sdp.SdpType.Offer, pc.createOffer().sdp)

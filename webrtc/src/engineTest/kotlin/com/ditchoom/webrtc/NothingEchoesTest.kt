@@ -17,6 +17,12 @@ import kotlin.test.assertTrue
 /**
  * Two whole sessions, with every layer answering what arrives, on a network that duplicates, reorders, loses, and is silent for a while. What they send for a
  * message has a bound, and when there is nothing to say they send only what keeps the path.
+ *
+ * What each guard catches, measured by putting the fault in:
+ * - a check that is answered by a check: here and in webrtc-ice.
+ * - both sides repeat their flight: in webrtc-dtls only. Nothing comes twice here.
+ * - an acknowledgement that is acknowledged, a chunk that is sent again without end: in webrtc-sctp only.
+ * - every report of a missing chunk counts: in no guard of this name, but in FastRetransmitTest of webrtc-sctp.
  */
 class NothingEchoesTest {
     @Test

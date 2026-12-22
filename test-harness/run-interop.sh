@@ -409,9 +409,16 @@ dtls_of_peer() {
 
 # Holds what our peer says it negotiated ("[harness] negotiated: dtls=… suite=… we-are=…") against what the lane is about.
 # $1 lane, $2 the foreign peer, $3 topo, $4 our log. Adds a row to the table that the run ends with.
+# A jar of 0.35.6 or before does not say it. PEER_JAR_NEGOTIATED=unsaid holds it to that, and the lane is judged by the rest.
 negotiated_as_named() {
     local line version role suite want_version want_role=Server want_suite
     line=$(grep -F '[harness] negotiated:' <<< "$4" | tail -1)
+    if [ "${PEER_JAR_NEGOTIATED:-said}" = unsaid ]; then
+        negotiated_table="$negotiated_table$(printf '%-24s %-8s unsaid, as this jar is known for' "$1" "$2")"$'\n'
+        [ -z "$line" ] && return 0
+        echo "[dtls] [$1] PEER_JAR_NEGOTIATED=unsaid, but it said '$line'"
+        return 1
+    fi
     version=$(sed -n 's/.*dtls=\([^ ]*\).*/\1/p' <<< "$line"); suite=$(sed -n 's/.*suite=\([^ ]*\).*/\1/p' <<< "$line")
     role=$(sed -n 's/.*we-are=\([^ ]*\).*/\1/p' <<< "$line")
     want_version=$(dtls_of_peer "$2")

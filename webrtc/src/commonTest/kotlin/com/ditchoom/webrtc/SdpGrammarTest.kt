@@ -93,7 +93,17 @@ class SdpGrammarTest {
         )) {
             assertNotNull(SdpGrammar.candidateFault(valid.replace(part, wrong)), "$part as $wrong")
         }
-        val sdp = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\n"
+        val sdp =
+            listOf(
+                "v=0",
+                "o=- 1 2 IN IP4 127.0.0.1",
+                "s=-",
+                "t=0 0",
+                "a=group:BUNDLE 0",
+                "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+                "c=IN IP4 0.0.0.0",
+                "a=mid:0",
+            ).joinToString("") { "$it\r\n" }
         assertEquals(emptyList(), SdpGrammar.faultsOf(sdp))
         for ((part, wrong) in listOf(
             "v=0" to "v=1",

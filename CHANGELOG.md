@@ -6,6 +6,16 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Fixed — candidates and tls-id by the grammar, and resending after a silence
+
+- **Firefox 162 takes our candidates.** A candidate's foundation is 1 to 32 letters, digits, `+` and `/` (RFC 8839 section 5.1). It had colons and
+  dots in it, unless `mdnsAdvertising` was `MdnsAdvertisePolicy.Advertise`.
+- **`a=tls-id` is made of letters, digits, `-` and `_`** (RFC 8842 section 5.3). It could have dots in it.
+- **After a silence only what is missing is sent again.** A chunk goes again after three acknowledgements that bring news from behind it, once, and
+  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over.
+
+No API change.
+
 ### Changed — buffer 6.31.9 and Kotlin 2.4.21
 
 - **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the

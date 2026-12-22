@@ -1222,7 +1222,8 @@ public class SctpAssociation(
             sack.gapAckBlocks.map { block ->
                 Tsn(sack.cumulativeTsnAck.value + block.start.toUInt()) to Tsn(sack.cumulativeTsnAck.value + block.end.toUInt())
             }
-        val outcome = rq.onSack(sack.cumulativeTsnAck, sack.advertisedReceiverWindow, gapsAbsolute, now, ride.epoch)
+        val outcome = rq.onSack(sack.cumulativeTsnAck, sack.advertisedReceiverWindow, gapsAbsolute, now, ride.epoch, cc.isRecovering)
+        cc.onCumulativeAck(sack.cumulativeTsnAck)
         // RFC 8540 §3.20's clarification of RFC 4960 §6.1 rule A: *"If the sender continues to receive SACKs
         // from the peer while doing zero window probing, the unacknowledged window probes SHOULD NOT
         // increment the error counter for the association or any destination transport address."* This is
@@ -1232,7 +1233,11 @@ public class SctpAssociation(
         reclaim(outcome.reclaimed, out)
         if (outcome.rttSample != null) ride.rtt.observe(outcome.rttSample)
         cc.onDataAcked(outcome.bytesNewlyAcked, wasCwndLimited)
-        if (outcome.fastRetransmitTriggered) cc.onFastRetransmit()
+        val beginsRecovery = outcome.fastRetransmit is FastRetransmit.Marked && !cc.isRecovering
+        when (val again = outcome.fastRetransmit) {
+            FastRetransmit.None -> Unit
+            is FastRetransmit.Marked -> cc.onFastRetransmit(again.upTo)
+        }
         if (outcome.cumulativeAdvanced) ride.onProgress()
 
         if (outcome.allDataAcknowledged) {
@@ -1245,8 +1250,21 @@ public class SctpAssociation(
         // perpetually restarted and never fires); without this it would be fast-retransmitted forever
         // instead of being abandoned and skipped via FORWARD-TSN.
         abandonExpired(now, out)
+        if (beginsRecovery) repeatOldest(rq, now, out)
         trySend(now, out)
         maybeCompleteShutdown(now, out)
+    }
+
+    /** The first packet of a fast retransmit, which the congestion window does not hold back (RFC 9260 section 7.2.4, steps 3 and 4). */
+    private fun repeatOldest(
+        rq: RetransmissionQueue,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val oldest = rq.retransmittable().firstOrNull() ?: return
+        rq.markRetransmitted(oldest)
+        out += SctpOutput.Transmit.Retained(oldest.wirePacket())
+        if (rq.isFirst(oldest)) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
     }
 
     private fun onForwardTsn(
@@ -2101,7 +2119,9 @@ public class SctpAssociation(
     ) {
         val rq = tcb.liveOrElse { return }.retransmission
         // The SHUTDOWN carries a cumulative TSN ack for our outbound data — process it like a SACK.
-        reclaim(rq.onSack(shutdown.cumulativeTsnAck, rq.peerReceiveWindow, emptyList(), now, ride.epoch).reclaimed, out)
+        val cc = ride.congestion
+        reclaim(rq.onSack(shutdown.cumulativeTsnAck, rq.peerReceiveWindow, emptyList(), now, ride.epoch, cc.isRecovering).reclaimed, out)
+        cc.onCumulativeAck(shutdown.cumulativeTsnAck)
         if (_state == SctpAssociationState.Established || _state == SctpAssociationState.ShutdownPending) {
             transition(SctpAssociationState.ShutdownReceived, out)
         }

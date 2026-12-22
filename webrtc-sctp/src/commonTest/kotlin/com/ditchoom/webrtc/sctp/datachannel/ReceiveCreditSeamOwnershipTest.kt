@@ -90,7 +90,7 @@ class ReceiveCreditSeamOwnershipTest {
 
             // (1) DCEP OPEN and ACK — decoded and released inside the drive loop, seen by no application.
             val channel = client.open(DataChannelConfig(label = "census")) as DataChannelConnection
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             // (2) Ordinary messages, delivered and collected. (3) Both empty-message markers, whose byte is
             // released at decode. Collected together so the flow terminates on a known count.
@@ -169,7 +169,7 @@ class ReceiveCreditSeamOwnershipTest {
                 transports.server(config(serverSctp), Random(74))
 
             val channel = client.open(DataChannelConfig(label = "window"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             // Enough to take the receiver past its advertised window while nothing is collecting.
             val messages = (3 * WINDOW) / PAYLOAD

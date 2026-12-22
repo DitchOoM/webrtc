@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -94,8 +95,8 @@ class RelayGivenBackTest {
             val server = serve(net, answerAfterMillis = 500)
             val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
             val alice = session(backgroundScope, net, 4000, 4001)
-            backgroundScope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
-            backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
             val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)

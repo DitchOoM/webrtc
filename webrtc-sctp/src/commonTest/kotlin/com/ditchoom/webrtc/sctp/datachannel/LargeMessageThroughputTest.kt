@@ -64,7 +64,7 @@ class LargeMessageThroughputTest {
 
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             val channel = client.open(DataChannelConfig(label = "large"))
-            val incoming = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val incoming = withTimeout(30.seconds) { server.accept() }
 
             val size = 192 * 1024
             repeat(2) { round ->
@@ -106,7 +106,7 @@ class LargeMessageThroughputTest {
             server.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val outbound = client.open(DataChannelConfig(label = "echo"))
-            val inbound = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val inbound = withTimeout(30.seconds) { server.accept() }
 
             val size = 256 * 1024
             outbound.send(DataChannelPayload.Binary(payload(size)))
@@ -145,7 +145,7 @@ class LargeMessageThroughputTest {
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val channel = client.open(DataChannelConfig(label = "boundary"))
-            val incoming = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val incoming = withTimeout(30.seconds) { server.accept() }
 
             channel.send(DataChannelPayload.Binary(payload(limitBytes)))
 

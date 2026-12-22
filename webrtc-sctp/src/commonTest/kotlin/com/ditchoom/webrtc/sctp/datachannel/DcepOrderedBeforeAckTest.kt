@@ -69,7 +69,7 @@ class DcepOrderedBeforeAckTest {
             val streamId = (channel as DataChannelConnection).streamId.value
             channel.send(textBuffer("first"))
 
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             assertEquals("first", incoming.receive().first().expectBinaryAsString())
 
             val onStream = tap.sent.filter { it.streamId == streamId }
@@ -110,9 +110,9 @@ class DcepOrderedBeforeAckTest {
             val streamId = (channel as DataChannelConnection).streamId.value
 
             // Let the server's DATA_CHANNEL_ACK land before sending anything: the channel is now confirmed,
-            // so the configured unordered delivery must apply. acceptBidirectional() returning means the
+            // so the configured unordered delivery must apply. accept() returning means the
             // server processed the OPEN and therefore emitted the ACK; a round trip of user data pins it.
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             incoming.send(textBuffer("ack-and-hello"))
             channel.receive().first()
 
@@ -141,7 +141,7 @@ class DcepOrderedBeforeAckTest {
 
             val channel = client.open(DataChannelConfig(label = "ordered"))
             channel.send(textBuffer("hello"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             assertEquals("hello", incoming.receive().first().expectBinaryAsString())
 
             assertTrue(

@@ -82,7 +82,7 @@ class ReceiveLimitSeamOwnershipTest {
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val channel = client.open(DataChannelConfig(label = "oversize"))
-            server.acceptBidirectional()
+            server.accept()
 
             val oversized = bytes(CEILING * 4)
             try {

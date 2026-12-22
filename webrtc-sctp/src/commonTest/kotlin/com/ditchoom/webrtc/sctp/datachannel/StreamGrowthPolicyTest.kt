@@ -70,7 +70,7 @@ class StreamGrowthPolicyTest {
             // The channel is real on both sides, not merely constructed: the peer had to raise its own
             // inbound count to match, or the DCEP OPEN on stream 4 would draw an Invalid Stream Identifier
             // ERROR and the third accept below would never complete.
-            val labels = List(3) { (server.acceptBidirectional() as DataChannelConnection).config.label }
+            val labels = List(3) { (server.accept() as DataChannelConnection).config.label }
             assertEquals(listOf("one", "two", "three"), labels, "all three arrive at the peer, in order")
         }
 

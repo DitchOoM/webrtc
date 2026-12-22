@@ -63,10 +63,18 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/** Hears of the channels the peer opens, on the machine's loop. It must not block. */
+public interface ChannelArrivals {
+    public fun onChannel(channel: DataChannelConnection)
+
+    /** The association is over. */
+    public fun onNoMoreChannels()
+}
+
 /**
  * A WebRTC **data-channel multiplexer** (RFC 8831 + DCEP RFC 8832) as a socket [DatagramMachine]: every datagram is one SCTP packet
  * from [peer] to [local], and what the association transmits leaves as datagrams to [peer]. It rides any datagram path, normally
- * a DTLS machine's decrypted side. [openBidirectional] gives a [Connection] whose `send` is one data-channel message and whose
+ * a DTLS machine's decrypted side. [open] gives a [Connection] whose `send` is one data-channel message and whose
  * `receive` is the inbound message flow.
  *
  * It owns a sans-io [SctpAssociation], and acts only inside the host's turns: a received datagram, a flush, a link lost. The
@@ -90,12 +98,13 @@ public class DataChannelMachine internal constructor(
     random: Random,
     errorDetection: TransportErrorDetection,
     private val whyEnded: () -> Throwable?,
+    internal val arrivals: ChannelArrivals,
     private val wake: () -> Unit,
-) : DatagramMachine,
-    StreamMux<DataChannelPayload> {
+) : DatagramMachine {
     /**
      * @param path what the route in use now is made of; read on the loop, at the first flush and whenever the outlet's epoch moved.
      * @param whyEnded what the layer below knows of the end of these channels: the cause of the exceptions that tell of it.
+     * @param arrivals hears of the channels the peer opens.
      * @param wake called, on any thread, when a command waits for the next flush.
      */
     public constructor(
@@ -103,11 +112,12 @@ public class DataChannelMachine internal constructor(
         peer: PeerKey,
         path: () -> SctpPathShape,
         role: SctpRole,
+        arrivals: ChannelArrivals,
         config: SctpConfig = SctpConfig(),
         errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
         whyEnded: () -> Throwable? = { null },
         wake: () -> Unit = {},
-    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, whyEnded, wake)
+    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, whyEnded, arrivals, wake)
 
     private fun over(reason: SctpFailureReason?) = SctpClosedException(reason, whyEnded())
 
@@ -137,7 +147,6 @@ public class DataChannelMachine internal constructor(
     private var linkGone = false
     private var seenEpoch: PathEpoch? = null
     private var pathCount = 0u
-    private val accepted = Channel<DataChannelConnection>(Channel.UNLIMITED)
     private val channels = HashMap<StreamId, DataChannelConnection>()
     private val pendingOpens = ArrayDeque<OpenCommand>()
 
@@ -293,16 +302,8 @@ public class DataChannelMachine internal constructor(
     /** The stream-id ledger, so a fixture can assert its invariants (plan residue R5) — test-visible only. */
     internal val streamIdLedger: StreamIdAllocator get() = streamIds
 
-    // ── StreamMux<DataChannelPayload> ──
-
-    override suspend fun openBidirectional(): Connection<DataChannelPayload> = open(DataChannelConfig())
-
     /**
      * Open a data channel with explicit [config] (label / ordering / reliability) — RFC 8832 §5.1.
-     *
-     * Returns the narrower [BufferedDataChannel] rather than a bare [Connection] so `bufferedAmount` is
-     * reachable without a cast. The [StreamMux] overrides above cannot narrow past the interface they
-     * implement, but every channel this stack hands out — opened or accepted — is one of these.
      */
     public suspend fun open(config: DataChannelConfig): BufferedDataChannel {
         val deferred = CompletableDeferred<DataChannelConnection>()
@@ -323,14 +324,6 @@ public class DataChannelMachine internal constructor(
         wake()
         return true
     }
-
-    override suspend fun acceptBidirectional(): Connection<DataChannelPayload> = accepted.receive()
-
-    // WebRTC data channels are always bidirectional; a unidirectional view is a bidirectional channel
-    // used in one direction (RFC 8831 has no half-open channel type).
-    override suspend fun openUnidirectional(): Sender<DataChannelPayload> = open(DataChannelConfig())
-
-    override suspend fun acceptUnidirectional(): Receiver<DataChannelPayload> = accepted.receive()
 
     /**
      * Tell this stack what the peer's `a=max-message-size` (RFC 8841 §6) said, so a `send` that would
@@ -1008,7 +1001,7 @@ public class DataChannelMachine internal constructor(
         // receipt onward, so the credit still happens where the application finishes with it.
         pendingInbound.remove(streamId)?.forEach { held -> connection.deliver(held) }
         when (provenance) {
-            ChannelProvenance.PeerInBand -> accepted.trySend(connection)
+            ChannelProvenance.PeerInBand -> arrivals.onChannel(connection)
             // Nothing is sent or expected out of band, so there is no DCEP OPEN to keep first on the wire
             // and nobody to publish it to — the application that named the id already holds the channel.
             ChannelProvenance.LocalInBand, ChannelProvenance.OutOfBand -> Unit
@@ -1239,7 +1232,7 @@ public class DataChannelMachine internal constructor(
         // different queue: a caller suspended on an open the drive loop will never reach stays suspended.
         for (command in opensAwaitingCapacity) command.deferred.completeExceptionally(cause)
         opensAwaitingCapacity.clear()
-        accepted.close()
+        arrivals.onNoMoreChannels()
         // Everything the association still owns — the retransmission queue, unsent messages, the retained
         // COOKIE ECHO, the reassembly state. Queued rather than freed on the spot, and queued BEFORE the
         // close: the writer is still the only thing allowed to release, so these land behind any send of

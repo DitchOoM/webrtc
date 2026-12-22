@@ -14,6 +14,8 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.Mid
 import com.ditchoom.webrtc.sdp.SignalingState
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -328,11 +330,18 @@ public interface RtcPeerConnection {
     /**
      * What this side trickles to the peer (W3C `onicecandidate`): each candidate as it is gathered, and the end of them, once per ICE
      * generation. Whoever cannot trickle waits for that end.
+     *
+     * ```
+     * scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
+     * ```
+     *
+     * Each goes to one receiver and is kept until somebody takes it, so reading late misses nothing; two receivers share them out. It is
+     * closed when the connection is over, and then the loop ends.
      */
-    public val localIceCandidates: EventQueue<IceTrickle>
+    public val localIceCandidates: ReceiveChannel<IceTrickle>
 
-    /** Data channels the peer opened (W3C `ondatachannel`). */
-    public val incomingDataChannels: EventQueue<Connection<DataChannelPayload>>
+    /** Data channels the peer opened (W3C `ondatachannel`). Each goes to one receiver, as in [localIceCandidates]. */
+    public val incomingDataChannels: ReceiveChannel<Connection<DataChannelPayload>>
 
     /** Whether the application has to run an offer/answer round, and why (W3C `negotiationneeded`). */
     public val negotiationNeeded: StateFlow<NegotiationNeed>
@@ -341,21 +350,15 @@ public interface RtcPeerConnection {
      * Non-fatal observations the session would otherwise drop on the floor (webrtc#106) — see
      * [SessionDiagnostic] for why these are not [PeerConnectionState]s.
      *
-     * **Lossy on purpose.** Emission never suspends and never blocks: a slow or absent collector loses
-     * the oldest diagnostics rather than back-pressuring the ICE loop that produced them. A diagnostic
-     * channel that can stall the session it describes is worse than none, and the failures it reports
-     * are ones the session has already survived.
+     * Any number may collect it, each at its own pace, and none can hold up the session. A new collector gets the last 64 first, those
+     * from before it came too. One that falls behind by more than that is told how many it has missed ([SessionDiagnostic.Missed]).
      *
-     * **Buffered from construction, and delivered to one collector.** Diagnostics accumulate whether or
-     * not anyone is listening, so a caller that starts collecting after `setLocalDescription` still sees
-     * what happened during start-up — which matters because
-     * [SessionDiagnostic.NetworkWatcherStopped] is emitted from inside the first ICE start, a race no
-     * caller can reliably win.
+     * Like every [SharedFlow] it never completes: collect it in a coroutine that ends with whatever wants to know.
      *
      * A browser's connection has none: its `RTCPeerConnection` owns its own restarts and candidate filtering, so there is nothing this
      * library observed to report.
      */
-    public val diagnostics: EventQueue<SessionDiagnostic>
+    public val diagnostics: SharedFlow<SessionDiagnostic>
 
     /** Open a data channel (RFC 8832). Returns immediately; the channel becomes live once SCTP is up. */
     public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): Connection<DataChannelPayload>

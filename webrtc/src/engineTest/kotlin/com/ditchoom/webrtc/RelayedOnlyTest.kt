@@ -22,6 +22,7 @@ import com.ditchoom.webrtc.stun.TransactionId
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -84,7 +85,7 @@ class RelayedOnlyTest {
                     bob.addIceCandidate(it)
                 }
             }
-            backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
             val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)

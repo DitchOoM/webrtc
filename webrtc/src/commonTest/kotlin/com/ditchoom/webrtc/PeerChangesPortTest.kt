@@ -7,6 +7,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -28,8 +29,8 @@ class PeerChangesPortTest {
                 val net = testNet()
                 val alice = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", 4000))
                 val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
-                backgroundScope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
-                backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+                backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
+                backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
                 val channel = alice.createDataChannel(DataChannelConfig(label = "rebind"))
                 val offer = alice.createOffer().sdp
                 alice.setLocalDescription(SdpType.Offer, offer)
@@ -37,7 +38,7 @@ class PeerChangesPortTest {
                 val answer = bob.createAnswer().sdp
                 bob.setLocalDescription(SdpType.Answer, answer)
                 alice.setRemoteDescription(SdpType.Answer, answer)
-                val incoming = bob.incomingDataChannels.first()
+                val incoming = bob.incomingDataChannels.receive()
                 channel.send(DataChannelPayload.Text("before")) // SCTP knows the round trip from here on
                 assertEquals("before", incoming.receive().first().contentAsString())
                 delay(offset)

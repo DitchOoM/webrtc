@@ -46,13 +46,14 @@ import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
+import com.ditchoom.webrtc.sctp.datachannel.ChannelArrivals
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpRole
 import kotlin.time.Duration
 
 /** What a [SessionMachine] tells the peer connection, on the loop. None of it may block. */
-internal interface SessionEvents {
+internal interface SessionEvents : ChannelArrivals {
     fun onState(state: PeerConnectionState)
 
     fun onGathered(candidate: GatheredCandidate)
@@ -192,6 +193,7 @@ internal class SessionMachine(
                     }
                 },
                 role = if (role == DtlsRole.Client) SctpRole.Client else SctpRole.Server,
+                arrivals = events,
                 config = config.sctpConfig,
                 // Every packet has passed the record layer's authentication, which is what RFC 9653 section 6 asks of a lower layer.
                 errorDetection = TransportErrorDetection.Provided(ErrorDetectionMethodId.ZeroChecksum),

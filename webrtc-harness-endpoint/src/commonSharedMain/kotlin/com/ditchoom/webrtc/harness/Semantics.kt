@@ -30,6 +30,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -255,7 +256,7 @@ internal class Reflector(
 
     /** Launch the pump-attacher over every channel the peer opens (the W3C `ondatachannel` equivalent). */
     fun start(pc: NativePeerConnection) {
-        scope.launch { pc.incomingDataChannels.collect { attach(it) } }
+        scope.launch { pc.incomingDataChannels.receiveAsFlow().collect { attach(it) } }
     }
 
     /** Attach an echo pump to [channel]; it lives until the channel's inbound flow completes. */

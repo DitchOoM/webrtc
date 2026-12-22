@@ -12,6 +12,8 @@ import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.webrtc.ExternalRtcPeerConnectionImplementation
+import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionFailureReason
@@ -27,7 +29,9 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
@@ -38,6 +42,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -212,32 +218,14 @@ public class WebRtcHarnessScope internal constructor(
                 config = config,
             )
 
-        // Signaling seam: forward each peer's trickled ICE candidates into the other.
-        harnessScope.launch { offerer.localIceCandidates.collect { answerer.addIceCandidate(it) } }
-        harnessScope.launch { answerer.localIceCandidates.collect { offerer.addIceCandidate(it) } }
-
-        // Echo responder: the answerer bounces every data-channel message straight back, so a
-        // consumer's roundTrip() sees its own payload return end-to-end through the whole stack.
-        //
-        // An inbound message is TRANSFERRED to its collector (`DataChannelConnection.receive`), so this
-        // responder owes it a release once it has been echoed — `send` reads the message and never takes
-        // it. Skipping that would leak one reassembly buffer per echoed message, in the harness rather
-        // than in the stack, which is precisely the kind of accounting [BufferCensus] must not invent.
-        harnessScope.launch {
-            answerer.incomingDataChannels.collect { incoming ->
-                harnessScope.launch {
-                    incoming.receive().collect { message ->
-                        try {
-                            // Echoed whole: a Text round-trips as Text, so a harness user asserting the
-                            // message KIND survives the wire gets a truthful answer.
-                            incoming.send(message)
-                        } finally {
-                            message.release()
-                        }
-                    }
-                }
-            }
-        }
+        // Signaling seam: each peer's trickled candidates reach the other. The scenario gets a copy to look at.
+        val alice = ScenarioPeer(offerer)
+        val bob = ScenarioPeer(answerer)
+        harnessScope.launch { alice.trickleTo(answerer) }
+        harnessScope.launch { bob.trickleTo(offerer) }
+        harnessScope.launch { alice.handOutChannels() }
+        // The echo behind [roundTrip] answers on its own channels only: every other one the scenario opens is the scenario's.
+        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { echoOn(echo) } } }
 
         answerer.setRemoteDescription(offerer.setLocalDescription())
         offerer.setRemoteDescription(answerer.setLocalDescription())
@@ -259,7 +247,7 @@ public class WebRtcHarnessScope internal constructor(
                 stun = STUN_END.toEndpoint(),
                 turn = TURN_END.toEndpoint(),
             )
-        return WebRtcHarnessConnection(manifest, selectedPair, offerer, answerer).also { connection = it }
+        return WebRtcHarnessConnection(manifest, selectedPair, alice, bob).also { connection = it }
     }
 
     /**
@@ -272,7 +260,7 @@ public class WebRtcHarnessScope internal constructor(
     ): String {
         val conn = establish()
         return withTimeout(establishTimeout) {
-            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label))
+            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label, protocol = ECHO_PROTOCOL))
             // Sent as TEXT: this helper's contract is "send a string, get the string back", and text is
             // what a browser peer sends for that. A Text owns no buffer, so only the echo is ours to
             // release — it arrives as a transfer the collector owes (see the responder in [establish]).
@@ -389,6 +377,22 @@ public class WebRtcHarnessScope internal constructor(
     private fun checkConfigurable() =
         check(connection == null) { "the harness is already established; configure natType/relayOnly/impaired before establish()" }
 
+    /**
+     * An inbound message is TRANSFERRED to its collector, so this responder owes it a release once it has been echoed: `send` reads the
+     * message and never takes it. Skipping that would leak one reassembly buffer per echoed message, in the harness rather than in the
+     * stack, which is precisely the kind of accounting [BufferCensus] must not invent.
+     */
+    private suspend fun echoOn(channel: Connection<DataChannelPayload>) =
+        channel.receive().collect { message ->
+            try {
+                // Echoed whole: a Text round-trips as Text, so a harness user asserting the message KIND survives the wire gets a
+                // truthful answer.
+                channel.send(message)
+            } finally {
+                message.release()
+            }
+        }
+
     private suspend fun RtcPeerConnection.awaitConnected(): CandidatePair? {
         val state =
             connectionState.first {
@@ -408,6 +412,36 @@ public class WebRtcHarnessScope internal constructor(
 
     private fun TransportAddress.toEndpoint(): HarnessEndpoint = HarnessEndpoint(ip.toString(), port.toInt())
 }
+
+/** One of the two peers as the scenario sees it. The kit does its signalling, and takes nothing out of its channels by that. */
+@OptIn(ExternalRtcPeerConnectionImplementation::class)
+private class ScenarioPeer(
+    private val session: NativePeerConnection,
+) : RtcPeerConnection by session {
+    private val candidates = Channel<IceTrickle>(Channel.UNLIMITED)
+    override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidates
+
+    private val channels = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
+    override val incomingDataChannels: ReceiveChannel<Connection<DataChannelPayload>> get() = channels
+
+    suspend fun trickleTo(peer: RtcPeerConnection) {
+        for (candidate in session.localIceCandidates) {
+            candidates.trySend(candidate)
+            peer.addIceCandidate(candidate)
+        }
+        candidates.close()
+    }
+
+    suspend fun handOutChannels(echo: (Connection<DataChannelPayload>) -> Unit = { channels.trySend(it) }) {
+        for (channel in session.incomingDataChannels) {
+            if ((channel as? DataChannelConnection)?.config?.protocol == ECHO_PROTOCOL) echo(channel) else channels.trySend(channel)
+        }
+        channels.close()
+    }
+}
+
+/** The `protocol` of the channels [WebRtcHarnessScope.roundTrip] opens. */
+private const val ECHO_PROTOCOL = "webrtc-testsuite.echo"
 
 private const val NANOS_PER_MILLI = 1_000_000L
 private const val TURN_USERNAME = "ice"

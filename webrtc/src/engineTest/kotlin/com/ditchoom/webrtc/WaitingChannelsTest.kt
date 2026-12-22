@@ -27,6 +27,7 @@ class WaitingChannelsTest {
             PeerKey.v4(9, 0xC0000202L),
             { SctpPathShape(PathAddressFamily.Ipv4, PathOverheadBytes(28)) },
             SctpRole.Client,
+            NoArrivals,
             SctpConfig(),
             errorDetection = TransportErrorDetection.CrcOnly,
         )

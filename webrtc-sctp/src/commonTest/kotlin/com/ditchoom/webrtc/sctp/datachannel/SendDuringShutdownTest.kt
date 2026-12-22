@@ -81,7 +81,7 @@ class SendDuringShutdownTest {
         val client = net.client(config, Random(1))
         val server = net.server(config, Random(2))
         val ofClient = client.open(DataChannelConfig(label = "chat")) as DataChannelConnection
-        val ofServer = server.acceptBidirectional() as DataChannelConnection
+        val ofServer = server.accept() as DataChannelConnection
         testScheduler.advanceTimeBy(1_000) // both ends of the opening are acknowledged by then
         runCurrent()
         return World(net, client, server, ofClient, ofServer)

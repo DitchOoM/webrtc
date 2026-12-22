@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -786,7 +787,7 @@ private suspend fun runAnswerer(
 private fun candidateOf(line: String): IceTrickle = IceTrickle.Candidate(line, MediaSection.ByIndex(0), CandidateGeneration.Untagged)
 
 private fun NativePeerConnection.candidateLines(): Flow<String> =
-    localIceCandidates.consumeAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
+    localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
 
 /**
  * Apply one round's [offer] and publish the answer under the SAME record id, so both peers' rounds line up

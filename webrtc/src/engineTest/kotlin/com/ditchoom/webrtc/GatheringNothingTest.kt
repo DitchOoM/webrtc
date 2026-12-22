@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -82,8 +83,8 @@ class GatheringNothingTest {
     ): Pair<NativePeerConnection, NativePeerConnection> {
         val alice = NativePeerConnection(backgroundScope, net, alicesPolicy)
         val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering("10.0.0.2", 5000))
-        backgroundScope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
-        backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
+        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         return alice to bob
     }
 
@@ -114,7 +115,11 @@ class GatheringNothingTest {
         runTest {
             val net = testNet()
             val (alice, bob) = pair(net, NothingTheSecondTime())
-            backgroundScope.launch { bob.incomingDataChannels.collect { c -> launch { c.receive().collect { c.send(it) } } } }
+            backgroundScope.launch {
+                bob.incomingDataChannels.receiveAsFlow().collect { c ->
+                    launch { c.receive().collect { c.send(it) } }
+                }
+            }
             negotiate(alice, bob)
             assertIs<PeerConnectionState.Connected>(outcome(alice))
             val channel = alice.createDataChannel(DataChannelConfig(label = "x"))

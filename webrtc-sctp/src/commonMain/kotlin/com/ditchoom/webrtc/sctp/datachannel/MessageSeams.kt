@@ -4,7 +4,7 @@ import com.ditchoom.webrtc.sctp.StreamId
 import kotlinx.coroutines.flow.Flow
 import kotlin.jvm.JvmInline
 
-// The four small seam interfaces the data-channel layer was written against in buffer 6 (`buffer-flow`, retired
+// The three small seam interfaces the data-channel layer was written against in buffer 6 (`buffer-flow`, retired
 // in buffer 7). Copied unchanged so the layer keeps its shape; whether the data channel should instead sit on
 // socket's own link or machine types is an open API question (see the a12 report), not decided here.
 
@@ -40,15 +40,4 @@ interface Connection<T> :
     val stream: ChannelStream
 
     override suspend fun close()
-}
-
-/** Opens and accepts streams on one underlying association. */
-interface StreamMux<T> {
-    suspend fun openBidirectional(): Connection<T>
-
-    suspend fun openUnidirectional(): Sender<T>
-
-    suspend fun acceptBidirectional(): Connection<T>
-
-    suspend fun acceptUnidirectional(): Receiver<T>
 }

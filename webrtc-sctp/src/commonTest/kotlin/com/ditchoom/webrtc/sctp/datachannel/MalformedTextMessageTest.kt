@@ -78,7 +78,7 @@ class MalformedTextMessageTest {
             val server = pair.server(random = Random(72))
 
             val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.acceptBidirectional() as DataChannelConnection
+            val incoming = server.accept() as DataChannelConnection
 
             val bad = invalidUtf8()
             try {
@@ -105,7 +105,7 @@ class MalformedTextMessageTest {
             val server = pair.server(random = Random(74))
 
             val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.acceptBidirectional() as DataChannelConnection
+            val incoming = server.accept() as DataChannelConnection
 
             val good = validUtf8()
             try {

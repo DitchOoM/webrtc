@@ -47,6 +47,7 @@ class SecondHandshakeTest {
                     peer,
                     { SctpPathShape(PathAddressFamily.Ipv4, PathOverheadBytes(28)) },
                     if (role == DtlsRole.Client) SctpRole.Client else SctpRole.Server,
+                    NoArrivals,
                     SctpConfig(),
                     errorDetection = TransportErrorDetection.CrcOnly,
                 )

@@ -207,7 +207,7 @@ class DataChannelBackpressureTest {
             val (client, server) = stacks(pair, backgroundScope, seed = 5)
 
             val channel = client.open(DataChannelConfig(label = "chat"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             settle()
 
             val received = mutableListOf<Int>()

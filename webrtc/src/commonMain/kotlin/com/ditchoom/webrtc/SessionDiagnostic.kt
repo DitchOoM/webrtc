@@ -35,6 +35,17 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * stall the session it describes is worse than no diagnostic channel.
  */
 public sealed interface SessionDiagnostic {
+    /** [count] diagnostics were dropped before the next one, because this reader was too far behind. Another reader may have them. */
+    public class Missed(
+        public val count: Long,
+    ) : SessionDiagnostic {
+        override fun equals(other: Any?): Boolean = other is Missed && other.count == count
+
+        override fun hashCode(): Int = count.hashCode()
+
+        override fun toString(): String = "Missed($count)"
+    }
+
     /**
      * [IceRestartPolicy.OnNetworkChange] is no longer armed: collecting the app's
      * [NetworkMonitor][com.ditchoom.webrtc.ice.NetworkMonitor] raised, so the session has fallen back to

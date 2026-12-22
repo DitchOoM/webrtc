@@ -98,7 +98,7 @@ class SctpSendSeamOwnershipTest {
             val server = p.server
 
             val channel = client.open(DataChannelConfig(label = "seams"))
-            val peer = server.acceptBidirectional()
+            val peer = server.accept()
             channel.send(textBuffer("ping"))
             assertEquals("ping", peer.receive().first().consumeText())
             peer.send(textBuffer("pong"))
@@ -146,8 +146,8 @@ class SctpSendSeamOwnershipTest {
             val unreliable =
                 p.client.open(DataChannelConfig(label = "unreliable", reliability = SctpReliability.MaxRetransmits(0)))
             val delivered = ArrayList<String>()
-            collectInto(p.server.acceptBidirectional(), delivered)
-            collectInto(p.server.acceptBidirectional(), delivered)
+            collectInto(p.server.accept(), delivered)
+            collectInto(p.server.accept(), delivered)
 
             repeat(MESSAGES) { i ->
                 reliable.send(textBuffer("reliable-$i"))
@@ -187,7 +187,7 @@ class SctpSendSeamOwnershipTest {
             val p = peers(clientSctp, serverSctp, seed = 5)
 
             val channel = p.client.open(DataChannelConfig(label = "midflight"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
             channel.send(textBuffer("established"))
             assertEquals("established", peer.receive().first().consumeText())
 

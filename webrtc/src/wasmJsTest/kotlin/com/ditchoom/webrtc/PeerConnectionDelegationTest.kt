@@ -15,6 +15,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.promise
 import kotlinx.coroutines.withTimeout
@@ -70,7 +71,7 @@ class PeerConnectionDelegationTest {
             alice.setRemoteDescription(SdpType.Answer, answer)
 
             withTimeout(20.seconds) {
-                val incoming = bob.incomingDataChannels.first()
+                val incoming = bob.incomingDataChannels.receive()
                 channel.send(textBuffer("hi-over-rtcpeerconnection"))
                 assertEquals("hi-over-rtcpeerconnection", incoming.receive().first().contentAsString())
             }
@@ -86,7 +87,7 @@ class PeerConnectionDelegationTest {
         to: RtcPeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
         }
     }
 

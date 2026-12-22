@@ -56,7 +56,7 @@ class DataChannelStackTest {
             val server = pair.server(random = Random(2))
 
             val channel = client.open(DataChannelConfig(label = "chat"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             assertEquals("chat", (incoming as DataChannelConnection).config.label, "label survives DCEP OPEN")
 
             channel.send(textBuffer("hello"))
@@ -80,7 +80,7 @@ class DataChannelStackTest {
             val server = pair.server(random = Random(4))
 
             val clientChannel = client.open(DataChannelConfig(label = "duplex"))
-            val serverChannel = server.acceptBidirectional()
+            val serverChannel = server.accept()
 
             clientChannel.send(textBuffer("ping"))
             assertEquals("ping", serverChannel.receive().first().text())
@@ -98,7 +98,7 @@ class DataChannelStackTest {
 
             // Reliable channel: every message must arrive despite 30% loss (the retransmit path end-to-end).
             val channel = client.open(DataChannelConfig(label = "reliable", reliability = SctpReliability.Reliable))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             val n = 15
             for (i in 0 until n) channel.send(textBuffer("m$i"))
@@ -118,7 +118,7 @@ class DataChannelStackTest {
             val client = pair.client(random = Random(10))
             val server = pair.server(random = Random(11))
             client.open(DataChannelConfig(label = "live")) // establish
-            server.acceptBidirectional()
+            server.accept()
 
             // The transport dies (peer socket gone): the client's reader sees EOF → the stack tears down.
             pair.closeClientEnd()
@@ -182,7 +182,7 @@ class DataChannelStackTest {
             val server = pair.server(random = Random(9))
 
             val channel = client.open(DataChannelConfig(label = "empty"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
             channel.send(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN))
             channel.send(textBuffer("after"))
 

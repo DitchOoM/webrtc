@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -117,7 +118,6 @@ class PeerConnectionMdnsPrivacyTest {
                 assertNotNull(
                     withTimeoutOrNull(timeout) {
                         f.alice.diagnostics
-                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.CandidateUnavailable>()
                             .first()
                     },
@@ -200,7 +200,7 @@ class PeerConnectionMdnsPrivacyTest {
             )
         // Bob's candidates flow to alice unconditionally; alice's are fed to bob by each test, because the
         // line alice publishes IS what those tests are about.
-        scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+        scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         return Peers(alice, bob, bobResolutions)
     }
 

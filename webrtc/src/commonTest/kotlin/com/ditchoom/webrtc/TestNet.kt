@@ -8,6 +8,8 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.transportAddressOrNull
+import com.ditchoom.webrtc.sctp.datachannel.ChannelArrivals
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.test.TestScope
@@ -69,3 +71,10 @@ internal fun DataChannelPayload.contentAsString(): String =
             out.toString()
         }
     }
+
+/** For a machine whose peer opens no channel, or none the test looks at. */
+internal object NoArrivals : ChannelArrivals {
+    override fun onChannel(channel: DataChannelConnection) = Unit
+
+    override fun onNoMoreChannels() = Unit
+}

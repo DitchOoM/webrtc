@@ -10,7 +10,6 @@ import com.ditchoom.datagramsim.run
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
-import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
@@ -54,7 +53,7 @@ class RefusedSendTest {
                     config: SctpConfig,
                 ): Pair<DataChannelMachine, DatagramHost> {
                     val shape = SctpPathShape(PathAddressFamily.Ipv4, PathOverheadBytes(28))
-                    val machine = DataChannelMachine(local, peer, { shape }, role, config, errorDetection = TransportErrorDetection.CrcOnly)
+                    val machine = DataChannelMachine(local, peer, { shape }, role, QueuedArrivals(), config)
                     return machine to DatagramHost(machine, BufferFactory.Default).also { it.add(local, net.link(local)) }
                 }
                 val (client, clientHost) = host(a, b, SctpRole.Client, SctpConfig(bufferFactory = memory))

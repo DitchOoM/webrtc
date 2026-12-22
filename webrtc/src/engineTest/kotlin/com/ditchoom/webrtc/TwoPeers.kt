@@ -9,6 +9,7 @@ import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -33,16 +34,24 @@ internal class TwoPeers(
     ) : this(scope, net, NativePeerConnection(scope, net, alicesPlans), NativePeerConnection(scope, net, bobsPlans))
 
     /** Takes the channels bob is offered, until there will be no more. */
-    val accepting = scope.launch { bob.incomingDataChannels.collect { c -> scope.launch { echoOn(c) } } }
+    val accepting = scope.launch { bob.incomingDataChannels.receiveAsFlow().collect { c -> scope.launch { echoOn(c) } } }
 
     init {
         scope.launch {
-            alice.localIceCandidates.collect {
-                if (it is IceTrickle.Candidate) toldByAlice += it.line
-                bob.addIceCandidate(it)
+            for (candidate in alice.localIceCandidates) {
+                if (candidate is IceTrickle.Candidate) toldByAlice += candidate.line
+                bob.hear(candidate)
             }
         }
-        scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+        scope.launch { for (candidate in bob.localIceCandidates) alice.hear(candidate) }
+    }
+
+    /** One that comes after the connection it is for is closed is late, as on any signalling channel. */
+    private suspend fun NativePeerConnection.hear(candidate: IceTrickle) {
+        try {
+            addIceCandidate(candidate)
+        } catch (_: PeerConnectionClosedException) {
+        }
     }
 
     /** Until the channel is over, which may be between a message and its echo. */

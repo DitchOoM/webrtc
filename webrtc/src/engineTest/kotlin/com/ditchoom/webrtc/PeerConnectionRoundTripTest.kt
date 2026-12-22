@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -76,7 +77,7 @@ class PeerConnectionRoundTripTest {
             assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob connected")
 
             // Bob receives the data channel the offerer opened.
-            val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.first() }
+            val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }
             assertNotNull(incoming, "bob received the data channel")
 
             channel.send(textBuffer("ping"))
@@ -113,7 +114,7 @@ class PeerConnectionRoundTripTest {
             // The far side is the harness reflector, not a cooperating test peer: for every channel it is
             // offered, echo every message back on that channel. It has no idea a close is coming.
             backgroundScope.launch {
-                bob.incomingDataChannels.collect { channel ->
+                bob.incomingDataChannels.receiveAsFlow().collect { channel ->
                     launch { channel.receive().collect { channel.send(it) } }
                 }
             }
@@ -184,7 +185,7 @@ class PeerConnectionRoundTripTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
         }
     }
 

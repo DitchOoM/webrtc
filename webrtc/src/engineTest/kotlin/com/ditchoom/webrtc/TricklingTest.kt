@@ -7,15 +7,21 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sdp.Mid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -23,7 +29,7 @@ import kotlin.test.assertTrue
 class TricklingTest {
     private fun TestScope.told(pc: RtcPeerConnection): List<IceTrickle> {
         val all = ArrayList<IceTrickle>()
-        backgroundScope.launch { pc.localIceCandidates.collect { all += it } }
+        backgroundScope.launch { pc.localIceCandidates.receiveAsFlow().collect { all += it } }
         return all
     }
 
@@ -116,20 +122,24 @@ class TricklingTest {
             TwoPeers.connected(bob)
         }
 
+    /** Two readers share them out, as with any channel; the second disturbs neither the first nor the application's scope. */
     @Test
-    fun aSecondReaderIsRefusedAndTheFirstGoesOn() =
+    fun aSecondReaderHarmsNobody() =
         runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            val told = told(pc)
+            val app = CoroutineScope(coroutineContext + Job(coroutineContext.job)) // an ordinary one: whatever fails in it cancels it
+            val pc = NativePeerConnection(app, testNet(), GenerationalGathering(ALICE, 4000))
+            val told = ArrayList<IceTrickle>()
+            repeat(2) { app.launch { for (candidate in pc.localIceCandidates) told += candidate } }
             testScheduler.runCurrent()
-            assertFailsWith<EventQueueInUseException> { pc.localIceCandidates.collect { } }
-            assertFailsWith<EventQueueInUseException> { pc.localIceCandidates.consumeAsFlow().first() }
             pc.setLocalDescription()
             testScheduler.runCurrent()
-            assertEquals(2, told.size, "the first one has got everything")
+            assertEquals(2, told.size, "each once: $told")
+            assertTrue(app.isActive)
+            assertEquals(PeerConnectionState.Connecting, pc.connectionState.value)
             pc.close()
             testScheduler.runCurrent()
-            pc.localIceCandidates.collect { error("nothing is left") }
+            assertTrue(pc.localIceCandidates.isClosedForReceive)
+            app.cancel()
         }
 
     /** What happened before anybody read is kept, and who reads next goes on where the last one stopped. */
@@ -139,12 +149,33 @@ class TricklingTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
             pc.setLocalDescription()
             testScheduler.runCurrent()
-            assertIs<IceTrickle.Candidate>(pc.localIceCandidates.consumeAsFlow().first())
-            assertIs<IceTrickle.EndOfCandidates>(pc.localIceCandidates.consumeAsFlow().first())
-            val waits = async { pc.localIceCandidates.collect { } }
+            assertIs<IceTrickle.Candidate>(pc.localIceCandidates.receive())
+            assertIs<IceTrickle.EndOfCandidates>(pc.localIceCandidates.receive())
+            val waits = async { pc.localIceCandidates.toList() }
             testScheduler.runCurrent()
             assertTrue(waits.isActive)
             pc.close()
-            waits.await()
+            assertEquals(emptyList(), waits.await(), "and the end is an end, not a failure")
+        }
+
+    /** A restart that is rolled back takes back what it gathered and nobody read. What the session has in use stays, in its order. */
+    @Test
+    fun aRestartThatIsRolledBackLeavesTheOthers() =
+        runTest {
+            val p = TwoPeers(backgroundScope, testNet())
+            val pc = NativePeerConnection(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 6000))
+            pc.createDataChannel()
+            val offer = pc.setLocalDescription()
+            p.bob.setRemoteDescription(offer)
+            pc.setRemoteDescription(p.bob.setLocalDescription())
+            testScheduler.runCurrent()
+            pc.restartIce()
+            pc.setLocalDescription()
+            testScheduler.runCurrent()
+            pc.rollback()
+            val first = CandidateGeneration.Tagged(Ufrag(ufragOf(offer.sdp)))
+            assertEquals(first, assertIs<IceTrickle.Candidate>(pc.localIceCandidates.receive()).generation)
+            assertEquals(IceTrickle.EndOfCandidates(first), pc.localIceCandidates.receive())
+            assertTrue(pc.localIceCandidates.isEmpty)
         }
 }

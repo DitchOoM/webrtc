@@ -17,6 +17,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -233,7 +234,7 @@ class PeerConnectionTrickleGenerationTest {
         // Bob reflects whatever arrives on the channel it arrived on — he has no idea a restart is coming,
         // which is the point: continuity is asserted from the side that was never told.
         backgroundScope.launch {
-            bob.incomingDataChannels.collect { channel ->
+            bob.incomingDataChannels.receiveAsFlow().collect { channel ->
                 launch { channel.receive().collect { channel.send(it) } }
             }
         }

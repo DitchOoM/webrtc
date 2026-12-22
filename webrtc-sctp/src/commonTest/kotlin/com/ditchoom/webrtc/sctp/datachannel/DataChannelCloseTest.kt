@@ -87,7 +87,7 @@ class DataChannelCloseTest {
         runTest {
             val (client, server) = connectedPair(11)
             val channel = client.open(DataChannelConfig(label = "chat"))
-            val peer = server.acceptBidirectional()
+            val peer = server.accept()
             channel.send(textBuffer("hi"))
             assertEquals("hi", peer.receive().first().text())
 
@@ -105,8 +105,8 @@ class DataChannelCloseTest {
             val (client, server) = connectedPair(21)
             val doomed = client.open(DataChannelConfig(label = "doomed"))
             val kept = client.open(DataChannelConfig(label = "kept"))
-            val peerDoomed = server.acceptBidirectional()
-            val peerKept = server.acceptBidirectional()
+            val peerDoomed = server.accept()
+            val peerKept = server.accept()
 
             doomed.close()
             withTimeout(30.seconds) { peerDoomed.receive().toList() }
@@ -123,7 +123,7 @@ class DataChannelCloseTest {
         runTest {
             val (client, server) = connectedPair(31)
             val first = client.open(DataChannelConfig(label = "first"))
-            server.acceptBidirectional()
+            server.accept()
             assertEquals(ChannelStream.Open(StreamId(0)), first.stream, "an RFC 8832 §6 client opens on even ids")
 
             first.close()
@@ -132,7 +132,7 @@ class DataChannelCloseTest {
             awaitTrue { client.recycledStreamIds == listOf(StreamId(0)) }
 
             val second = client.open(DataChannelConfig(label = "second"))
-            val peerSecond = server.acceptBidirectional()
+            val peerSecond = server.accept()
             assertEquals(ChannelStream.Open(StreamId(0)), second.stream, "the closed id is reused rather than burning a fresh one")
             assertTrue(client.recycledStreamIds.isEmpty(), "…and is no longer on offer once taken")
 
@@ -148,7 +148,7 @@ class DataChannelCloseTest {
         runTest {
             val (client, server) = connectedPair(41)
             val channel = client.open(DataChannelConfig(label = "one-sided"))
-            server.acceptBidirectional()
+            server.accept()
 
             channel.close()
             awaitTrue { client.recycledStreamIds.isNotEmpty() }
@@ -164,7 +164,7 @@ class DataChannelCloseTest {
         runTest {
             val (client, server) = connectedPair(51)
             val channel = client.open(DataChannelConfig(label = "peer-closes"))
-            val peer = server.acceptBidirectional()
+            val peer = server.accept()
 
             // The SERVER closes this time, so the client's side is torn down by an inbound reset and the
             // client's own reciprocal reset (RFC 8831 §6.7) is what completes the exchange.
@@ -184,7 +184,7 @@ class DataChannelCloseTest {
         runTest {
             val (client, server) = connectedPair(61)
             val channel = client.open(DataChannelConfig(label = "double"))
-            server.acceptBidirectional()
+            server.accept()
 
             channel.close()
             channel.close()
@@ -193,7 +193,7 @@ class DataChannelCloseTest {
             // A duplicate close must not put a second reset request on the wire for an id already
             // recycled — which would reset a stream the NEXT channel is about to be opened on.
             val next = client.open(DataChannelConfig(label = "next"))
-            val peerNext = server.acceptBidirectional()
+            val peerNext = server.accept()
             next.send(textBuffer("intact"))
             assertEquals("intact", peerNext.receive().first().text())
         }

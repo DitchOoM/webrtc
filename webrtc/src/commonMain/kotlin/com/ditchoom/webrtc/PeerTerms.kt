@@ -166,7 +166,7 @@ internal class PeerFingerprints private constructor(
 
     companion object {
         private const val SHA_256 = "sha-256"
-        private const val SHA_256_DIGITS = 64
+        private val SHA_256_DIGITS = Regex("[0-9a-f]{64}")
 
         /** @throws SdpFormatException when none of them can be compared: the peer could never be verified (RFC 8827 section 6.5). */
         fun of(fingerprints: List<Fingerprint>): PeerFingerprints {
@@ -183,7 +183,7 @@ internal class PeerFingerprints private constructor(
                     }.toSet()
             val digests =
                 lines
-                    .filter { it.hash == SHA_256 && it.digits.length == SHA_256_DIGITS && it.digits.all { d -> d in '0'..'9' || d in 'a'..'f' } }
+                    .filter { it.hash == SHA_256 && SHA_256_DIGITS.matches(it.digits) }
                     .map { CertificateFingerprint.ofHex(it.digits) }
                     .toSet()
             if (digests.isEmpty()) throw SdpFormatException(SdpRejectReason.NoUsableFingerprint)

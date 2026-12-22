@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -86,7 +87,7 @@ class PeerConnectionLossRoundTripTest {
 
         assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice reached Connected ($what)")
         assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob reached Connected ($what)")
-        assertNotNull(withTimeoutOrNull(timeout) { bob.incomingDataChannels.first() }, "bob received the data channel ($what)")
+        assertNotNull(withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }, "bob received the data channel ($what)")
     }
 
     private fun trickle(
@@ -95,7 +96,7 @@ class PeerConnectionLossRoundTripTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
         }
     }
 

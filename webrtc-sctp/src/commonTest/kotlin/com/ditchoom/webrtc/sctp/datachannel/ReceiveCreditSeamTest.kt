@@ -83,7 +83,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "credit"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             val seen = Channel<Int>(Channel.UNLIMITED)
             backgroundScope.launch {
@@ -120,7 +120,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "hold"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             channel.send(payload(MESSAGE_BYTES))
             settle()
@@ -149,7 +149,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             repeat(4) { client.open(DataChannelConfig(label = "dcep-$it")) }
-            repeat(4) { server.acceptBidirectional() }
+            repeat(4) { server.accept() }
             settle()
 
             assertEquals(0L, server.outstandingReceiveBytes, "the peer's DCEP OPENs credited their own bytes")
@@ -169,7 +169,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "empty"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             channel.send(DataChannelPayload.Text(""))
             channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN)))
@@ -196,7 +196,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "malformed")) as DataChannelConnection
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             // A lone 0x80 continuation byte: a `WebRTC String` PPID over bytes that are not UTF-8, which is
@@ -225,7 +225,7 @@ class ReceiveCreditSeamTest {
             val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "orphan")) as DataChannelConnection
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             // A message on a stream id the server has never seen an OPEN for: it lands in pendingInbound.

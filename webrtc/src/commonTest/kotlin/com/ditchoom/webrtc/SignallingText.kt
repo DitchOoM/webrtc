@@ -5,9 +5,8 @@ import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /** The tests change the texts on their way, so they carry them as texts. */
 internal suspend fun RtcPeerConnection.setLocalDescription(
@@ -34,8 +33,4 @@ internal suspend fun RtcPeerConnection.addIceCandidate(
 
 /** The lines among what it trickles. */
 internal val RtcPeerConnection.candidateLines: Flow<String>
-    get() = localIceCandidates.consumeAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
-
-internal suspend fun <E> EventQueue<E>.first(): E = consumeAsFlow().first()
-
-internal suspend fun <E> EventQueue<E>.toList(): List<E> = consumeAsFlow().toList()
+    get() = localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }

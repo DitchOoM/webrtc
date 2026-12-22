@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -72,8 +73,8 @@ class MainThreadSessionTest {
     private suspend fun echo(scope: CoroutineScope) {
         val alice = session(scope)
         val bob = session(scope)
-        scope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
-        scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+        scope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
+        scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         val chat = alice.createDataChannel(DataChannelConfig(label = "main"))
         val offer = alice.createOffer().sdp
         alice.setLocalDescription(SdpType.Offer, offer)

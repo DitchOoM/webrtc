@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -51,8 +52,8 @@ class ReadmeQuickstartTest {
 
                 // ── README: "Signaling is yours" — here the two peers share a process, so the
                 // "signaling channel" is a pair of collectors. In an app these cross your transport.
-                scope.launch { offerer.localIceCandidates.collect { answerer.addIceCandidate(it) } }
-                scope.launch { answerer.localIceCandidates.collect { offerer.addIceCandidate(it) } }
+                scope.launch { offerer.localIceCandidates.receiveAsFlow().collect { answerer.addIceCandidate(it) } }
+                scope.launch { answerer.localIceCandidates.receiveAsFlow().collect { offerer.addIceCandidate(it) } }
 
                 val chat = offerer.createDataChannel(DataChannelConfig(label = "chat"))
 
@@ -63,7 +64,7 @@ class ReadmeQuickstartTest {
                 awaitConnected(answerer, "answerer")
 
                 // ── README: "A data channel is a buffer-flow Connection<DataChannelPayload>"
-                val incoming: Connection<DataChannelPayload> = answerer.incomingDataChannels.first()
+                val incoming: Connection<DataChannelPayload> = answerer.incomingDataChannels.receive()
                 chat.send(DataChannelPayload.Text("ping"))
                 assertEquals("ping", incoming.receive().first().contentAsString(), "the answerer read the offerer's message")
                 incoming.send(DataChannelPayload.Text("pong"))

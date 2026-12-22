@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -65,8 +66,8 @@ class RealUdpLoopbackTest {
         check { scope ->
             val offerer = session(scope)
             val answerer = session(scope)
-            scope.launch { offerer.localIceCandidates.collect { answerer.addIceCandidate(it) } }
-            scope.launch { answerer.localIceCandidates.collect { offerer.addIceCandidate(it) } }
+            scope.launch { offerer.localIceCandidates.receiveAsFlow().collect { answerer.addIceCandidate(it) } }
+            scope.launch { answerer.localIceCandidates.receiveAsFlow().collect { offerer.addIceCandidate(it) } }
 
             val channel = offerer.createDataChannel(DataChannelConfig(label = "loopback"))
             val offer = offerer.createOffer().sdp
@@ -80,7 +81,7 @@ class RealUdpLoopbackTest {
                 val settled = pc.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
                 assertIs<PeerConnectionState.Connected>(settled, "$settled")
             }
-            val incoming = answerer.incomingDataChannels.first()
+            val incoming = answerer.incomingDataChannels.receive()
             channel.send("ping")
             assertEquals("ping", incoming.receive().first().contentAsString())
             incoming.send("pong")
@@ -102,7 +103,6 @@ class RealUdpLoopbackTest {
 
             val missing =
                 pc.diagnostics
-                    .consumeAsFlow()
                     .filterIsInstance<SessionDiagnostic.CandidateUnavailable>()
                     .first()
             val notice = assertIs<IceGatheringNotice.AddressUnusable>(missing.notice)

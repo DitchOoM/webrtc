@@ -10,8 +10,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -36,8 +38,8 @@ class SessionEndAndIdentityTest {
     ): Pair {
         val alice = NativePeerConnection(aliceScope, net, hostAt("10.0.0.1", 4000))
         val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
-        backgroundScope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
-        backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
+        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
+        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         return Pair(alice, bob)
     }
 

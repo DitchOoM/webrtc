@@ -19,6 +19,7 @@ import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -100,8 +101,8 @@ class NatTraversalTest {
     ): CandidatePair {
         val a = NativePeerConnection(scope.backgroundScope, alice, aliceGathering)
         val b = NativePeerConnection(scope.backgroundScope, bob, bobGathering)
-        scope.backgroundScope.launch { a.localIceCandidates.collect { b.addIceCandidate(it) } }
-        scope.backgroundScope.launch { b.localIceCandidates.collect { a.addIceCandidate(it) } }
+        scope.backgroundScope.launch { a.localIceCandidates.receiveAsFlow().collect { b.addIceCandidate(it) } }
+        scope.backgroundScope.launch { b.localIceCandidates.receiveAsFlow().collect { a.addIceCandidate(it) } }
         val offer = a.createOffer().sdp
         a.setLocalDescription(SdpType.Offer, offer)
         b.setRemoteDescription(SdpType.Offer, offer)

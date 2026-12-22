@@ -22,10 +22,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.await
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.khronos.webgl.ArrayBuffer
 import org.khronos.webgl.Uint8Array
@@ -208,12 +210,12 @@ private class BrowserPeerConnection(
         }
 
     private val candidateChannel = Channel<IceTrickle>(Channel.UNLIMITED)
-    override val localIceCandidates: EventQueue<IceTrickle> = SingleReader(candidateChannel.receiveAsFlow())
+    override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidateChannel
 
-    override val diagnostics: EventQueue<SessionDiagnostic> = SingleReader(emptyFlow())
+    override val diagnostics: SharedFlow<SessionDiagnostic> = MutableSharedFlow()
 
     private val dataChannelChannel = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
-    override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(dataChannelChannel.receiveAsFlow())
+    override val incomingDataChannels: ReceiveChannel<Connection<DataChannelPayload>> get() = dataChannelChannel
 
     private val _negotiationNeeded = MutableStateFlow<NegotiationNeed>(NegotiationNeed.NotNeeded)
     override val negotiationNeeded: StateFlow<NegotiationNeed> get() = _negotiationNeeded

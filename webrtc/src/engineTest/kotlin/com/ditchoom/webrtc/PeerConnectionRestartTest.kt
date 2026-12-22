@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -133,7 +134,6 @@ class PeerConnectionRestartTest {
             val migrations = MutableStateFlow<List<SessionDiagnostic.DataPathMigrated>>(emptyList())
             backgroundScope.launch {
                 f.alice.diagnostics
-                    .consumeAsFlow()
                     .filterIsInstance<SessionDiagnostic.DataPathMigrated>()
                     .collect { migrations.value = migrations.value + it }
             }
@@ -395,7 +395,6 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
-                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.NetworkWatcherStopped>()
                             .first()
                     },
@@ -441,7 +440,6 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
-                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.RemoteCandidateDiscarded>()
                             .first()
                     },
@@ -492,7 +490,6 @@ class PeerConnectionRestartTest {
                 assertNotNull(
                     withTimeoutOrNull(QUIET) {
                         f.alice.diagnostics
-                            .consumeAsFlow()
                             .filterIsInstance<SessionDiagnostic.InterfaceProbeFailed>()
                             .first()
                     },
@@ -923,10 +920,10 @@ class PeerConnectionRestartTest {
             // teaches the other side a peer-reflexive candidate (RFC 8445 §7.3.1.3) and the session simply
             // establishes. From the restart on, candidates flow normally.
             var delivering = false
-            backgroundScope.launch { alice.localIceCandidates.collect { if (delivering) bob.addIceCandidate(it) } }
-            backgroundScope.launch { bob.localIceCandidates.collect { if (delivering) alice.addIceCandidate(it) } }
+            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { if (delivering) bob.addIceCandidate(it) } }
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { if (delivering) alice.addIceCandidate(it) } }
             backgroundScope.launch {
-                bob.incomingDataChannels.collect { channel -> launch { channel.receive().collect { channel.send(it) } } }
+                bob.incomingDataChannels.receiveAsFlow().collect { channel -> launch { channel.receive().collect { channel.send(it) } } }
             }
             val channel = alice.createDataChannel(DataChannelConfig(label = "consent/cold"))
             renegotiate(alice, bob)
@@ -1071,7 +1068,7 @@ class PeerConnectionRestartTest {
         // Bob is the universal reflector every interop answerer runs: echo whatever arrives, on the channel
         // it arrived on. It has no idea a restart is coming, which is the point.
         backgroundScope.launch {
-            bob.incomingDataChannels.collect { channel ->
+            bob.incomingDataChannels.receiveAsFlow().collect { channel ->
                 launch { channel.receive().collect { channel.send(it) } }
             }
         }
@@ -1160,7 +1157,7 @@ class PeerConnectionRestartTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
         }
     }
 

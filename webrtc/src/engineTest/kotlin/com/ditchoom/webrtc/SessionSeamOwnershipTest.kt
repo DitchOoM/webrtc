@@ -17,6 +17,7 @@ import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -98,7 +99,7 @@ class SessionSeamOwnershipTest {
             assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice connected")
             assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob connected")
 
-            val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.first() }
+            val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }
             assertNotNull(incoming, "bob received the data channel")
             channel.send(textBuffer("ping"))
             assertEquals("ping", withTimeoutOrNull(timeout) { incoming.receive().first().consumeText() })
@@ -139,7 +140,7 @@ class SessionSeamOwnershipTest {
         from: NativePeerConnection,
         to: NativePeerConnection,
     ) {
-        scope.launch { from.localIceCandidates.collect { to.addIceCandidate(it) } }
+        scope.launch { from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) } }
     }
 
     private suspend fun NativePeerConnection.awaitConnected(): PeerConnectionState =

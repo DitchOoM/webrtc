@@ -82,7 +82,7 @@ class BufferedAmountTest {
             val server = pair.server(config(), Random(2))
 
             val channel = client.open(DataChannelConfig(label = "control-only"))
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             assertEquals(
@@ -107,7 +107,7 @@ class BufferedAmountTest {
                 gate.server(config(), Random(4))
 
             val channel = client.open(DataChannelConfig(label = "gauge"))
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             gate.holdClientToServer = true
@@ -139,7 +139,7 @@ class BufferedAmountTest {
                 gate.server(config(), Random(6))
 
             val channel = client.open(DataChannelConfig(label = "await"))
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             gate.holdClientToServer = true
@@ -170,7 +170,7 @@ class BufferedAmountTest {
             val server = pair.server(config(), Random(8))
 
             val channel = client.open(DataChannelConfig(label = "idle"))
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             var resumed = false
@@ -198,7 +198,7 @@ class BufferedAmountTest {
                 gate.server(config(), Random(10))
 
             val channel = client.open(DataChannelConfig(label = "closing"))
-            server.acceptBidirectional()
+            server.accept()
             settle()
 
             gate.holdClientToServer = true

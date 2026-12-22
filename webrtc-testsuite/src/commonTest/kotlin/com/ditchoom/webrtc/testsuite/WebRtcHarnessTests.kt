@@ -2,7 +2,11 @@
 
 package com.ditchoom.webrtc.testsuite
 
+import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.ice.CandidateType
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
+import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.testsuite.harness.HarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
@@ -11,11 +15,13 @@ import com.ditchoom.webrtc.testsuite.harness.WebRtcHarnessUnavailableException
 import com.ditchoom.webrtc.testsuite.harness.webRtcHarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.withWebRtcHarness
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -130,6 +136,28 @@ class WebRtcHarnessTests {
                 assertEquals(3478, manifest.stun.port, "STUN endpoint is described")
                 assertEquals(3478, manifest.turn.port, "TURN endpoint is described")
                 assertTrue(manifest.offerer.ip != manifest.answerer.ip, "the two peers have distinct host IPs")
+            }
+        }
+
+    /** The kit does the signalling and the echo of `roundTrip`, and leaves everything else to the scenario. */
+    @Test
+    fun theChannelsAndCandidatesAreTheScenarios() =
+        runTest {
+            scenario {
+                val conn = establish()
+                val mine = conn.offerer.createDataChannel(DataChannelConfig(label = "mine"))
+                assertEquals("ping", roundTrip("ping"))
+                val theirs = conn.answerer.incomingDataChannels.receive()
+                mine.send("hello")
+                assertEquals("hello", (theirs.receive().first() as DataChannelPayload.Text).text.toString())
+                val back = conn.answerer.createDataChannel()
+                assertEquals(
+                    back.stream,
+                    conn.offerer.incomingDataChannels
+                        .receive()
+                        .stream,
+                )
+                for (peer in listOf(conn.offerer, conn.answerer)) assertIs<IceTrickle.Candidate>(peer.localIceCandidates.receive())
             }
         }
 

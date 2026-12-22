@@ -379,6 +379,7 @@ public final class com/ditchoom/webrtc/stun/StunRetransmitPolicy {
 	public static final field Companion Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy$Companion;
 	public static final field DEFAULT_RC I
 	public static final field DEFAULT_RM I
+	public fun <init> ()V
 	public synthetic fun <init> (JIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J

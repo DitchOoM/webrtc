@@ -340,3 +340,9 @@ mavenPublishing {
         }
     }
 }
+
+// Codecs are generated once, for the common metadata compilation. The KSP tasks of the single targets have no processor; from
+// 2.3.13 on they run all the same and read generated sources (codecs, benchmarks) that other tasks write.
+tasks
+    .matching { it.name.startsWith("ksp") && it.name != "kspCommonMainKotlinMetadata" }
+    .configureEach { enabled = false }

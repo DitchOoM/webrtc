@@ -36,6 +36,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -289,6 +290,21 @@ class UdpIceNetworkTest {
             loop.close()
         }
 
+    /** The I/O pool gives the application 64 threads. Waiting loops take none of them. */
+    @Test
+    fun moreWaitingLoopsThanTheIoPoolHasThreadsLeaveItToTheApplication() =
+        check {
+            val blocking = List(IO_POOL + 1) { CompletableDeferred<Unit>() }
+            val rigs = blocking.map { entered -> rig { entered.complete(Unit) } }
+            val parked = rigs.map { launch { it.loop.park(DatagramWake.Idle) } }
+            for (entered in blocking) entered.await()
+            assertEquals("ran", withContext(Dispatchers.IO) { "ran" })
+            for (rig in rigs) rig.loop.wake()
+            for (park in parked) park.join()
+            assertEquals(rigs.size, rigs.sumOf { it.poller.ended })
+            for (rig in rigs) rig.loop.close()
+        }
+
     @Test
     fun whatASignalUsesIsReleasedAfterTheLastSignalAndOnce() {
         val heard = ArrayList<String>()
@@ -313,6 +329,7 @@ class UdpIceNetworkTest {
     }
 
     private companion object {
+        const val IO_POOL = 64
         val WATCHDOG = 60.seconds
     }
 }

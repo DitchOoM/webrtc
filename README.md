@@ -38,9 +38,9 @@ fun peerConnection(
     // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
     // credential, a name that does not resolve) is reported, never dropped in silence.
     iceServers = iceServers,
-    // Tells the peer this host's addresses as they are. The default publishes a `<uuid>.local`
-    // name for each instead, as a browser does, which needs multicast on both hosts.
-    mdns = false,
+    // The peer is told this host's addresses. `HostNames.Published` tells it `<uuid>.local` names
+    // instead, as a browser does; `CandidateOffer.RelayedOnly` tells it a TURN server's address only.
+    names = HostNames.ResolvedOnly,
 )
 ```
 
@@ -140,9 +140,9 @@ where the handshake depends on a native library being present.
   freshness (RFC 7675), and **ICE restart** — including the part most stacks skip: the session *survives*
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
-- **mDNS candidate privacy** (RFC 8828), both directions — resolve a peer's `<uuid>.local` and publish
-  your own instead of your LAN address. **On by default** in `nativePeerConnection` (`mdns = false` opts
-  out); a hand-built `NativePeerConnection` still wires it explicitly via `withMulticastMdns(…)`.
+- **mDNS candidate privacy** (RFC 8828), both directions: a peer's `<uuid>.local` is resolved, and with
+  `HostNames.Published` your own addresses are told as names. By default the peer is told your addresses.
+  Real sockets have no multicast groups yet, so no name is published or resolved over them today.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a

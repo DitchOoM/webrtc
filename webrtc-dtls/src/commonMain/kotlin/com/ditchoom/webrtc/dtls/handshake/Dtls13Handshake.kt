@@ -435,7 +435,9 @@ internal class Dtls13Handshake(
         val hello = fragment.msgType == HandshakeType.ClientHello || fragment.msgType == HandshakeType.ServerHello
         val rightEpoch = hello == (origin == FragmentOrigin.Unauthenticated)
         return when (phase) {
-            is Dtls13Phase.AwaitServerHello, Dtls13Phase.AwaitClientHello, is Dtls13Phase.AwaitRetriedClientHello -> rightEpoch
+            is Dtls13Phase.AwaitServerHello -> rightEpoch && fragment.msgType != HandshakeType.ClientHello
+            Dtls13Phase.AwaitClientHello, is Dtls13Phase.AwaitRetriedClientHello ->
+                rightEpoch && fragment.msgType != HandshakeType.ServerHello
             is Dtls13Phase.AwaitEncryptedExtensions,
             is Dtls13Phase.AwaitCertificateRequest,
             is Dtls13Phase.AuthenticatingServer,

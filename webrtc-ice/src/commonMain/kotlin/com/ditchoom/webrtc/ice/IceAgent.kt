@@ -341,7 +341,9 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         adoptProposal(now, out)
+        val before = current.signaledCredentials
         current.remote = RemotePeer.Signaled(credentials)
+        if (before != null && before != credentials) checkAnew(out)
         val released = adoptRemoteGeneration(credentials.ufrag)
         formPairs(now, out)
         // Whatever was waiting for these credentials was waiting for exactly this (RFC 8838 §3.1), and
@@ -349,6 +351,24 @@ public class IceAgent internal constructor(
         // pairing and its pacing. Released AFTER the credentials are installed, so the pairs it forms are
         // checkable immediately rather than sitting until the next intake happens to run formPairs again.
         for (candidate in released) onAddRemoteCandidate(candidate, now, out)
+    }
+
+    /**
+     * The peer has other credentials now and we have not restarted: what was checked with the old ones says nothing (RFC 9429 section 5.10).
+     * Its nominations stay, because a check can overtake the description it belongs to. A pair that is nominated keeps carrying data, and
+     * its consent decides.
+     */
+    private fun checkAnew(out: MutableList<IceOutput>) {
+        val generation = current
+        if (generation.selection !is Selection.None) return
+        for (entry in generation.checklist) {
+            clearTransaction(entry, becomes = CheckState.Waiting)
+            entry.state = CheckState.Waiting
+        }
+        generation.roleConflictResolved = false // that was with another agent
+        generation.nextPacingAt = null
+        generation.establishmentDeadline = null
+        if (generation.state is IceConnectionState.Failed) transition(IceConnectionState.Checking, out)
     }
 
     // ---- trickle generations (RFC 8838 §3.1) --------------------------------------------------------

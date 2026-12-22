@@ -9,8 +9,8 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.DataCarrier
@@ -93,7 +93,7 @@ internal class SessionMachine(
     role: IceRole,
     generation: IceGeneration,
     private val config: PeerConnectionConfig,
-    engine: DtlsEngine,
+    certificate: DtlsCertificate,
     dtlsConfig: DtlsConfig,
     private val events: SessionEvents,
 ) : DatagramMachine,
@@ -140,7 +140,7 @@ internal class SessionMachine(
         data object Over : Refusal
     }
 
-    private val slot = SecuredSlot(LOCAL, PEER, engine, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
+    private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this)
     private val dataPath = DataPathFold()
@@ -185,8 +185,14 @@ internal class SessionMachine(
         now: Nanos,
     ) = slot.secure(role, promised, now)
 
-    /** Hands the certificate's engine back ([SecuredSlot.giveBack]); the session ends without it. */
-    fun giveBackEngine(): DtlsEngine = slot.giveBack()
+    /** Whether the handshake with the peer has completed. */
+    val hasAssociation: Boolean get() = slot.hasAssociation
+
+    /** See [SecuredSlot.changeRole]. */
+    fun changeRole(role: DtlsRole): SecuredSlot.RoleChange = slot.changeRole(role)
+
+    /** Hands the certificate back ([SecuredSlot.giveBack]); the session ends without it. */
+    fun giveBackCertificate(): DtlsCertificate = slot.giveBack()
 
     fun setPeerMessageLimit(limit: PeerMessageLimit) {
         peerLimit = limit

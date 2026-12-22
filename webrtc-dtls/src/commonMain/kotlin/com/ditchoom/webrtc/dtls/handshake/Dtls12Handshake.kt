@@ -359,7 +359,8 @@ internal class Dtls12Handshake(
      * Whether [fragment] may reach the reassembler. In DTLS 1.2 every handshake message but Finished travels in clear text,
      * and Finished never does. Once only Finished is missing, clear text cannot add to the handshake any more. After the
      * handshake no message is taken at all: one the peer has sent before means that it lost our last flight, anything else
-     * is dropped (there is no renegotiation). A HelloVerifyRequest is not supported and must not use up its message number.
+     * is dropped (there is no renegotiation). A message only our own side sends in this handshake is not the peer's: it is left over from
+     * one in which the roles were the other way round, or an echo. A HelloVerifyRequest is not supported and must not use up its message number.
      */
     private fun isAdmissible(
         fragment: HandshakeFragment,
@@ -367,8 +368,9 @@ internal class Dtls12Handshake(
     ): Boolean {
         val finished = fragment.msgType == HandshakeType.Finished
         val rightEpoch = finished == (origin == FragmentOrigin.Authenticated)
+        val fromPeer = fragment.msgType.canComeTo(role)
         return when (phase) {
-            Dtls12Phase.AwaitServerHello -> rightEpoch && fragment.msgType != HandshakeType.HelloVerifyRequest
+            Dtls12Phase.AwaitServerHello -> rightEpoch && fromPeer && fragment.msgType != HandshakeType.HelloVerifyRequest
             is Dtls12Phase.AwaitServerCertificate,
             is Dtls12Phase.AwaitServerKeyExchange,
             is Dtls12Phase.AwaitCertificateRequest,
@@ -377,7 +379,7 @@ internal class Dtls12Handshake(
             is Dtls12Phase.AwaitClientCertificate,
             is Dtls12Phase.AwaitClientKeyExchange,
             is Dtls12Phase.AwaitCertificateVerify,
-            -> rightEpoch
+            -> rightEpoch && fromPeer
             is Dtls12Phase.AwaitFinished -> rightEpoch && finished
             is Dtls12Phase.Established -> {
                 if (rightEpoch && reassembler.isRetransmission(fragment)) peerRetransmitAfterEstablished = true
@@ -386,6 +388,17 @@ internal class Dtls12Handshake(
             Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> false
         }
     }
+
+    private fun HandshakeType.canComeTo(role: DtlsRole): Boolean =
+        when (this) {
+            HandshakeType.ClientHello, HandshakeType.ClientKeyExchange, HandshakeType.CertificateVerify -> role == DtlsRole.Server
+            HandshakeType.ServerHello,
+            HandshakeType.ServerKeyExchange,
+            HandshakeType.CertificateRequest,
+            HandshakeType.ServerHelloDone,
+            -> role == DtlsRole.Client
+            else -> true
+        }
 
     /** The one place that says which message each phase takes. Everything else ends the handshake. */
     private fun handle(

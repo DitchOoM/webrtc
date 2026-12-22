@@ -114,11 +114,8 @@ class DtlsMachineOverVirtualNetTest {
             val other = DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(4)))
             val hello = other.start(DtlsRole.Client, Nanos(0).toInstant()).records.single()
             machine.onDatagram(peer, local, hello, Ecn.NotEct, Nanos(0))
-            // Both have begun: the server takes the hello, and to a client a hello is no answer to its own.
-            when (role) {
-                DtlsRole.Server -> assertTrue(machine.state is DtlsState.Handshaking, "$role was ${machine.state}")
-                DtlsRole.Client -> assertTrue(machine.state is DtlsState.Failed, "$role was ${machine.state}")
-            }
+            // Both have begun: the server takes the hello, and a client, to which it is no answer, drops it.
+            assertTrue(machine.state is DtlsState.Handshaking, "$role was ${machine.state}")
             machine.release()
 
             val closedFirst =

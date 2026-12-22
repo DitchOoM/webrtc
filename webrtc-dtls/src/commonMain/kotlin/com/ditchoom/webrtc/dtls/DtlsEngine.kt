@@ -162,13 +162,21 @@ public class DtlsStep(
  * Lifecycle: construct → [start] → feed [onDatagram]/[onTimeout] until [DtlsState.Established] → [send]
  * / receive application data → [beginClose] → [close]. Not thread-safe; confine to one driver coroutine.
  */
-public class DtlsEngine(
+public class DtlsEngine private constructor(
     private val config: DtlsConfig,
+    // Not the handshake's: [localFingerprint] is readable before the role is negotiated.
+    private val certificate: SelfSignedCertificate,
+    private val ownership: Ownership,
 ) {
-    // Generated once, at construction, so [localFingerprint] is readable before the role is negotiated.
-    // Owned here (not by the handshake) and freed in [close]; the handshake reuses it per attempt.
-    private val certificate: SelfSignedCertificate =
-        SelfSignedCertificate.generate(config.bufferFactory, config.random)
+    /** With a certificate of its own, which [close] frees. */
+    public constructor(config: DtlsConfig) :
+        this(config, SelfSignedCertificate.generate(config.bufferFactory, config.random), Ownership.Own)
+
+    /** With [certificate], which is lent to it. */
+    @InternalDtlsApi
+    public constructor(config: DtlsConfig, certificate: DtlsCertificate) : this(config, certificate.selfSigned, Ownership.Lent)
+
+    private enum class Ownership { Own, Lent }
 
     /** Which part of the engine is at work. */
     private sealed interface Stage {
@@ -334,14 +342,14 @@ public class DtlsEngine(
         length: Int,
     ): ReadBuffer? = (stage as? Stage.Running)?.fsm?.exportKeyingMaterial(label, context, length)
 
-    /** Free the certificate identity and any handshake key material. Idempotent. */
+    /** Free any handshake key material, and the certificate if it is this engine's own. Idempotent. */
     public fun close() {
         if (closed) return
         closed = true
         val last = stage
         stage = Stage.Ended((last as? Stage.Ended)?.state ?: DtlsState.Closed)
         last.release()
-        certificate.close()
+        if (ownership == Ownership.Own) certificate.close()
     }
 
     private fun newHandshake(

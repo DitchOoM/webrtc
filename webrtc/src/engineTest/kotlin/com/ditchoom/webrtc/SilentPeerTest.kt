@@ -24,7 +24,7 @@ class SilentPeerTest {
         val peer = PeerKey.v4(9, 0xC0000202L)
         val factory = BufferFactory.Default
         val dtls = PureKotlinDtls(DtlsConfig(handshakeTimeout = 5.seconds))
-        val slot = SecuredSlot(local, peer, dtls.newEngine(), dtls.config) { _, _ -> fail("nobody was verified") }
+        val slot = SecuredSlot(local, peer, dtls.newCertificate(), dtls.config) { _, _ -> fail("nobody was verified") }
         slot.secure(DtlsRole.Client, PromisedFingerprint.AnyOf(setOf(CertificateFingerprint.ofHex("5a".repeat(32)))), Nanos(0))
         val host = DatagramHost(slot, factory)
         host.add(local, VirtualDatagramNet(factory).link(local))

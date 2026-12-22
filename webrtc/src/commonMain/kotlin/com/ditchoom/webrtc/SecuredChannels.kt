@@ -9,6 +9,7 @@ import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
+import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
@@ -119,18 +120,19 @@ internal class VerifiedPeerGate(
 internal class SecuredSlot(
     private val local: PeerKey,
     private val peer: PeerKey,
-    private val engine: DtlsEngine,
+    private val certificate: DtlsCertificate,
     private val config: DtlsConfig,
     private val open: (VerifiedPeer, DtlsRole) -> DataChannelMachine,
 ) : DatagramMachine {
     sealed interface Stage {
         data object Waiting : Stage
 
-        /** The description that began the session is rolled back before anyone answered it, and the engine went back to the connection. */
+        /** The description that began the session is rolled back before anyone answered it, and the certificate went back to the connection. */
         data object GivenBack : Stage
 
         class Running(
             val role: DtlsRole,
+            val promised: PromisedFingerprint.AnyOf,
             val dtls: DtlsMachine,
             val gate: VerifiedPeerGate,
         ) : Stage {
@@ -158,6 +160,9 @@ internal class SecuredSlot(
     val channels: DataChannelMachine?
         get() = ((stage as? Stage.Running)?.gate?.stage as? VerifiedPeerGate.Stage.Proven)?.channels
 
+    /** Whether a handshake has completed, whatever has become of it. */
+    val hasAssociation: Boolean get() = (stage as? Stage.Running)?.dtls?.state.let { it != null && it != DtlsState.Handshaking }
+
     fun secure(
         role: DtlsRole,
         promised: PromisedFingerprint,
@@ -166,13 +171,33 @@ internal class SecuredSlot(
         if (stage != Stage.Waiting) return
         when (promised) {
             PromisedFingerprint.Missing -> fail(DtlsFailureReason.FingerprintMissing, now)
-            is PromisedFingerprint.AnyOf -> {
-                lateinit var dtls: DtlsMachine
-                val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
-                dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
-                stage = Stage.Running(role, dtls, gate)
-            }
+            is PromisedFingerprint.AnyOf -> stage = running(role, promised)
         }
+    }
+
+    private fun running(
+        role: DtlsRole,
+        promised: PromisedFingerprint.AnyOf,
+    ): Stage.Running {
+        lateinit var dtls: DtlsMachine
+        val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
+        dtls = DtlsMachine(DtlsEngine(config, certificate), role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
+        return Stage.Running(role, promised, dtls, gate)
+    }
+
+    enum class RoleChange { Taken, Refused }
+
+    /**
+     * A later description gives this side the DTLS [role]. While no handshake has completed there is no association that would have to keep
+     * its roles (RFC 8842 section 5.5): the one that was tried is dropped with all it had, and another begins with the same certificate.
+     */
+    fun changeRole(role: DtlsRole): RoleChange {
+        val s = stage as? Stage.Running ?: return RoleChange.Taken // over, or not begun: there is no role to change
+        if (s.role == role) return RoleChange.Taken
+        if (s.dtls.state != DtlsState.Handshaking) return RoleChange.Refused
+        s.dtls.release()
+        stage = running(role, s.promised)
+        return RoleChange.Taken
     }
 
     private fun Stage.Running.limitFrom(now: Nanos): Nanos =
@@ -193,21 +218,22 @@ internal class SecuredSlot(
 
     private fun free(now: Nanos) {
         when (val s = stage) {
-            Stage.Waiting -> engine.close()
+            Stage.Waiting -> certificate.close()
             Stage.GivenBack -> Unit
             is Stage.Running -> {
                 s.gate.onLinkLost(local, DatagramRefusal.Closed, now)
                 s.dtls.release()
+                certificate.close()
             }
             is Stage.Failed -> Unit
         }
     }
 
-    /** Hands the engine back unused, for the session that comes after this one. Only a session nobody has answered can do this. */
-    fun giveBack(): DtlsEngine {
-        check(stage == Stage.Waiting) { "the engine has begun a handshake" }
+    /** Hands the certificate back, for the session that comes after this one. Only a session nobody has answered can do this. */
+    fun giveBack(): DtlsCertificate {
+        check(stage == Stage.Waiting) { "a handshake has begun with it" }
         stage = Stage.GivenBack
-        return engine
+        return certificate
     }
 
     /** Sends the peer a close_notify at the next flush. */

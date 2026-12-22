@@ -5,7 +5,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.SystemEntropy
-import com.ditchoom.webrtc.dtls.DtlsEngine
+import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
@@ -137,14 +137,14 @@ public class NativePeerConnection(
         val tlsId: TlsId,
     )
 
-    /** Where the certificate's engine is. It has one owner at a time, who closes it. */
+    /** Where the certificate's key is. It has one owner at a time, who closes it. */
     private sealed interface Certificate {
         /** Made when the first description is written, because its fingerprint is in it. */
         data object NotMade : Certificate
 
         class AtHand(
             val identity: Identity,
-            val engine: DtlsEngine,
+            val key: DtlsCertificate,
         ) : Certificate
 
         class WithTheSession(
@@ -463,7 +463,7 @@ public class NativePeerConnection(
         val loop =
             try {
                 driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
-                    machine = SessionMachine(port, loop, role, generation, config, own.engine, dtls.config, listener)
+                    machine = SessionMachine(port, loop, role, generation, config, own.key, dtls.config, listener)
                     Driven(machine, machine)
                 }
             } catch (
@@ -515,12 +515,12 @@ public class NativePeerConnection(
             is Announced.Same -> Unit
             is Announced.FirstSession -> {
                 val wire = announced.wire
-                val engine =
+                val key =
                     wire.onLoop { _, _ ->
                         wire.listener.silence()
-                        giveBackEngine()
+                        giveBackCertificate()
                     }
-                certificate = Certificate.AtHand(identity(), engine)
+                certificate = Certificate.AtHand(identity(), key)
                 wire.end()
             }
             is Announced.Restart -> {
@@ -565,9 +565,9 @@ public class NativePeerConnection(
     private fun identity(): Identity =
         when (val c = certificate) {
             Certificate.NotMade -> {
-                val engine = dtls.newEngine()
-                val identity = Identity(Fingerprint("sha-256", engine.localFingerprint.sdpValue), TlsId.fresh())
-                certificate = Certificate.AtHand(identity, engine)
+                val key = dtls.newCertificate()
+                val identity = Identity(Fingerprint("sha-256", key.fingerprint.sdpValue), TlsId.fresh())
+                certificate = Certificate.AtHand(identity, key)
                 identity
             }
             is Certificate.AtHand -> c.identity
@@ -863,18 +863,21 @@ public class NativePeerConnection(
 
     /**
      * ICE restarts when the offer says so, and the answer then has new credentials (RFC 9429 section 5.10). A final answer may differ from
-     * the provisional one before it, so only the first answer to an offer is held against this.
+     * the provisional one before it, so only the first answer to an offer is held against this. And a peer that has begun anew before the
+     * two ever met has new credentials without a restart: while no handshake has completed, that is accepted.
      *
      * @throws SdpFormatException for an answer that does not go along, or goes ahead on its own; nothing has changed.
      */
-    private fun refuseOtherRestartThan(
+    private suspend fun refuseOtherRestartThan(
         announced: Announced,
         answer: PeerTerms,
     ) {
         when (announced) {
             is Announced.FirstSession -> Unit
             is Announced.Same ->
-                if (answer.restartSince(announced.session.peer)) throw SdpFormatException(SdpRejectReason.IceRestartNotOffered)
+                if (answer.restartSince(announced.session.peer) && announced.session.wire.onLoop { _, _ -> hasAssociation }) {
+                    throw SdpFormatException(SdpRejectReason.IceRestartNotOffered)
+                }
             is Announced.Restart ->
                 if (!answer.restartSince(announced.session.peer)) throw SdpFormatException(SdpRejectReason.IceRestartNotAnswered)
         }
@@ -931,22 +934,30 @@ public class NativePeerConnection(
                 is Announced.FirstSession -> Agreed.Nothing
                 is Announced.Restart -> announced.session
             }
+        val demand =
+            when (before) {
+                Agreed.Nothing -> Demand.None
+                is Agreed.Session -> demandOf(before, role, peer.after(before.peer))
+            }
         val session =
             when (before) {
                 Agreed.Nothing -> Agreed.Session((announced as Announced.FirstSession).wire, announced.generation, role, peer)
-                is Agreed.Session -> Agreed.Session(before.wire, announced.generation, before.role, peer.after(before.peer))
+                is Agreed.Session ->
+                    Agreed.Session(
+                        before.wire,
+                        announced.generation,
+                        if (demand == Demand.None) role else before.role,
+                        peer.after(before.peer),
+                    )
             }
         val wire = session.wire
         agreed = session
         announcedUfrags.value = setOf(session.generation.credentials.ufrag)
         wire.post { agent.setRemoteCredentials(peer.credentials) }
-        when (before) {
-            Agreed.Nothing -> wire.post { now -> secure(role, peer.fingerprints.promised, now) }
-            is Agreed.Session ->
-                contradiction(before, role, session.peer)?.takeIf { refusal == Refusal.None }?.let { reason ->
-                    refusal = Refusal.Begun
-                    wire.post { now -> refuse(reason, now) }
-                }
+        if (before == Agreed.Nothing) wire.post { now -> secure(role, peer.fingerprints.promised, now) }
+        if (demand is Demand.AnotherAssociation && refusal == Refusal.None) {
+            refusal = Refusal.Begun
+            wire.post { now -> refuse(demand.reason, now) }
         }
         when (val limit = peer.messageLimit) {
             // A description without a data channel section says nothing about the association and changes nothing.
@@ -961,21 +972,33 @@ public class NativePeerConnection(
         heard.release { addRemoteCandidate(wire, it) }
     }
 
-    /** What in these terms cannot be had from the association there is. */
-    private fun contradiction(
+    /** What a later description asks of the association there is. */
+    private sealed interface Demand {
+        data object None : Demand
+
+        /** Something that only another one could give it. */
+        class AnotherAssociation(
+            val reason: DtlsFailureReason,
+        ) : Demand
+    }
+
+    private suspend fun demandOf(
         before: Agreed.Session,
         role: DtlsRole,
         peer: PeerTerms,
-    ): DtlsFailureReason? {
+    ): Demand {
         val had = before.peer.tlsId
         val has = peer.tlsId
         return when {
             had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value ->
-                DtlsFailureReason.NewAssociationRequested
-            peer.fingerprints.promised == PromisedFingerprint.Missing -> DtlsFailureReason.FingerprintMissing
-            peer.fingerprints != before.peer.fingerprints -> DtlsFailureReason.NewAssociationRequested
-            role != before.role -> DtlsFailureReason.RoleChangeOnRenegotiation
-            else -> null
+                Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
+            peer.fingerprints.promised == PromisedFingerprint.Missing -> Demand.AnotherAssociation(DtlsFailureReason.FingerprintMissing)
+            peer.fingerprints != before.peer.fingerprints -> Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
+            else ->
+                when (before.wire.onLoop { _, _ -> changeRole(role) }) {
+                    SecuredSlot.RoleChange.Taken -> Demand.None
+                    SecuredSlot.RoleChange.Refused -> Demand.AnotherAssociation(DtlsFailureReason.RoleChangeOnRenegotiation)
+                }
         }
     }
 
@@ -1175,7 +1198,7 @@ public class NativePeerConnection(
                         is Announced.Restart -> current.session.wire.end()
                     }
                 }
-                step { (certificate as? Certificate.AtHand)?.engine?.close() }
+                step { (certificate as? Certificate.AtHand)?.key?.close() }
                 certificate = Certificate.NotMade
                 over(PeerConnectionState.Closed)
             }

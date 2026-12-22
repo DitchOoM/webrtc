@@ -1,7 +1,7 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsException
 import com.ditchoom.webrtc.stun.EntropyRandom
 
@@ -14,10 +14,10 @@ import com.ditchoom.webrtc.stun.EntropyRandom
 public class PureKotlinDtls(
     internal val config: DtlsConfig = DtlsConfig(random = EntropyRandom()),
 ) {
-    /** A new certificate and the engine for one association. */
-    internal fun newEngine(): DtlsEngine =
+    /** The certificate of one connection. */
+    internal fun newCertificate(): DtlsCertificate =
         try {
-            DtlsEngine(config)
+            DtlsCertificate(config)
         } catch (e: DtlsException) {
             throw WebRtcException(PeerConnectionFailureReason.Dtls(e.reason), e)
         }

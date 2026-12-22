@@ -55,7 +55,6 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **All connections of a `WebRtc` share two threads at most**, where each held one of its own. 200 pairs of connections opened at once on one
   machine are all open after 2.3 seconds instead of 17.7. The threads end with the `WebRtc`.
   `close()` needs nothing of the thread of the scope, so `runBlocking { webRtc.close() }` on a main thread returns.
-- **A message with `maxRetransmits = 0` is sent once.** After a loss it went a second time, and a higher bound was passed by one as well. The repeats
 - **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
   DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
   chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks

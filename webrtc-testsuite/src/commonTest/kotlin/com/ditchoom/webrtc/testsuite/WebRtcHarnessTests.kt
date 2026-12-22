@@ -42,13 +42,10 @@ class WebRtcHarnessTests {
         }
 
     /**
-     * A full-cone NAT on both peers connects through the NATs' external addresses, not through the relay.
-     *
-     * FINDING (differs from the suite on the old stack, which pinned a server-reflexive remote candidate): the remote half of the
-     * selected pair is peer-reflexive, at the answerer's NAT address. On the virtual clock the answerer's first check reaches the
-     * offerer before the answerer's server-reflexive candidate has been signalled, so the offerer learns the address from the check
-     * (RFC 8445 section 7.3.1.3) and keeps that type when the same address is signalled a moment later. The pair is still the
-     * direct one: the local half is the host base (RFC 8445 section 6.1.2.2) and nothing is relayed.
+     * A full-cone NAT on both peers connects through the NATs' external addresses, not through the relay: the selected pair names
+     * the peer's server-reflexive candidate. RED today: the answerer's first check reaches the offerer before its candidate is
+     * signalled and the pair keeps the learned peer-reflexive type; a peer-reflexive candidate that is signalled later takes the
+     * signalled type (RFC 8838 section 11), and the pair and its state stay.
      */
     @Test
     fun fullConeNatConnectsThroughTheExternalAddresses() =
@@ -58,23 +55,15 @@ class WebRtcHarnessTests {
                 assertEquals("hello", roundTrip("hello"))
                 val pair = assertNotNull(establish().selectedPair, "full-cone should select a candidate pair")
                 assertEquals(CandidateType.Host, pair.local.type, "a local server-reflexive candidate pairs as its base (RFC 8445 6.1.2.2)")
-                assertEquals(CandidateType.PeerReflexive, pair.remote.type)
-                assertEquals(
-                    "203.0.113.20",
-                    pair.remote.address.ip
-                        .toString(),
-                    "the answerer's NAT address, not the relay's",
-                )
+                assertEquals(CandidateType.ServerReflexive, pair.remote.type)
+                assertEquals("203.0.113.20", pair.remote.address.ip.toString(), "the answerer's NAT address, not the relay's")
             }
         }
 
     /**
-     * A symmetric NAT defeats server-reflexive addresses, so the peers meet on a TURN relay.
-     *
-     * FINDING (differs from the suite on the old stack, which pinned a relayed LOCAL candidate): the selected pair is the offerer's
-     * host end to the answerer's relayed address. Its priority is higher than that of the relay to relay pair (RFC 8445 section 6.1.2.3:
-     * the lower candidate priority is the same, the higher is a host's), the answerer's relay accepts the offerer's NAT address
-     * through the permission it installed, and so the offerer never needs a relay of its own.
+     * A symmetric NAT defeats server-reflexive addresses, so the peers meet on a TURN relay. The offerer's host end to the answerer's
+     * relayed address is a valid result (decided): the answerer's relay accepts the offerer's NAT address through the permission it
+     * installed, so the offerer needs no relay of its own.
      */
     @Test
     fun symmetricNatMeetsOnTheAnswerersRelay() =
@@ -230,11 +219,8 @@ class WebRtcHarnessTests {
         }
 
     /**
-     * A flat link connects on the host ends of the two peers, and nothing is relayed.
-     *
-     * FINDING (differs from the suite on the old stack, which pinned a host remote candidate): the remote half is peer-reflexive at
-     * the answerer's host address, for the reason given at the full-cone case: the answerer's first check reaches the offerer before
-     * its host candidate has been signalled. The address is the answerer's host end all the same.
+     * A flat link connects on the host ends of the two peers, and nothing is relayed. RED today: the remote half is the learned
+     * peer-reflexive candidate; the signalled host candidate of the answerer, arriving later, must give it its type (RFC 8838 section 11).
      */
     @Test
     fun flatLinkConnectsOnTheHostEnds() =
@@ -245,7 +231,7 @@ class WebRtcHarnessTests {
                 assertNull(conn.manifest.impairment, "clean link by default")
                 val pair = assertNotNull(conn.selectedPair)
                 assertEquals(CandidateType.Host, pair.local.type)
-                assertEquals(CandidateType.PeerReflexive, pair.remote.type)
+                assertEquals(CandidateType.Host, pair.remote.type)
                 assertEquals(
                     conn.manifest.answerer.ip,
                     pair.remote.address.ip

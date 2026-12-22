@@ -3,7 +3,9 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.InterfaceIndex
+import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.Via
 import com.ditchoom.udp.GroupChange
@@ -36,10 +38,12 @@ class MdnsOverRealUdpTest {
             InterfaceSnapshot.Enumerated(all.filter { it.networkId == id })
         }
 
+    private fun network() = UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback)
+
     private fun CoroutineScope.endpoint(family: IpFamily) =
         MdnsEndpoint(
             this,
-            UdpIceNetwork(lazyOf(udpEngine(factory)), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback),
+            network(),
             listOf(family),
             factory,
             Duration.INFINITE, // a name that is not heard hangs, and only then does the watchdog matter
@@ -91,6 +95,60 @@ class MdnsOverRealUdpTest {
             val refused = assertIs<GroupOpened.Refused>(loop.openGroup(IpFamily.V4.mdnsGroup, 5353u))
             assertEquals(DatagramRefusal.Group.NoSuchInterface, refused.why)
             loop.close()
+        }
+
+    /** The network with a count of the sockets that are open on it. */
+    private class Counted(
+        private val under: IceNetwork,
+    ) : IceNetwork {
+        val open = ArrayList<DatagramLink>()
+        var opened = 0
+            private set
+
+        override fun enter(): LoopNetwork = Loop(under.enter())
+
+        private inner class Loop(
+            private val inner: LoopNetwork,
+        ) : LoopNetwork by inner {
+            override fun openGroup(
+                group: IpAddress,
+                port: UShort,
+            ): GroupOpened =
+                when (val end = inner.openGroup(group, port)) {
+                    is GroupOpened.Opened -> GroupOpened.Opened(end.local, Closing(end.link), end.reach)
+                    is GroupOpened.Refused -> end
+                }
+        }
+
+        private inner class Closing(
+            private val link: DatagramLink,
+        ) : DatagramLink by link {
+            init {
+                opened++
+                open += this
+            }
+
+            override fun close(): LinkClosed = link.close().also { open -= this }
+        }
+    }
+
+    /** One socket for a family, opened by the first call that needs it, and none after [MdnsEndpoint.close] has returned. */
+    @Test
+    fun closingAnEndpointClosesItsSockets() =
+        runBlocking(Dispatchers.Default) {
+            withTimeout(WATCHDOG) {
+                val network = Counted(network())
+                val endpoint = MdnsEndpoint(this, network, listOf(IpFamily.V4), factory, Duration.INFINITE)
+                assertEquals(0, network.opened, "nobody has asked for a name")
+                assertIs<MdnsAdvertisement.Advertised>(endpoint.advertise(IpAddress.V4(0x0A000001u)))
+                assertIs<MdnsAdvertisement.Advertised>(endpoint.advertise(IpAddress.V4(0x0A000002u)))
+                assertEquals(1, network.opened)
+                assertEquals(1, network.open.size)
+                endpoint.close()
+                assertEquals(0, network.open.size)
+                assertIs<MdnsAdvertisement.Declined>(endpoint.advertise(IpAddress.V4(0x0A000003u)))
+                assertEquals(1, network.opened, "a closed endpoint opens none")
+            }
         }
 
     /** What the system would hold, and what it was asked. */

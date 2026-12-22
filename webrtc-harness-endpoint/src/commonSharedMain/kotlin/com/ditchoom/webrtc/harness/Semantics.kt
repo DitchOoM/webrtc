@@ -826,7 +826,7 @@ private suspend fun phaseReverse(
 private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
     val victim = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_VICTIM_LABEL))
     val keep = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_KEEP_LABEL))
-    val victimId = victim.id
+    val victimId = victim.stream
 
     // Baseline BEFORE the close: both channels must already round-trip. Without it, a silent neighbour
     // below would be reported as "the close broke it" when the truth could be "it never worked".
@@ -834,10 +834,10 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
         return Verdict(false, "\"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId) never echoed BEFORE the close — there was nothing live to close")
     }
     if (!echoesBack(keep, "s7k#0")) {
-        return Verdict(false, "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id}) never echoed BEFORE the close — there was no live neighbour to preserve")
+        return Verdict(false, "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream}) never echoed BEFORE the close — there was no live neighbour to preserve")
     }
 
-    println("[harness] s7/close-one: closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId), keeping \"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id})")
+    println("[harness] s7/close-one: closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId), keeping \"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream})")
     victim.close()
 
     // (1) The neighbour survives. This round trip is also a full RTT of real, observed progress on the
@@ -847,7 +847,7 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
         return Verdict(
             false,
             "closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId) took its neighbour with it — " +
-                "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id}) stopped echoing within $ECHO_WAIT",
+                "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream}) stopped echoing within $ECHO_WAIT",
         )
     }
 
@@ -857,8 +857,8 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
     while (reopened == null && probes < RECYCLE_PROBES) {
         probes++
         val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL))
-        println("[harness] s7/close-one: reopen probe $probes/$RECYCLE_PROBES landed on stream ${candidate.id} (want the closed $victimId)")
-        if (candidate.id == victimId) {
+        println("[harness] s7/close-one: reopen probe $probes/$RECYCLE_PROBES landed on stream ${candidate.stream} (want the closed $victimId)")
+        if (candidate.stream == victimId) {
             reopened = candidate
         } else if (probes < RECYCLE_PROBES && !echoesBack(keep, "s7k#${probes + 1}")) {
             // A probe that misses is not itself a failure — the peer's RE-CONFIG may still be in flight —
@@ -1016,7 +1016,7 @@ private suspend fun phaseIceRestart(
     val ctlStream = ctl.stream
 
     val witness = pc.createDataChannel(DataChannelConfig(label = RESTART_WITNESS_LABEL))
-    val witnessStream = witness.id
+    val witnessStream = witness.stream
     if (!echoesBack(witness, "s8w#0")) {
         return Verdict(false, "\"$RESTART_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
     }
@@ -1082,8 +1082,8 @@ private suspend fun phaseIceRestart(
     if (ctl.stream != ctlStream) {
         return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.stream} across the restart — the association was rebuilt, not restarted")
     }
-    if (witness.id != witnessStream) {
-        return Verdict(false, "\"$RESTART_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.id} across the restart — the association was rebuilt, not restarted")
+    if (witness.stream != witnessStream) {
+        return Verdict(false, "\"$RESTART_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.stream} across the restart — the association was rebuilt, not restarted")
     }
     if (!ctl.exchange("ALIVE s8", "ALIVE s8")) {
         return Verdict(false, "the control channel (stream $ctlStream) stopped round-tripping across the restart — the association did not survive it")
@@ -1185,7 +1185,7 @@ private suspend fun phaseForeignRestart(
     val ctlStream = ctl.stream
 
     val witness = pc.createDataChannel(DataChannelConfig(label = FOREIGN_WITNESS_LABEL))
-    val witnessStream = witness.id
+    val witnessStream = witness.stream
     if (!echoesBack(witness, "s10w#0")) {
         return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
     }
@@ -1240,8 +1240,8 @@ private suspend fun phaseForeignRestart(
     if (ctl.stream != ctlStream) {
         return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.stream} across the peer's restart — the association was rebuilt, not restarted")
     }
-    if (witness.id != witnessStream) {
-        return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.id} across the peer's restart — the association was rebuilt, not restarted")
+    if (witness.stream != witnessStream) {
+        return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.stream} across the peer's restart — the association was rebuilt, not restarted")
     }
     if (!ctl.exchange("ALIVE s10", "ALIVE s10")) {
         return Verdict(false, "the control channel (stream $ctlStream) stopped round-tripping across the peer's restart — the association did not survive it")

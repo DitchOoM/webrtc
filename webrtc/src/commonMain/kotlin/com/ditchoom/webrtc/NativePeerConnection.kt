@@ -929,10 +929,8 @@ public class NativePeerConnection(
             is CandidateParse.Parsed -> wire.post { agent.addRemoteCandidate(parsed.candidate, trickled.generation) }
             is CandidateParse.MdnsHost ->
                 wire.helper({ report(SessionDiagnostic.NameLookupFailed(MdnsHostName(parsed.hostname), it)) }) {
-                    config.mdnsResolver
-                        .resolveHostCandidate(
-                            parsed,
-                        )?.let { wire.post { agent.addRemoteCandidate(it, trickled.generation) } }
+                    val resolved = config.mdnsResolver.resolveHostCandidate(parsed)
+                    if (resolved != null) wire.post { agent.addRemoteCandidate(resolved, trickled.generation) }
                 }
             CandidateParse.Reject -> Unit
         }

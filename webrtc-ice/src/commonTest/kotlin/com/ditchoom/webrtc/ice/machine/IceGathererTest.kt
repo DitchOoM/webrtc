@@ -17,9 +17,9 @@ import com.ditchoom.webrtc.ice.GatheringSink
 import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
-import com.ditchoom.webrtc.ice.IceGatherer
-import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceConnectionState
+import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.IceGatherer
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath

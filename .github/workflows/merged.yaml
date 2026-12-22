@@ -1,9 +1,13 @@
 name: "Build Test and Deploy"
+# Runs on `push` to main, NOT `pull_request_target`. GitHub's default policy blocks
+# `pull_request_target` on public repositories, and the run then ends in `startup_failure` with
+# zero jobs, so no merge would ever release. `push` is a trusted event that no such policy covers.
+# The merged PR (labels, files, title) is looked up from the pushed commit instead of the event
+# payload (see .github/scripts/release-flow.sh, tested by .github/scripts/tests/release-flow.test.sh).
+# A push that merged no PR, or a PR labelled skip-release, never publishes.
 on:
-  pull_request_target:
+  push:
     branches: [ main ]
-    types:
-      - closed
   workflow_dispatch:
     inputs:
       version-bump:
@@ -23,8 +27,9 @@ on:
           - dry-run
         default: release
 
+# Least privilege: the default token is read-only; write is granted per job only where needed.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: deploy
@@ -33,69 +38,28 @@ concurrency:
 jobs:
   check-release:
     name: Check if release is needed
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # release-flow.sh looks up the merged PR and lists its files via the REST API
     outputs:
       flow: ${{ steps.check.outputs.flow }}
-      # The bump segment only. Consumed by the `version` job below and by nothing else — after that job
-      # the version is a literal that every lane is pinned to.
       gradle-args: ${{ steps.check.outputs.gradle-args }}
+      pr-title: ${{ steps.check.outputs.pr-title }}
+      pr-url: ${{ steps.check.outputs.pr-url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Determine release flow
         id: check
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Manual dispatch: take flow + version bump straight from inputs (lets us recover from a
-          # failed publish without opening a sham PR to flip the classifier).
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            case "${{ inputs.version-bump }}" in
-              major) echo "gradle-args=-PincrementMajor=true" >> $GITHUB_OUTPUT ;;
-              minor) echo "gradle-args=-PincrementMinor=true" >> $GITHUB_OUTPUT ;;
-              *)     echo "gradle-args=" >> $GITHUB_OUTPUT ;;
-            esac
-            echo "flow=${{ inputs.flow }}" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          gradle_args=""
-          if ${{ contains(github.event.pull_request.labels.*.name, 'major') }}; then
-            gradle_args="-PincrementMajor=true"
-          elif ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}; then
-            gradle_args="-PincrementMinor=true"
-          fi
-          echo "gradle-args=${gradle_args}" >> $GITHUB_OUTPUT
-
-          if ${{ contains(github.event.pull_request.labels.*.name, 'skip-release') }}; then
-            echo "flow=dry-run" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-          if ${{ contains(github.event.pull_request.labels.*.name, 'draft-release') }}; then
-            echo "flow=draft" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          # Skip release when only non-code files changed. Use the paginated PR-files API (not
-          # `gh pr diff`, which 406s on large PRs).
-          changed_files=$(gh api --paginate \
-            "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
-            --jq '.[].filename')
-          for file in $changed_files; do
-            case "$file" in
-              .github/*|*.md|.gitignore|.editorconfig|CLAUDE.md|LICENSE*|*.txt)
-                ;;
-              *)
-                echo "Code file changed: $file"
-                echo "flow=release" >> $GITHUB_OUTPUT
-                exit 0
-                ;;
-            esac
-          done
-          echo "Only non-code files changed, skipping"
-          echo "flow=skip" >> $GITHUB_OUTPUT
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.version-bump }}
+          INPUT_FLOW: ${{ inputs.flow }}
+        run: bash .github/scripts/release-flow.sh
 
   # ONE derivation for the whole release. This is the value that names the Central upload, the git tag
   # and the GitHub release, AND the value baked into the artifacts inside the bundle — which were, until
@@ -148,11 +112,10 @@ jobs:
     with:
       publishing-type: ${{ needs.check-release.outputs.flow == 'draft' && 'USER_MANAGED' || 'AUTOMATIC' }}
       version: ${{ needs.version.outputs.version }}
-    secrets:
-      GPG_KEY_CONTENTS: ${{ secrets.GPG_KEY_CONTENTS }}
-      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-      MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+    # `inherit`, not by-name expressions: an expression here is read in this (environment-less) job, so it could only
+    # ever hold a repository or organization secret. The called job sets `environment: release`, which is where
+    # GitHub resolves the same names, with the environment's value winning (and its approval rule applying).
+    secrets: inherit
 
   # The POST-publish half of the consumer gate: resolve the version we just pushed from Maven Central and
   # NOTHING else, cold, as an outside project would. `consumer-smoke` above proved the same consumer
@@ -183,32 +146,53 @@ jobs:
     needs: [check-release, version, publish]
     if: always() && needs.check-release.outputs.flow != 'skip' && needs.check-release.outputs.flow != 'dry-run'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # `gh release create --target` creates the tag and the release
+    # No checkout: every step drives `gh` against the remote. The tag is created by
+    # `gh release create --target`, i.e. through the REST API. A `git push` of a tag with
+    # GITHUB_TOKEN goes through receive-pack, which refuses refs that GitHub judges to add
+    # .github/workflows/* changes unless the token has the `workflows` scope — after the
+    # artifacts are already on Maven Central.
+    #
+    # RELEASE_SHA is github.sha: on `push` to main that is the merged (squash/merge) commit on
+    # main, the tree build-linux/build-apple checked out and `publish` shipped; on
+    # workflow_dispatch it is the dispatched ref's head.
     steps:
-      # Nothing below reads the work tree any more — the tag is created through the REST API and the
-      # release through `gh` — so this needs no elevated token. It used to take RELEASE_PAT (workflow
-      # scope) specifically to get a tag *push* past the guard described in the tag step below; that
-      # push is gone, and with it the reason to hold a broader credential in a release job.
-      - uses: actions/checkout@v7
-
       - name: Create draft GitHub release
         if: needs.check-release.outputs.flow == 'draft' && needs.publish.result == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_TITLE: ${{ github.event.pull_request.title || 'Manual release' }}
-          PR_URL: ${{ github.event.pull_request.html_url || format('{0}/{1}', github.server_url, github.repository) }}
+          PR_TITLE: ${{ needs.check-release.outputs.pr-title }}
+          PR_URL: ${{ needs.check-release.outputs.pr-url }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          DEPLOYMENT_ID: ${{ needs.publish.outputs.deployment-id }}
         run: |
-          version="${{ needs.version.outputs.version }}"
-          deployment_id="${{ needs.publish.outputs.deployment-id }}"
+          version="$RELEASE_VERSION"
+          # PR context is empty on manual workflow_dispatch — fall back to generic notes.
+          PR_TITLE="${PR_TITLE:-Release v${version}}"
+          PR_URL="${PR_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${version}}"
+          deployment_id="$DEPLOYMENT_ID"
           staging_url="https://central.sonatype.com/publishing/deployments"
+
           gh release create "v${version}" \
-              --draft --repo="$GITHUB_REPOSITORY" --title="v${version}" \
+              --draft \
+              --repo="$GITHUB_REPOSITORY" \
+              --target="$RELEASE_SHA" \
+              --title="v${version}" \
               --notes="$(cat <<EOF
           ## [${PR_TITLE}](${PR_URL})
 
           **Status:** Awaiting validation in [Maven Central Staging](${staging_url})
           **Deployment ID:** \`${deployment_id}\`
 
-          Complete or cancel via the 'Complete or Cancel Release' workflow with version '${version}'.
+          ### To complete release:
+          1. Validate artifacts in Maven Central staging area
+          2. Run the 'Complete or Cancel Release' workflow with action 'complete' and version '${version}'
+
+          ### To cancel:
+          1. Run the 'Complete or Cancel Release' workflow with action 'cancel' and version '${version}'
+          2. This will drop the deployment and delete this draft release
           EOF
           )"
 
@@ -216,41 +200,62 @@ jobs:
         if: needs.check-release.outputs.flow == 'release' && needs.publish.result == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_TITLE: ${{ github.event.pull_request.title || 'Manual release' }}
-          PR_URL: ${{ github.event.pull_request.html_url || format('{0}/{1}', github.server_url, github.repository) }}
-          # The commit this release was actually cut from: the merge this PR produced, or — on a manual
-          # dispatch, where there is no PR — the dispatched ref's tip.
-          TARGET_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          PR_TITLE: ${{ needs.check-release.outputs.pr-title }}
+          PR_URL: ${{ needs.check-release.outputs.pr-url }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          DEPLOYMENT_ID: ${{ needs.publish.outputs.deployment-id }}
         run: |
-          set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
+          set -uo pipefail
+          version="$RELEASE_VERSION"
           tag="v${version}"
+          # PR context is empty on manual workflow_dispatch — fall back to generic notes.
+          PR_TITLE="${PR_TITLE:-Release ${tag}}"
+          PR_URL="${PR_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}}"
 
-          # Ask the API whether the tag exists, not the work tree. `actions/checkout` fetches no tags at
-          # its default depth, so the `git rev-parse` this replaces could never have seen one — the
-          # idempotency guard was decorative.
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
-            echo "Tag ${tag} already exists — leaving it alone."
+          # Idempotence is keyed on the release: a published release means done; a draft carries
+          # no tag, so it is an error rather than "done".
+          release_is_draft=$(gh release view "$tag" --repo="$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo absent)
+          case "$release_is_draft" in
+            false)
+              echo "Release $tag already exists — nothing to do."
+              exit 0
+              ;;
+            true)
+              echo "::error::A draft release ${tag} exists and carries no tag. Publish it with the 'Complete or Cancel Release' workflow or delete it, then re-run."
+              exit 1
+              ;;
+          esac
+
+          # Decide on the exit status: `gh api` prints its error body to stdout.
+          if tag_commit=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha' 2>/dev/null); then
+            if ! printf '%s' "$tag_commit" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "::error::Lookup of ${tag} returned '${tag_commit}', not a commit sha."
+              exit 1
+            fi
+            echo "::notice::Tag ${tag} already exists (-> ${tag_commit}); creating the release on it."
+            if [ "$tag_commit" != "$RELEASE_SHA" ]; then
+              echo "::warning::${tag} points at ${tag_commit}, but this run built and published ${RELEASE_SHA}."
+            fi
+            target="$tag_commit"
           else
-            # Create the ref through REST rather than `git push` (#121). GitHub refuses a ref push from a
-            # GitHub App token when the pushed tree contains workflow files, and a **tag** ref counts, so
-            # every release whose range happened to touch .github/workflows/** died right here — after a
-            # successful publish, leaving Central and git out of step. The REST path carries no such
-            # guard and needs nothing beyond the `contents: write` this workflow already declares.
-            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f "ref=refs/tags/${tag}" -f "sha=${TARGET_SHA}"
-            echo "Tagged ${TARGET_SHA} as ${tag}."
+            default_branch=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.default_branch')
+            status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${default_branch}...${RELEASE_SHA}" --jq '.status')
+            case "$status" in
+              identical|behind) ;;
+              *)
+                echo "::error::${RELEASE_SHA} is '${status}' relative to ${default_branch}; refusing to tag ${tag} off the default branch."
+                exit 1
+                ;;
+            esac
+            target="$RELEASE_SHA"
           fi
 
-          # Separate check, because the two halves fail independently: v0.14.0 got its tag by hand and
-          # still had no release. Creating each only when missing makes a re-run finish the job rather
-          # than error on the half that already succeeded.
-          if gh release view "$tag" --repo="$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release ${tag} already exists — leaving it alone."
-            exit 0
-          fi
           maven_url="https://central.sonatype.com/artifact/com.ditchoom/webrtc/${version}"
-          gh release create "$tag" --repo="$GITHUB_REPOSITORY" --title="${tag}" \
+          gh release create "$tag" \
+              --repo="$GITHUB_REPOSITORY" \
+              --target="$target" \
+              --title="${tag}" \
               --notes="$(cat <<EOF
           ## [${PR_TITLE}](${PR_URL})
 

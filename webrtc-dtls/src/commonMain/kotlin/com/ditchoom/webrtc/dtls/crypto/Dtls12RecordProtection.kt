@@ -12,6 +12,7 @@ import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
 import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesGcm
+import com.ditchoom.buffer.secure
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -66,13 +67,13 @@ internal class Dtls12RecordProtection private constructor(
         return fragment
     }
 
+    private val replay = ReplayWindow()
+
     /**
      * Decrypts a wire [fragment]; returns the plaintext, or null if the fragment is too short or the tag
      * fails to verify — a decrypt failure is a dropped record in DTLS (RFC 6347), never a fatal fault at
      * this layer.
      */
-    private val replay = ReplayWindow()
-
     fun open(
         fragment: ReadBuffer,
         epoch: Int,
@@ -229,12 +230,13 @@ internal class Dtls12RecordProtection private constructor(
             factory: BufferFactory,
         ): Dtls12RecordProtection {
             val base = keyBlock.position()
+            val secrets = factory.secure() // wiped when freed, like everything the key schedule hands out
 
             fun copy(
                 off: Int,
                 len: Int,
             ): ReadBuffer {
-                val out = factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
+                val out = secrets.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
                 for (i in 0 until len) out.writeByte(keyBlock.get(base + off + i))
                 out.resetForRead()
                 return out

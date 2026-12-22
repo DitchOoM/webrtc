@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.crypto.secureRandom
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.DatagramBinder
 import com.ditchoom.webrtc.ice.IceGatheringNotice
@@ -89,7 +90,7 @@ public fun nativePeerConnection(
     bufferFactory: BufferFactory = networkBuffer(),
     mdns: Boolean = true,
     config: PeerConnectionConfig = PeerConnectionConfig(),
-    @Suppress("UnseamedEntropy") random: Random = Random.Default,
+    random: Random = secureRandom,
     @Suppress("UnseamedEntropy") clock: () -> Instant = { Clock.System.now() },
     onGatheringNotice: (IceGatheringNotice) -> Unit = {},
 ): RtcPeerConnection {

@@ -8,6 +8,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.flow.ExperimentalDatagramApi
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.ice.vnet.Vnets
+import com.ditchoom.webrtc.ice.vnet.vnetAddress
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -142,6 +143,51 @@ class IceAgentDriverTest {
                 nominated.pair.local.address.ip is IpAddress.V6,
                 "the production driver nominates the IPv6 pair, got ${nominated.pair.local.address.ip}",
             )
+        }
+
+    @Test
+    fun application_data_from_an_address_ice_never_validated_is_dropped() =
+        runTest {
+            val vnet = Vnets.flat()
+            val binder = DatagramBinder { vnet.bind(it) }
+            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+            val alice = driver(IceRole.Controlling, seed = 401, binder, backgroundScope, clock)
+            val bob = driver(IceRole.Controlled, seed = 402, binder, backgroundScope, clock)
+            alice.start()
+            bob.start()
+            alice.gatherHost("10.0.0.1", 4000)
+            bob.gatherHost("10.0.0.2", 5000)
+            connect(alice, bob)
+            connect(bob, alice)
+            assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob ICE connected")
+
+            val stranger = vnet.bind(vnetAddress("10.0.0.66", 6666))
+            stranger.send(textBuffer("stranger"), to = vnetAddress("10.0.0.2", 5000))
+            testScheduler.advanceTimeBy(1.seconds)
+            alice.appDataTransport().send(textBuffer("alice"))
+            val first = withTimeoutOrNull(timeout) { bob.appDataTransport().receive() }
+            assertEquals("alice", assertIs<IceDataReadResult.Received>(first).packet.text())
+        }
+
+    /** The peer may start DTLS as soon as its own check succeeded, which is before we nominated or even finished ours. */
+    @Test
+    fun application_data_right_behind_the_first_check_of_an_unsignaled_address_is_delivered() =
+        runTest {
+            val vnet = Vnets.flat()
+            val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+            val bob = driver(IceRole.Controlled, seed = 502, DatagramBinder { vnet.bind(it) }, backgroundScope, clock)
+            bob.start()
+            bob.gatherHost("10.0.0.2", 5000)
+            // Bob knows Alice's credentials but none of her addresses: she is peer-reflexive to him.
+            val alice = driver(IceRole.Controlling, seed = 501, DatagramBinder { vnet.bind(it) }, backgroundScope, clock)
+            alice.start()
+            alice.gatherHost("10.0.0.1", 4000)
+            bob.setRemoteCredentials(alice.localCredentials)
+            connect(alice, bob)
+            assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice ICE connected")
+            alice.appDataTransport().send(textBuffer("early"))
+            val first = withTimeoutOrNull(timeout) { bob.appDataTransport().receive() }
+            assertEquals("early", assertIs<IceDataReadResult.Received>(first).packet.text())
         }
 
     private fun driver(

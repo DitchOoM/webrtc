@@ -96,6 +96,12 @@ public sealed interface JsepError {
     public data object SessionClosed : JsepError
 
     /**
+     * The peer's last description asked for another DTLS association (RFC 8842 §3.1). The one there is is being closed, after which the
+     * connection has failed; until then no description is read or written.
+     */
+    public data object AssociationEnding : JsepError
+
+    /**
      * A local description that this session's `createOffer` or `createAnswer` did not write, or wrote for a state that is over: its ICE
      * credentials or its DTLS role are none it may announce now (RFC 9429 §5.5, W3C `InvalidModificationError`).
      */

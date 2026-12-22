@@ -11,6 +11,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
+import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
@@ -56,6 +57,12 @@ internal interface SessionEvents {
 
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: DataChannelMachine)
+
+    /** The session has failed for good, and what waits for data channels waits in vain. Not told after [onChannels]. */
+    fun onNoChannels()
+
+    /** What [SessionMachine.refuse] began is done. */
+    fun onRefused()
 
     /** The session has ended, in the state [last]; [remaining] says what of it is still running. Told once. */
     fun onOver(
@@ -115,6 +122,24 @@ internal class SessionMachine(
 
     private enum class Association { NotUp, Handshaking, Up }
 
+    /** A description that asks for another association than there is ends the one there is, in these steps, and then the session. */
+    private sealed interface Refusal {
+        data object None : Refusal
+
+        /** The association says goodbye, for as long as it takes but not beyond [until]. */
+        class Closing(
+            val reason: DtlsFailureReason,
+            val until: Nanos,
+        ) : Refusal
+
+        /** DTLS says goodbye, in one flush. */
+        class Leaving(
+            val reason: DtlsFailureReason,
+        ) : Refusal
+
+        data object Over : Refusal
+    }
+
     private val slot = SecuredSlot(LOCAL, PEER, engine, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this)
@@ -122,6 +147,7 @@ internal class SessionMachine(
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var association = Association.NotUp
     private var verdict: Verdict = Verdict.None
+    private var refusal: Refusal = Refusal.None
     private var farewell: Farewell = Farewell.NotYet
     private var published: PeerConnectionState = PeerConnectionState.New
 
@@ -156,7 +182,8 @@ internal class SessionMachine(
     fun secure(
         role: DtlsRole,
         promised: PromisedFingerprint,
-    ) = slot.secure(role, promised)
+        now: Nanos,
+    ) = slot.secure(role, promised, now)
 
     /** Hands the certificate's engine back ([SecuredSlot.giveBack]); the session ends without it. */
     fun giveBackEngine(): DtlsEngine = slot.giveBack()
@@ -193,11 +220,44 @@ internal class SessionMachine(
     fun wantsRestart(interfaces: List<LocalInterface>): Boolean =
         verdict == Verdict.None && (ice.state is IceConnectionState.Failed || !ice.path.ridesOneOf(interfaces))
 
-    /** The first verdict stands. */
-    fun fail(reason: PeerConnectionFailureReason) = conclude(PeerConnectionState.Failed(reason))
+    /**
+     * A description asks for another association than there is. The one there is is closed as [begin] closes it, within the same time, and
+     * then the session has failed for [reason]: from then on nothing is read from it or written to it ([SessionEvents.onRefused]).
+     */
+    fun refuse(
+        reason: DtlsFailureReason,
+        now: Nanos,
+    ) {
+        slot.channels?.shutdown()
+        refusal = Refusal.Closing(reason, Nanos(now.raw + budget.inWholeNanoseconds))
+    }
 
+    /** Takes the refusal one step on after a flush; when it must be looked at again. */
+    private fun endRefused(now: Nanos): DatagramWake {
+        when (val r = refusal) {
+            Refusal.None, Refusal.Over -> return DatagramWake.Idle
+            is Refusal.Closing -> {
+                if (shuttingDown() && now.raw < r.until.raw) return DatagramWake.at(r.until)
+                slot.close(now)
+                refusal = Refusal.Leaving(r.reason)
+                return DatagramWake.at(now)
+            }
+            is Refusal.Leaving -> {
+                refusal = Refusal.Over
+                slot.fail(r.reason, now)
+                conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(r.reason)))
+                events.onRefused()
+                return DatagramWake.Idle
+            }
+        }
+    }
+
+    /** The first verdict stands. */
     private fun conclude(state: PeerConnectionState) {
-        if (verdict == Verdict.None) verdict = Verdict.Final(state)
+        if (verdict == Verdict.None) {
+            verdict = Verdict.Final(state)
+            if (association == Association.NotUp) events.onNoChannels()
+        }
         derive()
     }
 
@@ -244,9 +304,10 @@ internal class SessionMachine(
     ): DatagramWake {
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
-        watchAssociation()
+        if (refusal == Refusal.None) watchAssociation()
+        val refused = endRefused(now)
         derive()
-        return if (sayGoodbye(now)) DatagramWake.at(now) else wake
+        return if (sayGoodbye(now)) DatagramWake.at(now) else wake.earlier(refused)
     }
 
     private fun onIce(output: IceOutput) {

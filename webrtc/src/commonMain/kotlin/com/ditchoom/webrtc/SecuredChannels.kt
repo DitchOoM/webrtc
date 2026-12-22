@@ -161,10 +161,11 @@ internal class SecuredSlot(
     fun secure(
         role: DtlsRole,
         promised: PromisedFingerprint,
+        now: Nanos,
     ) {
         if (stage != Stage.Waiting) return
         when (promised) {
-            PromisedFingerprint.Missing -> fail(DtlsFailureReason.FingerprintMissing)
+            PromisedFingerprint.Missing -> fail(DtlsFailureReason.FingerprintMissing, now)
             is PromisedFingerprint.AnyOf -> {
                 lateinit var dtls: DtlsMachine
                 val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
@@ -180,11 +181,12 @@ internal class SecuredSlot(
             is Limit.At -> l.time
         }
 
-    /** Ends the secured half for [reason]; the channels, if there are any, are told their link is lost. */
-    private fun fail(
+    /** Ends the secured half for [reason], the first one given: nothing is read or written any more, and the channels lose their link. */
+    fun fail(
         reason: DtlsFailureReason,
-        now: Nanos = Nanos(0),
+        now: Nanos,
     ) {
+        if (stage is Stage.Failed) return
         free(now)
         stage = Stage.Failed(reason)
     }

@@ -121,6 +121,13 @@ public final class com/ditchoom/webrtc/sdp/Fingerprint {
 public abstract interface class com/ditchoom/webrtc/sdp/JsepError {
 }
 
+public final class com/ditchoom/webrtc/sdp/JsepError$AssociationEnding : com/ditchoom/webrtc/sdp/JsepError {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepError$AssociationEnding;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/JsepError$InvalidTransition : com/ditchoom/webrtc/sdp/JsepError {
 	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/SdpType;)V
 	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/SignalingState;

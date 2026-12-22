@@ -351,6 +351,14 @@ public class NativePeerConnection(
             channelsUp.complete(ChannelsUp.Open(channels))
         }
 
+        override fun onNoChannels() {
+            if (voice == Voice.Heard) noChannels()
+        }
+
+        override fun onRefused() {
+            refused.complete(Unit)
+        }
+
         override fun onOver(
             last: PeerConnectionState,
             remaining: Remaining,
@@ -363,18 +371,33 @@ public class NativePeerConnection(
 
     private enum class Voice { Heard, Silenced }
 
+    /** Whether a description has asked for another association than there is. It happens once: the session does not outlive it. */
+    private enum class Refusal { None, Begun }
+
+    /** Under [negotiationLock]. */
+    private var refusal = Refusal.None
+
+    /** Completed when the association of a session that was refused is closed, or the session is over. */
+    private val refused = CompletableDeferred<Unit>()
+
     private val finished = CompletableDeferred<Unit>()
 
     /** Nothing more happens in this connection: whoever waits for something from it is told. */
     private fun over(last: PeerConnectionState) {
         finished.complete(Unit)
-        channelsUp.complete(ChannelsUp.Never)
+        refused.complete(Unit)
+        noChannels()
         localCandidateChannel.close()
         renegotiationChannel.close()
-        pendingChannels.close()
-        while (true) (pendingChannels.tryReceive().getOrNull() ?: break).fail(SctpClosedException(null))
         _connectionState.value = last
         _signalingState.value = SignalingState.Closed
+    }
+
+    /** Whoever waits for a data channel is told that none comes. */
+    private fun noChannels() {
+        channelsUp.complete(ChannelsUp.Never)
+        pendingChannels.close()
+        while (true) (pendingChannels.tryReceive().getOrNull() ?: break).fail(SctpClosedException(null))
     }
 
     /** Runs [action] on the loop and waits for its answer. @throws JsepStateException ([JsepError.SessionClosed]) when the loop has ended. */
@@ -399,7 +422,7 @@ public class NativePeerConnection(
     }
 
     /** Runs [action] on the loop after what was posted before it; nothing when the loop has ended. */
-    private fun Wire.post(action: SessionMachine.() -> Unit) = loop.post(LoopCommand { _, _ -> machine.action() })
+    private fun Wire.post(action: SessionMachine.(Nanos) -> Unit) = loop.post(LoopCommand { _, now -> machine.action(now) })
 
     /**
      * Runs [block] beside the loop, until it is done or the session is over. What the application's code throws in it goes to [failed]. Its
@@ -595,8 +618,25 @@ public class NativePeerConnection(
         negotiationLock.withLock {
             if (finished.isCompleted) jsep.handle(JsepEvent.Close, JSEP_TIME)
             if (jsep.signalingState == SignalingState.Closed) throw JsepStateException(JsepError.SessionClosed)
+            if (refusal == Refusal.Begun && !refused.isCompleted) throw JsepStateException(JsepError.AssociationEnding)
             withContext(NonCancellable) { step() }
         }
+
+    /**
+     * A step that applies a description. When it asks for another association, this returns when the one there was is closed, which takes no
+     * longer than [PeerConnectionConfig.gracefulShutdownTimeout]. Meanwhile the connection can be closed, and other descriptions are refused.
+     */
+    private suspend fun describe(step: suspend () -> Unit) {
+        val outcome =
+            negotiate {
+                step()
+                refusal
+            }
+        when (outcome) {
+            Refusal.None -> Unit
+            Refusal.Begun -> refused.await()
+        }
+    }
 
     private fun refusedIn(type: SdpType): Nothing =
         throw JsepStateException(JsepError.InvalidTransition(jsep.signalingState, DescriptionEndpoint.Local, type))
@@ -651,7 +691,7 @@ public class NativePeerConnection(
         type: SdpType,
         sdp: String,
     ): Unit =
-        negotiate {
+        describe {
             when (val applied = AppliedSdpType.of(type)) {
                 null -> rollBack(JsepEvent.SetLocalDescription.Rollback)
                 else -> {
@@ -747,7 +787,7 @@ public class NativePeerConnection(
         type: SdpType,
         sdp: String,
     ): Unit =
-        negotiate {
+        describe {
             when (val applied = AppliedSdpType.of(type)) {
                 null -> rollBack(JsepEvent.SetRemoteDescription.Rollback)
                 else -> {
@@ -844,10 +884,11 @@ public class NativePeerConnection(
         announcedUfrags.value = setOf(session.generation.credentials.ufrag)
         wire.post { agent.setRemoteCredentials(peer.credentials) }
         when (before) {
-            Agreed.Nothing -> wire.post { secure(role, peer.fingerprints.promised) }
+            Agreed.Nothing -> wire.post { now -> secure(role, peer.fingerprints.promised, now) }
             is Agreed.Session ->
-                contradiction(before, role, session.peer)?.let { reason ->
-                    wire.post { fail(PeerConnectionFailureReason.Dtls(reason)) }
+                contradiction(before, role, session.peer)?.takeIf { refusal == Refusal.None }?.let { reason ->
+                    refusal = Refusal.Begun
+                    wire.post { now -> refuse(reason, now) }
                 }
         }
         when (val limit = peer.messageLimit) {

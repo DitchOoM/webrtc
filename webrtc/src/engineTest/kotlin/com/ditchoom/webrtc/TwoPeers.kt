@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
+import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -39,7 +40,15 @@ internal class TwoPeers(
             }
         }
         scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
-        scope.launch { bob.incomingDataChannels.collect { c -> scope.launch { c.receive().collect { c.send(it) } } } }
+        scope.launch { bob.incomingDataChannels.collect { c -> scope.launch { echoOn(c) } } }
+    }
+
+    /** Until the channel is over, which may be between a message and its echo. */
+    private suspend fun echoOn(channel: Connection<DataChannelPayload>) {
+        try {
+            channel.receive().collect { channel.send(it) }
+        } catch (_: SctpClosedException) {
+        }
     }
 
     suspend fun negotiate(

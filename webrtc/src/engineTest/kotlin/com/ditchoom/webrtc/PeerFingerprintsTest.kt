@@ -1,11 +1,14 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
+import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** RFC 8122 section 5: the certificate must match one of the SHA-256 fingerprints of the section that carries the data channel. */
 class PeerFingerprintsTest {
@@ -97,6 +100,45 @@ class PeerFingerprintsTest {
                         ).also { check(own in it) }
                 }
             TwoPeers.connected(p.bob)
+        }
+
+    /**
+     * RFC 9143 section 7.1.3: in an answer only the tagged section speaks for the transport of the bundle. Lines in the others are ignored,
+     * and so they cannot name another peer.
+     */
+    @Test
+    fun inAnAnswerTheTaggedSectionCountsAndNotTheDataSection() =
+        runTest {
+            val p = TwoPeers(backgroundScope, testNet())
+            p.alice.offerTo(p.bob)
+            val answer = p.bob.createAnswer()
+            p.bob.setLocalDescription(SdpType.Answer, answer)
+            val transport = answer.lines().filter { l -> listOf("a=ice-", "a=fingerprint", "a=setup", "a=tls-id").any { l.startsWith(it) } }
+            val seen =
+                answer
+                    .replace("a=group:BUNDLE ", "a=group:BUNDLE audio ")
+                    .replace(valueOf(answer, "a=fingerprint:"), other)
+                    .replace(valueOf(answer, "a=ice-ufrag:"), "abcd")
+                    .replace(
+                        "m=application",
+                        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:audio\r\n" + transport.joinToString("\r\n") +
+                            "\r\nm=application",
+                    )
+            p.alice.setRemoteDescription(SdpType.Answer, seen)
+            TwoPeers.connected(p.alice)
+        }
+
+    /** The two belong together: half of a pair in one place is not completed from another. */
+    @Test
+    fun credentialsAreReadFromOnePlace() =
+        runTest {
+            val p = TwoPeers(backgroundScope, testNet())
+            val offer = p.alice.createOffer()
+            val password = "a=ice-pwd:" + valueOf(offer, "a=ice-pwd:")
+            val split = offer.replace("$password\r\n", "").replace("m=application", "$password\r\nm=application")
+            val error = assertFailsWith<SdpFormatException> { p.bob.setRemoteDescription(SdpType.Offer, split) }
+            assertEquals(SdpRejectReason.MissingIceCredentials, error.reason)
+            assertEquals(SignalingState.Stable, p.bob.signalingState.value)
         }
 
     /** RFC 8842 section 3.1: a set that changed asks for a new association, which this session does not begin under the old one. */

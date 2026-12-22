@@ -48,6 +48,7 @@ import com.ditchoom.webrtc.sdp.JsepEvent
 import com.ditchoom.webrtc.sdp.JsepOutput
 import com.ditchoom.webrtc.sdp.JsepSession
 import com.ditchoom.webrtc.sdp.SdpParseResult
+import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SessionDescription
 import com.ditchoom.webrtc.sdp.SetupRole
@@ -178,7 +179,7 @@ public class NativePeerConnection(
 
         /** What was agreed already: it began nothing. */
         class Same(
-            session: Agreed.Session,
+            val session: Agreed.Session,
         ) : Announced {
             override val generation: IceGeneration = session.generation
         }
@@ -508,7 +509,7 @@ public class NativePeerConnection(
             wire.loop.post(LoopCommand { host, _ -> wire.machine.gathering.gather(plan, round, host) })
         }
 
-    /** Takes back what applying the description of [announced] began, and nothing else. */
+    /** Takes back what applying the description of [announced] began, and nothing else. Without a session the state is the caller's. */
     private suspend fun undo(announced: Announced) {
         when (announced) {
             is Announced.Same -> Unit
@@ -521,7 +522,6 @@ public class NativePeerConnection(
                     }
                 certificate = Certificate.AtHand(identity(), engine)
                 wire.end()
-                _connectionState.value = PeerConnectionState.New
             }
             is Announced.Restart -> {
                 announced.plan.cancel()
@@ -698,10 +698,15 @@ public class NativePeerConnection(
                 else -> {
                     val description = parseOrThrow(sdp)
                     val event = JsepEvent.SetLocalDescription.Apply(applied, description)
-                    val credentials = description.iceCredentials()
+                    val credentials = description.iceCredentials(Spokesman.EachSection)
                     when (applied) {
                         AppliedSdpType.Offer -> applyOurOffer(credentials, event)
-                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer -> applyOurAnswer(credentials, description.transportSetup(), event)
+                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer ->
+                            applyOurAnswer(
+                                credentials,
+                                description.transportSetup(Spokesman.EachSection),
+                                event,
+                            )
                     }
                 }
             }
@@ -720,8 +725,18 @@ public class NativePeerConnection(
         if (credentials == null) throw JsepStateException(JsepError.NotOurDescription)
         if (pending != null && pending.generation.credentials == credentials) return applyJsep(event)
         if (!mayAnnounce(credentials)) throw JsepStateException(JsepError.NotOurDescription)
-        if (pending != null) rollBack(JsepEvent.SetLocalDescription.Rollback)
-        proposal = Proposal.OurOffer(announce(credentials, IceRole.Controlling))
+        // The one it replaces ends first: they share the certificate, and an ICE agent proposes one generation at a time.
+        if (pending != null) undo(pending)
+        val announced =
+            try {
+                announce(credentials, IceRole.Controlling)
+            } catch (
+                @Suppress("TooGenericExceptionCaught") threw: Throwable,
+            ) {
+                if (pending != null) withdrawn(JsepEvent.SetLocalDescription.Rollback)
+                throw threw
+            }
+        proposal = Proposal.OurOffer(announced)
         applyJsep(event)
     }
 
@@ -793,7 +808,7 @@ public class NativePeerConnection(
                 null -> rollBack(JsepEvent.SetRemoteDescription.Rollback)
                 else -> {
                     val description = parseOrThrow(sdp)
-                    val peer = PeerTerms.of(description)
+                    val peer = PeerTerms.of(description, spokesman(applied))
                     val event = JsepEvent.SetRemoteDescription.Apply(applied, description)
                     when (applied) {
                         AppliedSdpType.Offer -> applyTheirOffer(peer, event)
@@ -802,6 +817,10 @@ public class NativePeerConnection(
                 }
             }
         }
+
+    /** Before the first answer every section of a bundle still speaks for itself. */
+    private fun spokesman(type: AppliedSdpType): Spokesman =
+        if (type == AppliedSdpType.Offer && agreed == Agreed.Nothing) Spokesman.EachSection else Spokesman.TaggedSection
 
     /** Keeps the peer's offer until our answer is applied. An offer of ours that has no answer yet gives way to it, as in a browser. */
     private suspend fun applyTheirOffer(
@@ -815,6 +834,7 @@ public class NativePeerConnection(
                 is Proposal.TheirOffer -> if (p.peer.credentials == peer.credentials) p.heard else heldCandidates()
                 is Proposal.OurOffer -> {
                     undo(p.announced)
+                    if (agreed == Agreed.Nothing) _connectionState.value = PeerConnectionState.New
                     heldCandidates()
                 }
                 is Proposal.Provisional -> return applyJsep(event)
@@ -833,17 +853,47 @@ public class NativePeerConnection(
                 is Proposal.Provisional -> if (p.by == DescriptionEndpoint.Remote) this.announced else null
                 Proposal.None, is Proposal.TheirOffer -> null
             } ?: return applyJsep(event)
-        settle(announced, peer, heldCandidates(), ourRoleAgainst(peer))
+        val role = ourRoleAgainst(peer)
+        if (proposal is Proposal.OurOffer) refuseOtherRestartThan(announced, peer)
+        settle(announced, peer, heldCandidates(), role)
         answeredWith(event.type, DescriptionEndpoint.Remote)
         applyJsep(event)
         askWhenOwed()
     }
 
-    /** The answer names the peer's role, and ours is the other one. One that says nothing keeps the roles there are. */
+    /**
+     * ICE restarts when the offer says so, and the answer then has new credentials (RFC 9429 section 5.10). A final answer may differ from
+     * the provisional one before it, so only the first answer to an offer is held against this.
+     *
+     * @throws SdpFormatException for an answer that does not go along, or goes ahead on its own; nothing has changed.
+     */
+    private fun refuseOtherRestartThan(
+        announced: Announced,
+        answer: PeerTerms,
+    ) {
+        when (announced) {
+            is Announced.FirstSession -> Unit
+            is Announced.Same ->
+                if (answer.restartSince(announced.session.peer)) throw SdpFormatException(SdpRejectReason.IceRestartNotOffered)
+            is Announced.Restart ->
+                if (!answer.restartSince(announced.session.peer)) throw SdpFormatException(SdpRejectReason.IceRestartNotAnswered)
+        }
+    }
+
+    /**
+     * The answer names the peer's role, and ours is the other one. One that says nothing keeps the roles there are.
+     *
+     * @throws SdpFormatException for one that leaves the choice to us, which only an offer can (RFC 8842 section 5.3).
+     */
     private fun ourRoleAgainst(answer: PeerTerms): DtlsRole {
         val session = agreed
         return when (val declared = answer.setup) {
-            is PeerTerms.Declared.As -> if (declared.value == SetupRole.Active) DtlsRole.Server else DtlsRole.Client
+            is PeerTerms.Declared.As ->
+                when (declared.value) {
+                    SetupRole.Active -> DtlsRole.Server
+                    SetupRole.Passive -> DtlsRole.Client
+                    SetupRole.ActPass, SetupRole.HoldConn -> throw SdpFormatException(SdpRejectReason.SetupNotAnswered(declared.value))
+                }
             PeerTerms.Declared.Not -> if (session is Agreed.Session) session.role else DtlsRole.Client
         }
     }
@@ -854,7 +904,13 @@ public class NativePeerConnection(
             is Proposal.TheirOffer -> Unit
             Proposal.None, is Proposal.Provisional -> return applyJsep(event)
         }
+        withdrawn(event)
+    }
+
+    /** What the pending offer began is undone, and [event] says so. */
+    private fun withdrawn(event: JsepEvent) {
         proposal = Proposal.None
+        if (agreed == Agreed.Nothing) _connectionState.value = PeerConnectionState.New
         applyJsep(event)
         askWhenOwed()
     }

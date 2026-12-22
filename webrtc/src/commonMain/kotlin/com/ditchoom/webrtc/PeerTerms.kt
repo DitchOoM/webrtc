@@ -41,12 +41,8 @@ internal class PeerTerms private constructor(
         ) : Declared<T>
     }
 
-    /**
-     * Whether these terms come from an ICE restart of the peer's since [earlier]: it changes both the ufrag and the password
-     * (RFC 8445 section 9), so a description that repeats one of them is none.
-     */
-    fun restartSince(earlier: PeerTerms): Boolean =
-        credentials.ufrag != earlier.credentials.ufrag && credentials.password != earlier.credentials.password
+    /** Whether these terms come from an ICE restart of the peer's since [earlier]: its ufrag or its password has changed (RFC 9429 section 5.10). */
+    fun restartSince(earlier: PeerTerms): Boolean = credentials != earlier.credentials
 
     /** These terms, with the tls-id of [earlier] where they give none: an absent one says nothing about the association (RFC 8842). */
     fun after(earlier: PeerTerms): PeerTerms =
@@ -57,10 +53,13 @@ internal class PeerTerms private constructor(
 
     companion object {
         /** @throws SdpFormatException when there are no ICE credentials, which every description must have (RFC 9429 section 5.8.3). */
-        fun of(description: SessionDescription): PeerTerms {
-            val sections = description.transportSections()
+        fun of(
+            description: SessionDescription,
+            spokesman: Spokesman,
+        ): PeerTerms {
+            val sections = description.transportSections(spokesman)
             return PeerTerms(
-                credentials = description.iceCredentials() ?: throw SdpFormatException(SdpRejectReason.MissingIceCredentials),
+                credentials = description.iceCredentials(spokesman) ?: throw SdpFormatException(SdpRejectReason.MissingIceCredentials),
                 setup = declared(sections.firstNotNullOfOrNull { it.setup() }),
                 tlsId = declared(sections.firstNotNullOfOrNull { (it.tlsId() as? TlsIdAttribute.Present)?.tlsId }),
                 fingerprints = PeerFingerprints.of(sections.map { it.fingerprints() }.firstOrNull { it.isNotEmpty() }.orEmpty()),
@@ -83,11 +82,17 @@ internal class PeerTerms private constructor(
     }
 }
 
-/**
- * Where the transport of the data channel is described, nearest first: its own section; the first section of its bundle, which speaks
- * for the ones bundled with it when they leave these lines out (RFC 9143 section 7.1.3); the session.
- */
-private fun SessionDescription.transportSections(): List<SdpSection> {
+/** Which section of a bundle speaks for the transport they share (RFC 9143 section 7). */
+internal enum class Spokesman {
+    /** In a first offer, each for itself: the peer may take any of them out of the bundle. One that says nothing leaves it to the tagged one. */
+    EachSection,
+
+    /** In every later description, the tagged one, which is the first of the group. What the others say of the transport is not read. */
+    TaggedSection,
+}
+
+/** Where the transport of the data channel is described, the one that counts first; the session speaks for sections that say nothing. */
+private fun SessionDescription.transportSections(spokesman: Spokesman): List<SdpSection> {
     val data =
         when (val section = dataChannelSection()) {
             is DataChannelSection.Present -> section.media
@@ -95,19 +100,21 @@ private fun SessionDescription.transportSections(): List<SdpSection> {
         }
     val mid = data?.mid()
     val tagged = bundleGroups().firstOrNull { mid in it }?.firstOrNull()?.let(::mediaFor)
-    return listOfNotNull(data, tagged, this)
+    return when (spokesman) {
+        Spokesman.EachSection -> listOfNotNull(data, tagged, this)
+        Spokesman.TaggedSection -> listOfNotNull(tagged ?: data, this)
+    }
 }
 
-/** The ICE credentials of the data channel's transport, or null when one of the two is missing. */
-internal fun SessionDescription.iceCredentials(): IceCredentials? {
-    val sections = transportSections()
-    val ufrag = sections.firstNotNullOfOrNull { it.iceUfrag() } ?: return null
-    val password = sections.firstNotNullOfOrNull { it.icePwd() } ?: return null
-    return IceCredentials(Ufrag(ufrag), IcePassword(password))
+/** The ICE credentials of the data channel's transport, or null when one of the two is missing where the other one is. */
+internal fun SessionDescription.iceCredentials(spokesman: Spokesman): IceCredentials? {
+    val section = transportSections(spokesman).firstOrNull { it.iceUfrag() != null || it.icePwd() != null } ?: return null
+    return IceCredentials(Ufrag(section.iceUfrag() ?: return null), IcePassword(section.icePwd() ?: return null))
 }
 
 /** The `a=setup` of the data channel's transport, or null when there is none. */
-internal fun SessionDescription.transportSetup(): SetupRole? = transportSections().firstNotNullOfOrNull { it.setup() }
+internal fun SessionDescription.transportSetup(spokesman: Spokesman): SetupRole? =
+    transportSections(spokesman).firstNotNullOfOrNull { it.setup() }
 
 /**
  * The `a=fingerprint` lines of a description (RFC 8122 section 5). Two are equal when they name the same digests, in any order and

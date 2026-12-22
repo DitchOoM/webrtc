@@ -478,6 +478,20 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$Empty : com/ditchoom/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotAnswered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotAnswered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotOffered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotOffered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public fun <init> (ILjava/lang/String;)V
 	public final fun component1 ()I
@@ -508,6 +522,14 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MissingVersion : com/
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NotText : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$NotText;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$SetupNotAnswered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SetupRole;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSetup ()Lcom/ditchoom/webrtc/sdp/SetupRole;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

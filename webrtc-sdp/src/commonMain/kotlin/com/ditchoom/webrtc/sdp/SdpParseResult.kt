@@ -38,6 +38,23 @@ public sealed interface SdpRejectReason {
      */
     public data object MissingIceCredentials : SdpRejectReason
 
+    /** An answer whose `a=setup` leaves the DTLS role open: it must be `active` or `passive` (RFC 8842 §5.3). The session layer says this. */
+    public class SetupNotAnswered(
+        public val setup: SetupRole,
+    ) : SdpRejectReason {
+        override fun equals(other: Any?): Boolean = other is SetupNotAnswered && other.setup == setup
+
+        override fun hashCode(): Int = setup.hashCode()
+
+        override fun toString(): String = "SetupNotAnswered(setup=$setup)"
+    }
+
+    /** The offer restarts ICE, and the answer has the ufrag and the password from before (RFC 9429 §5.10). The session layer says this. */
+    public data object IceRestartNotAnswered : SdpRejectReason
+
+    /** An answer with another ufrag or password than before, to an offer that restarts nothing (RFC 9429 §5.10). The session layer says this. */
+    public data object IceRestartNotOffered : SdpRejectReason
+
     /** A line was not of the form `<type>=<value>` with a single-character type (RFC 8866 §5). */
     public data class MalformedLine(
         public val lineIndex: Int,

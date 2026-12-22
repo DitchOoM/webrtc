@@ -7,6 +7,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.Sha256Digest
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
+import com.ditchoom.webrtc.dtls.wire.writeView
 
 /**
  * The running handshake transcript for the TLS 1.2 Finished / CertificateVerify / extended-master-secret
@@ -16,9 +17,8 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
  *
  * The bytes are retained (not folded into a streaming digest) because the schedule needs the hash at
  * several points — `session_hash` at ClientKeyExchange time, then again for each Finished — and
- * [Sha256Digest] is one-shot. The transcript is small (a few KB), so re-hashing on demand is cheap. A
- * client that receives a HelloVerifyRequest calls [reset] so the transcript restarts at the second
- * ClientHello (RFC 6347 §4.2.6: the initial ClientHello + HVR are excluded).
+ * [Sha256Digest] is one-shot. The transcript is small (a few KB), so re-hashing on demand is cheap, and so is
+ * the copy each [Candidate] has of it.
  */
 internal class TranscriptHash(
     private val factory: BufferFactory,
@@ -38,10 +38,16 @@ internal class TranscriptHash(
         messages += buf
     }
 
-    /** Discards everything appended so far (client received a HelloVerifyRequest). */
-    fun reset() {
-        releaseAll()
-        messages.clear()
+    /** A transcript of its own that says the same so far. */
+    fun fork(): TranscriptHash {
+        val copy = TranscriptHash(factory, dtls13)
+        for (m in messages) {
+            val buf = factory.allocate(m.remaining().bytes, ByteOrder.BIG_ENDIAN)
+            buf.writeView(m)
+            buf.resetForRead()
+            copy.messages += buf
+        }
+        return copy
     }
 
     /**

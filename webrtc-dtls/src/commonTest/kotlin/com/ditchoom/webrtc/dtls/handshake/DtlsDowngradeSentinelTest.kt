@@ -71,17 +71,13 @@ class DtlsDowngradeSentinelTest {
     @Test
     fun the_client_rejects_a_downgraded_serverhello_carrying_the_sentinel() {
         if (!engineCryptoAvailable()) return
-        val state = feedCraftedServerHelloToClient(withSentinel = true)
-        assertIs<DtlsState.Failed>(state, "a downgraded ServerHello with the sentinel is fatal, was $state")
-        assertEquals(DtlsFailureReason.DowngradeDetected, state.reason)
+        assertEquals(DtlsFailureReason.DowngradeDetected, refusalOfCraftedServerHello(withSentinel = true))
     }
 
     @Test
     fun the_client_rejects_a_non_1_3_serverhello_without_the_sentinel_as_a_plain_failure() {
         if (!engineCryptoAvailable()) return
-        val state = feedCraftedServerHelloToClient(withSentinel = false)
-        assertIs<DtlsState.Failed>(state, "a non-1.3 ServerHello is fatal, was $state")
-        assertEquals(DtlsFailureReason.HandshakeFailure, state.reason)
+        assertEquals(DtlsFailureReason.HandshakeFailure, refusalOfCraftedServerHello(withSentinel = false))
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -124,13 +120,15 @@ class DtlsDowngradeSentinelTest {
         return null
     }
 
-    /** Start a 1.3 client, then feed it a hand-crafted DTLS 1.2 ServerHello; return the resulting state. */
-    private fun feedCraftedServerHelloToClient(withSentinel: Boolean): DtlsState {
+    /** Why a 1.3 client does not take a hand-crafted DTLS 1.2 ServerHello. It goes on waiting for one that fits. */
+    private fun refusalOfCraftedServerHello(withSentinel: Boolean): DtlsFailureReason {
         val clientCert = cert(43)
         val client = Dtls13Handshake(config(enableDtls13 = true), DtlsRole.Client, clientCert)
         try {
             client.start(now) // emits ClientHello; we ignore it and inject our own server response
-            return client.onDatagram(craftDtls12ServerHello(withSentinel), now).state
+            assertIs<DtlsState.Handshaking>(client.onDatagram(craftDtls12ServerHello(withSentinel), now).state)
+            val standing = assertIs<DtlsHandshakeFsm.Standing.Unproven>(client.standing)
+            return assertIs<Refusal.Because>(standing.lastRefusal).why
         } finally {
             client.close()
             clientCert.close()

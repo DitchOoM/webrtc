@@ -1,8 +1,10 @@
 package com.ditchoom.webrtc.dtls.wire
 
+import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.jvm.JvmInline
 
@@ -104,6 +106,17 @@ internal class ViewLedger {
     private companion object {
         const val DEFAULT_VIEWS = 4
     }
+}
+
+/** A copy of [source]'s remaining bytes, read-ready, for whoever keeps it longer than the message it came in. */
+internal fun copyOf(
+    source: ReadBuffer,
+    factory: BufferFactory,
+): ReadBuffer {
+    val copy = factory.allocate(maxOf(source.remaining(), 1).bytes, ByteOrder.BIG_ENDIAN)
+    copy.writeView(source)
+    copy.resetForRead()
+    return copy
 }
 
 /** Writes [view]'s remaining bytes without disturbing its position (decoded views are shared). */

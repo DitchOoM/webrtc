@@ -28,6 +28,22 @@ import com.ditchoom.sansio.Nanos
 
 /** What the network does to one datagram it took. */
 internal sealed interface Fate {
+    /** What arrives of [bytes], in order: each with its delay in nanoseconds. */
+    fun arrivals(bytes: ByteArray): List<Pair<Long, ByteArray>> =
+        when (this) {
+            Lost -> emptyList()
+            is After -> listOf(nanos to bytes)
+            is Twice -> listOf(first to bytes, second to bytes.copyOf())
+            is Damaged -> {
+                val damaged = 0L to bytes.copyOf().also(damage)
+                when (intact) {
+                    Intact.AfterTheCopy -> listOf(damaged, 0L to bytes)
+                    Intact.BeforeTheCopy -> listOf(0L to bytes, damaged)
+                    Intact.Never -> listOf(damaged)
+                }
+            }
+        }
+
     /** It is lost. */
     data object Lost : Fate
 
@@ -41,6 +57,15 @@ internal sealed interface Fate {
         val first: Long,
         val second: Long,
     ) : Fate
+
+    /** It arrives damaged as [damage] says, and intact as [intact] says. */
+    class Damaged(
+        val intact: Intact,
+        val damage: (ByteArray) -> Unit,
+    ) : Fate
+
+    /** Where the intact datagram arrives, seen from its damaged copy. */
+    enum class Intact { AfterTheCopy, BeforeTheCopy, Never }
 }
 
 /** Decides each datagram's [Fate]; [index] counts every datagram this link took, from 0. */
@@ -121,14 +146,7 @@ internal class ImpairedLink(
             memory.position(savedPosition)
             tap?.invoke(bytes.copyOf())
             val index = taken++
-            when (val fate = impairment.of(index, from, to, length)) {
-                Fate.Lost -> Unit
-                is Fate.After -> hold(net.now.raw + fate.nanos, to, from, bytes)
-                is Fate.Twice -> {
-                    hold(net.now.raw + fate.first, to, from, bytes)
-                    hold(net.now.raw + fate.second, to, from, bytes.copyOf())
-                }
-            }
+            for ((delay, arriving) in impairment.of(index, from, to, length).arrivals(bytes)) hold(net.now.raw + delay, to, from, arriving)
             records.settle(i, RecordOutcome.Sent)
         }
         return SendResult.Took(records.count)

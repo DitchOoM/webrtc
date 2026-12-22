@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
+import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
 import com.ditchoom.webrtc.dtls.bothKeyExchangeGroupsAvailable
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
@@ -30,33 +31,15 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * The DTLS 1.3 **HelloRetryRequest reject paths** (RFC 8446 §4.1.4). The happy P-256↔X25519 retry lives in
- * [Dtls13HelloRetryRequestTest]; PR #32 also added several MUST-reject branches that shipped untested. A
- * conforming peer never drives them, so each is exercised by feeding a real client/server a hand-crafted
- * **adversarial** handshake message and asserting the typed fatal outcome ([DtlsState.Failed] with
- * [DtlsFailureReason.HandshakeFailure]) — never a hang, never a throw-through (T0). The adversarial
- * messages are assembled with the same wire codec production uses ([Tls13Bodies]/[ServerHello]/[ClientHello]),
- * so the framing is real; only the *semantics* are hostile.
- *
- * All state machines are sans-io and caller-clocked: a reject is produced synchronously inside one
- * `onDatagram`, so these run at zero wall-clock. The watchdog per case is the observable terminal itself —
- * a [DtlsState.Failed] that arms no further timer ([nextDeadline] == null), proving the endpoint neither
- * spins nor waits after rejecting.
- *
- * Branches covered (all verified LIVE in [Dtls13Handshake] but previously uncovered):
- *  - **client:** a *second* HelloRetryRequest (message_seq 1) is fatal ("client MUST abort if it receives a
- *    second HelloRetryRequest", RFC 8446 §4.1.4). The reassembler only dedups retransmits, so a malicious
- *    server can genuinely deliver a distinct second HRR.
- *  - **client:** an HRR requesting a group we ALREADY key-shared is fatal (a HRR for a group we offered a
- *    key_share for is a protocol error, RFC 8446 §4.1.4).
- *  - **client:** an HRR requesting a group we did NOT offer (an unsupported group) is rejected.
- *  - **server:** a second ClientHello that key-shares a group ≠ the one our HRR demanded is fatal.
+ * Hellos that a conforming peer never sends around a HelloRetryRequest (RFC 8446 §4.1.4), made with the production wire codec so that only their
+ * meaning is wrong. The happy retry lives in [Dtls13HelloRetryRequestTest]. Refused are:
+ *  - by a client: a *second* HelloRetryRequest; one for a group it already sent a share for; one for a group it did not offer.
+ *  - by a server: a second ClientHello whose share is for another group than the HelloRetryRequest asked for.
  */
 class Dtls13HelloRetryRejectTest {
     private val now: Instant = Instant.fromEpochSeconds(0)
@@ -73,10 +56,22 @@ class Dtls13HelloRetryRejectTest {
 
     private fun cert(seed: Int) = SelfSignedCertificate.generate(BufferFactory.managed(), Random(seed))
 
+    /** Nothing here is authenticated, so it does not end the handshake: it is dropped, answered with nothing, and its reason is kept. */
+    private fun assertRefused(
+        endpoint: Dtls13Handshake,
+        after: DtlsStep,
+        message: String,
+    ) {
+        assertIs<DtlsState.Handshaking>(after.state, message)
+        assertTrue(after.records.isEmpty(), message)
+        val standing = assertIs<DtlsHandshakeFsm.Standing.Unproven>(endpoint.standing, message)
+        assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<Refusal.Because>(standing.lastRefusal, message).why, message)
+    }
+
     // ── client reject paths ────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun a_second_hello_retry_request_is_fatal() {
+    fun a_second_hello_retry_request_is_refused() {
         if (!engineCryptoAvailable()) return // browsers delegate; the engine's blocking crypto isn't here
         // The setup step is a LEGITIMATE first HRR into X25519, so this needs both groups usable. On a
         // one-group runtime the client rightly refuses that first HRR (it never advertised X25519) and the
@@ -93,13 +88,11 @@ class Dtls13HelloRetryRejectTest {
             assertIs<DtlsState.Handshaking>(afterFirst.state, "first HRR is honoured, client retries")
             assertTrue(afterFirst.records.isNotEmpty(), "client emits ClientHello2 after the first HRR")
             // A SECOND HRR (message_seq 1) — requesting P-256, which after the retry would otherwise be a
-            // legal retry group (offered, ≠ the now-key-shared X25519). The ONLY thing that fails it is the
-            // second-HRR guard, so this isolates that branch (RFC 8446 §4.1.4: MUST abort on a second HRR).
+            // legal retry group (offered, ≠ the now-key-shared X25519). The ONLY thing that refuses it is the
+            // second-HRR guard, so this isolates that branch (RFC 8446 §4.1.4).
             val afterSecond =
                 client.onDatagram(helloRetryRequest(NamedGroup.Secp256r1, messageSeq = 1), now)
-            val failed = assertIs<DtlsState.Failed>(afterSecond.state, "a second HRR must be fatal")
-            assertEquals(DtlsFailureReason.HandshakeFailure, failed.reason)
-            assertNull(client.nextDeadline(now), "a rejected endpoint arms no retransmit timer")
+            assertRefused(client, afterSecond, "a second HRR is refused")
         } finally {
             client.close()
             clientCert.close()
@@ -107,7 +100,7 @@ class Dtls13HelloRetryRejectTest {
     }
 
     @Test
-    fun an_hrr_for_the_already_key_shared_group_is_fatal() {
+    fun an_hrr_for_the_already_key_shared_group_is_refused() {
         if (!engineCryptoAvailable()) return
         val clientCert = cert(32)
         // Client prefers (key-shares) P-256; an HRR asking for P-256 asks for the group we already shared.
@@ -116,9 +109,7 @@ class Dtls13HelloRetryRejectTest {
             client.start(now)
             val after =
                 client.onDatagram(helloRetryRequest(NamedGroup.Secp256r1, messageSeq = 0), now)
-            val failed = assertIs<DtlsState.Failed>(after.state, "an HRR for our key-shared group is fatal")
-            assertEquals(DtlsFailureReason.HandshakeFailure, failed.reason)
-            assertNull(client.nextDeadline(now))
+            assertRefused(client, after, "an HRR for our key-shared group is refused")
         } finally {
             client.close()
             clientCert.close()
@@ -136,9 +127,7 @@ class Dtls13HelloRetryRejectTest {
             client.start(now)
             val after =
                 client.onDatagram(helloRetryRequest(SECP384R1, messageSeq = 0), now)
-            val failed = assertIs<DtlsState.Failed>(after.state, "an HRR for an un-offered group is rejected")
-            assertEquals(DtlsFailureReason.HandshakeFailure, failed.reason)
-            assertNull(client.nextDeadline(now))
+            assertRefused(client, after, "an HRR for an un-offered group is rejected")
         } finally {
             client.close()
             clientCert.close()
@@ -148,7 +137,7 @@ class Dtls13HelloRetryRejectTest {
     // ── server reject path ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun a_second_client_hello_with_the_wrong_group_is_fatal() {
+    fun a_second_client_hello_with_the_wrong_group_is_refused() {
         if (!engineCryptoAvailable()) return
         // Needs a server that genuinely prefers X25519, so both groups must be usable. With only P-256 the
         // server's preference falls back to the group the ClientHello already key-shared, it sends no HRR
@@ -157,7 +146,7 @@ class Dtls13HelloRetryRejectTest {
         val serverCert = cert(34)
         // Server prefers X25519. A ClientHello that key-shares P-256 (but offers X25519) makes the server
         // answer with an HRR demanding X25519 — then a second ClientHello that key-shares P-256 again
-        // (≠ the demanded X25519) must be fatal (server-side reject).
+        // (≠ the demanded X25519) is refused.
         val server = Dtls13Handshake(serverConfig(KeyExchangeGroup.X25519), DtlsRole.Server, serverCert)
         try {
             server.start(now) // the server waits for a ClientHello
@@ -172,7 +161,7 @@ class Dtls13HelloRetryRejectTest {
                 )
             assertIs<DtlsState.Handshaking>(afterCh1.state, "the server sends an HRR, not a terminal")
             assertTrue(afterCh1.records.isNotEmpty(), "the server emits a HelloRetryRequest")
-            // ClientHello2 key-shares P-256 again — but the server demanded X25519. Fatal.
+            // ClientHello2 key-shares P-256 again — but the server demanded X25519.
             val afterCh2 =
                 server.onDatagram(
                     clientHello(
@@ -182,9 +171,7 @@ class Dtls13HelloRetryRejectTest {
                     ),
                     now,
                 )
-            val failed = assertIs<DtlsState.Failed>(afterCh2.state, "a CH2 with the wrong key_share is fatal")
-            assertEquals(DtlsFailureReason.HandshakeFailure, failed.reason)
-            assertNull(server.nextDeadline(now), "a rejected endpoint arms no retransmit timer")
+            assertRefused(server, afterCh2, "a CH2 with the wrong key_share is refused")
         } finally {
             server.close()
             serverCert.close()

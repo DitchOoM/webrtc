@@ -275,7 +275,7 @@ internal class SecuredSlot(
         val wake = s.dtls.onFlush(out, now)
         when (val state = s.dtls.state) {
             DtlsState.Handshaking ->
-                if (now.raw >= until.raw) fail(DtlsFailureReason.HandshakeTimeout, now) else return wake.earlier(DatagramWake.at(until))
+                if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
                 if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
             // The peer said goodbye: nothing more will come for the channels.

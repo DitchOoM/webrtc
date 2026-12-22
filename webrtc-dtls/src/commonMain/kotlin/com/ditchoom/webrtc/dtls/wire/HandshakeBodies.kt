@@ -55,6 +55,13 @@ internal class ClientHello(
     }
 
     companion object {
+        /** Whether [body] parses and has the one legacy version that both DTLS 1.2 and 1.3 put here. */
+        fun isWellFormed(body: ReadBuffer): Boolean {
+            val hello = parse(body) ?: return false
+            hello.releaseViews()
+            return hello.version == ProtocolVersion.Dtls12
+        }
+
         /**
          * The whole body is parsed inside a [ViewLedger] so that **every** reject path gives back the
          * views taken before it. A ClientHello is the first thing an unauthenticated peer can send, so a
@@ -144,6 +151,13 @@ internal class ServerHello(
     }
 
     companion object {
+        /** Whether [body] parses and has the one legacy version that both DTLS 1.2 and 1.3 put here. */
+        fun isWellFormed(body: ReadBuffer): Boolean {
+            val hello = parse(body) ?: return false
+            hello.releaseViews()
+            return hello.version == ProtocolVersion.Dtls12
+        }
+
         fun parse(body: ReadBuffer): ServerHello? =
             ViewLedger().use { taken ->
                 val n = body.remaining()
@@ -264,6 +278,19 @@ internal class ServerKeyExchange(
                 taken.keep()
                 ServerKeyExchange(curve, point.first, scheme, signature)
             }
+    }
+}
+
+/** CertificateRequest (RFC 5246 section 7.4.4). What it asks for is not read: there is one certificate and it is sent. */
+internal object CertificateRequest {
+    /** Certificate types, signature algorithms and authorities, each a list with its length before it, and nothing after them. */
+    fun isWellFormed(body: ReadBuffer): Boolean {
+        val n = body.remaining()
+        if (n < 1) return false
+        val algorithms = 1 + body.u8(0)
+        if (algorithms + 2 > n) return false
+        val authorities = algorithms + 2 + body.u16(algorithms)
+        return authorities + 2 <= n && authorities + 2 + body.u16(authorities) == n
     }
 }
 

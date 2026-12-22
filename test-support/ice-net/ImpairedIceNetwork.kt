@@ -108,15 +108,10 @@ internal class ImpairedIceNetwork(
                 val bytes = memory.readByteArray(length).copyOf() // on js the array is the lent memory itself
                 memory.setLimit(memory.capacity)
                 val index = taken++
-                when (val fate = impairment.of(index, from, to, length)) {
-                    Fate.Lost -> lost++
-                    is Fate.After -> held += Held(now + fate.nanos, arrivalOrder++, to, from, bytes)
-                    is Fate.Twice -> {
-                        duplicated++
-                        held += Held(now + fate.first, arrivalOrder++, to, from, bytes)
-                        held += Held(now + fate.second, arrivalOrder++, to, from, bytes.copyOf())
-                    }
-                }
+                val fate = impairment.of(index, from, to, length)
+                if (fate == Fate.Lost) lost++
+                if (fate is Fate.Twice) duplicated++
+                for ((delay, arriving) in fate.arrivals(bytes)) held += Held(now + delay, arrivalOrder++, to, from, arriving)
                 records.settle(i, RecordOutcome.Sent)
             }
             return SendResult.Took(records.count)

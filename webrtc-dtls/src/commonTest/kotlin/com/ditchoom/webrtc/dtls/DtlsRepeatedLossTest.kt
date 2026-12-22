@@ -53,10 +53,12 @@ class DtlsRepeatedLossTest {
         ) {
             if (to == To.Server) clientState = step.state else serverState = step.state
             if (step.records.isEmpty()) return
-            val size = step.records.size
+            // From its second repetition on, a client's second flight of DTLS 1.2 has the ClientHello before it.
+            val again = if (!dtls13 && to == To.Server && step.records.size == CLIENT_FLIGHT_12 + 1) 1 else 0
+            val size = step.records.size - again
             val attempt = (attempts[to to size] ?: 0) + 1
             attempts[to to size] = attempt
-            step.records.forEachIndexed { i, record -> if (!lost(Sent(to, size, i, attempt))) queue += to to record }
+            step.records.forEachIndexed { i, record -> if (i < again || !lost(Sent(to, size, i - again, attempt))) queue += to to record }
         }
 
         try {
@@ -173,7 +175,7 @@ class DtlsRepeatedLossTest {
     @Test
     fun waiting_records_are_given_back_in_every_ending() {
         if (!engineCryptoAvailable()) return
-        for (ending in listOf("closed", "failed", "established")) {
+        for (ending in listOf("closed", "refused", "established")) {
             val memory = LeakTrackingFactory()
             val client = DtlsEngine(DtlsConfig(bufferFactory = memory, random = Random(1)))
             val server = DtlsEngine(DtlsConfig(bufferFactory = BufferFactory.managed(), random = Random(2)))
@@ -190,16 +192,17 @@ class DtlsRepeatedLossTest {
                         step.records.forEach { it.freeIfNeeded() }
                     }
                 // A ServerHello that selects a cipher suite we never offered.
-                "failed" -> {
+                "refused" -> {
                     val wrong = flight.first()
                     wrong.setSuite()
-                    assertIs<DtlsState.Failed>(client.onDatagram(wrong, start).state)
+                    assertIs<DtlsState.Handshaking>(client.onDatagram(wrong, start).state)
+                    assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
                 }
             }
             client.close()
             server.close()
-            memory.assertNoLeaks("a handshake that $ending while records waited")
-            memory.assertPoolDrained("a handshake that $ending while records waited")
+            memory.assertNoLeaks("a handshake that is $ending while records waited")
+            memory.assertPoolDrained("a handshake that is $ending while records waited")
         }
     }
 

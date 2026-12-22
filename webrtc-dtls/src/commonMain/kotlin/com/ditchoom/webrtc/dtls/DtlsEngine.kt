@@ -13,6 +13,9 @@ import com.ditchoom.webrtc.dtls.handshake.Dtls12Handshake
 import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
 import com.ditchoom.webrtc.dtls.handshake.GateResult
+import com.ditchoom.webrtc.dtls.handshake.Refusal
+import com.ditchoom.webrtc.dtls.handshake.Trials
+import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -192,9 +195,14 @@ public class DtlsEngine private constructor(
     private sealed interface Stage {
         data object Created : Stage
 
-        /** A server before its peer's ClientHello, which decides the version. */
-        class AwaitingHello(
+        /**
+         * A server until its peer has proven its ClientHello, which decides the version. Each different one that came has a handshake of its own
+         * in [answers]; the last of them is the one the peer spoke for last, and only that one's flight is repeated.
+         */
+        class Answering(
             val gate: ClientHelloGate,
+            val answers: ArrayList<Answer> = ArrayList(1),
+            val trials: Trials = Trials(),
         ) : Stage
 
         class Running(
@@ -205,6 +213,11 @@ public class DtlsEngine private constructor(
             val state: DtlsState,
         ) : Stage
     }
+
+    private class Answer(
+        val hello: HandshakeMessage,
+        val fsm: DtlsHandshakeFsm,
+    )
 
     private var stage: Stage = Stage.Created
     private var closed = false
@@ -237,7 +250,7 @@ public class DtlsEngine private constructor(
             when (role) {
                 DtlsRole.Client -> newHandshake(config.enableDtls13, role).also { stage = Stage.Running(it) }.start(now)
                 DtlsRole.Server -> {
-                    stage = Stage.AwaitingHello(ClientHelloGate(config.bufferFactory))
+                    stage = Stage.Answering(ClientHelloGate(config.bufferFactory))
                     idle(DtlsState.Handshaking)
                 }
             }
@@ -259,7 +272,10 @@ public class DtlsEngine private constructor(
 
     private fun Stage.release() =
         when (this) {
-            is Stage.AwaitingHello -> gate.close()
+            is Stage.Answering -> {
+                gate.close()
+                for (answer in answers) answer.fsm.close()
+            }
             is Stage.Running -> fsm.close()
             Stage.Created, is Stage.Ended -> Unit
         }
@@ -273,30 +289,79 @@ public class DtlsEngine private constructor(
         return guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.onDatagram(record, now)
-                is Stage.AwaitingHello ->
-                    when (val hello = current.gate.offer(record)) {
-                        GateResult.Waiting -> idle(DtlsState.Handshaking)
-                        is GateResult.Opened -> onClientHello(current, hello, now)
-                    }
+                is Stage.Answering -> onDatagramOfUnproven(current, record, now)
                 is Stage.Ended -> idle(current.state)
                 Stage.Created -> idle(DtlsState.Handshaking)
             }
         }
     }
 
-    private fun onClientHello(
-        awaiting: Stage.AwaitingHello,
-        hello: GateResult.Opened,
+    private fun onDatagramOfUnproven(
+        current: Stage.Answering,
+        datagram: ReadBuffer,
+        now: Instant,
+    ): DtlsStep {
+        val records = mutableListOf<ReadBuffer>()
+        for (answer in current.answers) {
+            val step = answer.fsm.onDatagram(datagram, now)
+            records += step.records
+            if (answer.fsm.standing == DtlsHandshakeFsm.Standing.Proven) {
+                stage = Stage.Running(answer.fsm)
+                current.gate.close()
+                for (other in current.answers) if (other !== answer) other.fsm.close()
+                return DtlsStep(records, step.applicationData, step.state)
+            }
+        }
+        current.gate.offer(datagram) { result ->
+            when (result) {
+                is GateResult.Hello -> records += answer(current, result, now).records
+                is GateResult.HeardAgain ->
+                    current.answers.firstOrNull { it.hello === result.message }?.let {
+                        current.answers -= it
+                        current.answers += it
+                    }
+            }
+        }
+        return DtlsStep(records, emptyList(), DtlsState.Handshaking)
+    }
+
+    private fun answer(
+        current: Stage.Answering,
+        hello: GateResult.Hello,
         now: Instant,
     ): DtlsStep =
         try {
-            val fsm = newHandshake(useDtls13 = config.enableDtls13 && hello is GateResult.OffersDtls13, DtlsRole.Server)
-            stage = Stage.Running(fsm)
-            awaiting.gate.close()
+            val fsm = newHandshake(useDtls13 = config.enableDtls13 && hello is GateResult.OffersDtls13, DtlsRole.Server, current.trials)
+            val answer = Answer(hello.message, fsm).also { current.answers += it }
             fsm.start(now) // a server sends nothing here; it answers the hello
-            fsm.onDatagram(hello.record, now)
+            fsm.onDatagram(hello.record, now).also {
+                if (it.records.isEmpty()) { // refused: another answer that waits keeps its timer
+                    current.answers -= answer
+                    current.answers.add(0, answer)
+                }
+            }
         } finally {
             hello.record.freeIfNeeded()
+        }
+
+    /**
+     * What to report when the time for the handshake is over: why the peer's last message did not fit, or that nothing came. What a peer
+     * has not proven never ends a handshake, because it may be damaged, so this is where a peer that cannot be talked to shows.
+     */
+    public val whyUnfinished: DtlsFailureReason
+        get() {
+            val standing =
+                when (val current = stage) {
+                    is Stage.Running -> current.fsm.standing
+                    is Stage.Answering ->
+                        current.answers
+                            .lastOrNull()
+                            ?.fsm
+                            ?.standing
+                    Stage.Created, is Stage.Ended -> null
+                }
+            val refusal = (standing as? DtlsHandshakeFsm.Standing.Unproven)?.lastRefusal
+            return (refusal as? Refusal.Because)?.why ?: DtlsFailureReason.HandshakeTimeout
         }
 
     /** Fire an expired DTLS timer (retransmits the current flight). */
@@ -304,8 +369,13 @@ public class DtlsEngine private constructor(
         guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.onTimeout(now)
+                is Stage.Answering ->
+                    current.answers
+                        .lastOrNull()
+                        ?.fsm
+                        ?.onTimeout(now) ?: idle(DtlsState.Handshaking)
                 is Stage.Ended -> idle(current.state)
-                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+                Stage.Created -> idle(DtlsState.Handshaking)
             }
         }
 
@@ -318,7 +388,7 @@ public class DtlsEngine private constructor(
             when (val current = stage) {
                 is Stage.Running -> current.fsm.sealApplicationData(applicationData, now)
                 is Stage.Ended -> idle(current.state)
-                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+                Stage.Created, is Stage.Answering -> idle(DtlsState.Handshaking)
             }
         }
 
@@ -327,7 +397,7 @@ public class DtlsEngine private constructor(
         guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.beginClose(now)
-                Stage.Created, is Stage.AwaitingHello, is Stage.Ended -> {
+                Stage.Created, is Stage.Answering, is Stage.Ended -> {
                     current.release()
                     stage = Stage.Ended(DtlsState.Closed)
                     idle(DtlsState.Closed)
@@ -336,7 +406,16 @@ public class DtlsEngine private constructor(
         }
 
     /** Absolute epoch-micros at which [onTimeout] must next run, or null if no timer is armed. */
-    public fun nextDeadline(now: Instant): Instant? = (stage as? Stage.Running)?.fsm?.nextDeadline(now)
+    public fun nextDeadline(now: Instant): Instant? =
+        when (val current = stage) {
+            is Stage.Running -> current.fsm.nextDeadline(now)
+            is Stage.Answering ->
+                current.answers
+                    .lastOrNull()
+                    ?.fsm
+                    ?.nextDeadline(now)
+            Stage.Created, is Stage.Ended -> null
+        }
 
     /**
      * Export keying material once [DtlsState.Established] — the TLS exporter (RFC 5705 for DTLS 1.2,
@@ -365,10 +444,11 @@ public class DtlsEngine private constructor(
     private fun newHandshake(
         useDtls13: Boolean,
         role: DtlsRole,
+        trials: Trials = Trials(),
     ): DtlsHandshakeFsm =
         if (useDtls13) {
-            Dtls13Handshake(config, role, certificate)
+            Dtls13Handshake(config, role, certificate, trials)
         } else {
-            Dtls12Handshake(config, role, certificate)
+            Dtls12Handshake(config, role, certificate, trials)
         }
 }

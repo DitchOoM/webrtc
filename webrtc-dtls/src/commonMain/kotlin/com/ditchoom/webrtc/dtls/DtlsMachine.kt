@@ -55,6 +55,9 @@ public class DtlsMachine(
     public var state: DtlsState = DtlsState.Handshaking
         private set
 
+    /** What to report when the time for the handshake is over ([DtlsEngine.whyUnfinished]). */
+    public val whyUnfinished: DtlsFailureReason get() = engine.whyUnfinished
+
     private val toWire = ArrayDeque<ReadBuffer>()
     private val scratch: PlatformBuffer = bufferFactory.allocate(maxDatagramBytes.bytes, ByteOrder.BIG_ENDIAN)
     private val inner = SealingOutlet()

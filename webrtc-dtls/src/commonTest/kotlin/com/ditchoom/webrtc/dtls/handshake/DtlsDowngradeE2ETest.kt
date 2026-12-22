@@ -27,7 +27,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -70,10 +69,11 @@ class DtlsDowngradeE2ETest {
      */
     private enum class Attack { None, StripDtls13 }
 
-    /** The terminal state of each engine after a driven handshake. */
+    /** How each engine stands when both are established, or when the time for a handshake is over. */
     private class Outcome(
         val client: DtlsState,
         val server: DtlsState,
+        val whyClientIsUnfinished: DtlsFailureReason,
     )
 
     // ── the three proofs ─────────────────────────────────────────────────────────────────────────
@@ -89,10 +89,10 @@ class DtlsDowngradeE2ETest {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = true, seed = seed)
-            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: the 1.3 client must reject the downgrade, was ${o.client}")
+            assertIs<DtlsState.Handshaking>(o.client, "seed=$seed: the 1.3 client must not take the downgrade, was ${o.client}")
             assertEquals(
                 DtlsFailureReason.DowngradeDetected,
-                client.reason,
+                o.whyClientIsUnfinished,
                 "seed=$seed: a 1.2 ServerHello carrying the RFC 8446 §4.1.3 sentinel is a detected downgrade, not a plain failure",
             )
         }
@@ -129,10 +129,10 @@ class DtlsDowngradeE2ETest {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = false, seed = seed)
-            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: a downgraded handshake still fails, was ${o.client}")
+            assertIs<DtlsState.Handshaking>(o.client, "seed=$seed: a downgraded handshake is not established, was ${o.client}")
             assertEquals(
                 DtlsFailureReason.HandshakeFailure,
-                client.reason,
+                o.whyClientIsUnfinished,
                 "seed=$seed: a sentinel-free 1.2 ServerHello is a plain failure — only the sentinel makes it a detected downgrade",
             )
         }
@@ -170,6 +170,8 @@ class DtlsDowngradeE2ETest {
             toServer(client.start(DtlsRole.Client, now).records)
             server.start(DtlsRole.Server, now) // the server emits nothing until the ClientHello arrives
 
+            fun outcome() = Outcome(clientState, serverState, client.whyUnfinished)
+
             var guard = 0
             while (true) {
                 check(guard++ < 500) { "downgrade drive loop did not converge (client=$clientState server=$serverState)" }
@@ -186,17 +188,14 @@ class DtlsDowngradeE2ETest {
                     toServer(step.records)
                     delivered = true
                 }
-                if (clientState is DtlsState.Failed || serverState is DtlsState.Failed) return Outcome(clientState, serverState)
-                if (clientState is DtlsState.Established && serverState is DtlsState.Established) return Outcome(clientState, serverState)
+                if (clientState is DtlsState.Established && serverState is DtlsState.Established) return outcome()
                 if (delivered) continue // exchange everything within this instant before advancing the clock
 
                 val next =
                     listOfNotNull(client.nextDeadline(now), server.nextDeadline(now)).minOrNull()
-                        ?: return Outcome(clientState, serverState) // no timer armed and not both-established → done (or wedged)
+                        ?: return outcome() // no timer armed and not both-established → done (or wedged)
                 now = next
-                check(
-                    now - epoch <= 60.seconds,
-                ) { "downgrade drive loop exceeded its virtual budget (client=$clientState server=$serverState)" }
+                if (now - epoch > DtlsConfig().handshakeTimeout) return outcome()
                 if (client.nextDeadline(now)?.let { it <= now } == true) toServer(client.onTimeout(now).records)
                 if (server.nextDeadline(now)?.let { it <= now } == true) for (r in server.onTimeout(now).records) toClient.addLast(r)
             }

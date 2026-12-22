@@ -54,6 +54,19 @@ internal interface DtlsHandshakeFsm {
         length: Int,
     ): ReadBuffer?
 
+    /** How sure this handshake is of its peer. */
+    val standing: Standing
+
+    sealed interface Standing {
+        /** All that came was clear text, so it may be damaged or somebody else's. [lastRefusal] is why the last message did not fit. */
+        class Unproven(
+            val lastRefusal: Refusal,
+        ) : Standing
+
+        /** The peer has proven what it said, or it is over. */
+        data object Proven : Standing
+    }
+
     /** Free key material held by the handshake. Idempotent. */
     fun close()
 }

@@ -291,10 +291,20 @@ class DatagramAcceptanceTest {
         assertEquals(emptyList(), early)
     }
 
+    /** What a peer has not proven ends nothing: the endpoint goes on waiting, and knows what to report if nothing better comes. */
+    private fun assertRefused(
+        engine: DtlsEngine,
+        state: DtlsState,
+        message: String,
+    ) {
+        assertIs<DtlsState.Handshaking>(state, message)
+        assertEquals(DtlsFailureReason.HandshakeFailure, engine.whyUnfinished, message)
+    }
+
     // ── invalid key shares ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun an_invalid_key_share_is_a_typed_failure() {
+    fun an_invalid_key_share_is_refused_with_its_reason() {
         if (!engineCryptoAvailable()) return
         val identity = SelfSignedCertificate.generate(managed, Random(9))
         val offCurve = bytes(4, *IntArray(64) { 1 })
@@ -303,19 +313,19 @@ class DatagramAcceptanceTest {
             DtlsEngine(config(dtls13 = true, seed = 2)).using { server ->
                 server.start(DtlsRole.Server, now)
                 val state = server.onDatagram(ScriptedPeer13(DtlsRole.Client, identity).clientHello(point), now).state
-                assertIs<DtlsState.Failed>(state, "1.3 server, point of $size bytes")
+                assertRefused(server, state, "1.3 server, point of $size bytes")
             }
             DtlsEngine(config(dtls13 = true, seed = 2)).using { client ->
                 val peer = ScriptedPeer13(DtlsRole.Server, identity)
                 peer.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
-                assertIs<DtlsState.Failed>(client.onDatagram(peer.serverHello(point), now).state, "1.3 client, point of $size bytes")
+                assertRefused(client, client.onDatagram(peer.serverHello(point), now).state, "1.3 client, point of $size bytes")
             }
             DtlsEngine(config(dtls13 = false, seed = 2)).using { server ->
                 val peer = ScriptedPeer12(DtlsRole.Client, identity)
                 server.start(DtlsRole.Server, now)
                 peer.receiveServerFlight(server.onDatagram(peer.clientHello(), now).records)
                 server.onDatagram(peer.certificate(), now)
-                assertIs<DtlsState.Failed>(server.onDatagram(peer.clientKeyExchange(point), now).state, "1.2 server, point of $size bytes")
+                assertRefused(server, server.onDatagram(peer.clientKeyExchange(point), now).state, "1.2 server, point of $size bytes")
             }
         }
     }
@@ -420,23 +430,29 @@ class DatagramAcceptanceTest {
         }
 
     /**
-     * The server sends no cookie, so it answers the first complete, well-formed ClientHello. A later one repeats its message
-     * number and is not answered. The ICE driver decides which addresses may send one at all.
+     * The first hello may have been damaged on the way, so a server answers each different one, up to four, and the peer proves which it sent.
+     * The ICE driver decides which addresses may send one at all.
      */
     @Test
-    fun the_first_well_formed_client_hello_is_the_one_a_server_answers() =
+    fun a_server_answers_each_different_client_hello_up_to_a_limit() =
         bothVersions { dtls13 ->
             val other = SelfSignedCertificate.generate(managed, Random(9))
             val first =
                 if (dtls13) ScriptedPeer13(DtlsRole.Client, other).clientHello() else ScriptedPeer12(DtlsRole.Client, other).clientHello()
-            val client = DtlsEngine(config(dtls13, 1))
             DtlsEngine(config(dtls13, 2)).using { server ->
                 server.start(DtlsRole.Server, now)
-                assertTrue(server.onDatagram(first, now).records.isNotEmpty(), "answered")
-                val late = client.start(DtlsRole.Client, now).records.map { server.onDatagram(it, now) }
-                assertTrue(late.all { it.records.isEmpty() && it.state is DtlsState.Handshaking }, "the later one is not")
+                assertTrue(server.onDatagram(first.slice(), now).records.isNotEmpty(), "answered")
+                assertTrue(server.onDatagram(first.slice(), now).records.isEmpty(), "the same again waits for the timer")
+                val answered =
+                    (10..19).count { seed ->
+                        val client = DtlsEngine(config(dtls13, seed))
+                        val steps = client.start(DtlsRole.Client, now).records.map { server.onDatagram(it, now) }
+                        client.close()
+                        assertTrue(steps.all { it.state is DtlsState.Handshaking })
+                        steps.any { it.records.isNotEmpty() }
+                    }
+                assertEquals(3, answered, "with the first one four")
             }
-            client.close()
         }
 
     /** The browser case: a ClientHello with a post-quantum key share does not fit one datagram. */
@@ -478,6 +494,41 @@ class DatagramAcceptanceTest {
             assertEquals(identity.fingerprint, state.peerFingerprint)
         }
     }
+
+    /** Hellos that all look right and differ in one byte of the random, a thousand of them: a server's answers, a client's memory. */
+    @Test
+    fun a_flood_of_different_hellos_costs_a_fixed_amount() =
+        bothVersions { dtls13 ->
+            fun variants(hello: ReadBuffer) =
+                (0 until 1000).map { i ->
+                    val bytes = hello.toList().toMutableList()
+                    bytes[13 + 12 + 2] = i.toByte() // the random
+                    bytes[13 + 12 + 3] = (i shr 8).toByte()
+                    buffer(bytes)
+                }
+            val client = DtlsEngine(config(dtls13, 1))
+            val hello = client.start(DtlsRole.Client, now).records.single()
+            val memory = AllocationMeter(managed)
+            DtlsEngine(config(dtls13, 2, memory)).using { server ->
+                server.start(DtlsRole.Server, now)
+                val flight = server.onDatagram(hello.slice(), now).records.size
+                val sent = variants(hello).sumOf { server.onDatagram(it, now).records.size }
+                assertTrue(sent <= 3 * flight, "1.3=$dtls13: $sent records in answer, a flight has $flight")
+                val due = checkNotNull(server.nextDeadline(now))
+                assertEquals(flight, server.onTimeout(due).records.size, "only one flight is repeated")
+            }
+            client.close()
+            assertTrue(memory.total < 2_000_000, "1.3=$dtls13: the server allocated ${memory.total} bytes")
+            DtlsEngine(config(dtls13, 2)).using { server ->
+                val mine = AllocationMeter(managed)
+                DtlsEngine(config(dtls13, 1, mine)).using { other ->
+                    server.start(DtlsRole.Server, now)
+                    val serverHello = server.onDatagram(other.start(DtlsRole.Client, now).records.single(), now).records.first()
+                    for (variant in variants(serverHello)) assertIs<DtlsState.Handshaking>(other.onDatagram(variant, now).state)
+                    assertTrue(mine.total < 1_000_000, "1.3=$dtls13: the client allocated ${mine.total} bytes")
+                }
+            }
+        }
 
     private fun fragmented(
         datagram: ReadBuffer,

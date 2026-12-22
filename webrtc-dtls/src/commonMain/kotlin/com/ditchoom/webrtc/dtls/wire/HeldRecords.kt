@@ -9,8 +9,8 @@ import com.ditchoom.buffer.freeIfNeeded
 
 /**
  * Copies of records that came before the keys that open them (RFC 9147 section 4.2.1 allows to keep them), so that a flight
- * whose first message is late does not have to be sent again as a whole. Nobody has authenticated these bytes. They
- * have their own limit beside the one of [ReassemblyLimits]: together an unproven peer can make us hold at most 96 KiB. Once
+ * whose first message is late does not have to be sent again as a whole. Nobody has authenticated these bytes, so they
+ * have a limit of their own beside the one of [ClearTextMessages]. Once
  * [maxBytes] are held, further records are dropped and never replace a held one, so a late flood costs the peer nothing, and
  * an early one costs it only the repetition it needed anyway.
  */
@@ -41,18 +41,24 @@ internal class HeldRecords(
         bytes += size
     }
 
-    /** Hand every held record to [open], oldest first, and free it. */
-    fun release(open: (ReadBuffer) -> Unit) {
-        while (records.isNotEmpty()) {
+    /** Hand every held record to [open], oldest first. What it can use is freed, the rest stays. */
+    fun retry(open: (ReadBuffer) -> Boolean) {
+        var untried = records.size
+        while (untried-- > 0 && records.isNotEmpty()) { // [open] may end the handshake, which empties this
             val record = records.removeFirst()
-            bytes -= record.remaining()
+            var used = true
             try {
-                open(record)
+                used = open(record)
             } finally {
-                record.freeIfNeeded()
+                if (used) {
+                    bytes -= record.remaining()
+                    record.freeIfNeeded()
+                } else {
+                    records += record
+                }
             }
         }
     }
 
-    fun close() = release {}
+    fun close() = retry { true }
 }

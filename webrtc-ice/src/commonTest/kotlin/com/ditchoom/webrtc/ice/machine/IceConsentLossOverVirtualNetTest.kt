@@ -4,12 +4,12 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
-import com.ditchoom.datagramsim.CountingBufferFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

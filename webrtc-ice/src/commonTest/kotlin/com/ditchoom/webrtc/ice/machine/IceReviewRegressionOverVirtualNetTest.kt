@@ -4,11 +4,13 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
+import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
@@ -17,23 +19,19 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
-import com.ditchoom.datagramsim.MS
-import com.ditchoom.datagramsim.run
-import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.ice.ComponentId
 import com.ditchoom.webrtc.ice.Foundation
-import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceAttributes
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceCredentials
 import com.ditchoom.webrtc.ice.IceFailureReason
-import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePassword
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.IceTransport
@@ -103,7 +101,12 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         alice.machine.addRemoteCandidate(IceCandidate.host(b))
         bob.machine.addRemoteCandidate(IceCandidate.host(a))
         val w = World(net, alice, bob)
-        assertTrue(w.run { w.bothConnected() && alice.selected != null && bob.selected != null }, "alice ${alice.machine.state} bob ${bob.machine.state}")
+        assertTrue(
+            w.run {
+                w.bothConnected() && alice.selected != null && bob.selected != null
+            },
+            "alice ${alice.machine.state} bob ${bob.machine.state}",
+        )
         assertNotEquals(alice.agent.role, bob.agent.role, "exactly one agent ends up controlling")
         assertEquals(alice.selected!!.local.base, bob.selected!!.remote.address)
         assertEquals(alice.selected!!.remote.address, bob.selected!!.local.base)
@@ -137,10 +140,24 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         // Remote credentials and a cross-family remote candidate (our v4 end against a v6 one): they never pair (RFC 8445 section 6.1.2.2),
         // the checklist stays empty and the agent must fail with the typed reason.
         val net = VirtualDatagramNet(factory)
-        val alice = peer(net, IceRole.Controlling, 1, listOf(v4(0, 1, 4000)), upperA, upperB, IceConfig(bufferFactory = factory, establishmentTimeout = 5.seconds))
+        val alice =
+            peer(
+                net,
+                IceRole.Controlling,
+                1,
+                listOf(v4(0, 1, 4000)),
+                upperA,
+                upperB,
+                IceConfig(bufferFactory = factory, establishmentTimeout = 5.seconds),
+            )
         alice.machine.setRemoteCredentials(IceCredentials.random(Random(99)))
         alice.machine.addRemoteCandidate(ipv6Candidate())
-        assertTrue(net.run(listOf(alice.host), limit = Nanos(60_000 * MS)) { alice.machine.state is IceConnectionState.Failed }, "${alice.machine.state}")
+        assertTrue(
+            net.run(listOf(alice.host), limit = Nanos(60_000 * MS)) {
+                alice.machine.state is IceConnectionState.Failed
+            },
+            "${alice.machine.state}",
+        )
         assertEquals(IceConnectionState.Failed(IceFailureReason.NoCandidatePairs), alice.machine.state)
     }
 
@@ -151,15 +168,25 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         val net = VirtualDatagramNet(factory)
         val a = v4(0, 1, 4000)
         val b = v4(0, 2, 5000)
-        val alice = peer(net, IceRole.Controlling, 1, listOf(a), upperA, upperB, IceConfig(bufferFactory = factory, establishmentTimeout = 8.seconds))
+        val alice =
+            peer(
+                net,
+                IceRole.Controlling,
+                1,
+                listOf(a),
+                upperA,
+                upperB,
+                IceConfig(bufferFactory = factory, establishmentTimeout = 8.seconds),
+            )
         val scripted = DropNominationPeer(b.toPeerKey(), "peerpass")
         val peerHost = DatagramHost(scripted, factory)
         peerHost.add(b.toPeerKey(), net.link(b.toPeerKey()))
         alice.machine.setRemoteCredentials(IceCredentials(Ufrag("peer"), IcePassword("peerpass")))
         alice.machine.addRemoteCandidate(IceCandidate.host(b))
-        val ended = net.run(listOf(alice.host, peerHost), limit = Nanos(120_000 * MS)) {
-            alice.machine.state.let { it is IceConnectionState.Failed || it is IceConnectionState.Completed }
-        }
+        val ended =
+            net.run(listOf(alice.host, peerHost), limit = Nanos(120_000 * MS)) {
+                alice.machine.state.let { it is IceConnectionState.Failed || it is IceConnectionState.Completed }
+            }
         assertTrue(ended, "the agent reaches a terminal state instead of hanging on an un-completable nomination: ${alice.machine.state}")
     }
 

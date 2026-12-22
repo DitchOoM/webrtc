@@ -5,10 +5,7 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 /**
  * [IceDataPath] / [DataCarrier] / [IcePath.carrier] / [IceCandidate.localSocket] — the seam an upper

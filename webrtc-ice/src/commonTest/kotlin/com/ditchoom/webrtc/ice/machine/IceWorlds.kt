@@ -9,12 +9,7 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
-import com.ditchoom.io.datagram.DatagramLink
-import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.DatagramSlots
 import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.io.datagram.SendRecords
-import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -22,7 +17,6 @@ import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
-import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
@@ -30,10 +24,6 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
 
 /** The two-agent worlds the ICE machine tests share: hosts of links on one virtual net, both sides knowing everything from the start. */
 open class IceWorlds {

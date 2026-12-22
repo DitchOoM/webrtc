@@ -6,6 +6,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.bytes
+import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.datagramsim.LeakTrackingFactory
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.run
@@ -18,7 +19,6 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.ReflexiveAnswer
 import com.ditchoom.webrtc.ice.ReflexiveMachine
-import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
@@ -38,7 +38,9 @@ class IceBufferLifecycleOverVirtualNetTest : IceWorlds() {
 
     private fun World.connect() = assertTrue(run { bothConnected() }, "alice ${alice.machine.state} bob ${bob.machine.state}")
 
-    private fun live(w: World) = w.alice.machine.state.let { it is IceConnectionState.Connected || it is IceConnectionState.Completed }
+    private fun live(w: World) =
+        w.alice.machine.state
+            .let { it is IceConnectionState.Connected || it is IceConnectionState.Completed }
 
     @Test
     fun theInjectedBufferFactoryIsUsedForTheAgentsDatagrams() {

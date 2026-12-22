@@ -65,7 +65,9 @@ public sealed interface TurnFailure {
     /** The server answered the Allocate with [error] (after the long-term credential exchange). */
     public class Rejected(
         public val error: StunErrorCode,
-    ) : TurnFailure
+    ) : TurnFailure {
+        override fun toString(): String = "Rejected(${error.code} ${error.reason})"
+    }
 
     /** Nothing answered the Allocate after every retransmission. */
     public data object NoResponse : TurnFailure
@@ -76,7 +78,9 @@ public sealed interface TurnFailure {
     /** A Refresh the server answered with an error: the allocation is gone (RFC 8656 section 8). */
     public class Gone(
         public val error: StunErrorCode,
-    ) : TurnFailure
+    ) : TurnFailure {
+        override fun toString(): String = "Gone(${error.code} ${error.reason})"
+    }
 
     /** The local end the allocation used is gone. */
     public data object LinkLost : TurnFailure

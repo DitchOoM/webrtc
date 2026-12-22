@@ -7,6 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -53,6 +54,8 @@ class SessionSeamOwnershipTest {
             val aliceSctp = LeakTrackingFactory()
             val bobIce = LeakTrackingFactory()
             val bobSctp = LeakTrackingFactory()
+            val aliceDtls = LeakTrackingFactory()
+            val bobDtls = LeakTrackingFactory()
 
             val net = testNet()
 
@@ -61,6 +64,7 @@ class SessionSeamOwnershipTest {
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.1", 4000),
+                    dtls = PureKotlinDtls(DtlsConfig(bufferFactory = aliceDtls)),
                     config =
                         PeerConnectionConfig(
                             iceConfig = IceConfig(bufferFactory = aliceIce),
@@ -72,6 +76,7 @@ class SessionSeamOwnershipTest {
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.2", 5000),
+                    dtls = PureKotlinDtls(DtlsConfig(bufferFactory = bobDtls)),
                     config =
                         PeerConnectionConfig(
                             iceConfig = IceConfig(bufferFactory = bobIce),
@@ -113,6 +118,10 @@ class SessionSeamOwnershipTest {
             aliceIce.assertNoLeaks("alice's ICE seam")
             aliceIce.assertPoolDrained("alice's ICE seam")
             bobIce.assertPoolDrained("bob's ICE seam")
+            for (records in listOf(aliceDtls, bobDtls)) {
+                records.assertNoLeaks("the DTLS seam")
+                records.assertPoolDrained("the DTLS seam")
+            }
             // The SCTP seam is a gate now too. It used to record **15 of 15** chunks still referenced here
             // and assert only that the gap was open, because `SctpOutput.Transmit` could not say which of
             // two owners a packet belonged to — a control packet is the driver's, a DATA packet is the

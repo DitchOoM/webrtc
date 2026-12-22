@@ -6,8 +6,9 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.readText
-import com.ditchoom.buffer.flow.Connection
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionState
 import com.ditchoom.webrtc.SelectedPath
@@ -1384,7 +1385,7 @@ internal fun patternBuffer(
     size: Int,
     seed: Int,
 ): ReadBuffer {
-    val buffer = BufferFactory.Default.allocate(size, ByteOrder.BIG_ENDIAN)
+    val buffer = BufferFactory.Default.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
     var state = seed
     repeat(size) {
         state = state * LCG_MULTIPLIER + LCG_INCREMENT

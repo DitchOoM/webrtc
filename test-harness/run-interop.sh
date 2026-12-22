@@ -703,9 +703,9 @@ collect_diagnostics() {
     # Resolved topology — the fully-substituted compose model + the harness-relevant env, pinning the ACTIVE
     # family / addresses / overlays / profiles that produced this failure.
     docker compose config > "$dir/compose.resolved.yml" 2>/dev/null || true
-    env | grep -E '^(IP_FAMILY|COMPOSE_|NAT_|PEER_|SEED_|SESSION|ICE_POLICY|WEBRTC_|.*_IP6?)=' | sort > "$dir/env.txt" 2>/dev/null || true
+    env | grep -E '^(IP_FAMILY|COMPOSE_|NAT_|PEER_|SESSION|ICE_POLICY|WEBRTC_|.*_IP6?)=' | sort > "$dir/env.txt" 2>/dev/null || true
 
-    # MANIFEST — the human index + the replay coordinates (family, seeds, the offerer's selected pair).
+    # MANIFEST — the human index + the replay coordinates (family, the offerer's selected pair).
     {
         echo "scenario=$name"
         echo "family=${IP_FAMILY}"
@@ -713,7 +713,6 @@ collect_diagnostics() {
         echo "policy=${policy:-?}  topo=${topo:-?}  netem=${netem:-?}"
         echo "offerer=${a_service:-peer_a}  rc_a=${rc_a:-n/a}"
         echo "answerer=${b_service:-peer_b}  rc_b=${rc_b:-n/a}"
-        echo "SEED_A=${SEED_A:-<peer default>}  SEED_B=${SEED_B:-<peer default>}"
         echo "--- offerer selected ICE pair(s) ---"
         # Prefer the single captured offerer log ($a_log, visible by dynamic scope) over a fresh
         # `docker compose logs` read — same anti-truncation reasoning as the relay assertion. Unset only for
@@ -739,14 +738,6 @@ run_scenario() {
     # the peer enforces phases (exits non-zero on a failed one) on exactly the lanes we promote.
     export PEER_SEMANTICS_REQUIRED
     PEER_SEMANTICS_REQUIRED=$(semantics_gate_for "$name")
-
-    # DISTINCT per-lane, per-role seeds (scenario+family+role → a stable u32 via cksum) so no two lanes and
-    # neither peer share entropy. Our peers read WEBRTC_SEED (=SEED_A offerer / SEED_B answerer, wired in
-    # compose); it drives EVERY entropy source (ICE/DTLS/SCTP), so a logged seed reproduces exactly this
-    # lane's flow as a seeded vnet fixture. The independent-stack answerers (pion/browsers) ignore it.
-    export SEED_A SEED_B
-    SEED_A=$(printf '%s' "${name}-${IP_FAMILY}-a" | cksum | cut -d' ' -f1)
-    SEED_B=$(printf '%s' "${name}-${IP_FAMILY}-b" | cksum | cut -d' ' -f1)
 
     # firewall-relay6 (v6/dual only): the routed-v6 firewall — not policy — forces relay DISCOVERY. Tell the
     # NATs to drop WAN→LAN except from coturn (nat-setup.sh V6_FORCE_RELAY), and assert the selected pair is
@@ -1065,10 +1056,6 @@ run_mdns_scenario() {
     # Reset any TURN lifecycle directives a previous lane exported — this runner sets none of its own,
     # and a leftover `user-quota` would refuse this lane's relay for reasons it knows nothing about.
     turn_lifecycle_env "$name"
-    # Distinct per-lane seeds (see run_scenario). The browser answerer ignores WEBRTC_SEED.
-    export SEED_A SEED_B
-    SEED_A=$(printf '%s' "${name}-${IP_FAMILY}-a" | cksum | cut -d' ' -f1)
-    SEED_B=$(printf '%s' "${name}-${IP_FAMILY}-b" | cksum | cut -d' ' -f1)
 
     # Layer the mdns overlay onto the family base for THIS scenario's compose calls, then restore so a later
     # scenario in the same run is unaffected. topo/a_service/b_service are locals collect_diagnostics reads.

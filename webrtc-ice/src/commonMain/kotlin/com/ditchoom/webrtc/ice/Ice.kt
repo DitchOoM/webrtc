@@ -87,12 +87,12 @@ public sealed interface CandidateDiscardReason {
  * `when` over this with no `else`; adding a reason is a compile error at every call site until handled.
  */
 public sealed interface IceFailureReason {
-    public object NoCandidatePairs : IceFailureReason
+    public data object NoCandidatePairs : IceFailureReason
 
     /** This side has no local candidate and none is coming: nothing could be opened, or everything that was is gone. */
-    public object NoLocalCandidates : IceFailureReason
+    public data object NoLocalCandidates : IceFailureReason
 
-    public object ConsentExpired : IceFailureReason
+    public data object ConsentExpired : IceFailureReason
 
     public data class AllPairsFailed(
         val pairsTried: Int,

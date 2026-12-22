@@ -44,6 +44,94 @@ import kotlin.time.Instant
 class DtlsOpensslDifferentialJvmTest {
     private val factory: BufferFactory = BufferFactory.managed()
 
+    /**
+     * The other role: our client, as an application has it (1.3 and 1.2 offered) and with 1.2 alone, against a server that has only 1.2. With
+     * `-listen` that asks for a cookie first (RFC 6347 section 4.2.1).
+     */
+    @Test
+    fun our_client_completes_a_dtls12_handshake_with_openssl_s_server() {
+        if (!opensslAvailable()) {
+            println("[skip] openssl not on PATH: DTLS openssl differential not run")
+            return
+        }
+        val work =
+            File.createTempFile("dtls-openssl", "").apply {
+                delete()
+                mkdirs()
+            }
+        try {
+            val cert = File(work, "server-cert.pem")
+            val key = File(work, "server-key.pem")
+            generateEcdsaCert(cert, key)
+            for (dtls13 in listOf(true, false)) {
+                for (group in if (dtls13) listOf("X25519:P-256", "P-256") else listOf("P-256")) {
+                    for (asksForACookie in listOf(false, true)) {
+                        val what = "1.3 offered: $dtls13, $group, cookie: $asksForACookie"
+                        ourClientMeets(cert, key, dtls13, group, asksForACookie, what)
+                    }
+                }
+            }
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    private fun ourClientMeets(
+        cert: File,
+        key: File,
+        dtls13: Boolean,
+        group: String,
+        asksForACookie: Boolean,
+        what: String,
+    ) {
+        val port = DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val command =
+            listOf("openssl", "s_server", "-dtls1_2", "-4", "-accept", "127.0.0.1:$port", "-cert", cert.path, "-key", key.path) +
+                listOf("-Verify", "1", "-groups", group) + if (asksForACookie) listOf("-listen") else emptyList()
+        val proc = ProcessBuilder(command).redirectErrorStream(true).start()
+        val said = ConcurrentLinkedQueue<String>()
+        Thread { runCatching { proc.inputStream.bufferedReader().forEachLine { said.add(it) } } }.apply { isDaemon = true }.start()
+        val client = DtlsEngine(DtlsConfig(bufferFactory = factory, enableDtls13 = dtls13))
+        val t0 = System.nanoTime()
+
+        fun now(): Instant = Instant.fromEpochSeconds(0) + (System.nanoTime() - t0).nanoseconds
+        try {
+            DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { socket ->
+                socket.soTimeout = POLL_MILLIS
+                val peer = java.net.InetSocketAddress("127.0.0.1", port)
+                var datagrams = 0
+                var state: DtlsState = DtlsState.Handshaking
+                // It listens soon after it is started; a hello before that is lost and repeated.
+                sendAll(socket, client.start(DtlsRole.Client, now()).records, peer)
+                val end = System.nanoTime() + HANDSHAKE_TIMEOUT_NANOS
+                while (state !is DtlsState.Established && System.nanoTime() < end) {
+                    val inbound = runCatching { receive(socket) }.getOrNull()
+                    if (inbound != null) datagrams++
+                    val due = client.nextDeadline(now())?.let { it <= now() } == true
+                    val step =
+                        when {
+                            inbound != null -> client.onDatagram(toBuffer(inbound.data, inbound.length), now())
+                            due -> client.onTimeout(now())
+                            else -> continue
+                        }
+                    sendAll(socket, step.records, peer)
+                    state = step.state
+                }
+                val established = assertIs<DtlsState.Established>(state, "$what, $datagrams datagrams: $said")
+                assertEquals(DtlsVersion.Dtls12, established.negotiatedVersion, what)
+                assertEquals(sha256FingerprintOf(cert), established.peerFingerprint.sha256Hex, what)
+                val line = "to-openssl-$port"
+                sendAll(socket, client.send(toBuffer("$line\n".toByteArray(), line.length + 1), now()).records, peer)
+                val heardUntil = System.nanoTime() + APPDATA_TIMEOUT_NANOS
+                while (said.none { line in it } && System.nanoTime() < heardUntil) Thread.sleep(POLL_MILLIS.toLong())
+                assertTrue(said.any { line in it }, "$what: $said")
+            }
+        } finally {
+            client.close()
+            proc.destroyForcibly()
+        }
+    }
+
     @Test
     fun our_server_completes_a_handshake_and_exchanges_data_with_openssl_s_client() {
         if (!opensslAvailable()) {

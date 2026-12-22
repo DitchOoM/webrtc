@@ -8,9 +8,11 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.crypto.secureRandom
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.handshake.Answers
+import com.ditchoom.webrtc.dtls.handshake.ClearTextNumbers
 import com.ditchoom.webrtc.dtls.handshake.Dtls12Handshake
 import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
+import com.ditchoom.webrtc.dtls.handshake.EitherVersion
 import com.ditchoom.webrtc.dtls.handshake.Refusal
 import com.ditchoom.webrtc.dtls.handshake.Trials
 import com.ditchoom.webrtc.dtls.handshake.lastRefusal
@@ -26,14 +28,9 @@ public enum class DtlsVersion { Dtls12, Dtls13, Unknown }
 
 /**
  * The (EC)DHE key-exchange group a **DTLS 1.3** client offers (RFC 8446 §4.2.7 / RFC 7748 / 8422).
- * [X25519] is the default because it is what both browser engines offer first for WebRTC — matching it
- * keeps the common path a single round trip. [Secp256r1] (NIST P-256) is the interop breadth fallback.
- *
- * The client offers **exactly one** group — this same value in both `supported_groups` and its single
- * `key_share` — so a 1.3 server can only ever select it and never needs a HelloRetryRequest. A 1.3
- * **server** ignores this field entirely: it adopts whichever supported group the peer key-shared. This
- * affects **only** the DTLS 1.3 path; DTLS 1.2 is P-256-only (its `ServerKeyExchange` is fixed to
- * secp256r1, which is what browsers use for 1.2).
+ * The client sends a share for this one and names the others it can do, so a server may ask for another one (HelloRetryRequest). A **server**
+ * prefers it as well and takes any group the peer has a share for. In DTLS 1.2 the server chooses: ours takes P-256, and our client follows
+ * whichever of the two it is offered.
  */
 @InternalDtlsApi
 public enum class KeyExchangeGroup { X25519, Secp256r1 }
@@ -66,11 +63,8 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   free after the step, and `DtlsRecordSeamOwnershipTest` gates that at zero outstanding chunks for both
  *   negotiated versions. webrtc#125 ends when `buffer` gives that target a GC-managed native buffer,
  *   after which [networkBuffer] picks `Default` back up on its own.
- * @param enableDtls13 negotiate up to DTLS 1.3; min always stays 1.2 (§11.3). **On by default**: both
- *   major browser engines now ship DTLS 1.3 for WebRTC (Firefox in Release, Chrome/BoringSSL on by
- *   default since the libwebrtc flip in 2025), and BoringSSL itself defaults to it. Version negotiation
- *   falls back to 1.2 for peers that lack 1.3 — notably Pion, whose released v3 is still 1.2-only. Set
- *   this false to pin 1.2 (e.g. to reproduce a 1.2-only interop lane).
+ * @param enableDtls13 whether we offer DTLS 1.3 beside 1.2, and choose it when the peer offers it. A peer that has only 1.2 gets that, in either
+ *   role. The interop lanes measure what each peer comes to with us (`dtls_of_peer` in `test-harness/run-interop.sh`).
  * @param keyExchangeGroup the (EC)DHE group a **DTLS 1.3 client** offers — [KeyExchangeGroup.X25519] by
  *   default, matching what browsers offer first. The client lists only this group (in both
  *   `supported_groups` and its single `key_share`), so the server never HelloRetryRequests. A 1.3 server
@@ -152,9 +146,8 @@ public class DtlsStep(
  *
  * This is a **pure-Kotlin** implementation: a single `commonMain` class over buffer-crypto's
  * primitives, running on every non-browser target (JVM/Android/Apple/Linux) with no native dependency.
- * It negotiates **DTLS 1.3** (`TLS_AES_128_GCM_SHA256`, RFC 9147) by default and falls back to **DTLS 1.2**
- * (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`) — a client picks its version FSM from
- * [DtlsConfig.enableDtls13], a server selects by peeking the peer's ClientHello `supported_versions`.
+ * It offers **DTLS 1.3** (`TLS_AES_128_GCM_SHA256`, RFC 9147) and **DTLS 1.2** (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`). A client goes on in
+ * the one the server's first answer is in, a server in the best one the ClientHello offers.
  * Browsers never construct it — there `webRtc()` delegates to the platform
  * `RTCPeerConnection`. The BoringSSL backend that seeded this seam now lives only in `linuxTest` as a
  * differential-testing oracle (proving byte-level interop in both DTLS 1.2 and 1.3).
@@ -224,7 +217,7 @@ public class DtlsEngine private constructor(
 
     /**
      * Adopt [role] (from the negotiated `a=setup`) and begin the handshake. A [DtlsRole.Client] sends the
-     * ClientHello immediately (its version FSM chosen from [DtlsConfig.enableDtls13]) and this returns its
+     * ClientHello immediately, which offers what [DtlsConfig.enableDtls13] says, and this returns its
      * first flight. A [DtlsRole.Server] defers: it selects 1.3 or 1.2 by the peer's ClientHello
      * `supported_versions` once a whole one has arrived (real version negotiation), so this returns no records.
      * Call exactly once, before any [onDatagram].
@@ -236,7 +229,7 @@ public class DtlsEngine private constructor(
         check(stage == Stage.Created) { "DtlsEngine.start(role, now) called twice" }
         return guarded {
             when (role) {
-                DtlsRole.Client -> newHandshake(config.enableDtls13, role).also { stage = Stage.Running(it) }.start(now)
+                DtlsRole.Client -> newClient().also { stage = Stage.Running(it) }.start(now)
                 DtlsRole.Server -> {
                     stage =
                         Stage.Answering(
@@ -414,6 +407,18 @@ public class DtlsEngine private constructor(
     /** Whose certificate is taken from now on, also in a handshake that has begun. One that has completed is the caller's to compare. */
     public fun expect(peer: ExpectedPeer) {
         expected = peer
+    }
+
+    /** One that offers what [DtlsConfig.enableDtls13] says, and goes on in the version that the server chooses. */
+    private fun newClient(): DtlsHandshakeFsm {
+        if (!config.enableDtls13) return newHandshake(useDtls13 = false, DtlsRole.Client)
+        val trials = Trials()
+        val numbers = ClearTextNumbers()
+        val dtls13 = Dtls13Handshake(config, DtlsRole.Client, certificate, trials, numbers) { expected }
+        val client =
+            EitherVersion(dtls13) { hello -> Dtls12Handshake(config, DtlsRole.Client, certificate, trials, hello, numbers) { expected } }
+        (roundTrip as? PathRoundTrip.Measured)?.let { client.pathMeasured(it.time) }
+        return client
     }
 
     private fun newHandshake(

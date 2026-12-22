@@ -23,7 +23,8 @@ import kotlin.test.assertTrue
 
 /** A damaged copy of any datagram of a handshake, before or after the intact one or in its place, does not end the handshake. */
 class DamagedHandshakeTest {
-    private enum class Shape { Dtls12, Dtls13, Dtls13WithRetry }
+    /** In [OnlyTheClientHas13] the client offers both versions and gets 1.2. */
+    private enum class Shape { Dtls12, OnlyTheClientHas13, Dtls13, Dtls13WithRetry }
 
     private enum class Sender { Client, Server }
 
@@ -56,7 +57,7 @@ class DamagedHandshakeTest {
             val config =
                 DtlsConfig(
                     bufferFactory = factory,
-                    enableDtls13 = shape != Shape.Dtls12,
+                    enableDtls13 = shape != Shape.Dtls12 && (client || shape != Shape.OnlyTheClientHas13),
                     keyExchangeGroup = if (client || !retry) KeyExchangeGroup.Secp256r1 else KeyExchangeGroup.X25519,
                     maxDatagramSize = 1200,
                     random = Random(if (client) 11 else 12),
@@ -146,6 +147,9 @@ class DamagedHandshakeTest {
 
     @Test
     fun dtls12GoesOnPastADamagedCopyOfAnyDatagram() = check(Shape.Dtls12)
+
+    @Test
+    fun aFallBackGoesOnPastADamagedCopyOfAnyDatagram() = check(Shape.OnlyTheClientHas13)
 
     @Test
     fun dtls13GoesOnPastADamagedCopyOfAnyDatagram() = check(Shape.Dtls13)

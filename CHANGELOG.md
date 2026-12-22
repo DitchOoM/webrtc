@@ -52,7 +52,12 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
   the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
-- **A message with `maxRetransmits = 0` is sent once.** After a loss it went a second time, and a higher bound was passed by one as well. The repeats
+- **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
+  DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
+  chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
+  for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
+- **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No
+  message arrived twice, but one that was to be given up could still arrive, a retransmission timeout late. The repeats
   that the handshake and a close make on their own count among them, and none is made of a message whose lifetime is over.
 - **A shutdown ends, whatever the peer goes on sending.** After five times `rtoMax` it is given up with an ABORT and `SctpFailureReason.ShutdownTimeout`
   (RFC 9260 section 9.2).

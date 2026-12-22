@@ -43,12 +43,9 @@ import kotlin.time.Instant
  * shows the client engine end in [DtlsState.Failed] with [DtlsFailureReason.DowngradeDetected] — but only
  * when an on-path attacker is present.
  *
- * **Why a plain two-engine test cannot surface `DowngradeDetected`.** The engine has, by design, *no*
- * client-side 1.3→1.2 fallback — that non-fallback IS the security property (a silent fallback is exactly
- * the attack the sentinel defends against). The server stamps the sentinel iff *it* is 1.3-capable
- * (`enableDtls13 = true`), independent of what the client offered. So a 1.3-client ↔ 1.2-only-server pair
- * negotiates a clean 1.2 ServerHello with **no** sentinel and the client fails a plain [HandshakeFailure],
- * never `DowngradeDetected`. To surface the real thing you must reproduce the RFC's *active attacker*.
+ * **Why it takes an attacker.** A server that has only 1.2 chooses it and leaves its random alone, and the client goes on in 1.2
+ * ([ServerChoosesDtls12Test]). A server stamps the sentinel iff *it* speaks 1.3, and then it would have chosen 1.3 had our offer reached it. So
+ * the sentinel in an answer to our offer means that somebody changed the offer on the way.
  *
  * **The reproduced attack.** Both engines are 1.3-capable. An in-flight MITM ([stripDtls13FromFlight])
  * forges a 1.2-only ClientHello out of the client's real one before it reaches the server: it strips the
@@ -123,22 +120,25 @@ class DtlsDowngradeE2ETest {
     }
 
     /**
-     * NEGATIVE CONTROL: the same MITM strip, but against a server that is **not** 1.3-capable
-     * (`enableDtls13 = false`). That server selects 1.2 and leaves its Random fully random — no sentinel to
-     * find — so the 1.3 client rejects the downgrade as a plain [HandshakeFailure], never `DowngradeDetected`.
-     * This proves it is the *sentinel*, not merely *any* 1.2 ServerHello, that triggers `DowngradeDetected`.
+     * The same attack against a server that has only 1.2, which leaves no sentinel. Nothing is gained by it: each side's proof covers the hello as
+     * it knows it, and they do not agree.
      */
     @Test
-    fun a_stripped_offer_against_a_1_2_only_server_is_a_plain_failure_not_a_downgrade() {
+    fun a_stripped_offer_against_a_1_2_only_server_establishes_nothing() {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = false, seed = seed)
-            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: a downgraded handshake is not established, was ${o.client}")
-            assertEquals(
-                DtlsFailureReason.HandshakeFailure,
-                client.reason,
-                "seed=$seed: a sentinel-free 1.2 ServerHello is a plain failure — only the sentinel makes it a detected downgrade",
-            )
+            assertTrue(o.client !is DtlsState.Established && o.server !is DtlsState.Established, "seed=$seed: ${o.client}, ${o.server}")
+        }
+    }
+
+    @Test
+    fun without_the_attacker_a_1_2_only_server_gets_1_2() {
+        if (!engineCryptoAvailable()) return
+        for (seed in 0L until 32L) {
+            val o = drive(attack = Attack.None, clientDtls13 = true, serverDtls13 = false, seed = seed)
+            assertEquals(DtlsVersion.Dtls12, assertIs<DtlsState.Established>(o.client, "seed=$seed").negotiatedVersion)
+            assertEquals(DtlsVersion.Dtls12, assertIs<DtlsState.Established>(o.server, "seed=$seed").negotiatedVersion)
         }
     }
 
@@ -203,7 +203,7 @@ class DtlsDowngradeE2ETest {
             ?.takeIf { it.epoch == 0 && it.contentType == ContentType.Handshake }
             ?.let { HandshakeFragment.decodeAll(it.fragment)?.singleOrNull()?.msgType } == HandshakeType.ClientHello
 
-    /** The same hello with a cipher suite nobody has, in record [record]. */
+    /** The same hello with cipher suites nobody has, in record [record]. */
     private fun unusable(
         hello: ReadBuffer,
         record: Int,
@@ -211,11 +211,12 @@ class DtlsDowngradeE2ETest {
         val copy = BufferFactory.managed().allocate(hello.remaining().bytes, ByteOrder.BIG_ENDIAN)
         // Record header 13, message header 12, version 2, random 32, two empty vectors, length 2, first byte of the suite.
         val suite = 13 + 12 + 2 + 32 + 2 + 2
+        val suites = suite until suite + hello.get(hello.position() + suite - 1) step 2
         for (i in 0 until hello.remaining()) {
             copy.writeByte(
                 when (i) {
                     10 -> record.toByte()
-                    suite -> 0x7F
+                    in suites -> 0x7F
                     else -> hello.get(hello.position() + i)
                 },
             )
@@ -224,11 +225,14 @@ class DtlsDowngradeE2ETest {
         return copy
     }
 
-    /** The server can only speak 1.2 and the client only offers 1.3. */
+    /** Nothing that the client offers is any use to the server. */
     @Test
     fun a_peer_without_a_common_cipher_is_reported_at_its_first_repetition() {
         if (!engineCryptoAvailable()) return
-        val (end, after) = overAWire(clientDtls13 = true, serverDtls13 = false, latency = 10.milliseconds) { _, hello -> listOf(hello) }
+        val (end, after) =
+            overAWire(clientDtls13 = true, serverDtls13 = false, latency = 10.milliseconds) { number, hello ->
+                listOf(unusable(hello, record = number))
+            }
         assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<DtlsState.Failed>(end.server).reason)
         assertTrue(after <= 1.seconds + 10.milliseconds, "after $after")
     }

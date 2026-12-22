@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.dtls.crypto.Dtls12RecordProtection
 import com.ditchoom.webrtc.dtls.wire.ContentType
 import com.ditchoom.webrtc.dtls.wire.DeliveryOrder
 import com.ditchoom.webrtc.dtls.wire.HandshakeReassembler
+import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.copyOf
 
 /** Where a DTLS 1.2 handshake stands. [Established] needs an [AuthenticatedPeer]. */
@@ -159,9 +160,10 @@ internal class Hellos(
 internal class ServerExchange(
     val hellos: Hellos,
     val certificate: ProvenCertificate,
+    val group: NamedGroup,
     val serverPoint: ReadBuffer,
 ) {
-    fun fork(factory: BufferFactory) = ServerExchange(hellos.fork(factory), certificate, copyOf(serverPoint, factory))
+    fun fork(factory: BufferFactory) = ServerExchange(hellos.fork(factory), certificate, group, copyOf(serverPoint, factory))
 
     fun release() {
         serverPoint.freeIfNeeded()

@@ -4,15 +4,17 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.LeakTrackingFactory
+import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
-import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.Said
 import com.ditchoom.webrtc.dtls.wire.u8
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /** The search over what a peer may have said, without a cipher: a step is the text of the way to it. Runs on every target. */
@@ -37,12 +39,15 @@ class CandidatesTest {
             Candidate<Way, String>(Conversation(TranscriptHash(memory)), Way(""), "", Candidate.Origin.Beginning),
             ClearTextMessages(memory) { it.length == 1 },
             Trials(),
-        ) { repeatedInVain < 2 }
+            { repeatedInVain },
+            repetitionsNeeded = 2,
+        )
 
     private fun hear(
         number: Int,
         vararg says: Int,
     ): Candidates.Outcome<Way, String> {
+        now += 1.milliseconds
         val body = memory.allocate(says.size.bytes, ByteOrder.BIG_ENDIAN)
         for (b in says) body.writeByte(b.toByte())
         body.resetForRead()
@@ -59,14 +64,14 @@ class CandidatesTest {
 
     private fun react(
         at: Candidate<Way, String>,
-        message: HandshakeMessage,
+        heard: Said,
     ): Reaction<Way, String> {
-        val said = message.body.u8(0)
+        val said = heard.message.body.u8(0)
         tried += "${at.step.text}+$said"
         if (!fits(at.step.text, said)) return Reaction.Refused(DtlsFailureReason.HandshakeFailure, restsOn)
         val way = at.step.text + said
-        val conversation = at.conversation.fork().also { it.heard(message) }
-        return Reaction.Taken(Candidate(conversation, Way(way), "after $way", Candidate.Origin.Took(message, at)))
+        val conversation = at.conversation.fork().also { it.heard(heard.message) }
+        return Reaction.Taken(Candidate(conversation, Way(way), "after $way", Candidate.Origin.Took(heard, at)))
     }
 
     private fun ways() = candidates.all.map { it.step.text }
@@ -96,22 +101,31 @@ class CandidatesTest {
         assertEquals(Refusal.None, candidates.lastRefusal)
     }
 
-    /** All of it is needed: the message alone, a new record, a second later, no other content, and our own repetitions in vain. */
+    /** All of it is needed: the message alone, a new record, a second later, two repetitions of ours since, and no other content. */
     @Test
     fun aRefusedMessageThatThePeerRepeatsEndsTheSearch() {
         fits = { _, _ -> false }
-        repeatedInVain = 2
+        repeatedInVain = 5
         hear(0, 7)
+        repeatedInVain = 7
         assertIs<Candidates.Outcome.NothingNew>(hear(0, 7), "too soon")
         now += RetransmitTimer.FIRST
-        record = 0
-        assertIs<Candidates.Outcome.NothingNew>(hear(0, 7), "the network's copy of the same record")
-        repeatedInVain = 1
+        repeatedInVain = 6
         assertIs<Candidates.Outcome.NothingNew>(hear(0, 7), "it may answer a damaged copy of ours")
-        repeatedInVain = 2
+        repeatedInVain = 7
         assertIs<Candidates.Outcome.Hopeless>(hear(0, 7))
         hear(0, 8)
         assertIs<Candidates.Outcome.NothingNew>(hear(0, 7), "not all it says")
+    }
+
+    @Test
+    fun theNetworksCopyOfARecordIsNoRepetition() {
+        fits = { _, _ -> false }
+        hear(0, 7)
+        repeatedInVain = 2
+        now += RetransmitTimer.FIRST
+        record = 0
+        assertIs<Candidates.Outcome.NothingNew>(hear(0, 7))
     }
 
     @Test
@@ -139,12 +153,27 @@ class CandidatesTest {
         assertEquals(listOf("", "after 2", "after 25"), candidates.toRepeat(repetitions = 1))
     }
 
+    /** Half of the work is kept for what the peer has said twice, and that is limited as well. */
     @Test
-    fun theWorkIsLimitedWhateverComes() {
+    fun theWorkIsLimitedAndHalfOfItIsKeptForWhatIsRepeated() {
         for (number in 0..7) for (says in 0..99) hear(number, says)
-        assertTrue(candidates.all.size <= Candidates.MAX_CANDIDATES, "${candidates.all.size} ways")
-        assertTrue(tried.size <= Trials.PER_HANDSHAKE, "${tried.size} trials")
-        assertEquals(tried.size, tried.toSet().size, "nothing is tried twice")
+        assertEquals(Trials.TRIALS / 2, tried.size)
+        repeat(2) { hear(0, 200) }
+        repeat(2) { hear(1, 201) }
+        assertTrue("200" in ways() && "200201" in ways(), "the peer's messages get through: ${ways()}")
+        for (number in 0..7) for (says in 0..99) repeat(2) { hear(number, says) }
+        assertTrue(tried.size <= Trials.TRIALS, "${tried.size} trials")
+    }
+
+    /** A number has room for four. The peer's comes again, and what came with it goes. */
+    @Test
+    fun aFullNumberGivesWay() {
+        for (says in 1..4) hear(0, says)
+        hear(1, 5)
+        hear(0, 2)
+        hear(0, 9)
+        assertTrue("9" in ways() && "25" in ways(), "the repeated one stays: ${ways()}")
+        assertEquals(4, ways().count { it.length == 1 })
     }
 
     @Test

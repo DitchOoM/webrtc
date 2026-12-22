@@ -20,11 +20,13 @@ import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.DtlsVersion
+import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
 import com.ditchoom.webrtc.dtls.crypto.Dtls13RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.crypto.Tls13KeySchedule
+import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.CertificateVerify
 import com.ditchoom.webrtc.dtls.wire.CipherSuiteId
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
@@ -39,6 +41,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeType
 import com.ditchoom.webrtc.dtls.wire.HeldRecords
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
+import com.ditchoom.webrtc.dtls.wire.Said
 import com.ditchoom.webrtc.dtls.wire.ServerHello
 import com.ditchoom.webrtc.dtls.wire.SignatureSchemeId
 import com.ditchoom.webrtc.dtls.wire.Tls13Bodies
@@ -82,6 +85,7 @@ internal class Dtls13Handshake(
     private val role: DtlsRole,
     private val certificate: SelfSignedCertificate,
     private val trials: Trials = Trials(),
+    private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
     private val random = config.random
@@ -165,10 +169,20 @@ internal class Dtls13Handshake(
         val first = Candidate13(conversation, step, flight, Candidate.Origin.Beginning)
         phase =
             Dtls13Phase.InClearText(
-                Candidates(first, ClearTextMessages(factory, parses = ::parses), trials) {
-                    role == DtlsRole.Client &&
-                        timer.repetitions < 2
-                },
+                Candidates(
+                    first,
+                    ClearTextMessages(factory, parses = ::parses),
+                    trials,
+                    { timer.allRepetitions },
+                    repetitionsNeeded =
+                        if (role ==
+                            DtlsRole.Client
+                        ) {
+                            2
+                        } else {
+                            0
+                        },
+                ),
             )
     }
 
@@ -186,9 +200,12 @@ internal class Dtls13Handshake(
         val out = mutableListOf<ReadBuffer>()
         val appData = mutableListOf<ReadBuffer>()
         peerRetransmitAfterEstablished = false
-        val before = keysDerived
-        walkRecords(datagram, out, appData, now)
-        if (keysDerived != before) held.retry { walkRecords(it, out, appData, now, WithoutKeys.IsKept) }
+        walkRecords(datagram, out, appData, now, Source.Wire)
+        while (newlyKeyed.isNotEmpty()) {
+            val source = Source.Held(newlyKeyed.toList())
+            newlyKeyed.clear()
+            held.retry { walkRecords(it, out, appData, now, source) }
+        }
         if (phase !is Dtls13Phase.InClearText) held.close() // no other keys will come
         // The peer retransmitted its handshake flight after we finished → our final flight was lost.
         // Retransmit it (RFC 6347 §4.2.4 / RFC 9147 §5.8.1) so the peer can complete, instead of sitting
@@ -213,11 +230,17 @@ internal class Dtls13Handshake(
         return step(out, appData)
     }
 
-    /** How often keys were derived that a record may be waiting for. */
-    private var keysDerived = 0
+    /** The ways that have keys no held record was tried with. */
+    private val newlyKeyed = ArrayList<Candidate13>()
 
-    /** What to do with a record that no key opens. */
-    private enum class WithoutKeys { IsHeld, IsKept }
+    private sealed interface Source {
+        data object Wire : Source
+
+        /** Held already, and tried with every key but those of [untried]. */
+        class Held(
+            val untried: List<Candidate13>,
+        ) : Source
+    }
 
     override fun onTimeout(now: Instant): DtlsStep {
         val deadline = timer.deadline ?: return step(emptyList(), emptyList())
@@ -270,7 +293,9 @@ internal class Dtls13Handshake(
             when (val p = phase) {
                 Dtls13Phase.NotStarted -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
                 is Dtls13Phase.InClearText -> DtlsHandshakeFsm.Standing.Unproven(p.candidates.lastRefusal)
-                is Dtls13Phase.Protected, is Dtls13Phase.Ended -> DtlsHandshakeFsm.Standing.Proven
+                is Dtls13Phase.Established -> DtlsHandshakeFsm.Standing.Proven
+                is Dtls13Phase.Protected -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
+                is Dtls13Phase.Ended -> DtlsHandshakeFsm.Standing.Over
             }
 
     /**
@@ -293,7 +318,7 @@ internal class Dtls13Handshake(
         out: MutableList<ReadBuffer>,
         appData: MutableList<ReadBuffer>,
         now: Instant,
-        withoutKeys: WithoutKeys = WithoutKeys.IsHeld,
+        source: Source,
     ): Boolean {
         var used = true
         val start = datagram.position()
@@ -307,9 +332,9 @@ internal class Dtls13Handshake(
                 val len = datagram.u16(pos + 3)
                 val recordEnd = pos + Dtls13RecordProtection.HEADER_BYTES + len
                 if (recordEnd > end) return used
-                if (openProtected(datagram, pos, recordEnd, firstByte and 0x3, out, appData, now) == Opening.NoKeysYet) {
+                if (openProtected(datagram, pos, recordEnd, firstByte and 0x3, source, out, appData, now) == Opening.NoKeysYet) {
                     used = false
-                    if (withoutKeys == WithoutKeys.IsHeld) held.hold(datagram, pos, recordEnd)
+                    if (source == Source.Wire) held.hold(datagram, pos, recordEnd)
                 }
                 pos = recordEnd
             } else {
@@ -343,6 +368,7 @@ internal class Dtls13Handshake(
         start: Int,
         end: Int,
         epochBits: Int,
+        source: Source,
         out: MutableList<ReadBuffer>,
         appData: MutableList<ReadBuffer>,
         now: Instant,
@@ -351,7 +377,7 @@ internal class Dtls13Handshake(
         when (epochBits) {
             EPOCH_HANDSHAKE ->
                 when (current) {
-                    is Dtls13Phase.InClearText -> return onFirstProtected(current.candidates, datagram, start, end, out, now)
+                    is Dtls13Phase.InClearText -> return onFirstProtected(current.candidates, datagram, start, end, source, out, now)
                     is Dtls13Phase.Protected ->
                         current.settled.keys.protection
                             .open(datagram, start, end)
@@ -376,12 +402,19 @@ internal class Dtls13Handshake(
         datagram: ReadBuffer,
         start: Int,
         end: Int,
+        source: Source,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Opening {
-        for (candidate in candidates.all) {
+        val ways =
+            when (source) {
+                Source.Wire -> candidates.all
+                is Source.Held -> source.untried
+            }
+        for (candidate in ways) {
             val step = candidate.step as? Dtls13Step.Keyed ?: continue
             val opened = step.keys.protection.open(datagram, start, end) ?: continue
+            timer.answered(now)
             candidates.settleOn(candidate)
             releaseFlights(except = candidate.flight)
             val settled = Settled13(candidate.conversation, step.keys, candidate.flight, factory)
@@ -474,8 +507,12 @@ internal class Dtls13Handshake(
     ) {
         when (val current = phase) {
             is Dtls13Phase.InClearText ->
-                if (isExpected(fragment, current.candidates)) {
-                    val outcome = current.candidates.offer(fragment, arrival) { at, message -> react(at, message, out, now) }
+                if (isExpected(fragment)) {
+                    // A server is made for one first ClientHello; another one gets a server of its own (DtlsEngine).
+                    if (role == DtlsRole.Server && fragment.messageSeq == 0 && current.candidates.all.size > 1) {
+                        return current.candidates.note(fragment, arrival)
+                    }
+                    val outcome = current.candidates.offer(fragment, arrival) { at, said -> react(at, said, out, now) }
                     if (outcome is Candidates.Outcome.Hopeless) fail(outcome.why)
                 }
             is Dtls13Phase.Established -> if (fragment.msgType.isHello()) onMessageAfterTheEnd(current, fragment)
@@ -483,20 +520,10 @@ internal class Dtls13Handshake(
         }
     }
 
-    /**
-     * A side sends one hello, and a second one after a HelloRetryRequest. A server is made for one first ClientHello; another one gets a server of its
-     * own ([com.ditchoom.webrtc.dtls.DtlsEngine]).
-     */
-    private fun isExpected(
-        fragment: HandshakeFragment,
-        candidates: Candidates<Dtls13Step, Flight13>,
-    ): Boolean =
-        when (role) {
-            DtlsRole.Client -> fragment.msgType == HandshakeType.ServerHello && fragment.messageSeq <= 1
-            DtlsRole.Server ->
-                fragment.msgType == HandshakeType.ClientHello &&
-                    (fragment.messageSeq == 1 || fragment.messageSeq == 0 && candidates.all.size == 1)
-        }
+    /** A side sends one hello, and a second one after a HelloRetryRequest. */
+    private fun isExpected(fragment: HandshakeFragment): Boolean =
+        fragment.messageSeq <= 1 &&
+            fragment.msgType == if (role == DtlsRole.Client) HandshakeType.ServerHello else HandshakeType.ClientHello
 
     private fun parses(message: HandshakeMessage): Boolean =
         when (role) {
@@ -507,18 +534,16 @@ internal class Dtls13Handshake(
     /** The one place that says which hello each step takes. */
     private fun react(
         at: Candidate13,
-        message: HandshakeMessage,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ): Reaction<Dtls13Step, Flight13> {
-        timer.answered(now)
-        return when (val step = at.step) {
-            is Dtls13Step.AwaitServerHello -> onServerHello(at, step, message, out, now)
-            Dtls13Step.AwaitClientHello -> onClientHello(at, message, Retry.MayAsk, out, now)
-            is Dtls13Step.AwaitRetriedClientHello -> onClientHello(at, message, Retry.Asked(step.group), out, now)
+    ): Reaction<Dtls13Step, Flight13> =
+        when (val step = at.step) {
+            is Dtls13Step.AwaitServerHello -> onServerHello(at, step, said, out, now)
+            Dtls13Step.AwaitClientHello -> onClientHello(at, said, Retry.MayAsk, out, now)
+            is Dtls13Step.AwaitRetriedClientHello -> onClientHello(at, said, Retry.Asked(step.group), out, now)
             is Dtls13Step.Keyed -> misfit() // there is no further hello
         }
-    }
 
     /** This side cannot use the hello [at] was given. After a HelloRetryRequest that rests on the request as well, which may be what was damaged. */
     private fun unusable(
@@ -635,6 +660,8 @@ internal class Dtls13Handshake(
                 val der = Tls13Bodies.parseCertificate13(message.body) ?: return fail(DtlsFailureReason.PeerCertificateMissing)
                 val received =
                     try {
+                        val fingerprint = SelfSignedCertificate.fingerprintOf(der, factory)
+                        if (!expected().admits(fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch)
                         ReceivedCertificate.of(der, factory)
                     } finally {
                         der.freeIfNeeded()
@@ -655,6 +682,8 @@ internal class Dtls13Handshake(
             }
             is PeerProof.AwaitFinished -> {
                 if (message.msgType != HandshakeType.Finished) return unexpected()
+                // The peer's description may have come after its certificate.
+                if (!expected().admits(proof.certificate.fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch)
                 when (val peer = verifyFinished(message, conversation, proof.certificate, peerSecret)) {
                     is Check.Passed -> {
                         conversation.heard(message)
@@ -671,20 +700,20 @@ internal class Dtls13Handshake(
     private fun onServerHello(
         at: Candidate13,
         step: Dtls13Step.AwaitServerHello,
-        message: HandshakeMessage,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls13Step, Flight13> {
-        val sh = ServerHello.parse(message.body) ?: return unusable(at)
-        // Every field of `sh` is a view over `message.body`, and nothing below keeps one. The reject paths are
+        val sh = ServerHello.parse(said.message.body) ?: return unusable(at)
+        // Every field of `sh` is a view over `said.message.body`, and nothing below keeps one. The reject paths are
         // many and all reachable from the wire, so the release lives in one `finally` rather than on each.
         return try {
             // A ServerHello whose Random is the HelloRetryRequest sentinel is an HRR, not a real
             // ServerHello — handle the group retry before any key-schedule work (RFC 8446 §4.1.4).
             if (Tls13Bodies.isHelloRetryRandom(sh.random)) {
-                onHelloRetryRequest(at, step, message, sh, out, now)
+                onHelloRetryRequest(at, step, said, sh, out, now)
             } else {
-                onRealServerHello(at, step, message, sh)
+                onRealServerHello(at, step, said, sh)
             }
         } finally {
             sh.releaseViews()
@@ -695,7 +724,7 @@ internal class Dtls13Handshake(
     private fun onRealServerHello(
         at: Candidate13,
         step: Dtls13Step.AwaitServerHello,
-        message: HandshakeMessage,
+        said: Said,
         sh: ServerHello,
     ): Reaction<Dtls13Step, Flight13> {
         val versionExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.SupportedVersions.value }
@@ -713,7 +742,7 @@ internal class Dtls13Handshake(
         if (sh.cipherSuite.value != CipherSuiteId.TlsAes128GcmSha256.value) return unusable(at)
         val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
         val serverShare = Tls13Bodies.parseKeyShareServerHello(ksExt.body) ?: return unusable(at)
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
+        if (!trials.operations(1)) return Reaction.OutOfWork // agree
         val secret =
             try {
                 // The real ServerHello MUST key_share the group we actually key-shared — our preferred group in
@@ -725,11 +754,11 @@ internal class Dtls13Handshake(
             }
         return when (secret) {
             is Check.Passed -> {
-                val conversation = at.conversation.fork().also { it.heard(message) }
+                val conversation = at.conversation.fork().also { it.heard(said.message) }
                 val keys = handshakeKeys(conversation, secret.value)
-                Reaction.Taken(
-                    Candidate(conversation, Dtls13Step.AwaitServerFlight(keys), at.flight, Candidate.Origin.Took(message, at)),
-                )
+                val next = Candidate13(conversation, Dtls13Step.AwaitServerFlight(keys), at.flight, Candidate.Origin.Took(said, at))
+                newlyKeyed += next
+                Reaction.Taken(next)
             }
             Check.Refused -> unusable(at)
         }
@@ -811,7 +840,7 @@ internal class Dtls13Handshake(
     private fun onHelloRetryRequest(
         at: Candidate13,
         step: Dtls13Step.AwaitServerHello,
-        message: HandshakeMessage,
+        said: Said,
         sh: ServerHello,
         out: MutableList<ReadBuffer>,
         now: Instant,
@@ -821,10 +850,12 @@ internal class Dtls13Handshake(
         if (Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) return unusable(at)
         val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
         val requested = Tls13Bodies.parseKeyShareSelectedGroup(ksExt.body)?.toKeyExchangeGroupOrNull() ?: return unusable(at)
-        // The requested group must be one we advertised, which is what this runtime can do, and MUST differ from the one we already
-        // key-shared (a HRR for a group we already offered a share for is a protocol error — RFC 8446 §4.1.4).
+        // The requested group must be one we advertised, which is what this runtime can do, and MUST differ from the one
+        // we already key-shared (RFC 8446 §4.1.4).
         if (requested == step.offer.group || requested !in availableGroups) return unusable(at)
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // a pair
+        if (!trials.operations(1)) return Reaction.OutOfWork // a pair
+        val cookieExt = sh.extensions.firstOrNull { it.type == ExtensionType.Cookie }
+        if (cookieExt != null && cookieExt.body.remaining() > MAX_COOKIE_BYTES) return unusable(at)
         // Adopt the requested group and make an ephemeral key for its curve.
         val offer =
             when (val made = keyOffer(requested)) {
@@ -834,12 +865,11 @@ internal class Dtls13Handshake(
         // Transcript: message_hash(ClientHello1) ‖ HelloRetryRequest ‖ ClientHello2 ‖ … (RFC 8446 §4.4.1).
         val conversation = at.conversation.fork()
         conversation.transcript.collapseToMessageHash()
-        conversation.heard(message)
-        val cookieExt = sh.extensions.firstOrNull { it.type == ExtensionType.Cookie }
+        conversation.heard(said.message)
         val cookie = if (cookieExt == null) Cookie.None else Cookie.Echo(cookieExt.body)
         val flight = clientHelloFlight(conversation, offer, cookie, out, now)
         val next = Dtls13Step.AwaitServerHello(offer, RetryAllowance.Used)
-        return Reaction.Taken(Candidate(conversation, next, flight, Candidate.Origin.Took(message, at)))
+        return Reaction.Taken(Candidate(conversation, next, flight, Candidate.Origin.Took(said, at)))
     }
 
     private fun clientAuthFlight(
@@ -869,20 +899,20 @@ internal class Dtls13Handshake(
 
     private fun onClientHello(
         at: Candidate13,
-        message: HandshakeMessage,
+        said: Said,
         retry: Retry,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls13Step, Flight13> {
-        val ch = ClientHello.parse(message.body) ?: return unusable(at)
-        // As on the client side: every field of `ch` is a view over `message.body`, and the rejects below are all
+        val ch = ClientHello.parse(said.message.body) ?: return unusable(at)
+        // As on the client side: every field of `ch` is a view over `said.message.body`, and the rejects below are all
         // reachable from the wire — so one `finally` rather than a release on each.
         try {
             if (ch.cipherSuites.none { it.value == CipherSuiteId.TlsAes128GcmSha256.value }) return unusable(at)
             val ksExt = ch.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
             val clientShare = Tls13Bodies.parseKeyShareClientHello(ksExt.body) ?: return unusable(at)
             return try {
-                onKeyShare(at, message, ch, clientShare, retry, out, now)
+                onKeyShare(at, said, ch, clientShare, retry, out, now)
             } finally {
                 clientShare.releaseViews()
             }
@@ -893,7 +923,7 @@ internal class Dtls13Handshake(
 
     private fun onKeyShare(
         at: Candidate13,
-        message: HandshakeMessage,
+        said: Said,
         ch: ClientHello,
         clientShare: Tls13Bodies.KeyShareEntry,
         retry: Retry,
@@ -910,11 +940,11 @@ internal class Dtls13Handshake(
                 val clientOffersPreferred = sgExt != null && Tls13Bodies.supportedGroupsContains(sgExt.body, preferred.namedGroup)
                 if (clientShare.group != preferred.namedGroup && clientOffersPreferred) {
                     // Transcript over CH1 collapses to message_hash before the HRR (RFC 8446 §4.4.1).
-                    val conversation = at.conversation.fork().also { it.heard(message) }
+                    val conversation = at.conversation.fork().also { it.heard(said.message) }
                     conversation.transcript.collapseToMessageHash()
                     val flight = helloRetryRequestFlight(conversation, preferred, out, now)
                     val next = Dtls13Step.AwaitRetriedClientHello(preferred)
-                    return Reaction.Taken(Candidate(conversation, next, flight, Candidate.Origin.Took(message, at)))
+                    return Reaction.Taken(Candidate(conversation, next, flight, Candidate.Origin.Took(said, at)))
                 }
             }
             is Retry.Asked -> if (clientShare.group != retry.group.namedGroup) return unusable(at)
@@ -923,7 +953,7 @@ internal class Dtls13Handshake(
         // group we recognise but cannot perform is not one we may adopt.
         val shared = clientShare.group.toKeyExchangeGroupOrNull() ?: return unusable(at)
         if (shared !in availableGroups) return unusable(at, DtlsFailureReason.BackendUnavailable)
-        if (!trials.takeOperations(3)) return Reaction.OutOfWork // a pair, agree, sign
+        if (!trials.operations(3)) return Reaction.OutOfWork // a pair, agree, sign
         val offer =
             when (val made = keyOffer(shared)) {
                 is Check.Passed -> made.value
@@ -932,8 +962,8 @@ internal class Dtls13Handshake(
         return try {
             when (val secret = offer.ecdhe.agree(clientShare.point)) {
                 is Check.Passed -> {
-                    val conversation = at.conversation.fork().also { it.heard(message) }
-                    answerWithServerFlight(at, message, conversation, offer, secret.value, out, now)
+                    val conversation = at.conversation.fork().also { it.heard(said.message) }
+                    answerWithServerFlight(at, said, conversation, offer, secret.value, out, now)
                 }
                 Check.Refused -> unusable(at)
             }
@@ -974,7 +1004,7 @@ internal class Dtls13Handshake(
     /** Consumes [ecdheSecret] and [conversation]. */
     private fun answerWithServerFlight(
         at: Candidate13,
-        message: HandshakeMessage,
+        said: Said,
         conversation: Conversation,
         offer: KeyOffer,
         ecdheSecret: PlatformBuffer,
@@ -1012,8 +1042,10 @@ internal class Dtls13Handshake(
         flight += buildCertificateVerify(conversation, SERVER_CONTEXT, keys)
         flight += buildFinished(conversation, keys.serverSecret, keys)
         // The application keys cover ClientHello … server Finished.
-        val next = Dtls13Step.AwaitClientFlight(keys, applicationKeys(conversation, keys))
-        return Reaction.Taken(Candidate(conversation, next, emitFlight(flight, out, now), Candidate.Origin.Took(message, at)))
+        val step = Dtls13Step.AwaitClientFlight(keys, applicationKeys(conversation, keys))
+        val next = Candidate13(conversation, step, emitFlight(flight, out, now), Candidate.Origin.Took(said, at))
+        newlyKeyed += next
+        return Reaction.Taken(next)
     }
 
     // ── key schedule ─────────────────────────────────────────────────────────────────────────────
@@ -1023,7 +1055,6 @@ internal class Dtls13Handshake(
         conversation: Conversation,
         ecdheSecret: PlatformBuffer,
     ): HandshakeKeys {
-        keysDerived++
         val hs =
             try {
                 val early = schedule.earlySecret()
@@ -1072,6 +1103,8 @@ internal class Dtls13Handshake(
             DtlsRole.Client -> Dtls13RecordProtection.fromTrafficSecrets(schedule, clientSecret, serverSecret, factory)
             DtlsRole.Server -> Dtls13RecordProtection.fromTrafficSecrets(schedule, serverSecret, clientSecret, factory)
         }
+
+    override val hasOpenedKeys: Boolean get() = phase is Dtls13Phase.Protected
 
     override fun exportKeyingMaterial(
         label: String,
@@ -1370,6 +1403,9 @@ internal class Dtls13Handshake(
         const val DTLS_SEQUENCE_OFFSET = 5
         const val DTLS_LENGTH_OFFSET = 11 // uint16 length in the 13-byte plaintext record header
         const val MAX_MESSAGE_BYTES = 4096
+
+        /** The cookie comes back in our ClientHello, which has to fit [MAX_MESSAGE_BYTES] with everything else in it. */
+        const val MAX_COOKIE_BYTES = 3072
         const val SERVER_CONTEXT = "TLS 1.3, server CertificateVerify"
         const val CLIENT_CONTEXT = "TLS 1.3, client CertificateVerify"
 

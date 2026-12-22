@@ -42,6 +42,10 @@ internal class RetransmitTimer {
     var repetitions: Int = 0
         private set
 
+    /** How often anything was sent again. */
+    var allRepetitions: Int = 0
+        private set
+
     /** A new flight went out. */
     fun sent(now: Instant) {
         repetitions = 0
@@ -52,12 +56,13 @@ internal class RetransmitTimer {
     /** The same flight went out again. */
     fun repeated(now: Instant) {
         repetitions++
+        allRepetitions++
         flight = Flight.Repeated
         interval = minOf(interval * 2, LONGEST)
         deadline = now + interval
     }
 
-    /** A message of the peer came that we did not have: the flight reached it. */
+    /** The peer has proven that the flight reached it. Nothing less counts, or anybody's datagram would set the clock. */
     fun answered(now: Instant) {
         (flight as? Flight.SentOnce)?.let { initial = ((now - it.at) * 2).coerceIn(SHORTEST, FIRST) }
         flight = Flight.Repeated

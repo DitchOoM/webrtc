@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
+import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 
 /**
@@ -175,7 +176,8 @@ internal class SecuredSlot(
     ): Stage.Running {
         lateinit var dtls: DtlsMachine
         val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
-        dtls = DtlsMachine(DtlsEngine(config, certificate), role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
+        val engine = DtlsEngine(config, certificate).also { it.expect(ExpectedPeer.OneOf(promised.digests)) }
+        dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
         return Stage.Running(role, promised, dtls, gate)
     }
 

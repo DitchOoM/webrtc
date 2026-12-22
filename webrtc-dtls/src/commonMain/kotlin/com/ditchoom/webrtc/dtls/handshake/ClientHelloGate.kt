@@ -7,6 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.ClientHello
 import com.ditchoom.webrtc.dtls.wire.ContentType
@@ -22,58 +23,32 @@ import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** What a datagram told a server about the ClientHello its handshake begins with. */
-internal sealed interface GateResult {
-    /** One with a content that has not come before, as a single unfragmented record. [record] is the receiver's to free. */
-    sealed interface Hello : GateResult {
-        val message: HandshakeMessage
-        val arrival: Arrival
-        val record: ReadBuffer
-    }
-
-    class OffersDtls13(
-        override val message: HandshakeMessage,
-        override val arrival: Arrival,
-        override val record: ReadBuffer,
-    ) : Hello
-
-    class OffersDtls12Only(
-        override val message: HandshakeMessage,
-        override val arrival: Arrival,
-        override val record: ReadBuffer,
-    ) : Hello
-
-    /** [message], once more; [others] have come beside it. */
-    class HeardAgain(
-        val message: HandshakeMessage,
-        val arrival: Arrival,
-        val others: Int,
-    ) : GateResult
-}
+/** Which handshake a ClientHello asks for. */
+internal enum class HelloKind { OffersDtls13, OffersDtls12Only }
 
 /**
- * Stands before a server until its peer has proven which ClientHello it sent. Each different one that parses is let through, within the limits of
- * [ClearTextMessages], because a damaged copy can come first. Not even one fragment of a large hello (a post-quantum key share needs two
+ * Stands before a server until its peer has proven which ClientHello it sent. Each different one that parses is let through, because a damaged copy
+ * can come first; the latest [MAX_HELLOS] are kept ([ClearTextMessages]). Not even one fragment of a large hello (a post-quantum key share needs two
  * datagrams) decides the version.
  */
 internal class ClientHelloGate(
     private val factory: BufferFactory,
+    private val user: ClearTextMessages.User,
 ) {
     private val hellos = ClearTextMessages(factory, MAX_HELLOS) { ClientHello.isWellFormed(it.body) }
+
+    /** How many different ones are kept. */
+    val size: Int get() = hellos.numbered(0).size
 
     fun offer(
         datagram: ReadBuffer,
         now: Instant,
-        deliver: (GateResult) -> Unit,
+        deliver: (Heard) -> Unit,
     ) {
         val records = DtlsRecord.decodeAll(datagram) ?: return
         try {
             for (record in records) {
-                if (record.contentType == ContentType.Handshake &&
-                    record.epoch == 0
-                ) {
-                    offerRecord(record, Arrival(record.sequenceNumber, now), deliver)
-                }
+                if (record.contentType == ContentType.Handshake && record.epoch == 0) offerRecord(record, now, deliver)
             }
         } finally {
             records.releaseDecodedViews()
@@ -84,35 +59,24 @@ internal class ClientHelloGate(
 
     private fun offerRecord(
         record: DtlsRecord,
-        arrival: Arrival,
-        deliver: (GateResult) -> Unit,
+        now: Instant,
+        deliver: (Heard) -> Unit,
     ) {
         val fragments = HandshakeFragment.decodeAll(record.fragment) ?: return
         try {
             for (fragment in fragments) {
                 if (fragment.msgType != HandshakeType.ClientHello || fragment.messageSeq != 0) continue
-                when (val heard = hellos.offer(fragment)) {
-                    Heard.Nothing -> Unit
-                    is Heard.Again -> deliver(GateResult.HeardAgain(heard.message, arrival, others = hellos.numbered(0).size - 1))
-                    is Heard.ForTheFirstTime -> classify(heard.message, arrival)?.let(deliver)
-                }
+                deliver(hellos.offer(fragment, Arrival(record.sequenceNumber, now), user))
             }
         } finally {
             fragments.releaseDecodedViews()
         }
     }
 
-    private fun classify(
-        message: HandshakeMessage,
-        arrival: Arrival,
-    ): GateResult.Hello? {
-        val parsed = ClientHello.parse(message.body) ?: return null
+    fun kindOf(hello: HandshakeMessage): HelloKind {
+        val parsed = ClientHello.parse(hello.body) ?: return HelloKind.OffersDtls12Only
         return try {
-            if (parsed.offersDtls13()) {
-                GateResult.OffersDtls13(message, arrival, recordOf(message))
-            } else {
-                GateResult.OffersDtls12Only(message, arrival, recordOf(message))
-            }
+            if (parsed.offersDtls13()) HelloKind.OffersDtls13 else HelloKind.OffersDtls12Only
         } finally {
             parsed.releaseViews()
         }
@@ -129,12 +93,16 @@ internal class ClientHelloGate(
         const val MAX_HELLOS = 3
     }
 
-    private fun recordOf(message: HandshakeMessage): ReadBuffer {
+    /** [message] as a single unfragmented record with the number of [arrival]; the receiver's to free. */
+    fun recordOf(
+        message: HandshakeMessage,
+        arrival: Arrival,
+    ): ReadBuffer {
         val fragment = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         try {
             message.encodeInto(fragment)
             fragment.resetForRead()
-            val record = DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, 0, 0, fragment)
+            val record = DtlsRecord(ContentType.Handshake, ProtocolVersion.Dtls12, 0, arrival.record, fragment)
             val out = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
             record.encodeInto(out)
             out.resetForRead()

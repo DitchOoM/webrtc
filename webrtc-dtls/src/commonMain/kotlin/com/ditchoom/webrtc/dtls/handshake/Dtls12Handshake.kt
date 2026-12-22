@@ -19,10 +19,12 @@ import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.DtlsVersion
+import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.crypto.Dtls12RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.crypto.Tls12KeySchedule
+import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.CertificateMessage
 import com.ditchoom.webrtc.dtls.wire.CertificateRequest
 import com.ditchoom.webrtc.dtls.wire.CertificateVerify
@@ -40,6 +42,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeType
 import com.ditchoom.webrtc.dtls.wire.HeldRecords
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
+import com.ditchoom.webrtc.dtls.wire.Said
 import com.ditchoom.webrtc.dtls.wire.ServerHello
 import com.ditchoom.webrtc.dtls.wire.ServerKeyExchange
 import com.ditchoom.webrtc.dtls.wire.SignatureSchemeId
@@ -79,6 +82,7 @@ internal class Dtls12Handshake(
     // engine owns its lifecycle, so this class never closes it.
     private val certificate: SelfSignedCertificate,
     private val trials: Trials = Trials(),
+    private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
     private val random = config.random
@@ -149,10 +153,20 @@ internal class Dtls12Handshake(
             }
         phase =
             Dtls12Phase.InClearText(
-                Candidates(first, ClearTextMessages(factory, parses = ::parses), trials) {
-                    role == DtlsRole.Client &&
-                        timer.repetitions < 2
-                },
+                Candidates(
+                    first,
+                    ClearTextMessages(factory, parses = ::parses),
+                    trials,
+                    { timer.allRepetitions },
+                    repetitionsNeeded =
+                        if (role ==
+                            DtlsRole.Client
+                        ) {
+                            2
+                        } else {
+                            0
+                        },
+                ),
             )
         return step(out, emptyList())
     }
@@ -165,10 +179,8 @@ internal class Dtls12Handshake(
         val out = mutableListOf<ReadBuffer>()
         val appData = mutableListOf<ReadBuffer>()
         peerRetransmitAfterEstablished = false
-        val before = keysDerived
-        processRecords(datagram, out, appData, now)
-        if (keysDerived != before) held.retry { processRecords(it, out, appData, now, WithoutKeys.IsKept) }
-        if (phase !is Dtls12Phase.InClearText) held.close() // no other keys will come
+        processRecords(datagram, out, appData, now, Source.Wire)
+        retryHeld(out, appData, now)
         // Retransmit our last flight if the peer is still handshaking after we established (RFC 6347 §4.2.4),
         // rate-limited to once per the timer's initial interval so two finished peers don't echo forever (see the field).
         val established = phase as? Dtls12Phase.Established
@@ -187,11 +199,33 @@ internal class Dtls12Handshake(
         return step(out, appData)
     }
 
-    /** How often keys were derived that a record may be waiting for. */
-    private var keysDerived = 0
+    /** The ways that have keys no held record was tried with. */
+    private val newlyKeyed = ArrayList<Candidate12>()
 
-    /** What to do with a record that no key opens. */
-    private enum class WithoutKeys { IsHeld, IsKept }
+    private sealed interface Source {
+        data object Wire : Source
+
+        /** Held already, and tried with every key but those of [untried]. */
+        class Held(
+            val untried: List<Candidate12>,
+        ) : Source
+    }
+
+    private fun retryHeld(
+        out: MutableList<ReadBuffer>,
+        appData: MutableList<ReadBuffer>,
+        now: Instant,
+    ) {
+        while (newlyKeyed.isNotEmpty()) {
+            val source = Source.Held(newlyKeyed.toList())
+            newlyKeyed.clear()
+            held.retry { processRecords(it, out, appData, now, source) }
+        }
+        if (phase !is Dtls12Phase.InClearText) {
+            held.retry { processRecords(it, out, appData, now, Source.Held(emptyList())) } // the peer is proven by a message in clear text
+            held.close() // no other keys will come
+        }
+    }
 
     /** Whether every record in [datagram] was used, or dropped. */
     private fun processRecords(
@@ -199,7 +233,7 @@ internal class Dtls12Handshake(
         out: MutableList<ReadBuffer>,
         appData: MutableList<ReadBuffer>,
         now: Instant,
-        withoutKeys: WithoutKeys = WithoutKeys.IsHeld,
+        source: Source,
     ): Boolean {
         val records = DtlsRecord.decodeAll(datagram) ?: return true
         var used = true
@@ -214,9 +248,9 @@ internal class Dtls12Handshake(
                         when (rec.epoch) {
                             EPOCH_0 -> withFragments(rec.fragment) { onClearText(it, Arrival(rec.sequenceNumber, now), out, now) }
                             EPOCH_1 ->
-                                if (onSealedHandshake(rec, out, now) == Opening.NoKeysYet) {
+                                if (onSealedHandshake(rec, source, out, now) == Opening.NoKeysYet) {
                                     used = false
-                                    if (withoutKeys == WithoutKeys.IsHeld) held.hold(datagram, start, end)
+                                    if (source == Source.Wire) held.hold(datagram, start, end)
                                 }
                             else -> Unit // there is no third epoch without renegotiation
                         }
@@ -302,8 +336,12 @@ internal class Dtls12Handshake(
             when (val p = phase) {
                 Dtls12Phase.NotStarted -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
                 is Dtls12Phase.InClearText -> DtlsHandshakeFsm.Standing.Unproven(p.candidates.lastRefusal)
-                is Dtls12Phase.AwaitFinished, is Dtls12Phase.Established, is Dtls12Phase.Ended -> DtlsHandshakeFsm.Standing.Proven
+                is Dtls12Phase.AwaitFinished -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
+                is Dtls12Phase.Established -> DtlsHandshakeFsm.Standing.Proven
+                is Dtls12Phase.Ended -> DtlsHandshakeFsm.Standing.Over
             }
+
+    override val hasOpenedKeys: Boolean get() = phase is Dtls12Phase.AwaitFinished || phase is Dtls12Phase.Established
 
     override fun exportKeyingMaterial(
         label: String,
@@ -363,11 +401,16 @@ internal class Dtls12Handshake(
     ) {
         when (val current = phase) {
             is Dtls12Phase.InClearText -> {
-                if (!isExpected(fragment, current.candidates)) return
-                when (val outcome = current.candidates.offer(fragment, arrival) { at, message -> react(at, message, out, now) }) {
+                if (!isExpected(fragment)) return
+                // A server is made for one ClientHello; another one gets a server of its own (DtlsEngine).
+                if (role == DtlsRole.Server && fragment.messageSeq == 0 && current.candidates.all.size > 1) {
+                    return current.candidates.note(fragment, arrival)
+                }
+                when (val outcome = current.candidates.offer(fragment, arrival) { at, said -> react(at, said, out, now) }) {
                     is Candidates.Outcome.Proven -> {
-                        val step = outcome.right.step as Dtls12Step.AwaitCertificateVerify
-                        phase = Dtls12Phase.AwaitFinished(settle(current.candidates, outcome.right, step.keys), outcome.certificate)
+                        timer.answered(now)
+                        val settled = settle(current.candidates, outcome.right, outcome.by.keys)
+                        phase = Dtls12Phase.AwaitFinished(settled, outcome.by.certificate)
                     }
                     is Candidates.Outcome.Hopeless -> fail(outcome.why)
                     Candidates.Outcome.Advanced, Candidates.Outcome.NothingNew -> Unit
@@ -383,15 +426,10 @@ internal class Dtls12Handshake(
 
     /**
      * Whether [fragment] is of the one message the peer sends under its number. Anything else is left over from a handshake with other roles,
-     * is an echo, or was damaged on the way, and must not use up the number. A server is made for one ClientHello; another one gets a
-     * server of its own ([com.ditchoom.webrtc.dtls.DtlsEngine]).
+     * is an echo, or was damaged on the way, and must not use up the number.
      */
-    private fun isExpected(
-        fragment: HandshakeFragment,
-        candidates: Candidates<Dtls12Step, Flight12>,
-    ): Boolean {
+    private fun isExpected(fragment: HandshakeFragment): Boolean {
         val expected = if (role == DtlsRole.Client) SERVER_MESSAGES else CLIENT_MESSAGES
-        if (role == DtlsRole.Server && fragment.messageSeq == 0 && candidates.all.size > 1) return false
         return expected.getOrNull(fragment.messageSeq) == fragment.msgType
     }
 
@@ -413,26 +451,24 @@ internal class Dtls12Handshake(
     /** The one place that says which message each step takes. */
     private fun react(
         at: Candidate12,
-        message: HandshakeMessage,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ): Reaction<Dtls12Step, Flight12> {
-        timer.answered(now)
-        return when (val step = at.step) {
-            Dtls12Step.AwaitServerHello -> onServerHello(at, message)
+    ): Reaction<Dtls12Step, Flight12> =
+        when (val step = at.step) {
+            Dtls12Step.AwaitServerHello -> onServerHello(at, said)
             is Dtls12Step.AwaitServerCertificate ->
-                onCertificate(at, message) { Dtls12Step.AwaitServerKeyExchange(step.hellos.fork(factory), it) }
-            is Dtls12Step.AwaitServerKeyExchange -> onServerKeyExchange(at, step, message)
-            is Dtls12Step.AwaitCertificateRequest -> at.take(message, Dtls12Step.AwaitServerHelloDone(step.exchange.fork(factory)))
-            is Dtls12Step.AwaitServerHelloDone -> onServerHelloDone(at, step.exchange, message, out, now)
-            Dtls12Step.AwaitClientHello -> onClientHello(at, message, out, now)
+                onCertificate(at, said) { Dtls12Step.AwaitServerKeyExchange(step.hellos.fork(factory), it) }
+            is Dtls12Step.AwaitServerKeyExchange -> onServerKeyExchange(at, step, said)
+            is Dtls12Step.AwaitCertificateRequest -> at.take(said, Dtls12Step.AwaitServerHelloDone(step.exchange.fork(factory)))
+            is Dtls12Step.AwaitServerHelloDone -> onServerHelloDone(at, step.exchange, said, out, now)
+            Dtls12Step.AwaitClientHello -> onClientHello(at, said, out, now)
             is Dtls12Step.AwaitClientCertificate ->
-                onCertificate(at, message) { Dtls12Step.AwaitClientKeyExchange(step.hellos.fork(factory), it) }
-            is Dtls12Step.AwaitClientKeyExchange -> onClientKeyExchange(at, step, message)
-            is Dtls12Step.AwaitCertificateVerify -> onCertificateVerify(at, step, message)
+                onCertificate(at, said) { Dtls12Step.AwaitClientKeyExchange(step.hellos.fork(factory), it) }
+            is Dtls12Step.AwaitClientKeyExchange -> onClientKeyExchange(at, step, said)
+            is Dtls12Step.AwaitCertificateVerify -> onCertificateVerify(at, step, said)
             is Dtls12Step.AwaitServerFinished -> misfit() // not in clear text
         }
-    }
 
     /** Whatever came before it, this side cannot use the message. */
     private fun unusable(why: DtlsFailureReason = DtlsFailureReason.HandshakeFailure): Reaction<Dtls12Step, Flight12> =
@@ -443,27 +479,32 @@ internal class Dtls12Handshake(
 
     /** [message] fits, and [step] is what comes then; the flight that is out stays the one to repeat. */
     private fun Candidate12.take(
-        message: HandshakeMessage,
+        said: Said,
         step: Dtls12Step,
     ): Reaction<Dtls12Step, Flight12> =
-        Reaction.Taken(Candidate(conversation.fork().also { it.heard(message) }, step, flight, Candidate.Origin.Took(message, this)))
+        Reaction.Taken(Candidate(conversation.fork().also { it.heard(said.message) }, step, flight, Candidate.Origin.Took(said, this)))
 
     private inline fun onCertificate(
         at: Candidate12,
-        message: HandshakeMessage,
+        said: Said,
         next: (ReceivedCertificate) -> Dtls12Step,
     ): Reaction<Dtls12Step, Flight12> {
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // the key and its fingerprint
-        val list = CertificateMessage.parse(message.body) ?: return unusable()
+        val list = CertificateMessage.parse(said.message.body) ?: return unusable()
         val received =
             try {
                 val der = list.certificates.firstOrNull() ?: return unusable(DtlsFailureReason.PeerCertificateMissing)
+                if (!expected().admits(
+                        SelfSignedCertificate.fingerprintOf(der, factory),
+                    )
+                ) {
+                    return unusable(DtlsFailureReason.FingerprintMismatch)
+                }
                 ReceivedCertificate.of(der, factory)
             } finally {
                 list.releaseViews()
             }
         return when (received) {
-            is Check.Passed -> at.take(message, next(received.value))
+            is Check.Passed -> at.take(said, next(received.value))
             Check.Refused -> unusable()
         }
     }
@@ -474,11 +515,12 @@ internal class Dtls12Handshake(
 
     private fun onSealedHandshake(
         record: DtlsRecord,
+        source: Source,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Opening =
         when (val current = phase) {
-            is Dtls12Phase.InClearText -> onFirstSealed(current.candidates, record, out, now)
+            is Dtls12Phase.InClearText -> onFirstSealed(current.candidates, record, source, out, now)
             is Dtls12Phase.AwaitFinished -> {
                 current.settled.opened(record, ContentType.Handshake) { onSealedMessages(it, out, now) }
                 Opening.Done
@@ -499,11 +541,17 @@ internal class Dtls12Handshake(
     private fun onFirstSealed(
         candidates: Candidates<Dtls12Step, Flight12>,
         record: DtlsRecord,
+        source: Source,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Opening {
         var opening = Opening.NoKeysYet
-        for (candidate in candidates.all) {
+        val ways =
+            when (source) {
+                Source.Wire -> candidates.all
+                is Source.Held -> source.untried
+            }
+        for (candidate in ways) {
             val step = candidate.step as? Dtls12Step.AwaitServerFinished ?: continue
             val content = step.keys.protection.open(record, ContentType.Handshake) ?: continue
             opening = Opening.Done
@@ -576,7 +624,6 @@ internal class Dtls12Handshake(
     ): Settled12 {
         candidates.settleOn(right)
         releaseFlights(except = right.flight)
-        keysDerived++
         return Settled12(right.conversation, keys, right.flight, factory)
     }
 
@@ -592,6 +639,7 @@ internal class Dtls12Handshake(
         now: Instant,
     ) {
         val settled = current.settled
+        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch) // known since it came
         when (val peer = confirmed(settled.conversation, settled.keys, current.certificate, message.body)) {
             is Check.Passed -> {
                 settled.conversation.heard(message)
@@ -628,13 +676,13 @@ internal class Dtls12Handshake(
 
     private fun onServerHello(
         at: Candidate12,
-        message: HandshakeMessage,
+        said: Said,
     ): Reaction<Dtls12Step, Flight12> {
-        val sh = ServerHello.parse(message.body) ?: return unusable()
-        // Every field is a view over `message.body`; what survives this handler is copied.
+        val sh = ServerHello.parse(said.message.body) ?: return unusable()
+        // Every field is a view over `said.message.body`; what survives this handler is copied.
         return try {
             if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unusable()
-            at.take(message, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory), masterSecretKind(sh.extensions))))
+            at.take(said, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory), masterSecretKind(sh.extensions))))
         } finally {
             sh.releaseViews()
         }
@@ -647,12 +695,12 @@ internal class Dtls12Handshake(
     private fun onServerKeyExchange(
         at: Candidate12,
         step: Dtls12Step.AwaitServerKeyExchange,
-        message: HandshakeMessage,
+        said: Said,
     ): Reaction<Dtls12Step, Flight12> {
-        val ske = ServerKeyExchange.parse(message.body) ?: return misfit()
+        val ske = ServerKeyExchange.parse(said.message.body) ?: return misfit()
         try {
             if (ske.curve != NamedGroup.Secp256r1) return unusable()
-            if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
+            if (!trials.operations(1)) return Reaction.OutOfWork // verify
             val signed = signedParamsBytes(ske, step.hellos.peerRandom)
             val proven =
                 try {
@@ -660,10 +708,11 @@ internal class Dtls12Handshake(
                 } finally {
                     signed.freeIfNeeded()
                 }
+            if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
             return when (proven) {
                 is Check.Passed -> {
                     val exchange = ServerExchange(step.hellos.fork(factory), proven.value, copyOf(ske.publicPoint, factory))
-                    at.take(message, Dtls12Step.AwaitCertificateRequest(exchange))
+                    at.take(said, Dtls12Step.AwaitCertificateRequest(exchange))
                 }
                 Check.Refused -> misfit()
             }
@@ -676,17 +725,17 @@ internal class Dtls12Handshake(
     private fun onServerHelloDone(
         at: Candidate12,
         exchange: ServerExchange,
-        message: HandshakeMessage,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls12Step, Flight12> {
-        if (!trials.takeOperations(2)) return Reaction.OutOfWork // agree, sign
+        if (!trials.operations(2)) return Reaction.OutOfWork // agree, sign
         val premaster =
             when (val agreed = ecdhe.agree(exchange.serverPoint)) {
                 is Check.Passed -> agreed.value
                 Check.Refused -> return misfit()
             }
-        val conversation = at.conversation.fork().also { it.heard(message) }
+        val conversation = at.conversation.fork().also { it.heard(said.message) }
         val items = mutableListOf<FlightItem12>()
         // Certificate (our own — WebRTC mutual auth), then ClientKeyExchange.
         items +=
@@ -701,9 +750,10 @@ internal class Dtls12Handshake(
         // ChangeCipherSpec then the encrypted Finished.
         items += FlightItem12.Plain(ContentType.ChangeCipherSpec, singleByte(1))
         items += buildFinished(conversation, Tls12KeySchedule.CLIENT_FINISHED_LABEL, keys)
-        keysDerived++
         val step = Dtls12Step.AwaitServerFinished(keys, exchange.certificate)
-        return Reaction.Taken(Candidate(conversation, step, emitFlight(items, out, now), Candidate.Origin.Took(message, at)))
+        val next = Candidate12(conversation, step, emitFlight(items, out, now), Candidate.Origin.Took(said, at))
+        newlyKeyed += next
+        return Reaction.Taken(next)
     }
 
     private fun buildCertificateVerify(conversation: Conversation): FlightItem12 {
@@ -723,19 +773,19 @@ internal class Dtls12Handshake(
 
     private fun onClientHello(
         at: Candidate12,
-        message: HandshakeMessage,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ): Reaction<Dtls12Step, Flight12> {
-        val ch = ClientHello.parse(message.body) ?: return misfit()
+        val ch = ClientHello.parse(said.message.body) ?: return misfit()
         return try {
             if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unusable()
-            if (!trials.takeOperations(2)) return Reaction.OutOfWork // the pair this was made with, sign
+            if (!trials.operations(2)) return Reaction.OutOfWork // the pair this was made with, sign
             val hellos = Hellos(copyOf(ch.random, factory), masterSecretKind(ch.extensions))
-            val conversation = at.conversation.fork().also { it.heard(message) }
+            val conversation = at.conversation.fork().also { it.heard(said.message) }
             val flight = serverHelloFlight(conversation, ch, hellos, out, now)
             Reaction.Taken(
-                Candidate(conversation, Dtls12Step.AwaitClientCertificate(hellos), flight, Candidate.Origin.Took(message, at)),
+                Candidate(conversation, Dtls12Step.AwaitClientCertificate(hellos), flight, Candidate.Origin.Took(said, at)),
             )
         } finally {
             ch.releaseViews()
@@ -745,10 +795,10 @@ internal class Dtls12Handshake(
     private fun onClientKeyExchange(
         at: Candidate12,
         step: Dtls12Step.AwaitClientKeyExchange,
-        message: HandshakeMessage,
+        said: Said,
     ): Reaction<Dtls12Step, Flight12> {
-        val cke = ClientKeyExchange.parse(message.body) ?: return misfit()
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
+        val cke = ClientKeyExchange.parse(said.message.body) ?: return misfit()
+        if (!trials.operations(1)) return Reaction.OutOfWork // agree
         val premaster =
             try {
                 ecdhe.agree(cke.publicPoint)
@@ -757,10 +807,10 @@ internal class Dtls12Handshake(
             }
         return when (premaster) {
             is Check.Passed -> {
-                val conversation = at.conversation.fork().also { it.heard(message) }
+                val conversation = at.conversation.fork().also { it.heard(said.message) }
                 val keys = deriveKeys(conversation, step.hellos.fork(factory), premaster.value)
                 val next = Dtls12Step.AwaitCertificateVerify(keys, step.certificate)
-                Reaction.Taken(Candidate(conversation, next, at.flight, Candidate.Origin.Took(message, at)))
+                Reaction.Taken(Candidate(conversation, next, at.flight, Candidate.Origin.Took(said, at)))
             }
             Check.Refused -> misfit()
         }
@@ -770,10 +820,11 @@ internal class Dtls12Handshake(
     private fun onCertificateVerify(
         at: Candidate12,
         step: Dtls12Step.AwaitCertificateVerify,
-        message: HandshakeMessage,
+        said: Said,
     ): Reaction<Dtls12Step, Flight12> {
-        if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
-        val cv = CertificateVerify.parse(message.body) ?: return misfit()
+        if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
+        if (!trials.operations(1)) return Reaction.OutOfWork // verify
+        val cv = CertificateVerify.parse(said.message.body) ?: return misfit()
         val signed = at.conversation.transcript.currentBytes()
         val proven =
             try {
@@ -784,8 +835,8 @@ internal class Dtls12Handshake(
             }
         return when (proven) {
             is Check.Passed -> {
-                at.conversation.heard(message)
-                Reaction.Proves(proven.value)
+                at.conversation.heard(said.message)
+                Reaction.Proves(proven.value, step.keys)
             }
             Check.Refused -> misfit()
         }
@@ -1108,7 +1159,6 @@ internal class Dtls12Handshake(
                 p.candidates.all.mapNotNull {
                     when (val step = it.step) {
                         is Dtls12Step.AwaitServerFinished -> step.keys
-                        is Dtls12Step.AwaitCertificateVerify -> step.keys
                         else -> null
                     }
                 }

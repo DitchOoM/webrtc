@@ -1,57 +1,128 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.ditchoom.webrtc.dtls.wire
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.freeIfNeeded
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+/** When and in which record something came. */
+internal class Arrival(
+    val record: Long,
+    val at: Instant,
+)
+
+/** A handshake message that came in clear text, for the first time with [first]. */
+internal class Said(
+    val message: HandshakeMessage,
+    val first: Arrival,
+) {
+    /** When it came last. */
+    var last: Arrival = first
+        private set
+
+    /** Whether the peer has said it twice. Damage does not repeat, and what the network doubles is the same record. */
+    var isRepeated = false
+        private set
+
+    fun again(arrival: Arrival) {
+        if (arrival.record != first.record) isRepeated = true
+        last = arrival
+    }
+}
 
 /** What a fragment of a clear-text message brought. */
 internal sealed interface Heard {
-    /** The message is not whole, does not parse, or there is no room for it. */
+    /** The message is not whole, or does not parse. */
     data object Nothing : Heard
 
-    /** A message with a content nobody has sent under this number before. */
+    /** [said] has a content that is not kept under its number yet. */
     class ForTheFirstTime(
-        val message: HandshakeMessage,
+        val said: Said,
     ) : Heard
 
-    /** The peer said [message] again. */
     class Again(
-        val message: HandshakeMessage,
+        val said: Said,
     ) : Heard
 }
 
 /**
  * The handshake messages that came in clear text. Nobody has authenticated them, so one number can have come with several contents: the
- * peer's, and those of copies that were damaged on the way. Each different content that [parses] is kept, up to [perNumber] for a number and
- * [MAX_BYTES] together; what comes after that is dropped. The bodies belong to this until [close].
+ * peer's, and those of copies that were damaged on the way. The latest [perNumber] that [parses] are kept. When there is no room, the one
+ * that was not heard for longest gives way: the peer's comes again with each repetition. The bodies belong to this until [close].
+ *
+ * A handshake holds [MAX_BYTES] of whole messages here and as much of unfinished ones, beside [HeldRecords]. A server has that for each of three first
+ * hellos and once more for the hellos: 320 KiB by these limits, and 191 KiB were measured with every room filled.
  */
 internal class ClearTextMessages(
     factory: BufferFactory,
-    private val perNumber: Int = 16,
+    private val perNumber: Int = 4,
     private val parses: (HandshakeMessage) -> Boolean,
 ) {
-    private val reassembler = HandshakeReassembler(factory, DeliveryOrder.AsTheyComplete, LIMITS)
-    private val kept = ArrayList<HandshakeMessage>()
-    private var bytes = 0
+    /** Whoever uses the messages. */
+    interface User {
+        /** Whether the peer may be done already with a handshake that rests on [said], so that it will not begin again. */
+        fun mustStay(said: Said): Boolean
 
-    fun offer(fragment: HandshakeFragment): Heard {
+        /** [said] makes room; nothing may refer to it afterwards. */
+        fun giveUp(said: Said)
+    }
+
+    private val reassembler = HandshakeReassembler(factory, DeliveryOrder.AsTheyComplete, LIMITS)
+    private val kept = ArrayList<Said>()
+
+    fun offer(
+        fragment: HandshakeFragment,
+        arrival: Arrival,
+        user: User,
+    ): Heard {
         var heard: Heard = Heard.Nothing
-        reassembler.offer(fragment) { heard = take(it) }
+        reassembler.offer(fragment) { heard = take(it, arrival, user) }
         return heard
     }
 
-    fun numbered(number: Int): List<HandshakeMessage> = kept.filter { it.messageSeq == number }
+    fun numbered(number: Int): List<Said> = kept.filter { it.message.messageSeq == number }
 
-    private fun take(message: HandshakeMessage): Heard {
+    /** Counts [fragment] as a repetition of what is kept, if it is a part of it, and keeps nothing new. */
+    fun note(
+        fragment: HandshakeFragment,
+        arrival: Arrival,
+    ) {
+        for (said in numbered(fragment.messageSeq)) if (said.message.contains(fragment)) said.again(arrival)
+    }
+
+    private fun HandshakeMessage.contains(part: HandshakeFragment): Boolean =
+        msgType == part.msgType &&
+            length == part.length &&
+            (0 until part.fragmentLength).all { body.u8(part.fragmentOffset + it) == part.fragmentBody.u8(it) }
+
+    private fun take(
+        message: HandshakeMessage,
+        arrival: Arrival,
+        user: User,
+    ): Heard {
         val same = numbered(message.messageSeq)
-        val known = same.firstOrNull { it.says(message) }
-        val hasRoom = same.size < perNumber && bytes + message.length <= MAX_BYTES
-        if (known == null && hasRoom && parses(message)) {
-            kept += message
-            bytes += message.length
-            return Heard.ForTheFirstTime(message)
+        val known = same.firstOrNull { it.message.says(message) }
+        if (known == null && parses(message)) {
+            if (same.size >= perNumber) makeRoom(same, user)
+            while (kept.sumOf { it.message.length } + message.length > MAX_BYTES) makeRoom(kept, user)
+            return Heard.ForTheFirstTime(Said(message, arrival).also { kept += it })
         }
         message.body.freeIfNeeded()
-        return if (known == null) Heard.Nothing else Heard.Again(known)
+        if (known == null) return Heard.Nothing
+        known.again(arrival)
+        return Heard.Again(known)
+    }
+
+    private fun makeRoom(
+        among: List<Said>,
+        user: User,
+    ) {
+        val said = among.minWith(compareBy({ user.mustStay(it) }, { it.last.at }))
+        user.giveUp(said)
+        kept -= said
+        said.message.body.freeIfNeeded()
     }
 
     private fun HandshakeMessage.says(other: HandshakeMessage): Boolean =
@@ -59,14 +130,12 @@ internal class ClearTextMessages(
 
     fun close() {
         reassembler.close()
-        for (message in kept) message.body.freeIfNeeded()
+        for (said in kept) said.message.body.freeIfNeeded()
         kept.clear()
     }
 
     companion object {
         const val MAX_BYTES = 32 * 1024
-
-        /** Together with [HeldRecords], a peer that has proven nothing can make one handshake hold 96 KiB. */
         private val LIMITS = ReassemblyLimits(maxMessageBytes = MAX_BYTES, maxPendingBytes = MAX_BYTES, maxPendingMessages = 8)
     }
 }

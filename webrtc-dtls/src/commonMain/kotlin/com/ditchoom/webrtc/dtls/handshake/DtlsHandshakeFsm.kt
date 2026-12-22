@@ -54,17 +54,23 @@ internal interface DtlsHandshakeFsm {
         length: Int,
     ): ReadBuffer?
 
+    /** Whether the peer has shown keys that fit what was said, whoever it is. */
+    val hasOpenedKeys: Boolean
+
     /** How sure this handshake is of its peer. */
     val standing: Standing
 
     sealed interface Standing {
-        /** All that came was clear text, so it may be damaged or somebody else's. [lastRefusal] is why the last message did not fit. */
+        /** What came may be damaged or somebody else's. [lastRefusal] is why the last message did not fit. */
         class Unproven(
             val lastRefusal: Refusal,
         ) : Standing
 
-        /** The peer has proven what it said, or it is over. */
+        /** The peer has proven who it is and all it said. */
         data object Proven : Standing
+
+        /** It has ended. That says nothing about another handshake with the same peer. */
+        data object Over : Standing
     }
 
     /** Free key material held by the handshake. Idempotent. */

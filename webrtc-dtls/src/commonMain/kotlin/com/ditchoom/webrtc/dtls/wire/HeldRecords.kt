@@ -9,17 +9,14 @@ import com.ditchoom.buffer.freeIfNeeded
 
 /**
  * Copies of records that came before the keys that open them (RFC 9147 section 4.2.1 allows to keep them), so that a flight
- * whose first message is late does not have to be sent again as a whole. Nobody has authenticated these bytes, so they
- * have a limit of their own beside the one of [ClearTextMessages]. Once
- * [maxBytes] are held, further records are dropped and never replace a held one, so a late flood costs the peer nothing, and
- * an early one costs it only the repetition it needed anyway.
+ * whose first message is late does not have to be sent again as a whole. Nobody has authenticated these bytes, so there is room for
+ * [MAX_RECORDS], which is more than two flights, of [MAX_BYTES] together. Once it is full, further records are dropped and never replace a held one,
+ * so a late flood costs the peer nothing, and an early one costs it only the repetition it needed anyway.
  */
 internal class HeldRecords(
     private val factory: BufferFactory,
-    private val maxBytes: Int = 32 * 1024,
 ) {
     private val records = ArrayDeque<PlatformBuffer>()
-    private var bytes = 0
 
     /** Keep a copy of `[start, end)` of [datagram]. */
     fun hold(
@@ -28,7 +25,7 @@ internal class HeldRecords(
         end: Int,
     ) {
         val size = end - start
-        if (size <= 0 || bytes + size > maxBytes) return
+        if (size <= 0 || records.size >= MAX_RECORDS || records.sumOf { it.remaining() } + size > MAX_BYTES) return
         val copy = factory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         val view = datagram.sliceOf(start, end)
         try {
@@ -38,7 +35,6 @@ internal class HeldRecords(
         }
         copy.resetForRead()
         records += copy
-        bytes += size
     }
 
     /** Hand every held record to [open], oldest first. What it can use is freed, the rest stays. */
@@ -50,15 +46,15 @@ internal class HeldRecords(
             try {
                 used = open(record)
             } finally {
-                if (used) {
-                    bytes -= record.remaining()
-                    record.freeIfNeeded()
-                } else {
-                    records += record
-                }
+                if (used) record.freeIfNeeded() else records += record
             }
         }
     }
 
     fun close() = retry { true }
+
+    companion object {
+        const val MAX_RECORDS = 16
+        const val MAX_BYTES = 20 * 1024
+    }
 }

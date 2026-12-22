@@ -46,6 +46,8 @@ class DamagedHandshakeTest {
         val net = VirtualDatagramNet(BufferFactory.Default, latencyNanos = 10 * MS)
         val sent = Sender.entries.associateWith { ArrayList<ByteArray>() }
 
+        val engines = HashMap<Sender, DtlsEngine>()
+
         fun side(sender: Sender): Triple<DtlsMachine, DatagramHost, ImpairedLink> {
             val client = sender == Sender.Client
             val factory = memory[sender] ?: BufferFactory.Default
@@ -60,7 +62,8 @@ class DamagedHandshakeTest {
                     random = Random(if (client) 11 else 12),
                 )
             val role = if (client) DtlsRole.Client else DtlsRole.Server
-            val machine = DtlsMachine(DtlsEngine(config), role, local, peer, PayloadPeer(local, peer), factory, 1200)
+            val engine = DtlsEngine(config).also { engines[sender] = it }
+            val machine = DtlsMachine(engine, role, local, peer, PayloadPeer(local, peer), factory, 1200)
             val link = ImpairedLink(net, net.link(local), BufferFactory.Default, fates[sender] ?: Impairment.Clean)
             link.tap = { sent.getValue(sender) += it }
             return Triple(machine, DatagramHost(machine, BufferFactory.Default).also { it.add(local, link) }, link)
@@ -74,6 +77,10 @@ class DamagedHandshakeTest {
         if (established) {
             assertEquals(server.localFingerprint, (client.state as DtlsState.Established).peerFingerprint)
             assertEquals(client.localFingerprint, (server.state as DtlsState.Established).peerFingerprint)
+        }
+        if (!established) {
+            val now = net.now.toInstant()
+            for ((side, engine) in engines) assertTrue(engine.nextDeadline(now) != null, "a side that is not done has a timer: $side")
         }
         val states = "client ${client.state::class.simpleName}, server ${server.state::class.simpleName}"
         client.release()
@@ -174,11 +181,33 @@ class DamagedHandshakeTest {
         assertTrue(failed.isEmpty(), failed.joinToString("\n"))
     }
 
+    /** Damage as it is: every datagram of both sides has a copy before it with one bit wrong, another one each time. */
+    @Test
+    fun aDamagedCopyBeforeEveryDatagramOfBothSidesStillConnects() {
+        if (!engineCryptoAvailable()) return
+        val failed = ArrayList<String>()
+        for (shape in Shape.entries.filter { it != Shape.Dtls13WithRetry || bothKeyExchangeGroupsAvailable() }) {
+            for (seed in 0 until 20) {
+                val random = Random(seed)
+                val damage =
+                    Impairment { _, _, _, _ ->
+                        Fate.Damaged(Fate.Intact.AfterTheCopy) {
+                            val bit = random.nextInt(it.size * 8)
+                            it[bit / 8] = (it[bit / 8].toInt() xor (1 shl bit % 8)).toByte()
+                        }
+                    }
+                val run = handshake(shape, Sender.entries.associateWith { damage })
+                if (!run.established) failed += "$shape, seed $seed: ${run.states} at ${run.atMillis} ms"
+            }
+        }
+        assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+    }
+
     private companion object {
-        const val LIMIT_MILLIS = 10_000L
+        const val LIMIT_MILLIS = 30_000L
 
         /** The timer's shortest wait. */
-        const val REPETITION_MILLIS = 100L
+        const val REPETITION_MILLIS = 1000L
 
         /** Record header 13, message header 12. */
         const val MESSAGE_BODY = 25

@@ -61,7 +61,7 @@ private fun validUtf8(): ReadBuffer {
  * that an invalid string message is unconstructible — so both go through
  * [SctpDataChannelStack.sendUnencoded], which exists for this and nothing else.
  *
- * Worth stating because it was measured rather than assumed: `readString` throws on all four targets
+ * Worth stating because it was measured rather than assumed: `readText` throws on all four targets
  * checked (JVM `MalformedInputException`, Apple and wasmJs `CharacterCodingException`, JS a `TypeError`
  * with no Kotlin class name), which is why [SctpDataChannelStack.payloadFor] catches `Throwable` rather
  * than any named type. A target that instead substituted U+FFFD would deliver the message and leave

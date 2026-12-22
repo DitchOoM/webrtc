@@ -183,7 +183,7 @@ public sealed interface DataChannelMessage {
         // rather than taking the old 3-bytes-per-code-unit upper bound and trimming it back.
         //
         // The policy matters beyond sizing: `label` and `protocol` are application text (`open(label =
-        // …)`), so an unpaired surrogate is reachable from ordinary API use, and `writeString` THREW on
+        // …)`), so an unpaired surrogate is reachable from ordinary API use, and `writeText` THREW on
         // it on the JVM — an exception raised inside DCEP encode, on the send path, for a value the
         // caller was entitled to pass. [Utf8.Lenient] substitutes U+FFFD on every target instead.
         private fun encodeUtf8(

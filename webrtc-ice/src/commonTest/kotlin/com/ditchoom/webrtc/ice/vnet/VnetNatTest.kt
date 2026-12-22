@@ -199,7 +199,7 @@ class VnetNatTest {
 
     private fun payload(text: String): ReadBuffer = utf8Buffer(text)
 
-    private fun Datagram.text(): String = payload.readString(payload.remaining(), Charset.UTF8)
+    private fun Datagram.text(): String = payload.readText(payload.remaining(), Charset.UTF8)
 
     private suspend fun AddressedDatagramChannel.receiveWithin(within: Duration): Datagram? =
         withTimeoutOrNull(within) {

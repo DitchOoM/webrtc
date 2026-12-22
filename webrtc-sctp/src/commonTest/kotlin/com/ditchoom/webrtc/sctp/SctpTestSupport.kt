@@ -1,13 +1,13 @@
 package com.ditchoom.webrtc.sctp
 
-import com.ditchoom.buffer.readString
+import com.ditchoom.buffer.readText
 
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.encodeHexInto
 import com.ditchoom.buffer.managed
 
 // Shared test helpers for the SCTP codec tests — buffer construction and a reference CRC32c.
@@ -73,7 +73,7 @@ internal fun ReadBuffer.toHex(): String {
     encodeHexInto(hex, position(), n)
     hex.resetForRead()
     hex.setLimit(n * 2)
-    return hex.readString(n * 2, Charset.UTF8)
+    return hex.readText(n * 2)
 }
 
 /**

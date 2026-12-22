@@ -318,7 +318,7 @@ class TurnAllocationRefreshTest {
     }
 
     private fun text(result: DatagramReadResult.Received): String =
-        result.datagram.payload.let { it.readString(it.remaining(), Charset.UTF8) }
+        result.datagram.payload.let { it.readText(it.remaining(), Charset.UTF8) }
 
     /**
      * Loses TURN **requests** on the way to the server, chosen by [drop] rather than by a loss rate: a

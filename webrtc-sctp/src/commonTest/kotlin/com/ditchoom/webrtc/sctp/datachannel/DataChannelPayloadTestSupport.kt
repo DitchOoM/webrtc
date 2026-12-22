@@ -1,8 +1,7 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
-import com.ditchoom.buffer.readString
+import com.ditchoom.buffer.readText
 
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.ReadBuffer
 import kotlin.test.fail
 
@@ -28,5 +27,5 @@ internal fun DataChannelPayload.expectText(): CharSequence =
 /** The UTF-8 content of a **binary** message — for fixtures that ship readable bytes through the wire. */
 internal fun DataChannelPayload.expectBinaryAsString(): String {
     val buffer = expectBinary()
-    return buffer.readString(buffer.remaining(), Charset.UTF8).toString()
+    return buffer.readText(buffer.remaining()).toString()
 }

@@ -47,13 +47,13 @@ class RealUdpSocketSeamTest {
 
                     val payload = "real udp over the seam"
                     val out = BufferFactory.Default.allocate(payload.length)
-                    out.writeString(payload, Charset.UTF8)
+                    out.writeText(payload, Charset.UTF8)
                     out.resetForRead()
                     alice.send(out, to = bobAddr)
 
                     val echo = alice.receive()
                     check(echo is DatagramReadResult.Received) { "alice received no echo" }
-                    val text = echo.datagram.payload.readString(echo.datagram.payload.remaining(), Charset.UTF8)
+                    val text = echo.datagram.payload.readText(echo.datagram.payload.remaining(), Charset.UTF8)
                     assertEquals(payload, text, "echoed payload corrupted over real loopback UDP")
 
                     bobJob.join()

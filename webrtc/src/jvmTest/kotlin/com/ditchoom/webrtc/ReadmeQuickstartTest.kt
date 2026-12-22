@@ -161,7 +161,7 @@ class ReadmeQuickstartTest {
 
     private fun utf8(text: String): ReadBuffer {
         val buffer = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        buffer.writeString(text, Charset.UTF8)
+        buffer.writeText(text, Charset.UTF8)
         buffer.resetForRead()
         return buffer
     }
@@ -169,7 +169,7 @@ class ReadmeQuickstartTest {
     private fun DataChannelPayload.utf8(): String =
         when (this) {
             is DataChannelPayload.Text -> text.toString()
-            is DataChannelPayload.Binary -> bytes.readString(bytes.remaining(), Charset.UTF8)
+            is DataChannelPayload.Binary -> bytes.readText(bytes.remaining(), Charset.UTF8)
         }
 
     private companion object {

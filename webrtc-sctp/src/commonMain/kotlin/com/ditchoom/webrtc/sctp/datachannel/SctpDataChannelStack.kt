@@ -1049,7 +1049,7 @@ public class SctpDataChannelStack(
      *
      * Safe because `wireByteCount` and [Utf8.Lenient] agree **exactly**, on every target, which
      * `Utf8ByteCountTest` asserts against the encoder itself. That is stronger than what this could claim
-     * before buffer 6.30.0, when the best available was "never under-states": `writeString` threw on the
+     * before buffer 6.30.0, when the best available was "never under-states": `writeText` threw on the
      * JVM for an unpaired surrogate where a `TextEncoder`-backed target substituted U+FFFD, so a text
      * message carrying one — reachable from any application `send(Text(…))` — failed the send on one
      * platform and succeeded on another. [Utf8.Lenient] substitutes everywhere, so all four targets now

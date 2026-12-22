@@ -2,7 +2,6 @@ package com.ditchoom.webrtc.sdp
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import kotlinx.benchmark.Benchmark
@@ -49,7 +48,7 @@ class SdpBenchmark {
         val n = offer.encodeToByteArray().size
         datagram =
             BufferFactory.Default.allocate(n, ByteOrder.BIG_ENDIAN).apply {
-                writeString(offer, Charset.UTF8)
+                writeText(offer)
                 resetForRead()
                 setLimit(n)
             }

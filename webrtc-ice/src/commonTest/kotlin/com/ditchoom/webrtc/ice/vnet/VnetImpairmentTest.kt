@@ -78,12 +78,12 @@ class VnetImpairmentTest {
 
     private fun payload(text: String): ReadBuffer {
         val buffer = BufferFactory.Default.allocate(text.length)
-        buffer.writeString(text, Charset.UTF8)
+        buffer.writeText(text, Charset.UTF8)
         buffer.resetForRead()
         return buffer
     }
 
-    private fun Datagram.text(): String = payload.readString(payload.remaining(), Charset.UTF8)
+    private fun Datagram.text(): String = payload.readText(payload.remaining(), Charset.UTF8)
 
     private suspend fun AddressedDatagramChannel.receiveWithin(within: Duration): Datagram? =
         withTimeoutOrNull(within) {

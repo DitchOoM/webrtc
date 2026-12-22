@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
@@ -20,10 +21,10 @@ internal class CountingBufferFactory(
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer {
         allocations++
-        return delegate.allocate(size.bytes, byteOrder)
+        return delegate.allocate(size, byteOrder)
     }
 }

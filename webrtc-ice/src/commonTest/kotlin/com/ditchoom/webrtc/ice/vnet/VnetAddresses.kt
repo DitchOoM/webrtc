@@ -13,7 +13,7 @@ import com.ditchoom.buffer.ReadBuffer
 /** A read-ready buffer of [text]'s UTF-8 bytes — a STUN short-term-credential key or attribute value. */
 internal fun utf8Buffer(text: String): ReadBuffer {
     val buffer = BufferFactory.Default.allocate(text.encodeToByteArray().size, ByteOrder.BIG_ENDIAN)
-    buffer.writeString(text, Charset.UTF8)
+    buffer.writeText(text, Charset.UTF8)
     buffer.resetForRead()
     return buffer
 }

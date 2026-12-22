@@ -134,12 +134,12 @@ class VnetDatagramSeamTest {
 
     private fun payloadOf(text: String): ReadBuffer {
         val buf = BufferFactory.Default.allocate(text.length)
-        buf.writeString(text, Charset.UTF8)
+        buf.writeText(text, Charset.UTF8)
         buf.resetForRead()
         return buf
     }
 
-    private fun ReadBuffer.readUtf8(): String = readString(remaining(), Charset.UTF8)
+    private fun ReadBuffer.readUtf8(): String = readText(remaining(), Charset.UTF8)
 
     @OptIn(ExperimentalDatagramApi::class)
     private suspend fun receiveUtf8(ch: AddressedDatagramChannel): String =

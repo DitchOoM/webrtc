@@ -38,7 +38,7 @@ import kotlin.test.assertEquals
  * agreed with it.
  *
  * **The unpaired-surrogate fixture asserts equality now, and it used to assert only `>=`.** That was not
- * timidity: the send path wrote through `writeString`, which *threw* `MalformedInputException` on the JVM
+ * timidity: the send path wrote through `writeText`, which *threw* `MalformedInputException` on the JVM
  * where a `TextEncoder`-backed target substituted U+FFFD, so no equality held across targets and "never
  * under-count" was the strongest true statement. The path now writes through [Utf8.Lenient], which
  * substitutes on every target, so the three-byte arm is exactly right rather than merely safe — and the

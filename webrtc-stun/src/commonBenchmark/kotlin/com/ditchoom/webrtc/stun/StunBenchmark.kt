@@ -32,7 +32,7 @@ class StunBenchmark {
         datagram = bufferOfHex(ipv4Response)
         val password = "VOkJxbRl1RmTxUk/WvJxBt"
         key = BufferFactory.Default.allocate(password.length, ByteOrder.BIG_ENDIAN)
-        key.writeString(password)
+        key.writeText(password)
         key.resetForRead()
     }
 

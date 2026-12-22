@@ -178,7 +178,7 @@ class StreamCapacityTest {
         )
         val cause = causesIn(refused.outputs).single()
         assertEquals(ErrorCauseCode.InvalidStreamIdentifier, cause.code, "RFC 4960 §3.3.10.1")
-        assertEquals(
+        assertEquals<List<Int>>(
             listOf(0, 4, 0, 0),
             cause.value.let { view -> (view.position() until view.limit()).map { view[it].toInt() and 0xFF } },
             "the cause names the offending stream id, then two reserved bytes",

@@ -167,7 +167,7 @@ class VnetTurnRelayTest {
             message.firstOrNull(StunAttributeType.XorPeerAddress)?.asXorMappedAddress(message.transactionId)?.toSocketAddress()
                 ?: return null
         val data = message.firstOrNull(StunAttributeType.Data)?.value ?: return null
-        return peer to data.readString(data.remaining(), Charset.UTF8)
+        return peer to data.readText(data.remaining(), Charset.UTF8)
     }
 
     private suspend fun AddressedDatagramChannel.receiveStun(within: Duration): StunMessage? {

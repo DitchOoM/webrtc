@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.sctp
 
-import com.ditchoom.buffer.writeString
+import com.ditchoom.buffer.writeText
 
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
@@ -24,7 +24,7 @@ class Crc32cTest {
     fun knownAnswerForCheckString() {
         val data = "123456789"
         val buf = BufferFactory.managed().allocate(data.length.bytes, ByteOrder.BIG_ENDIAN)
-        buf.writeString(data)
+        buf.writeText(data)
         buf.resetForRead()
         assertEquals(0xE3069283u, Crc32c.of(buf, 0, data.length))
     }

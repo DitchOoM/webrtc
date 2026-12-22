@@ -1,11 +1,10 @@
 package com.ditchoom.webrtc.sdp
 
-import com.ditchoom.buffer.writeString
+import com.ditchoom.buffer.writeText
 
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 
@@ -95,7 +94,7 @@ object SdpTestVectors {
 fun sdpBufferOf(text: String): PlatformBuffer {
     val bytes = utf8Bytes(text)
     val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
-    buf.writeString(text, Charset.UTF8)
+    buf.writeText(text)
     buf.resetForRead()
     buf.setLimit(bytes.size)
     return buf

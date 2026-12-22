@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
  * Before the fix, one lone surrogate was three different defects depending on where it ran (measured at
  * buffer 6.28.1, not assumed):
  *
- * | target | `writeString("\uD800€")` | consequence |
+ * | target | `writeText("\uD800€")` | consequence |
  * |---|---|---|
  * | JVM | throws `MalformedInputException` | `encode()` throws, contract broken |
  * | Apple, JS | writes 6 bytes | 2-byte overrun of a 4-byte allocation |

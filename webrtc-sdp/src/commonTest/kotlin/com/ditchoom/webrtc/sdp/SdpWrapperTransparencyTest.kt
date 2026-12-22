@@ -1,11 +1,10 @@
 package com.ditchoom.webrtc.sdp
 
-import com.ditchoom.buffer.writeString
+import com.ditchoom.buffer.writeText
 
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.pool.BufferPool
@@ -27,7 +26,7 @@ class SdpWrapperTransparencyTest {
         val bytes = vector.encodeToByteArray()
         val pool = BufferPool(factory = BufferFactory.Default)
         val buf = pool.allocate(bytes.size.bytes, ByteOrder.BIG_ENDIAN)
-        buf.writeString(vector, Charset.UTF8)
+        buf.writeText(vector)
         buf.resetForRead()
         buf.setLimit(bytes.size)
         assertRoundTrips(buf)
@@ -39,7 +38,7 @@ class SdpWrapperTransparencyTest {
         val prefix = 8 // pretend the SDP sits after an 8-byte framing region
         val backing = BufferFactory.Default.allocate((prefix + bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(prefix) { backing.writeByte(0x55) }
-        backing.writeString(vector, Charset.UTF8)
+        backing.writeText(vector)
         backing.resetForRead()
         backing.position(prefix)
         val view = backing.slice(ByteOrder.BIG_ENDIAN) // position 0 of the view == storage offset `prefix`

@@ -85,7 +85,7 @@ class NatSiteOverVirtualNetTest {
             mark: Ecn,
             now: Nanos,
         ) {
-            received += from to payload.readByteArray(payload.remaining())
+            received += from to payload.readByteArray(payload.remaining()).copyOf()
         }
 
         override fun onPeerRefused(

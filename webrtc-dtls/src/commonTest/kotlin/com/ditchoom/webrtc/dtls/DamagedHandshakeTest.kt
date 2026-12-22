@@ -137,25 +137,41 @@ class DamagedHandshakeTest {
     @Test
     fun dtls13WithARetryGoesOnPastADamagedCopyOfAnyDatagram() = check(Shape.Dtls13WithRetry)
 
-    /** Each datagram of the handshake has a damaged copy before it, so each message of both sides has a wrong one beside it. */
+    /**
+     * Several damaged copies in one handshake: before every datagram of a side with DTLS 1.3, before its first one with DTLS 1.2, where two can
+     * cost more than a handshake may. The memory of all that was followed comes back.
+     */
     @Test
-    fun aDamagedCopyBeforeEveryDatagramCostsOneRepetitionAtMostAndNoMemory() {
+    fun severalDamagedCopiesCostOneRepetitionAtMostAndNoMemory() {
         if (!engineCryptoAvailable()) return
-        val shapes = Shape.entries.filter { it != Shape.Dtls13WithRetry || bothKeyExchangeGroupsAvailable() }
-        for (shape in shapes) {
+        val failed = ArrayList<String>()
+        for (shape in Shape.entries.filter { it != Shape.Dtls13WithRetry || bothKeyExchangeGroupsAvailable() }) {
             val undisturbed = handshake(shape)
-            for (place in listOf(MESSAGE_BODY + 1, MESSAGE_BODY + 20, 90)) {
-                val damage = Impairment { _, _, _, _ -> Fate.Damaged(Fate.Intact.AfterTheCopy) { it[minOf(place, it.size - 1)] = 0x55 } }
-                val memory = Sender.entries.associateWith { LeakTrackingFactory() }
-                val run = handshake(shape, Sender.entries.associateWith { damage }, memory)
-                assertTrue(run.established, "$shape, byte $place: ${run.states}")
-                assertTrue(run.atMillis <= undisturbed.atMillis + REPETITION_MILLIS, "$shape, byte $place: ${run.atMillis} ms")
-                for ((sender, tracker) in memory) {
-                    tracker.assertNoLeaks("$shape, byte $place, $sender")
-                    tracker.assertPoolDrained("$shape, byte $place, $sender")
+            for (sender in Sender.entries) {
+                for (place in listOf(MESSAGE_BODY + 1, MESSAGE_BODY + 20, 90)) {
+                    val damage =
+                        Impairment { index, _, _, _ ->
+                            if (shape == Shape.Dtls12 &&
+                                index > 0
+                            ) {
+                                Fate.After(0)
+                            } else {
+                                Fate.Damaged(Fate.Intact.AfterTheCopy) { it[minOf(place, it.size - 1)] = 0x55 }
+                            }
+                        }
+                    val memory = Sender.entries.associateWith { LeakTrackingFactory() }
+                    val run = handshake(shape, mapOf(sender to damage), memory)
+                    val what = "$shape, $sender, byte $place"
+                    if (!run.established) failed += "$what: ${run.states}"
+                    if (run.established && run.atMillis > undisturbed.atMillis + REPETITION_MILLIS) failed += "$what: ${run.atMillis} ms"
+                    for ((side, tracker) in memory) {
+                        tracker.assertNoLeaks("$what, memory of $side")
+                        tracker.assertPoolDrained("$what, memory of $side")
+                    }
                 }
             }
         }
+        assertTrue(failed.isEmpty(), failed.joinToString("\n"))
     }
 
     private companion object {

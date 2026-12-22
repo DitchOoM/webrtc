@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
+import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.dtls.engineCryptoAvailable
 import com.ditchoom.webrtc.dtls.wire.CipherSuiteId
@@ -27,6 +28,10 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -69,11 +74,10 @@ class DtlsDowngradeE2ETest {
      */
     private enum class Attack { None, StripDtls13 }
 
-    /** How each engine stands when both are established, or when the time for a handshake is over. */
+    /** How each engine stands when both are established, one has failed, or the time for a handshake is over. */
     private class Outcome(
         val client: DtlsState,
         val server: DtlsState,
-        val whyClientIsUnfinished: DtlsFailureReason,
     )
 
     // ── the three proofs ─────────────────────────────────────────────────────────────────────────
@@ -89,10 +93,10 @@ class DtlsDowngradeE2ETest {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = true, seed = seed)
-            assertIs<DtlsState.Handshaking>(o.client, "seed=$seed: the 1.3 client must not take the downgrade, was ${o.client}")
+            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: the 1.3 client must not take the downgrade, was ${o.client}")
             assertEquals(
                 DtlsFailureReason.DowngradeDetected,
-                o.whyClientIsUnfinished,
+                client.reason,
                 "seed=$seed: a 1.2 ServerHello carrying the RFC 8446 §4.1.3 sentinel is a detected downgrade, not a plain failure",
             )
         }
@@ -129,12 +133,155 @@ class DtlsDowngradeE2ETest {
         if (!engineCryptoAvailable()) return
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = false, seed = seed)
-            assertIs<DtlsState.Handshaking>(o.client, "seed=$seed: a downgraded handshake is not established, was ${o.client}")
+            val client = assertIs<DtlsState.Failed>(o.client, "seed=$seed: a downgraded handshake is not established, was ${o.client}")
             assertEquals(
                 DtlsFailureReason.HandshakeFailure,
-                o.whyClientIsUnfinished,
+                client.reason,
                 "seed=$seed: a sentinel-free 1.2 ServerHello is a plain failure — only the sentinel makes it a detected downgrade",
             )
+        }
+    }
+
+    // ── when a peer's repeated answer ends the handshake ─────────────────────────────────────────
+
+    /** A wire with [latency] each way, and [onHello] for what arrives of each ClientHello. Answers how both sides stand and the time, when nothing is left to wait for or one side has ended. */
+    private fun overAWire(
+        clientDtls13: Boolean,
+        serverDtls13: Boolean,
+        latency: Duration,
+        onHello: (number: Int, hello: ReadBuffer) -> List<ReadBuffer>,
+    ): Pair<Outcome, Duration> {
+        val factory = BufferFactory.managed()
+        val client = DtlsEngine(DtlsConfig(bufferFactory = factory, enableDtls13 = clientDtls13, random = Random(1)))
+        val server = DtlsEngine(DtlsConfig(bufferFactory = factory, enableDtls13 = serverDtls13, random = Random(2)))
+        val wire = ArrayDeque<Triple<Instant, DtlsEngine, ReadBuffer>>()
+        val states = hashMapOf<DtlsEngine, DtlsState>(client to DtlsState.Handshaking, server to DtlsState.Handshaking)
+        var now = epoch
+        var hellos = 0
+
+        fun ship(
+            from: DtlsEngine,
+            step: DtlsStep,
+        ) {
+            states[from] = step.state
+            for (record in step.records) {
+                val isHello = from === client && isClientHello(record)
+                val arriving = if (isHello) onHello(hellos++, record) else listOf(record)
+                for (datagram in arriving) wire += Triple(now + latency, if (from === client) server else client, datagram)
+            }
+        }
+        try {
+            ship(client, client.start(DtlsRole.Client, now))
+            server.start(DtlsRole.Server, now)
+            while (states.values.none { it is DtlsState.Failed } && !states.values.all { it is DtlsState.Established }) {
+                val next = listOfNotNull(client.nextDeadline(now), server.nextDeadline(now), wire.firstOrNull()?.first).minOrNull() ?: break
+                now = next
+                if (now - epoch > DtlsConfig().handshakeTimeout) break
+                while (wire.firstOrNull()?.let { it.first <= now } == true) {
+                    val (_, to, datagram) = wire.removeFirst()
+                    ship(to, to.onDatagram(datagram, now))
+                }
+                for (engine in listOf(client, server)) {
+                    if (engine.nextDeadline(now)?.let { it <= now } ==
+                        true
+                    ) {
+                        ship(engine, engine.onTimeout(now))
+                    }
+                }
+            }
+            return Outcome(states.getValue(client), states.getValue(server)) to now - epoch
+        } finally {
+            client.close()
+            server.close()
+        }
+    }
+
+    private fun isClientHello(datagram: ReadBuffer): Boolean =
+        DtlsRecord
+            .decodeAll(datagram)
+            ?.singleOrNull()
+            ?.takeIf { it.epoch == 0 && it.contentType == ContentType.Handshake }
+            ?.let { HandshakeFragment.decodeAll(it.fragment)?.singleOrNull()?.msgType } == HandshakeType.ClientHello
+
+    /** The same hello with a cipher suite nobody has, in record [record]. */
+    private fun unusable(
+        hello: ReadBuffer,
+        record: Int,
+    ): ReadBuffer {
+        val copy = BufferFactory.managed().allocate(hello.remaining().bytes, ByteOrder.BIG_ENDIAN)
+        // Record header 13, message header 12, version 2, random 32, two empty vectors, length 2, first byte of the suite.
+        val suite = 13 + 12 + 2 + 32 + 2 + 2
+        for (i in 0 until hello.remaining()) {
+            copy.writeByte(
+                when (i) {
+                    10 -> record.toByte()
+                    suite -> 0x7F
+                    else -> hello.get(hello.position() + i)
+                },
+            )
+        }
+        copy.resetForRead()
+        return copy
+    }
+
+    /** The server can only speak 1.2 and the client only offers 1.3. */
+    @Test
+    fun a_peer_without_a_common_cipher_is_reported_at_its_first_repetition() {
+        if (!engineCryptoAvailable()) return
+        val (end, after) = overAWire(clientDtls13 = true, serverDtls13 = false, latency = 10.milliseconds) { _, hello -> listOf(hello) }
+        assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<DtlsState.Failed>(end.server).reason)
+        assertTrue(after <= 1.seconds + 10.milliseconds, "after $after")
+    }
+
+    /** The peer stays at an answer that does not fit, whatever we say. */
+    @Test
+    fun a_client_reports_a_downgrade_after_two_hellos_more() {
+        if (!engineCryptoAvailable()) return
+        val (end, after) =
+            overAWire(clientDtls13 = true, serverDtls13 = true, latency = 10.milliseconds) { _, hello ->
+                listOf(stripDtls13FromFlight(hello, BufferFactory.managed()))
+            }
+        assertEquals(DtlsFailureReason.DowngradeDetected, assertIs<DtlsState.Failed>(end.client).reason)
+        assertTrue(after <= 4.seconds, "after $after")
+    }
+
+    /** Our offer was lost on the way, and the server repeats its answer to what was left of it before our next hello gets there. */
+    @Test
+    fun a_repeated_answer_to_a_damaged_hello_does_not_end_the_handshake() {
+        if (!engineCryptoAvailable()) return
+        val (end, after) =
+            overAWire(clientDtls13 = true, serverDtls13 = true, latency = 300.milliseconds) { number, hello ->
+                listOf(if (number == 0) stripDtls13FromFlight(hello, BufferFactory.managed()) else hello)
+            }
+        assertEquals(DtlsVersion.Dtls13, assertIs<DtlsState.Established>(end.client, "after $after").negotiatedVersion)
+        assertIs<DtlsState.Established>(end.server)
+    }
+
+    /** What remains, as [Candidates] says: with the next two hellos lost as well, a third would have mended it and comes too late. */
+    @Test
+    fun a_damaged_hello_and_the_loss_of_the_next_two_ends_the_handshake() {
+        if (!engineCryptoAvailable()) return
+        val (end, after) =
+            overAWire(clientDtls13 = true, serverDtls13 = true, latency = 300.milliseconds) { number, hello ->
+                when (number) {
+                    0 -> listOf(stripDtls13FromFlight(hello, BufferFactory.managed()))
+                    1, 2 -> emptyList()
+                    else -> listOf(hello)
+                }
+            }
+        assertEquals(DtlsFailureReason.DowngradeDetected, assertIs<DtlsState.Failed>(end.client, "after $after").reason)
+    }
+
+    @Test
+    fun two_unusable_hellos_at_once_do_not_keep_the_true_one_out() {
+        if (!engineCryptoAvailable()) return
+        for (dtls13 in listOf(true, false)) {
+            val (end, _) =
+                overAWire(clientDtls13 = dtls13, serverDtls13 = dtls13, latency = 10.milliseconds) { number, hello ->
+                    if (number == 0) listOf(unusable(hello, record = 50), unusable(hello, record = 51), hello) else listOf(hello)
+                }
+            assertIs<DtlsState.Established>(end.client, "1.3=$dtls13")
+            assertIs<DtlsState.Established>(end.server, "1.3=$dtls13")
         }
     }
 
@@ -170,7 +317,7 @@ class DtlsDowngradeE2ETest {
             toServer(client.start(DtlsRole.Client, now).records)
             server.start(DtlsRole.Server, now) // the server emits nothing until the ClientHello arrives
 
-            fun outcome() = Outcome(clientState, serverState, client.whyUnfinished)
+            fun outcome() = Outcome(clientState, serverState)
 
             var guard = 0
             while (true) {
@@ -188,6 +335,7 @@ class DtlsDowngradeE2ETest {
                     toServer(step.records)
                     delivered = true
                 }
+                if (clientState is DtlsState.Failed || serverState is DtlsState.Failed) return outcome()
                 if (clientState is DtlsState.Established && serverState is DtlsState.Established) return outcome()
                 if (delivered) continue // exchange everything within this instant before advancing the clock
 

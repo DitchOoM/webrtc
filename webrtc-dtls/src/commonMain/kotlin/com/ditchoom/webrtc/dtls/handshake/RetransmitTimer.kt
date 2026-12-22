@@ -74,9 +74,10 @@ internal class RetransmitTimer {
         deadline = null
     }
 
-    private companion object {
+    companion object {
+        /** The first wait for an answer, and so the least time between two repetitions of a peer that has not measured the path. */
         val FIRST: Duration = 1.seconds
-        val SHORTEST: Duration = 100.milliseconds
-        val LONGEST: Duration = 4.seconds
+        private val SHORTEST: Duration = 100.milliseconds
+        private val LONGEST: Duration = 4.seconds
     }
 }

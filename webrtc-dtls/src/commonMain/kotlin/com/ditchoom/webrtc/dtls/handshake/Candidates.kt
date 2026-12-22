@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
@@ -5,6 +7,8 @@ import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.Heard
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** What both sides have said on one way a handshake can have gone, and the number each one's next message has. */
 internal class Conversation(
@@ -78,15 +82,50 @@ internal sealed interface Refusal {
     ) : Refusal
 }
 
-/** How often a message may still be tried on a candidate, in one handshake and with all the hellos it may have begun with. */
+/** What a refusal says about the peer. */
+internal enum class RestsOn {
+    /** A cipher, version, group, share or certificate that this side cannot use, whatever was said before. */
+    TheMessage,
+
+    /** It does not go with what came before it, which may be what was damaged. */
+    WhatCameBefore,
+}
+
+/**
+ * What one handshake, with all the hellos it may have begun with, may cost before the peer has proven anything: [PER_HANDSHAKE] trials of a
+ * message on a candidate, and in them [KEY_OPERATIONS] operations with a public or private key (making a pair, reading one from a certificate, agreeing, signing, verifying). An
+ * ordinary handshake has four to six of those.
+ */
 internal class Trials(
     private var left: Int = PER_HANDSHAKE,
+    private var operations: Int = KEY_OPERATIONS,
 ) {
     fun takeOne(): Boolean = (left > 0).also { if (it) left-- }
 
+    fun takeOperations(count: Int): Boolean = (operations >= count).also { if (it) operations -= count }
+
     companion object {
-        const val PER_HANDSHAKE = 96
+        const val PER_HANDSHAKE = 32
+        const val KEY_OPERATIONS = 12
     }
+}
+
+/** When and in which record a message came. */
+internal class Arrival(
+    val record: Long,
+    val at: Instant,
+)
+
+/**
+ * A message that was refused for what it says, when it came [first]. Damage does not repeat, so the same content in another record is the peer's
+ * own repetition. It has to come [RetransmitTimer.FIRST] after the first one: records are quickly made up, and in that time the peer's true
+ * message can arrive.
+ */
+internal class RefusedOnce(
+    val why: DtlsFailureReason,
+    private val first: Arrival,
+) {
+    fun isConfirmedBy(again: Arrival): Boolean = again.record != first.record && again.at - first.at >= RetransmitTimer.FIRST
 }
 
 /** What became of a message that a candidate was given. */
@@ -99,7 +138,11 @@ internal sealed interface Reaction<out S : CandidateStep, out F> {
     /** It cannot belong to this candidate, which goes on waiting. */
     class Refused(
         val why: DtlsFailureReason,
+        val restsOn: RestsOn,
     ) : Reaction<Nothing, Nothing>
+
+    /** The work this handshake may cost before the peer has proven anything is used up. */
+    data object OutOfWork : Reaction<Nothing, Nothing>
 
     /** It proves that all the candidate has heard is what the peer said, so there is nothing left to choose. */
     class Proves(
@@ -114,14 +157,21 @@ internal sealed interface Reaction<out S : CandidateStep, out F> {
  * repeats its flight, so the right message comes and its candidate is the one that gets there.
  *
  * All of it is bounded, because nothing here is authenticated: [ClearTextMessages] what is kept, [MAX_CANDIDATES] the ways that are open,
- * and [Trials] how often a message is tried on one, which is what costs a signature or a key agreement.
+ * and [Trials] how often a message is tried on one, and what that may cost.
  */
 internal class Candidates<S : CandidateStep, F>(
     first: Candidate<S, F>,
     private val messages: ClearTextMessages,
     private val trials: Trials,
+    /**
+     * Whether the peer may still be answering a damaged copy of what we said. A client's hello can have lost its offer on the way, and the server then
+     * repeats an answer that does not fit until an intact hello reaches it. So a client looks at its own repetitions first: two of them.
+     * When both are lost as well, the handshake ends although a third would have mended it.
+     */
+    private val mayAnswerDamage: () -> Boolean,
 ) {
     private val open = arrayListOf(first)
+    private val refused = HashMap<HandshakeMessage, RefusedOnce>()
 
     val all: List<Candidate<S, F>> get() = open
 
@@ -145,6 +195,11 @@ internal class Candidates<S : CandidateStep, F>(
 
         data object Advanced : Outcome<Nothing, Nothing>
 
+        /** The peer has said again what cannot be used, and nothing else: there is no handshake with it. */
+        class Hopeless(
+            val why: DtlsFailureReason,
+        ) : Outcome<Nothing, Nothing>
+
         /** [right] is the way it went. */
         class Proven<S : CandidateStep, F>(
             val right: Candidate<S, F>,
@@ -155,16 +210,31 @@ internal class Candidates<S : CandidateStep, F>(
     /** Takes a fragment. [react] gives a message to a candidate, and keeps nothing of the message that it has not copied. */
     fun offer(
         fragment: HandshakeFragment,
+        arrival: Arrival,
         react: (Candidate<S, F>, HandshakeMessage) -> Reaction<S, F>,
     ): Outcome<S, F> =
         when (val heard = messages.offer(fragment)) {
             Heard.Nothing -> Outcome.NothingNew
-            is Heard.Again -> Outcome.NothingNew.also { prefer(heard.message) }
+            is Heard.Again -> again(heard.message, arrival)
             is Heard.ForTheFirstTime -> {
                 val message = heard.message
-                explore(open.filter { it.conversation.peerNumber == message.messageSeq }.map { it to message }, react)
+                explore(open.filter { it.conversation.peerNumber == message.messageSeq }.map { it to message }, arrival, react)
             }
         }
+
+    private fun again(
+        message: HandshakeMessage,
+        arrival: Arrival,
+    ): Outcome<S, F> {
+        prefer(message)
+        val refusal = refused[message] ?: return Outcome.NothingNew
+        val isAllThePeerSays = messages.numbered(message.messageSeq).size == 1 && open.none { it.took(message) }
+        return if (isAllThePeerSays && refusal.isConfirmedBy(arrival) && !mayAnswerDamage()) {
+            Outcome.Hopeless(refusal.why)
+        } else {
+            Outcome.NothingNew
+        }
+    }
 
     private fun prefer(message: HandshakeMessage) {
         if (!likeliest.took(message)) open.lastOrNull { it.took(message) }?.let { likeliest = it }
@@ -172,6 +242,7 @@ internal class Candidates<S : CandidateStep, F>(
 
     private fun explore(
         pairs: List<Pair<Candidate<S, F>, HandshakeMessage>>,
+        arrival: Arrival,
         react: (Candidate<S, F>, HandshakeMessage) -> Reaction<S, F>,
     ): Outcome<S, F> {
         val untried = ArrayDeque(pairs)
@@ -179,7 +250,11 @@ internal class Candidates<S : CandidateStep, F>(
         while (untried.isNotEmpty() && open.size < MAX_CANDIDATES && trials.takeOne()) {
             val (candidate, message) = untried.removeFirst()
             when (val reaction = react(candidate, message)) {
-                is Reaction.Refused -> lastRefusal = Refusal.Because(reaction.why)
+                is Reaction.Refused -> {
+                    lastRefusal = Refusal.Because(reaction.why)
+                    if (reaction.restsOn == RestsOn.TheMessage && message !in refused) refused[message] = RefusedOnce(reaction.why, arrival)
+                }
+                Reaction.OutOfWork -> Unit
                 is Reaction.Proves -> return Outcome.Proven(candidate, reaction.certificate)
                 is Reaction.Taken -> {
                     val next = reaction.next
@@ -210,10 +285,6 @@ internal class Candidates<S : CandidateStep, F>(
     }
 
     companion object {
-        /**
-         * Room for a DTLS 1.2 client whose every message of the server came damaged first, from a server to which every message of ours did: four
-         * hellos, two of each message after them.
-         */
-        const val MAX_CANDIDATES = 64
+        const val MAX_CANDIDATES = 32
     }
 }

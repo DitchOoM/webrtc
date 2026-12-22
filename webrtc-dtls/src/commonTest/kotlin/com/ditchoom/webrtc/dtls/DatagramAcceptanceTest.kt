@@ -430,7 +430,7 @@ class DatagramAcceptanceTest {
         }
 
     /**
-     * The first hello may have been damaged on the way, so a server answers each different one, up to four, and the peer proves which it sent.
+     * The first hello may have been damaged on the way, so a server answers each different one, up to three, and the peer proves which it sent.
      * The ICE driver decides which addresses may send one at all.
      */
     @Test
@@ -451,7 +451,7 @@ class DatagramAcceptanceTest {
                         assertTrue(steps.all { it.state is DtlsState.Handshaking })
                         steps.any { it.records.isNotEmpty() }
                     }
-                assertEquals(3, answered, "with the first one four")
+                assertEquals(2, answered, "with the first one three")
             }
         }
 

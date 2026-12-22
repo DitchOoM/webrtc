@@ -15,7 +15,7 @@ package com.ditchoom.webrtc.dtls
 public sealed interface DtlsFailureReason {
     /**
      * *(engine)* The handshake did not complete: a fatal alert, a proof that does not hold, or no version or cipher in common. What a peer has not
-     * proven may have been damaged on the way, so a hello that does not fit ends the handshake only when its time is over and nothing better came.
+     * proven may have been damaged on the way, so a hello that does not fit ends the handshake only when the peer repeats it and says nothing else.
      */
     public data object HandshakeFailure : DtlsFailureReason
 
@@ -65,7 +65,7 @@ public sealed interface DtlsFailureReason {
      * ServerHello selecting a lower version whose `Random` carries the RFC 8446 §4.1.3 downgrade sentinel
      * (`DOWNGRD\x01` / `DOWNGRD\x00`). A conformant 1.3-capable server sets that sentinel when it negotiates
      * down, so its presence after we offered 1.3 means that our offer did not reach it. It gets the offer again; if it stays at the
-     * lower version, the handshake ends with this when its time is over.
+     * lower version, the handshake ends with this.
      */
     public data object DowngradeDetected : DtlsFailureReason
 

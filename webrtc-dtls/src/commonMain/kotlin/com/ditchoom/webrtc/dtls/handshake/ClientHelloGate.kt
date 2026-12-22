@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.BufferFactory
@@ -17,28 +19,35 @@ import com.ditchoom.webrtc.dtls.wire.Heard
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.Tls13Bodies
 import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** What a datagram told a server about the ClientHello its handshake begins with. */
 internal sealed interface GateResult {
     /** One with a content that has not come before, as a single unfragmented record. [record] is the receiver's to free. */
     sealed interface Hello : GateResult {
         val message: HandshakeMessage
+        val arrival: Arrival
         val record: ReadBuffer
     }
 
     class OffersDtls13(
         override val message: HandshakeMessage,
+        override val arrival: Arrival,
         override val record: ReadBuffer,
     ) : Hello
 
     class OffersDtls12Only(
         override val message: HandshakeMessage,
+        override val arrival: Arrival,
         override val record: ReadBuffer,
     ) : Hello
 
-    /** [message], once more. */
+    /** [message], once more; [others] have come beside it. */
     class HeardAgain(
         val message: HandshakeMessage,
+        val arrival: Arrival,
+        val others: Int,
     ) : GateResult
 }
 
@@ -54,12 +63,17 @@ internal class ClientHelloGate(
 
     fun offer(
         datagram: ReadBuffer,
+        now: Instant,
         deliver: (GateResult) -> Unit,
     ) {
         val records = DtlsRecord.decodeAll(datagram) ?: return
         try {
             for (record in records) {
-                if (record.contentType == ContentType.Handshake && record.epoch == 0) offerRecord(record, deliver)
+                if (record.contentType == ContentType.Handshake &&
+                    record.epoch == 0
+                ) {
+                    offerRecord(record, Arrival(record.sequenceNumber, now), deliver)
+                }
             }
         } finally {
             records.releaseDecodedViews()
@@ -70,6 +84,7 @@ internal class ClientHelloGate(
 
     private fun offerRecord(
         record: DtlsRecord,
+        arrival: Arrival,
         deliver: (GateResult) -> Unit,
     ) {
         val fragments = HandshakeFragment.decodeAll(record.fragment) ?: return
@@ -78,8 +93,8 @@ internal class ClientHelloGate(
                 if (fragment.msgType != HandshakeType.ClientHello || fragment.messageSeq != 0) continue
                 when (val heard = hellos.offer(fragment)) {
                     Heard.Nothing -> Unit
-                    is Heard.Again -> deliver(GateResult.HeardAgain(heard.message))
-                    is Heard.ForTheFirstTime -> classify(heard.message)?.let(deliver)
+                    is Heard.Again -> deliver(GateResult.HeardAgain(heard.message, arrival, others = hellos.numbered(0).size - 1))
+                    is Heard.ForTheFirstTime -> classify(heard.message, arrival)?.let(deliver)
                 }
             }
         } finally {
@@ -87,13 +102,16 @@ internal class ClientHelloGate(
         }
     }
 
-    private fun classify(message: HandshakeMessage): GateResult.Hello? {
+    private fun classify(
+        message: HandshakeMessage,
+        arrival: Arrival,
+    ): GateResult.Hello? {
         val parsed = ClientHello.parse(message.body) ?: return null
         return try {
             if (parsed.offersDtls13()) {
-                GateResult.OffersDtls13(message, recordOf(message))
+                GateResult.OffersDtls13(message, arrival, recordOf(message))
             } else {
-                GateResult.OffersDtls12Only(message, recordOf(message))
+                GateResult.OffersDtls12Only(message, arrival, recordOf(message))
             }
         } finally {
             parsed.releaseViews()
@@ -108,7 +126,7 @@ internal class ClientHelloGate(
 
     private companion object {
         /** Each costs a signature or two, and a flight. */
-        const val MAX_HELLOS = 4
+        const val MAX_HELLOS = 3
     }
 
     private fun recordOf(message: HandshakeMessage): ReadBuffer {

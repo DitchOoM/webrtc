@@ -14,6 +14,7 @@ import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
 import com.ditchoom.webrtc.dtls.handshake.GateResult
 import com.ditchoom.webrtc.dtls.handshake.Refusal
+import com.ditchoom.webrtc.dtls.handshake.RefusedOnce
 import com.ditchoom.webrtc.dtls.handshake.Trials
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import kotlin.random.Random
@@ -203,7 +204,10 @@ public class DtlsEngine private constructor(
             val gate: ClientHelloGate,
             val answers: ArrayList<Answer> = ArrayList(1),
             val trials: Trials = Trials(),
-        ) : Stage
+        ) : Stage {
+            /** The hellos that this side cannot use. */
+            val refused = HashMap<HandshakeMessage, RefusedOnce>()
+        }
 
         class Running(
             val fsm: DtlsHandshakeFsm,
@@ -312,16 +316,26 @@ public class DtlsEngine private constructor(
                 return DtlsStep(records, step.applicationData, step.state)
             }
         }
-        current.gate.offer(datagram) { result ->
+        var ending: Refusal = Refusal.None
+        current.gate.offer(datagram, now) { result ->
             when (result) {
                 is GateResult.Hello -> records += answer(current, result, now).records
-                is GateResult.HeardAgain ->
+                is GateResult.HeardAgain -> {
+                    val refusal = current.refused[result.message]
+                    if (refusal != null &&
+                        result.others == 0 &&
+                        refusal.isConfirmedBy(result.arrival)
+                    ) {
+                        ending = Refusal.Because(refusal.why)
+                    }
                     current.answers.firstOrNull { it.hello === result.message }?.let {
                         current.answers -= it
                         current.answers += it
                     }
+                }
             }
         }
+        (ending as? Refusal.Because)?.let { return breakDown(it.why) }
         return DtlsStep(records, emptyList(), DtlsState.Handshaking)
     }
 
@@ -332,12 +346,13 @@ public class DtlsEngine private constructor(
     ): DtlsStep =
         try {
             val fsm = newHandshake(useDtls13 = config.enableDtls13 && hello is GateResult.OffersDtls13, DtlsRole.Server, current.trials)
-            val answer = Answer(hello.message, fsm).also { current.answers += it }
             fsm.start(now) // a server sends nothing here; it answers the hello
             fsm.onDatagram(hello.record, now).also {
-                if (it.records.isEmpty()) { // refused: another answer that waits keeps its timer
-                    current.answers -= answer
-                    current.answers.add(0, answer)
+                if (it.records.isEmpty()) {
+                    fsm.lastRefusal()?.let { why -> current.refused[hello.message] = RefusedOnce(why, hello.arrival) }
+                    fsm.close()
+                } else {
+                    current.answers += Answer(hello.message, fsm)
                 }
             }
         } finally {
@@ -345,24 +360,29 @@ public class DtlsEngine private constructor(
         }
 
     /**
-     * What to report when the time for the handshake is over: why the peer's last message did not fit, or that nothing came. What a peer
-     * has not proven never ends a handshake, because it may be damaged, so this is where a peer that cannot be talked to shows.
+     * What to report when the time for the handshake is over: why the peer's last message did not fit, or that nothing came. A peer
+     * that cannot be talked to shows earlier, when it repeats what this side cannot use.
      */
     public val whyUnfinished: DtlsFailureReason
-        get() {
-            val standing =
-                when (val current = stage) {
-                    is Stage.Running -> current.fsm.standing
-                    is Stage.Answering ->
+        get() =
+            when (val current = stage) {
+                is Stage.Running -> current.fsm.lastRefusal()
+                is Stage.Answering ->
+                    if (current.answers.isEmpty()) {
+                        current.refused.values
+                            .firstOrNull()
+                            ?.why
+                    } else {
                         current.answers
-                            .lastOrNull()
-                            ?.fsm
-                            ?.standing
-                    Stage.Created, is Stage.Ended -> null
-                }
-            val refusal = (standing as? DtlsHandshakeFsm.Standing.Unproven)?.lastRefusal
-            return (refusal as? Refusal.Because)?.why ?: DtlsFailureReason.HandshakeTimeout
-        }
+                            .last()
+                            .fsm
+                            .lastRefusal()
+                    }
+                Stage.Created, is Stage.Ended -> null
+            } ?: DtlsFailureReason.HandshakeTimeout
+
+    private fun DtlsHandshakeFsm.lastRefusal(): DtlsFailureReason? =
+        ((standing as? DtlsHandshakeFsm.Standing.Unproven)?.lastRefusal as? Refusal.Because)?.why
 
     /** Fire an expired DTLS timer (retransmits the current flight). */
     public fun onTimeout(now: Instant): DtlsStep =

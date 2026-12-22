@@ -50,8 +50,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   that signalling named is not enough. Data that is faster than the first check waits for it, up to two seconds and in a bounded room.
 - **A handshake gets through where datagrams arrive damaged.** A handshake message in clear text that does not parse or does not fit is dropped
   and uses up no message number (RFC 6347 section 4.1.2.7). One that looks right is followed beside the others with its number, within a fixed
-  limit, until the peer has proven which it sent. So a peer that cannot be talked to (no cipher or version in common) is reported when the time for the
-  handshake is over, with the same reason as before, and not at its first message.
+  limit, until the peer has proven which it sent. A peer that cannot be talked to (no cipher or version in common) is reported when it says the same again a
+  second later, with the same reason as before, and not at its first message.
 - **A handshake gets through where many datagrams are lost**: its timer follows the measured round trip, and records that arrive before their keys
   wait for them.
 - **At most 100 candidates of a peer are kept**; the others are reported with `CandidateDiscardReason.TooMany`.

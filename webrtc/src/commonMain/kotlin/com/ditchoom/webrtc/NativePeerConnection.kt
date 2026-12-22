@@ -8,6 +8,7 @@ import com.ditchoom.sansio.SystemEntropy
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidateParse
@@ -207,7 +208,7 @@ public class NativePeerConnection(
         /** It has begun nothing: its [peer] and the candidates [heard] for it wait for our answer. */
         class TheirOffer(
             val peer: PeerTerms,
-            val heard: List<TrickledCandidate>,
+            val heard: HeldCandidates,
         ) : Proposal
 
         /** A provisional answer has settled the exchange, and [by] whoever gave it the final one is still to come. */
@@ -312,7 +313,12 @@ public class NativePeerConnection(
     private var unwanted: Set<Ufrag> = emptySet()
 
     /** Candidates of the peer's that came before any description of its was settled. */
-    private val early = mutableListOf<TrickledCandidate>()
+    private val early = heldCandidates()
+
+    private fun heldCandidates() =
+        HeldCandidates {
+            report(SessionDiagnostic.RemoteCandidateDiscarded(it.line, CandidateDiscardReason.UnappliedGenerationOverflow(it.generation)))
+        }
 
     // ------------------------------------------------------------------------------------------------ the wire
 
@@ -804,12 +810,12 @@ public class NativePeerConnection(
     ) {
         val heard =
             when (val p = proposal) {
-                Proposal.None -> emptyList()
+                Proposal.None -> heldCandidates()
                 // The same offer again keeps what was heard for it; another one replaces it.
-                is Proposal.TheirOffer -> if (p.peer.credentials == peer.credentials) p.heard else emptyList()
+                is Proposal.TheirOffer -> if (p.peer.credentials == peer.credentials) p.heard else heldCandidates()
                 is Proposal.OurOffer -> {
                     undo(p.announced)
-                    emptyList()
+                    heldCandidates()
                 }
                 is Proposal.Provisional -> return applyJsep(event)
             }
@@ -827,7 +833,7 @@ public class NativePeerConnection(
                 is Proposal.Provisional -> if (p.by == DescriptionEndpoint.Remote) this.announced else null
                 Proposal.None, is Proposal.TheirOffer -> null
             } ?: return applyJsep(event)
-        settle(announced, peer, heard = emptyList(), ourRoleAgainst(peer))
+        settle(announced, peer, heldCandidates(), ourRoleAgainst(peer))
         answeredWith(event.type, DescriptionEndpoint.Remote)
         applyJsep(event)
         askWhenOwed()
@@ -860,7 +866,7 @@ public class NativePeerConnection(
     private suspend fun settle(
         announced: Announced,
         peer: PeerTerms,
-        heard: List<TrickledCandidate>,
+        heard: HeldCandidates,
         role: DtlsRole,
     ) {
         val before =
@@ -895,8 +901,8 @@ public class NativePeerConnection(
             }
         }
         for (line in peer.candidates) addRemoteCandidate(wire, trickled(line, CandidateGeneration.Tagged(peer.credentials.ufrag)))
-        for (candidate in early + heard) addRemoteCandidate(wire, candidate)
-        early.clear()
+        early.release { addRemoteCandidate(wire, it) }
+        heard.release { addRemoteCandidate(wire, it) }
     }
 
     /** What in these terms cannot be had from the association there is. */
@@ -928,14 +934,10 @@ public class NativePeerConnection(
             // A candidate for the offer that waits for our answer goes the way of that offer.
             val forTheirOffer = p is Proposal.TheirOffer && trickled.mayBelongTo(p.peer.credentials.ufrag)
             when (val a = agreed) {
-                Agreed.Nothing ->
-                    when {
-                        p is Proposal.TheirOffer && forTheirOffer -> proposal = Proposal.TheirOffer(p.peer, p.heard + trickled)
-                        else -> early += trickled
-                    }
+                Agreed.Nothing -> (if (p is Proposal.TheirOffer && forTheirOffer) p.heard else early).hold(trickled)
                 is Agreed.Session -> {
                     val waits = p is Proposal.TheirOffer && forTheirOffer && p.peer.restartSince(a.peer)
-                    if (waits) proposal = Proposal.TheirOffer((p as Proposal.TheirOffer).peer, p.heard + trickled)
+                    if (waits) p.heard.hold(trickled)
                     // One that names no generation may as well be a late one of the current.
                     if (!waits || trickled.generation == CandidateGeneration.Untagged) addRemoteCandidate(a.wire, trickled)
                 }
@@ -953,7 +955,7 @@ public class NativePeerConnection(
                 is CandidateParse.MdnsHost -> parsed.generation
                 CandidateParse.Reject -> CandidateGeneration.Untagged
             }
-        return TrickledCandidate(parsed, generationOf(explicit, onTheLine))
+        return TrickledCandidate(line, parsed, generationOf(explicit, onTheLine))
     }
 
     /** Gives the agent a remote candidate, after looking its name up if it has one. A line that cannot be read is ignored. */
@@ -1212,21 +1214,6 @@ public class NativePeerConnection(
             is SdpParseResult.Success -> result.description
             is SdpParseResult.Reject -> throw SdpFormatException(result.reason)
         }
-
-    /**
-     * A signalled candidate of the peer's and the ICE generation it is for (RFC 8838 section 3.1). One that waits is replayed with the
-     * generation it came with, not with whichever is current by then.
-     */
-    private class TrickledCandidate(
-        val parsed: CandidateParse,
-        val generation: CandidateGeneration,
-    ) {
-        fun mayBelongTo(ufrag: Ufrag): Boolean =
-            when (generation) {
-                CandidateGeneration.Untagged -> true
-                is CandidateGeneration.Tagged -> generation.ufrag == ufrag
-            }
-    }
 
     private companion object {
         /** 16 lowercase hex digits, well inside RFC 8839 section 5.1's 1 to 32 characters. */

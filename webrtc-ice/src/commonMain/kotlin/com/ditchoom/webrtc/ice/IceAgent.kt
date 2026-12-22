@@ -72,6 +72,14 @@ public data class IceConfig(
 )
 
 /**
+ * How many candidates that came before their description (RFC 8838 section 3.1) are kept before the oldest is dropped. A browser trickles
+ * on the order of ten per generation, so this holds a whole one more than twice, and a peer that never sends the description costs a small
+ * fixed amount of memory.
+ */
+@InternalIceApi
+public const val MAX_HELD_CANDIDATES: Int = 32
+
+/**
  * The **sans-io ICE agent** (RFC 8445 + trickle 8838 + consent 7675) — a pure
  * `handle(event, now): List<Output>` plus [nextDeadline], with **no dispatcher, clock, RNG, or socket
  * inside** (ARCHITECTURE §5.1). It owns the checklist, the connectivity-check state machine (driven by the
@@ -461,7 +469,7 @@ public class IceAgent internal constructor(
             out +=
                 IceOutput.RemoteCandidateDiscarded(
                     evicted.candidate,
-                    CandidateDiscardReason.UnappliedGenerationOverflow(evicted.ufrag),
+                    CandidateDiscardReason.UnappliedGenerationOverflow(CandidateGeneration.Tagged(evicted.ufrag)),
                 )
         }
         heldCandidates += HeldCandidate(ufrag, candidate)
@@ -1608,15 +1616,6 @@ public class IceAgent internal constructor(
         // A hard ceiling on outstanding consent ids, so a pathological config (a consent interval of zero,
         // or a revocation window orders of magnitude larger than it) cannot turn the set into a leak.
         val CONSENT_OUTSTANDING_CEILING = 64
-
-        /**
-         * The hold bound (RFC 8838 §3.1): how many candidates for not-yet-applied generations are parked
-         * before the oldest is evicted. Sized for one full gather of a real endpoint — a browser trickles
-         * on the order of ten candidates per generation over a couple of interfaces, so 32 holds a whole
-         * generation's worth twice over with room to spare, while a peer that never signals the generation
-         * it keeps tagging costs a fixed, small amount of memory instead of an unbounded one.
-         */
-        val MAX_HELD_CANDIDATES = 32
 
         /**
          * How many superseded remote ufrags stay nameable, so a late candidate for one is discarded

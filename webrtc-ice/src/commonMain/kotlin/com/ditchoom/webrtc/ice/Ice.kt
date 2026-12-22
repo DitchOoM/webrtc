@@ -78,7 +78,8 @@ public sealed interface CandidateDiscardReason {
      * generations it never signals is either broken or hostile; either way the hold must not grow.
      */
     public data class UnappliedGenerationOverflow(
-        public val ufrag: Ufrag,
+        /** Which generation it is for; [CandidateGeneration.Untagged] when it came before any description and does not say. */
+        public val generation: CandidateGeneration,
     ) : CandidateDiscardReason
 }
 

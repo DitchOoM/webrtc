@@ -322,6 +322,12 @@ public interface RtcPeerConnection {
     /** The JSEP signaling state (W3C `signalingState`, RFC 8829 §3.5.1). */
     public val signalingState: StateFlow<SignalingState>
 
+    /**
+     * The same state together with the descriptions there are in it (W3C `currentLocalDescription`, `pendingRemoteDescription` and their
+     * like). They are as they were applied: candidates that are gathered or trickled later are not written into them.
+     */
+    public val negotiation: StateFlow<Negotiation>
+
     /** Local ICE candidates as they are gathered, as `candidate:` lines to trickle to the peer (onicecandidate). */
     public val localIceCandidates: Flow<String>
 

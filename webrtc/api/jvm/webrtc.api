@@ -124,6 +124,7 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 	public fun getDiagnostics ()Lkotlinx/coroutines/flow/Flow;
 	public fun getIncomingDataChannels ()Lkotlinx/coroutines/flow/Flow;
 	public fun getLocalIceCandidates ()Lkotlinx/coroutines/flow/Flow;
+	public fun getNegotiation ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getPeerMessageLimit ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
 	public fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
@@ -137,6 +138,91 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
 	public static final fun nativePeerConnection (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/webrtc/ice/CandidateOffer;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/webrtc/PeerConnectionConfig;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceNetwork;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/NativePeerConnection;
 	public static synthetic fun nativePeerConnection$default (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/webrtc/ice/CandidateOffer;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/webrtc/PeerConnectionConfig;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceNetwork;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/NativePeerConnection;
+}
+
+public abstract interface class com/ditchoom/webrtc/Negotiation {
+	public abstract fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$Closed : com/ditchoom/webrtc/Negotiation {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/Negotiation$Closed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$HaveLocalOffer : com/ditchoom/webrtc/Negotiation {
+	public fun <init> (Lcom/ditchoom/webrtc/Description$Offer;Lcom/ditchoom/webrtc/Negotiation$Settled;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOffer ()Lcom/ditchoom/webrtc/Description$Offer;
+	public final fun getSettled ()Lcom/ditchoom/webrtc/Negotiation$Settled;
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$HaveLocalPrAnswer : com/ditchoom/webrtc/Negotiation {
+	public fun <init> (Lcom/ditchoom/webrtc/Description$Offer;Lcom/ditchoom/webrtc/Description$ProvisionalAnswer;Lcom/ditchoom/webrtc/Negotiation$Settled;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnswer ()Lcom/ditchoom/webrtc/Description$ProvisionalAnswer;
+	public final fun getOffer ()Lcom/ditchoom/webrtc/Description$Offer;
+	public final fun getSettled ()Lcom/ditchoom/webrtc/Negotiation$Settled;
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$HaveRemoteOffer : com/ditchoom/webrtc/Negotiation {
+	public fun <init> (Lcom/ditchoom/webrtc/Description$Offer;Lcom/ditchoom/webrtc/Negotiation$Settled;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOffer ()Lcom/ditchoom/webrtc/Description$Offer;
+	public final fun getSettled ()Lcom/ditchoom/webrtc/Negotiation$Settled;
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$HaveRemotePrAnswer : com/ditchoom/webrtc/Negotiation {
+	public fun <init> (Lcom/ditchoom/webrtc/Description$Offer;Lcom/ditchoom/webrtc/Description$ProvisionalAnswer;Lcom/ditchoom/webrtc/Negotiation$Settled;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnswer ()Lcom/ditchoom/webrtc/Description$ProvisionalAnswer;
+	public final fun getOffer ()Lcom/ditchoom/webrtc/Description$Offer;
+	public final fun getSettled ()Lcom/ditchoom/webrtc/Negotiation$Settled;
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/Negotiation$Settled {
+}
+
+public final class com/ditchoom/webrtc/Negotiation$Settled$Exchange : com/ditchoom/webrtc/Negotiation$Settled {
+	public fun <init> (Lcom/ditchoom/webrtc/Description$Offer;Lcom/ditchoom/webrtc/Description$Answer;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnswer ()Lcom/ditchoom/webrtc/Description$Answer;
+	public final fun getLocal ()Lcom/ditchoom/webrtc/Description;
+	public final fun getOffer ()Lcom/ditchoom/webrtc/Description$Offer;
+	public final fun getOfferedBy ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
+	public final fun getRemote ()Lcom/ditchoom/webrtc/Description;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$Settled$Nothing : com/ditchoom/webrtc/Negotiation$Settled {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/Negotiation$Settled$Nothing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Negotiation$Stable : com/ditchoom/webrtc/Negotiation {
+	public fun <init> (Lcom/ditchoom/webrtc/Negotiation$Settled;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSettled ()Lcom/ditchoom/webrtc/Negotiation$Settled;
+	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {
@@ -342,6 +428,7 @@ public abstract interface class com/ditchoom/webrtc/RtcPeerConnection {
 	public fun getDiagnostics ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getIncomingDataChannels ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getLocalIceCandidates ()Lkotlinx/coroutines/flow/Flow;
+	public abstract fun getNegotiation ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

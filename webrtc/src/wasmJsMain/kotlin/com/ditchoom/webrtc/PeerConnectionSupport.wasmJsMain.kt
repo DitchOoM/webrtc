@@ -76,6 +76,25 @@ private class WasmBrowserPeerConnection(
     private val _signalingState = MutableStateFlow<SignalingState>(SignalingState.Stable)
     override val signalingState: StateFlow<SignalingState> get() = _signalingState
 
+    private val _negotiation = MutableStateFlow<Negotiation>(Negotiation.Stable(Negotiation.Settled.Nothing))
+    override val negotiation: StateFlow<Negotiation> get() = _negotiation
+
+    private fun readNegotiation() {
+        _negotiation.value =
+            negotiationOf(
+                jsSignalingState(pc).toString(),
+                currentLocal = textOf("currentLocalDescription"),
+                currentRemote = textOf("currentRemoteDescription"),
+                pendingLocal = textOf("pendingLocalDescription"),
+                pendingRemote = textOf("pendingRemoteDescription"),
+            )
+    }
+
+    private fun textOf(getter: String): BrowserText {
+        val type = jsDescriptionType(pc, getter.toJsString()).toString()
+        return if (type.isEmpty()) BrowserText.None else BrowserText.Of(type, jsDescriptionSdp(pc, getter.toJsString()).toString())
+    }
+
     private val candidateChannel = Channel<String>(Channel.UNLIMITED)
     override val localIceCandidates: Flow<String> get() = candidateChannel.receiveAsFlow()
 
@@ -90,7 +109,10 @@ private class WasmBrowserPeerConnection(
         jsOnNegotiationNeeded(pc) { renegotiationChannel.trySend(Unit) }
         jsOnDataChannel(pc) { dc -> dataChannelChannel.trySend(WasmBrowserDataChannel(dc)) }
         jsOnConnectionStateChange(pc) { s -> _connectionState.value = mapConnectionState(s.toString()) }
-        jsOnSignalingStateChange(pc) { s -> mapSignalingState(s.toString())?.let { _signalingState.value = it } }
+        jsOnSignalingStateChange(pc) { s ->
+            mapSignalingState(s.toString())?.let { _signalingState.value = it }
+            readNegotiation()
+        }
     }
 
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> =
@@ -102,31 +124,28 @@ private class WasmBrowserPeerConnection(
 
     override suspend fun setLocalDescription(): Description {
         jsSetLocalDescriptionByState(pc).await<JsAny?>()
-        val sdp = jsLocalDescriptionSdp(pc).toString()
-        return if (jsLocalDescriptionType(pc).toString() == SdpType.Offer.token) Description.Offer(sdp) else Description.Answer(sdp)
+        readNegotiation()
+        val getter = "localDescription".toJsString()
+        val sdp = jsDescriptionSdp(pc, getter).toString()
+        return if (jsDescriptionType(pc, getter).toString() == SdpType.Offer.token) Description.Offer(sdp) else Description.Answer(sdp)
     }
 
-    override suspend fun setLocalDescription(description: Description) {
-        jsSetLocalDescription(
-            pc,
-            description.type.sdpType.token
-                .toJsString(),
-            description.sdp.toJsString(),
-        ).await<JsAny?>()
+    override suspend fun setLocalDescription(description: Description) = setLocal(description.type.sdpType, description.sdp)
+
+    override suspend fun rollback() = setLocal(SdpType.Rollback, "") // the bridge leaves the text out for this type
+
+    private suspend fun setLocal(
+        type: SdpType,
+        sdp: String,
+    ) {
+        jsSetLocalDescription(pc, type.token.toJsString(), sdp.toJsString()).await<JsAny?>()
+        readNegotiation()
     }
 
     override suspend fun setRemoteDescription(description: Description) {
-        jsSetRemoteDescription(
-            pc,
-            description.type.sdpType.token
-                .toJsString(),
-            description.sdp.toJsString(),
-        ).await<JsAny?>()
-    }
-
-    override suspend fun rollback() {
-        // The bridge leaves the text out for this type.
-        jsSetLocalDescription(pc, SdpType.Rollback.token.toJsString(), "".toJsString()).await<JsAny?>()
+        val type = description.type.sdpType.token
+        jsSetRemoteDescription(pc, type.toJsString(), description.sdp.toJsString()).await<JsAny?>()
+        readNegotiation()
     }
 
     override suspend fun addIceCandidate(
@@ -156,6 +175,8 @@ private class WasmBrowserPeerConnection(
         candidateChannel.close()
         dataChannelChannel.close()
         _connectionState.value = PeerConnectionState.Closed
+        _signalingState.value = SignalingState.Closed
+        _negotiation.value = Negotiation.Closed
     }
 }
 
@@ -372,11 +393,20 @@ private external fun jsCreateAnswer(pc: JsRtcPeerConnection): Promise<JsString>
 @JsFun("(pc) => pc.setLocalDescription()")
 private external fun jsSetLocalDescriptionByState(pc: JsRtcPeerConnection): Promise<JsAny?>
 
-@JsFun("(pc) => pc.localDescription.type")
-private external fun jsLocalDescriptionType(pc: JsRtcPeerConnection): JsString
+@JsFun("(pc, getter) => pc[getter] ? pc[getter].type : ''")
+private external fun jsDescriptionType(
+    pc: JsRtcPeerConnection,
+    getter: JsString,
+): JsString
 
-@JsFun("(pc) => pc.localDescription.sdp")
-private external fun jsLocalDescriptionSdp(pc: JsRtcPeerConnection): JsString
+@JsFun("(pc, getter) => pc[getter] ? pc[getter].sdp : ''")
+private external fun jsDescriptionSdp(
+    pc: JsRtcPeerConnection,
+    getter: JsString,
+): JsString
+
+@JsFun("(pc) => pc.signalingState")
+private external fun jsSignalingState(pc: JsRtcPeerConnection): JsString
 
 @JsFun("(pc, type, sdp) => pc.setLocalDescription(type === 'rollback' ? { type } : { type, sdp })")
 private external fun jsSetLocalDescription(

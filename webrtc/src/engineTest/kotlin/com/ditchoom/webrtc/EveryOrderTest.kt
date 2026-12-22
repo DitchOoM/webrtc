@@ -188,6 +188,7 @@ class EveryOrderTest {
         suspend fun assertOnlyTheTable(who: Who) {
             val peer = of(who)
             assertEquals(peer.state, peer.pc.signalingState.value)
+            assertEquals(peer.state, peer.pc.negotiation.value.state)
             val before = Triple(peer.pc.connectionState.value, net.everOpened.size, net.openEnds)
             for (call in SignallingCall.entries) {
                 when (BrowserSignallingRules.outcome(peer.state, call)) {

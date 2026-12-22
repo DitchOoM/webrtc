@@ -173,6 +173,27 @@ private class BrowserPeerConnection(
     private val _signalingState = MutableStateFlow<SignalingState>(SignalingState.Stable)
     override val signalingState: StateFlow<SignalingState> get() = _signalingState
 
+    private val _negotiation = MutableStateFlow<Negotiation>(Negotiation.Stable(Negotiation.Settled.Nothing))
+    override val negotiation: StateFlow<Negotiation> get() = _negotiation
+
+    private fun readNegotiation() {
+        _negotiation.value =
+            negotiationOf(
+                pc.signalingState.unsafeCast<String>(),
+                currentLocal = textOf(pc.currentLocalDescription),
+                currentRemote = textOf(pc.currentRemoteDescription),
+                pendingLocal = textOf(pc.pendingLocalDescription),
+                pendingRemote = textOf(pc.pendingRemoteDescription),
+            )
+    }
+
+    private fun textOf(description: dynamic): BrowserText =
+        if (description == null) {
+            BrowserText.None
+        } else {
+            BrowserText.Of(description.type.unsafeCast<String>(), description.sdp.unsafeCast<String>())
+        }
+
     private val candidateChannel = Channel<String>(Channel.UNLIMITED)
     override val localIceCandidates: Flow<String> get() = candidateChannel.receiveAsFlow()
 
@@ -191,7 +212,10 @@ private class BrowserPeerConnection(
         pc.ondatachannel = { event: dynamic -> dataChannelChannel.trySend(BrowserDataChannel(event.channel)) }
         pc.onconnectionstatechange = { _: dynamic -> _connectionState.value = mapConnectionState(pc.connectionState.unsafeCast<String>()) }
         pc.onsignalingstatechange =
-            { _: dynamic -> mapSignalingState(pc.signalingState.unsafeCast<String>())?.let { _signalingState.value = it } }
+            { _: dynamic ->
+                mapSignalingState(pc.signalingState.unsafeCast<String>())?.let { _signalingState.value = it }
+                readNegotiation()
+            }
     }
 
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> =
@@ -219,6 +243,7 @@ private class BrowserPeerConnection(
 
     override suspend fun setLocalDescription(): Description {
         pc.setLocalDescription().unsafeCast<Promise<dynamic>>().await()
+        readNegotiation()
         val applied = pc.localDescription
         val sdp = applied.sdp.unsafeCast<String>()
         return if (applied.type.unsafeCast<String>() == SdpType.Offer.token) Description.Offer(sdp) else Description.Answer(sdp)
@@ -226,14 +251,17 @@ private class BrowserPeerConnection(
 
     override suspend fun setLocalDescription(description: Description) {
         pc.setLocalDescription(sessionDescription(description)).unsafeCast<Promise<dynamic>>().await()
+        readNegotiation()
     }
 
     override suspend fun setRemoteDescription(description: Description) {
         pc.setRemoteDescription(sessionDescription(description)).unsafeCast<Promise<dynamic>>().await()
+        readNegotiation()
     }
 
     override suspend fun rollback() {
         pc.setLocalDescription(rollbackDescription()).unsafeCast<Promise<dynamic>>().await()
+        readNegotiation()
     }
 
     override suspend fun addIceCandidate(
@@ -255,6 +283,8 @@ private class BrowserPeerConnection(
         candidateChannel.close()
         dataChannelChannel.close()
         _connectionState.value = PeerConnectionState.Closed
+        _signalingState.value = SignalingState.Closed
+        _negotiation.value = Negotiation.Closed
     }
 }
 

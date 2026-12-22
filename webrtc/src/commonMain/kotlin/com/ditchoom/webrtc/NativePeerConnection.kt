@@ -228,6 +228,14 @@ public class NativePeerConnection(
     private val _signalingState = MutableStateFlow<SignalingState>(SignalingState.Stable)
     override val signalingState: StateFlow<SignalingState> get() = _signalingState
 
+    private val _negotiation = MutableStateFlow<Negotiation>(Negotiation.Stable(Negotiation.Settled.Nothing))
+    override val negotiation: StateFlow<Negotiation> get() = _negotiation
+
+    private fun applied(
+        by: DescriptionEndpoint,
+        description: Description,
+    ) = _negotiation.update { it.after(by, description) }
+
     private val _peerMessageLimit = MutableStateFlow<PeerMessageLimit>(PeerMessageLimit.NotYetNegotiated)
 
     /**
@@ -395,6 +403,7 @@ public class NativePeerConnection(
         renegotiationChannel.close()
         _connectionState.value = last
         _signalingState.value = SignalingState.Closed
+        _negotiation.value = Negotiation.Closed
     }
 
     /** Whoever waits for a data channel is told that none comes. */
@@ -745,6 +754,7 @@ public class NativePeerConnection(
             is Description.Answer, is Description.ProvisionalAnswer ->
                 applyOurAnswer(credentials, parsed.transportSetup(Spokesman.EachSection), event)
         }
+        applied(DescriptionEndpoint.Local, description)
     }
 
     private suspend fun applyOurOffer(
@@ -844,6 +854,7 @@ public class NativePeerConnection(
                 is Description.Offer -> applyTheirOffer(peer, event)
                 is Description.Answer, is Description.ProvisionalAnswer -> applyTheirAnswer(peer, event)
             }
+            applied(DescriptionEndpoint.Remote, description)
         }
 
     /** Before the first answer every section of a bundle still speaks for itself. */
@@ -940,6 +951,7 @@ public class NativePeerConnection(
         proposal = Proposal.None
         if (agreed == Agreed.Nothing) _connectionState.value = PeerConnectionState.New
         applyJsep(JsepEvent.SetLocalDescription.Rollback)
+        _negotiation.update { if (it == Negotiation.Closed) it else Negotiation.Stable(it.settled) }
         askWhenOwed()
     }
 

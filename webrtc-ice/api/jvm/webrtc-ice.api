@@ -1547,6 +1547,12 @@ public final class com/ditchoom/webrtc/ice/ReflexiveFailure$NoResponse : com/dit
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/ReflexiveFailure$Refused : com/ditchoom/webrtc/ice/ReflexiveFailure {
+	public fun <init> (Lcom/ditchoom/io/datagram/DatagramRefusal;)V
+	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/ReflexiveFailure$Rejected : com/ditchoom/webrtc/ice/ReflexiveFailure {
 	public fun <init> (Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
 	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;

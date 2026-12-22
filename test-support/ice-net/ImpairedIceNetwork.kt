@@ -101,7 +101,7 @@ class ImpairedIceNetwork(
                 memory.setLimit(memory.capacity)
                 memory.position(records.offset(i))
                 memory.setLimit(records.offset(i) + length)
-                val bytes = memory.readByteArray(length)
+                val bytes = memory.readByteArray(length).copyOf() // on js the array is the lent memory itself
                 memory.setLimit(memory.capacity)
                 val index = taken++
                 when (val fate = impairment.of(index, from, to, length)) {

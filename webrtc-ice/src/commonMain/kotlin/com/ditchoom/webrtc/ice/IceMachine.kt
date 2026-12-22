@@ -53,7 +53,7 @@ import kotlin.time.ExperimentalTime
  * timeout, a failed checklist, or the application's close.
  *
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
- * inside one; each is applied at the next flush. [drain] hands the agent's state changes to the application.
+ * inside one; each is applied before the next check is read, or at the next flush. [drain] hands the agent's state changes to the application.
  */
 @InternalIceApi
 public class IceMachine(
@@ -253,6 +253,7 @@ public class IceMachine(
         if (payload.remaining() == 0) return
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
+            applyCommands(now) // an end of ours that was opened in this turn may have its first check already
             apply(
                 agent.handle(IceEvent.DatagramReceived(d.on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()),
                 now,

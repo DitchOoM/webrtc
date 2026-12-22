@@ -193,6 +193,13 @@ default you can do without: a browser's name is then not found, `diagnostics` sa
 These blocks are compiled, and the programs they come from run, on every build: [`webrtc-samples`](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples).
 There is also a server for many clients, a file transfer with progress, and the W3C's perfect negotiation.
 
+### A server with many clients
+
+One `WebRtc` for the process shares its settings and one limit between all connections: together they start one connectivity
+check every 5 ms at most (RFC 8445 section 14.2), which is 200 a second. Connections beyond that are not refused, they find their path later. A server
+that has to take more new clients a second than that uses several `WebRtc` instances, each with a limit of its own. Connections that are up do not
+count.
+
 ## Not here
 
 What you may know from another WebRTC stack and will not find in this one:

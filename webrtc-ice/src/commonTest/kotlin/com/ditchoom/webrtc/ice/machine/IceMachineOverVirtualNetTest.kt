@@ -141,9 +141,10 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
 
     @Test
     fun noLayerAboveIsFlushedAndNothingIsDeliveredBeforeAPairIsNominated() {
-        val w = world(listOf(v4(0, 1, 4000)), listOf(v4(0, 2, 5000)))
+        val w = world(listOf(v4(0, 1, 4000)), listOf(v4(0, 2, 5000)), latencyMillis = 1)
         w.alice.upper.send(byteArrayOf(0x16, 1))
-        w.runFor(0)
+        w.runFor(1)
+        assertEquals(IcePath.Unnominated, w.alice.machine.path)
         assertTrue(
             w.alice.upper.epochs
                 .isEmpty(),

@@ -53,6 +53,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
 - **The first message arrives one round trip sooner.** What was sent on a channel before the connection is up, and the channel's own beginning, go in
   the packet of the SCTP handshake that has room for them (RFC 9260 section 5.1). It needs nothing from the peer.
+- **The first check of a quick peer is answered at once.** One that arrived in the same turn in which our own address was opened got no answer, and
+  the connection took half a second longer.
 - **A lost COOKIE ACK holds nothing up**: data or an acknowledgement from the peer says the same.
 - **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
   sooner and need one relay instead of two.

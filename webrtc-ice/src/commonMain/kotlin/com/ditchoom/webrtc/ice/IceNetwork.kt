@@ -144,6 +144,9 @@ public interface GroupReach {
 
     /** Whether [address] was one of this host's when [interfaces] was last asked: the end hears what this host sends as well. */
     public fun isThisHost(address: IpAddress): Boolean
+
+    /** The interface of this host that has [address], or [Via.Unknown] when none has. */
+    public fun interfaceOf(address: IpAddress): Via
 }
 
 /** The one door into a loop from other threads. */

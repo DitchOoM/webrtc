@@ -49,6 +49,20 @@ class MdnsEndpointOverVirtualNetTest {
             assertEquals(name, assertIs<MdnsAdvertisement.Advertised>(a.advertise(alice)).name, "one address keeps one name")
         }
 
+    /** The name does not say which kind of address it has, so waiting out one group before asking the other would cost every such name seconds. */
+    @Test
+    fun aNameOfTheSecondFamilyIsAnsweredAsSoonAsOneOfTheFirst() =
+        runTest {
+            val network = network()
+            val sixOfAlice = IpAddress.V6(0x2001_0DB8_0000_0000uL, 1uL)
+            val sixOfBob = IpAddress.V6(0x2001_0DB8_0000_0000uL, 2uL)
+            val a = MdnsEndpoint(backgroundScope, network.hostAt(alice, sixOfAlice), IpFamily.entries, factory)
+            val b = MdnsEndpoint(backgroundScope, network.hostAt(bob, sixOfBob), IpFamily.entries, factory)
+            val name = assertIs<MdnsAdvertisement.Advertised>(a.advertise(sixOfAlice)).name
+            assertEquals(MdnsResolution.Resolved(sixOfAlice), b.resolve(name.value))
+            assertEquals(0, currentTime)
+        }
+
     @Test
     fun severalQuestionsAtOnceEachGetTheirOwnAnswer() =
         runTest {

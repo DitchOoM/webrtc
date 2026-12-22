@@ -71,27 +71,61 @@ internal object MdnsMessage {
      */
     private const val MAX_QUESTIONS = 16
 
+    private val ADDRESS_TYPES = listOf(TYPE_A, TYPE_AAAA)
+
+    /** The most names one [encodeQuery] asks for: as many as every responder of this library reads the questions of. */
+    private const val MOST_NAMES = MAX_QUESTIONS / 2
+
+    /** What a query for several names may measure, so that no path takes it apart. A name comes from the peer and may be of any length. */
+    private const val MOST_QUERY_BYTES = 1_200
+
+    /** [names] in groups that each fit one [encodeQuery]; a name too long for company is asked for alone. */
+    fun together(names: List<String>): List<List<String>> {
+        val groups = ArrayList<ArrayList<String>>()
+        var room = 0
+        for (name in names) {
+            val bytes = questionBytes(name, ADDRESS_TYPES)
+            if (groups.isEmpty() || groups.last().size == MOST_NAMES || bytes > room) {
+                groups += ArrayList<String>()
+                room = MOST_QUERY_BYTES - HEADER_BYTES
+            }
+            groups.last() += name
+            room -= bytes
+        }
+        return groups
+    }
+
+    private fun questionBytes(
+        name: String,
+        types: List<Int>,
+    ): Int = (nameByteLength(name) + QUESTION_TAIL_BYTES) * types.size
+
     /**
-     * Encode a one-shot mDNS query for [name] (`<uuid>.local`) asking for [qType] (A or AAAA). The
-     * transaction id is 0 (RFC 6762 §18.1: responders ignore it for multicast queries) and the QCLASS
-     * carries the QU bit so a responder MAY unicast the reply straight back to our source port. Returns a
-     * read-positioned [ReadBuffer] ready to hand to `AddressedDatagramChannel.send`.
+     * Encodes one mDNS query for the A and the AAAA record of each of [names]: whoever answers for a name knows which it has, and the one who asks
+     * does not. The transaction id is 0 (RFC 6762 §18.1: responders ignore it for multicast queries), and the QCLASS carries the QU bit so a
+     * responder MAY answer the source port alone. Returns a read-positioned [ReadBuffer]. Tests ask for other [types].
      */
     fun encodeQuery(
-        name: String,
-        qType: Int,
+        names: List<String>,
         bufferFactory: BufferFactory,
+        types: List<Int> = ADDRESS_TYPES,
     ): ReadBuffer {
-        val buffer = bufferFactory.allocate((HEADER_BYTES + nameByteLength(name) + QUESTION_TAIL_BYTES).bytes, ByteOrder.BIG_ENDIAN)
+        require(names.size in 1..MOST_NAMES) { "${names.size} names in one query" }
+        val size = HEADER_BYTES + names.sumOf { questionBytes(it, types) }
+        val buffer = bufferFactory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         buffer.writeUShort(0u) // ID — 0 (ignored on multicast, RFC 6762 §18.1)
         buffer.writeUShort(0u) // flags — QR=0 (query), opcode 0, RD=0
-        buffer.writeUShort(1u) // QDCOUNT
+        buffer.writeUShort((names.size * types.size).toUShort()) // QDCOUNT
         buffer.writeUShort(0u) // ANCOUNT
         buffer.writeUShort(0u) // NSCOUNT
         buffer.writeUShort(0u) // ARCOUNT
-        writeName(buffer, name)
-        buffer.writeUShort(qType.toUShort())
-        buffer.writeUShort((CLASS_IN or QU_BIT).toUShort())
+        for (name in names) {
+            for (type in types) {
+                writeName(buffer, name)
+                buffer.writeUShort(type.toUShort())
+                buffer.writeUShort((CLASS_IN or QU_BIT).toUShort())
+            }
+        }
         buffer.resetForRead()
         return buffer
     }

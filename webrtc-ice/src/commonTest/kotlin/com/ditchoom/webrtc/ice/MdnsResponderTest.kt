@@ -30,7 +30,11 @@ class MdnsResponderTest {
         name: MdnsHostName,
         qType: Int,
         port: Int = QUERIER_PORT,
-    ): MdnsResponse = responder.respond(MdnsMessage.encodeQuery(name.value, qType, factory), TransportAddress(QUERIER_IP, port.toUShort()))
+    ): MdnsResponse =
+        responder.respond(
+            MdnsMessage.encodeQuery(listOf(name.value), factory, listOf(qType)),
+            TransportAddress(QUERIER_IP, port.toUShort()),
+        )
 
     /** The addresses an answer carries, then its buffer given back. */
     private fun addressOf(response: MdnsResponse): IpAddress? {

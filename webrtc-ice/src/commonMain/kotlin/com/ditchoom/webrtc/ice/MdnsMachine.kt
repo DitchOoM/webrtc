@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.InterfaceIndex
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
@@ -13,9 +14,9 @@ import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.io.datagram.Via
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
-import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** Told what became of a [MdnsMachine.query], on the loop, once. */
 internal fun interface MdnsQueryResult {
@@ -51,11 +52,14 @@ internal class MdnsMachine(
 
     private class Query(
         val name: String,
-        val type: Int,
         val on: PeerKey,
         val until: Nanos,
+        /** When it is asked the next time: a question is lost as easily as any datagram (RFC 6762 section 5.2). */
+        var askAt: Nanos,
         val result: MdnsQueryResult,
-    )
+    ) {
+        var pause: Duration = FIRST_PAUSE
+    }
 
     /** Somebody who waits to hear of any other host on [on], until [until]. */
     private class Watch(
@@ -105,7 +109,10 @@ internal class MdnsMachine(
     /** Whether [end] is open and hears its group. */
     public fun hears(end: PeerKey): Boolean = end in groups
 
-    /** Asks the group behind [end] for the address of [name]; [result] hears it, or [MdnsResolution.Unresolved] after [budget]. */
+    /**
+     * Asks the group behind [end] for the address of [name], from the next flush on and again as long as nobody answers; [result] hears it, or
+     * [MdnsResolution.Unresolved] after [budget]. What is asked for between two flushes goes out together.
+     */
     public fun query(
         name: String,
         end: PeerKey,
@@ -113,14 +120,25 @@ internal class MdnsMachine(
         now: Nanos,
         result: MdnsQueryResult,
     ) {
-        val group = groups[end]
-        if (group == null) {
+        if (end !in groups) {
             result.answered(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
             return
         }
-        val type = if (end.toTransportAddress().ip is IpAddress.V4) MdnsMessage.TYPE_A else MdnsMessage.TYPE_AAAA
-        queries += Query(name.lowercase(), type, end, now.after(budget), result)
-        sends += Send(group.key, end, MdnsMessage.encodeQuery(name, type, factory), group.interfaces)
+        queries += Query(name.lowercase(), end, now.after(budget), askAt = now, result)
+    }
+
+    private fun ask(now: Nanos) {
+        val due = queries.filter { it.askAt.raw <= now.raw }
+        for (q in due) {
+            q.askAt = now.after(q.pause)
+            q.pause *= 2
+        }
+        for ((end, asked) in due.groupBy { it.on }) {
+            val group = groups[end] ?: continue
+            for (names in MdnsMessage.together(asked.map { it.name }.distinct())) {
+                sends += Send(group.key, end, MdnsMessage.encodeQuery(names, factory), group.interfaces)
+            }
+        }
     }
 
     /** Stops answering for [name] and tells the group behind [end] so (RFC 6762 section 10.1). */
@@ -179,7 +197,7 @@ internal class MdnsMachine(
                     when (response.destination) {
                         // The sender's key as it came: a link-local address means nothing without its interface.
                         is MdnsDestination.Unicast -> Send(from, on, response.payload, ANY_WAY)
-                        MdnsDestination.Multicast -> Send(group.key, on, response.payload, group.ways(d.via))
+                        MdnsDestination.Multicast -> Send(group.key, on, response.payload, group.ways(d.via, from))
                     }
             }
             is MdnsResponse.Silent ->
@@ -187,15 +205,28 @@ internal class MdnsMachine(
                     payload.position(start)
                     for (record in MdnsMessage.decodeAnswers(payload)) {
                         val name = record.name.lowercase()
-                        val type = MdnsMessage.typeOf(record.address)
-                        answer(queries.filter { it.name == name && it.type == type }, MdnsResolution.Resolved(record.address))
+                        answer(queries.filter { it.name == name }, MdnsResolution.Resolved(record.address))
                     }
                 }
         }
     }
 
-    /** An answer goes out where the question came in, and everywhere when the link did not say where that was. */
-    private fun Group.ways(asked: Via): List<Via> = if (asked == Via.Unknown) interfaces else listOf(asked)
+    /**
+     * An answer goes out where the question came in. When the link does not say where that was, the asker's address may: this host hears its own
+     * question once for each interface it left by, and answering each on all of them would multiply every question by their number twice.
+     */
+    private fun Group.ways(
+        asked: Via,
+        by: PeerKey,
+    ): List<Via> {
+        val came =
+            when {
+                asked != Via.Unknown -> asked
+                by.scope != 0 -> Via.of(InterfaceIndex(by.scope.toLong()))
+                else -> reach.interfaceOf(by.toTransportAddress().ip)
+            }
+        return if (came == Via.Unknown) interfaces else listOf(came)
+    }
 
     /** Hands [s] over once for each of its ways; what finds no room goes on from there by the next flush. */
     private fun offer(
@@ -233,6 +264,7 @@ internal class MdnsMachine(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
+        ask(now)
         repeat(sends.size) {
             val s = sends.removeFirst()
             if (offer(s, out) == Put.Full) sends.addLast(s) else s.message.freeIfNeeded()
@@ -240,12 +272,15 @@ internal class MdnsMachine(
         answer(queries.filter { it.until.raw <= now.raw }, MdnsResolution.Unresolved(MdnsUnresolvedReason.NoAnswer))
         tell(watches.filter { it.until.raw <= now.raw }, heard = false)
         var wake = DatagramWake.Idle
-        for (q in queries) wake = wake.earlier(DatagramWake.at(q.until))
+        for (q in queries) wake = wake.earlier(DatagramWake.at(q.until)).earlier(DatagramWake.at(q.askAt))
         for (w in watches) wake = wake.earlier(DatagramWake.at(w.until))
         return wake
     }
 
     private companion object {
+        /** RFC 6762 section 5.2: at least a second between the first two, and each pause at least twice the last. */
+        val FIRST_PAUSE: Duration = 1.seconds
+
         /** One datagram, by the interface the system chooses. */
         val ANY_WAY = listOf(Via.Unknown)
     }

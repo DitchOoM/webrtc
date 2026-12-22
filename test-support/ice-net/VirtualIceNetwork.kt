@@ -85,12 +85,12 @@ internal class VirtualIceNetwork(
         for (loop in loops) loop.wake()
     }
 
-    override fun enter(): LoopNetwork = Loop(NoHost).also { loops += it }
+    override fun enter(): LoopNetwork = Loop(emptyList()).also { loops += it }
 
-    /** This network as a host with the address [ip] sees it: only such a host can join a group. */
-    fun hostAt(ip: IpAddress): IceNetwork =
+    /** This network as a host with the addresses [ips] sees it, one of a family: only such a host can join a group. */
+    fun hostAt(vararg ips: IpAddress): IceNetwork =
         object : IceNetwork {
-            override fun enter(): LoopNetwork = Loop(ip).also { loops += it }
+            override fun enter(): LoopNetwork = Loop(ips.toList()).also { loops += it }
         }
 
     /** Decides which hosts send to a group and reach nobody, themselves included, and are not told. */
@@ -103,7 +103,7 @@ internal class VirtualIceNetwork(
     var refusesGroups: (IpAddress) -> Boolean = { false }
 
     private inner class Loop(
-        private val ip: IpAddress,
+        private val ips: List<IpAddress>,
     ) : LoopNetwork {
         private val news = Channel<Unit>(Channel.CONFLATED)
 
@@ -133,10 +133,8 @@ internal class VirtualIceNetwork(
             group: IpAddress,
             port: UShort,
         ): GroupOpened {
-            if (ip == NoHost ||
-                refusesGroups(ip) ||
-                ip.family != group.family
-            ) {
+            val ip = ips.firstOrNull { it.family == group.family }
+            if (ip == null || refusesGroups(ip)) {
                 return GroupOpened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
             }
             val opened =
@@ -189,6 +187,8 @@ internal class VirtualIceNetwork(
         override fun interfaces(): List<Via> = listOf(Via.Unknown)
 
         override fun isThisHost(address: IpAddress): Boolean = address == ip
+
+        override fun interfaceOf(address: IpAddress): Via = Via.Unknown
     }
 
     private inner class GroupLink(
@@ -223,10 +223,6 @@ internal class VirtualIceNetwork(
             groups.getValue(group) -= local
             return inner.close()
         }
-    }
-
-    private companion object {
-        val NoHost: IpAddress = IpAddress.V4(0u)
     }
 
     private inner class OpenLink(

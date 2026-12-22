@@ -135,7 +135,7 @@ class MdnsOverRealUdpTest {
         val sixOnly = local(9, IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL))
         var now: InterfaceSnapshot = InterfaceSnapshot.Enumerated(listOf(lo, lan, alias, sixOnly))
         val system = Membership()
-        val reach = JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { now }) { via(it.value.toInt()) }
+        val reach = JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { now }) { ids -> ids.associateWith { via(it.value.toInt()) } }
 
         assertEquals(listOf(via(4)), reach.interfaces(), "one membership for each interface, loopback only when alone")
         now = InterfaceSnapshot.Enumerated(listOf(lo, lan, wifi))
@@ -153,6 +153,23 @@ class MdnsOverRealUdpTest {
         assertEquals(DatagramRefusal.Group.TooMany, reach.refusal)
     }
 
+    /** No candidate has a link-local address, so nobody is found over a tunnel that has no other, and one that is stuck holds nothing up. */
+    @Test
+    fun anInterfaceNoCandidateCanBeOnIsNotJoined() {
+        val tunnel = local(9, IpAddress.V6(0xFE80_0000_0000_0000uL, 1uL))
+        val lan = local(4, IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL))
+        var there = listOf(tunnel, lan)
+        val reach =
+            JoinedInterfaces(IpFamily.V6.mdnsGroup, Membership(), { InterfaceSnapshot.Enumerated(there) }) { ids ->
+                ids.associateWith { via(it.value.toInt()) }
+            }
+        assertEquals(listOf(via(4)), reach.interfaces())
+        assertEquals(via(4), reach.interfaceOf(lan.address.ip))
+        assertTrue(reach.isThisHost(tunnel.address.ip))
+        there = listOf(tunnel)
+        assertEquals(emptyList(), reach.interfaces())
+    }
+
     /** On a host with many interfaces the system takes milliseconds to answer for each, and this is asked for every question and answer. */
     @Test
     fun theSystemIsAskedOnceForEachInterfaceAndNotForEachMessage() {
@@ -163,9 +180,9 @@ class MdnsOverRealUdpTest {
         val system = Membership()
         system.refuses = { false.also { _ -> joins += it } }
         val reach =
-            JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { InterfaceSnapshot.Enumerated(there) }) {
-                asked += it.value
-                via(it.value.toInt())
+            JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { InterfaceSnapshot.Enumerated(there) }) { ids ->
+                asked += ids.map { it.value }
+                ids.associateWith { via(it.value.toInt()) }
             }
         repeat(20) { assertEquals(3, reach.interfaces().size) }
         assertEquals(listOf("1", "2", "3"), asked)

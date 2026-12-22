@@ -4,7 +4,8 @@ import com.ditchoom.address.InterfaceIndex
 import com.ditchoom.io.datagram.Via
 import platform.posix.if_nametoindex
 
-internal actual fun indexOf(id: NetworkId): Via {
-    val index = if_nametoindex(id.value)
-    return if (index == 0u) Via.Unknown else Via.of(InterfaceIndex(index.toLong()))
-}
+internal actual fun indexesOf(ids: Set<NetworkId>): Map<NetworkId, Via> =
+    ids
+        .associateWith { if_nametoindex(it.value) }
+        .filterValues { it != 0u }
+        .mapValues { Via.of(InterfaceIndex(it.value.toLong())) }

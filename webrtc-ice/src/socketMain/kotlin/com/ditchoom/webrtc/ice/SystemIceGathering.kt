@@ -115,5 +115,5 @@ internal val IpAddress.isLoopback: Boolean
         }
 
 /** `fe80::/10` (RFC 4291 section 2.5.6). */
-private val IpAddress.isLinkLocalV6: Boolean
+internal val IpAddress.isLinkLocalV6: Boolean
     get() = this is IpAddress.V6 && hi shr 54 == 0x3FAuL

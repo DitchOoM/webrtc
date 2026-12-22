@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
 class MdnsMessageTest {
     @Test
     fun encodes_a_one_shot_qu_query_for_a_dot_local_name() {
-        val query = MdnsMessage.encodeQuery("abcd.local", MdnsMessage.TYPE_A, BufferFactory.Default)
+        val query = MdnsMessage.encodeQuery(listOf("abcd.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_A))
 
         assertEquals(0, query.readUShort().toInt(), "ID is 0 (ignored on multicast, RFC 6762 §18.1)")
         assertEquals(0, query.readUShort().toInt(), "flags: QR=0 query")
@@ -45,7 +45,7 @@ class MdnsMessageTest {
 
     @Test
     fun encodes_aaaa_qtype_when_asked() {
-        val query = MdnsMessage.encodeQuery("host.local", MdnsMessage.TYPE_AAAA, BufferFactory.Default)
+        val query = MdnsMessage.encodeQuery(listOf("host.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_AAAA))
         repeat(6) { query.readUShort() } // header
         readLabel(query)
         readLabel(query)
@@ -152,7 +152,7 @@ class MdnsMessageTest {
     fun our_own_query_decodes_back_into_the_question_it_asked() {
         // The exact bytes the resolver puts on the wire, read by the responder half — the two ends of this
         // codec are each other's only real fixture, so they are pinned against each other.
-        val query = MdnsMessage.encodeQuery("abcd.local", MdnsMessage.TYPE_A, BufferFactory.Default)
+        val query = MdnsMessage.encodeQuery(listOf("abcd.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_A))
         val decoded = assertIs<MdnsMessage.QueryDecode.Decoded>(MdnsMessage.decodeQuery(query)).query
         assertEquals(1, decoded.questions.size)
         assertEquals("abcd.local", decoded.questions[0].name, "the QNAME is reassembled label by label")

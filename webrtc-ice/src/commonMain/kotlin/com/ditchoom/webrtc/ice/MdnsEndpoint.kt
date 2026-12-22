@@ -94,6 +94,9 @@ public class MdnsEndpoint internal constructor(
     private val ends = HashMap<IpFamily, GroupEnd.Open>()
     private val names = HashMap<IpAddress, MdnsHostName>()
 
+    /** When the interfaces of a family's group were read last. A list of them takes the system milliseconds, and names are asked for by the dozen. */
+    private val readAt = HashMap<IpFamily, Nanos>()
+
     private val loop =
         driveDatagrams(scope, port, factory) { Driven(machine, goodbye()) }
 
@@ -139,7 +142,7 @@ public class MdnsEndpoint internal constructor(
     override suspend fun advertise(address: IpAddress): MdnsAdvertisement {
         if (address.ipFamily !in families) return MdnsAdvertisement.Declined(MdnsDeclineReason.UnsupportedFamily)
         return onLoop(MdnsAdvertisement.Declined(MdnsDeclineReason.NoResponder)) { host, _ ->
-            when (endFor(address.ipFamily, host)) {
+            when (endFor(address.ipFamily, host, mustReach = { it.isThisHost(address) })) {
                 GroupEnd.Unavailable -> MdnsAdvertisement.Declined(MdnsDeclineReason.GroupUnavailable)
                 is GroupEnd.Open -> {
                     val name = names.getOrPut(address) { MdnsHostName.random(random) }
@@ -169,7 +172,7 @@ public class MdnsEndpoint internal constructor(
         when (val end = onLoop(GroupEnd.Unavailable) { _, _ -> endOf(name) }) {
             GroupEnd.Unavailable -> MdnsNameCheck.NotChecked
             is GroupEnd.Open -> {
-                val answered = ask(name.value, end.family, NAME_CHECK_TIME) is MdnsResolution.Resolved
+                val answered = ask(name.value, listOf(end.family), NAME_CHECK_TIME) is MdnsResolution.Resolved
                 when {
                     // The name was withdrawn or the endpoint closed meanwhile: nothing is left to warn of.
                     onLoop(GroupEnd.Unavailable) { _, _ -> endOf(name) } == GroupEnd.Unavailable -> MdnsNameCheck.NotChecked
@@ -206,32 +209,41 @@ public class MdnsEndpoint internal constructor(
         if (!hostname.endsWith(MdnsHostName.SUFFIX, ignoreCase = true)) {
             return MdnsResolution.Unresolved(MdnsUnresolvedReason.NotALocalName)
         }
-        // A family whose group was asked says more than one that has none.
-        var unresolved = MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable)
-        for (family in families) {
-            when (val resolution = ask(hostname, family, queryTimeout)) {
-                is MdnsResolution.Resolved -> return resolution
-                is MdnsResolution.Unresolved -> if (resolution.reason != MdnsUnresolvedReason.GroupUnavailable) unresolved = resolution
-            }
-        }
-        return unresolved
+        return ask(hostname, families, queryTimeout)
     }
 
+    /** Asks every group at once, because a name does not say which kind of address it has, and answers with the first that is told. */
     private suspend fun ask(
         hostname: String,
-        family: IpFamily,
+        families: List<IpFamily>,
         budget: Duration,
     ): MdnsResolution {
         val found = CompletableDeferred<MdnsResolution>()
+        val silent = ArrayList<MdnsUnresolvedReason>()
+
+        /** On the loop. */
+        fun heard(resolution: MdnsResolution) {
+            when (resolution) {
+                is MdnsResolution.Resolved -> found.complete(resolution)
+                is MdnsResolution.Unresolved -> {
+                    silent += resolution.reason
+                    // A group that was asked says more than one that there is not.
+                    val why = silent.firstOrNull { it != MdnsUnresolvedReason.GroupUnavailable } ?: MdnsUnresolvedReason.GroupUnavailable
+                    if (silent.size == families.size) found.complete(MdnsResolution.Unresolved(why))
+                }
+            }
+        }
         loop.post(
             object : LoopCommand {
                 override fun run(
                     host: DatagramHost,
                     now: Nanos,
                 ) {
-                    when (val end = endFor(family, host)) {
-                        GroupEnd.Unavailable -> found.complete(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
-                        is GroupEnd.Open -> machine.query(hostname, end.local.toPeerKey(), budget, now) { found.complete(it) }
+                    for (family in families) {
+                        when (val end = endFor(family, host)) {
+                            GroupEnd.Unavailable -> heard(MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
+                            is GroupEnd.Open -> machine.query(hostname, end.local.toPeerKey(), budget, now, ::heard)
+                        }
                     }
                 }
 
@@ -247,23 +259,35 @@ public class MdnsEndpoint internal constructor(
     private fun endFor(
         family: IpFamily,
         host: DatagramHost,
+        mustReach: (GroupReach) -> Boolean = { true },
     ): GroupEnd {
         val open = ends[family]
-        if (open != null && machine.hears(open.local.toPeerKey())) return reached(open)
+        if (open != null && machine.hears(open.local.toPeerKey())) return reached(open, mustReach)
         return when (val opened = port.openGroup(family.mdnsGroup, MDNS_UDP_PORT.toUShort())) {
             is GroupOpened.Refused -> GroupEnd.Unavailable
             is GroupOpened.Opened -> {
                 host.add(opened.local.toPeerKey(), opened.link)
-                reached(GroupEnd.Open(opened.local, family, opened.reach, opened.link.info[LinkFacts.Groups]).also { ends[family] = it })
+                reached(
+                    GroupEnd.Open(opened.local, family, opened.reach, opened.link.info[LinkFacts.Groups]).also { ends[family] = it },
+                    mustReach,
+                )
             }
         }
     }
 
-    /** [end] on the interfaces there are now. */
-    private fun reached(end: GroupEnd.Open): GroupEnd {
+    /** [end] on the interfaces there are, read again when that was a while ago or [mustReach] says that one is missing. */
+    private fun reached(
+        end: GroupEnd.Open,
+        mustReach: (GroupReach) -> Boolean,
+    ): GroupEnd {
+        val now = port.now()
+        val readAt = readAt[end.family]
+        if (readAt != null && now.raw - readAt.raw < REREAD.inWholeNanoseconds && mustReach(end.reach)) return end
         val group = TransportAddress(end.family.mdnsGroup, MDNS_UDP_PORT.toUShort()).toPeerKey()
         val interfaces = machine.joined(end.local.toPeerKey(), group, end.reach)
-        return if (interfaces.isEmpty()) GroupEnd.Unavailable else end
+        if (interfaces.isEmpty()) return GroupEnd.Unavailable
+        this.readAt[end.family] = now
+        return end
     }
 
     /** Says goodbye for every name, closes the ends and returns when both are done. */
@@ -274,6 +298,9 @@ public class MdnsEndpoint internal constructor(
 
     private companion object {
         val GOODBYE_BUDGET = 1.seconds
+
+        /** How old a list of interfaces may be. */
+        val REREAD = 1.seconds
     }
 }
 
@@ -284,6 +311,6 @@ public class MdnsEndpoint internal constructor(
 @InternalIceApi
 public val NAME_CHECK_TIME: Duration = 2.seconds
 
-/** How long a query waits for an answer on each family; a host on the link answers well under a second. */
+/** How long a name is asked for, three times in all. A host on the link answers in milliseconds; what takes longer was lost and asked for again. */
 @InternalIceApi
-public val DEFAULT_MDNS_QUERY_TIMEOUT: Duration = 2.seconds
+public val DEFAULT_MDNS_QUERY_TIMEOUT: Duration = 4.seconds

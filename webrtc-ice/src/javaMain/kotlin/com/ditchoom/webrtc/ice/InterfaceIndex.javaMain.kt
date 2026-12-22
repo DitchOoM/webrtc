@@ -5,14 +5,17 @@ import com.ditchoom.io.datagram.Via
 import java.net.NetworkInterface
 import java.net.SocketException
 
-internal actual fun indexOf(id: NetworkId): Via =
+/** One listing for all of them: asking for one interface takes the system as long. The JDK says -1 of an interface without an index. */
+internal actual fun indexesOf(ids: Set<NetworkId>): Map<NetworkId, Via> =
     try {
-        NetworkInterface.getByName(id.value)?.let { viaOf(it.index.toLong()) } ?: Via.Unknown
+        NetworkInterface
+            .getNetworkInterfaces()
+            ?.asSequence()
+            .orEmpty()
+            .filter { it.index > 0 && NetworkId(it.name) in ids }
+            .associate { NetworkId(it.name) to Via.of(InterfaceIndex(it.index.toLong())) }
     } catch (
         @Suppress("SwallowedException") e: SocketException,
     ) {
-        Via.Unknown // the interface went while it was asked for
+        emptyMap() // asked for again with the next message
     }
-
-/** The JDK says -1 of an interface without an index. */
-private fun viaOf(index: Long): Via = if (index > 0) Via.of(InterfaceIndex(index)) else Via.Unknown

@@ -117,4 +117,26 @@ class ImpairedIceNetworkOverVirtualNetTest {
             val schedule = PlacedImpairment(loss = 0.2, duplicate = 0.1, minDelayNanos = 2_000_000, maxDelayNanos = 30_000_000)
             assertEquals(hundred(schedule), hundred(schedule))
         }
+
+    /**
+     * A held datagram is the bytes as they were sent. The sender writes every datagram into the one send buffer its end lends it,
+     * and the link holds the earlier ones for a while; where the bytes the link read are a view of that memory (js), the held
+     * ones would turn into later ones. Eight datagrams of eight bytes, each filled with its own number, all held, arrive as sent.
+     */
+    @Test
+    fun aHeldDatagramStaysAsItWasSentWhenTheSendersBufferIsReused() =
+        runTest {
+            val net = ImpairedIceNetwork(net(), factory, PlacedImpairment(minDelayNanos = 5_000_000, maxDelayNanos = 40_000_000))
+            val peerA = PayloadPeer(a.toPeerKey(), b.toPeerKey())
+            val peerB = PayloadPeer(b.toPeerKey(), a.toPeerKey())
+            val loopA = net.serveOn(backgroundScope, peerA, factory, a)
+            net.serveOn(backgroundScope, peerB, factory, b)
+            loopA.post(LoopCommand { _, _ -> for (i in 1..8) peerA.send(ByteArray(8) { i.toByte() }) })
+            delay(10_000)
+            assertEquals(8, peerB.received.size)
+            for (arrival in peerB.received) {
+                assertEquals(1, arrival.bytes.toSet().size, "one datagram is one number, never a mix: ${arrival.bytes.toList()}")
+            }
+            assertEquals((1..8).toSet(), peerB.received.map { it.bytes[0].toInt() }.toSet())
+        }
 }

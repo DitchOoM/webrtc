@@ -301,6 +301,41 @@ public final class com/ditchoom/webrtc/testsuite/harness/HarnessManifest {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/testsuite/harness/HarnessSupport {
+}
+
+public final class com/ditchoom/webrtc/testsuite/harness/HarnessSupport$Available : com/ditchoom/webrtc/testsuite/harness/HarnessSupport {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/testsuite/harness/HarnessSupport$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/testsuite/harness/HarnessSupport$Unavailable : com/ditchoom/webrtc/testsuite/harness/HarnessSupport {
+	public fun <init> (Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;)V
+	public final fun component1 ()Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;
+	public final fun copy (Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;)Lcom/ditchoom/webrtc/testsuite/harness/HarnessSupport$Unavailable;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/testsuite/harness/HarnessSupport$Unavailable;Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;ILjava/lang/Object;)Lcom/ditchoom/webrtc/testsuite/harness/HarnessSupport$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/testsuite/harness/HarnessSupportKt {
+	public static final fun webRtcHarnessSupport ()Lcom/ditchoom/webrtc/testsuite/harness/HarnessSupport;
+}
+
+public abstract interface class com/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason {
+}
+
+public final class com/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason$NoBlockingSignatures : com/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason$NoBlockingSignatures;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/testsuite/harness/NatType {
 }
 
@@ -390,5 +425,10 @@ public final class com/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope {
 	public final fun relayOnly ()V
 	public final fun roundTrip (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun roundTrip$default (Lcom/ditchoom/webrtc/testsuite/harness/WebRtcHarnessScope;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/testsuite/harness/WebRtcHarnessUnavailableException : java/lang/IllegalStateException {
+	public fun <init> (Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;)V
+	public final fun getReason ()Lcom/ditchoom/webrtc/testsuite/harness/HarnessUnavailableReason;
 }
 

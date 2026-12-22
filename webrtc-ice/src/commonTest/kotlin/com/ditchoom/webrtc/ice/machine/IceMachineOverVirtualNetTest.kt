@@ -2,8 +2,6 @@
 
 package com.ditchoom.webrtc.ice.machine
 
-import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
@@ -26,8 +24,6 @@ import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
-import com.ditchoom.webrtc.stun.IpAddress
-import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
 import kotlin.test.Test
@@ -40,7 +36,6 @@ import kotlin.test.assertTrue
  * every wait is the agent's own timers (pacing, retransmission, consent) and every drop is the network's.
  */
 class IceMachineOverVirtualNetTest : IceWorlds() {
-
     @Test
     fun twoAgentsNominateTheSamePairAndTheLayerAboveSendsBothWaysOverIt() {
         val w = world(listOf(v4(0, 1, 4000)), listOf(v4(0, 2, 5000)))

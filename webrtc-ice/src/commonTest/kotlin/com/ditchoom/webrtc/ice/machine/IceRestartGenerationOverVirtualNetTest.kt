@@ -4,8 +4,8 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
-import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceCandidate
+import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IcePath
 import kotlin.test.Test

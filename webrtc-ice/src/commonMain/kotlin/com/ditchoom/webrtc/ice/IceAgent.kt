@@ -142,6 +142,9 @@ public class IceAgent internal constructor(
     /** The credentials of the newest generation: the proposed one, or the current one. */
     public val localCredentials: IceCredentials get() = newest.localCredentials
 
+    /** A generation from this agent's own random source. */
+    internal fun drawGeneration(): IceGeneration = IceGeneration.random(random)
+
     internal val hasProposal: Boolean get() = proposal != Proposal.None
 
     private val newest: Generation

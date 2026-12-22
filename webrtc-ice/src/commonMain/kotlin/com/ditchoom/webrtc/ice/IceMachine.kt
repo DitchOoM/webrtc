@@ -74,6 +74,8 @@ public class IceMachine(
     /** The credentials of the agent's newest generation, for the signaling that carries them to the peer. */
     public val localCredentials: IceCredentials get() = agent.localCredentials
 
+    internal fun drawGeneration(): IceGeneration = agent.drawGeneration()
+
     /** Whether a [restart] waits for the peer's credentials. */
     internal val hasProposal: Boolean get() = agent.hasProposal
 
@@ -121,7 +123,7 @@ public class IceMachine(
      */
     public fun restart(
         now: Nanos,
-        generation: IceGeneration = IceGeneration.fresh(),
+        generation: IceGeneration = agent.drawGeneration(),
     ): IceCredentials = applyNow(IceEvent.Restart(generation), now)
 
     /** Withdraws the generation a [restart] proposed and answers the credentials of the current one. */

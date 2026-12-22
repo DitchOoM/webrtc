@@ -11,8 +11,8 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceFailureReason
-import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.IcePath
+import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,8 +52,14 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         val bobSent = ArrayList<Sent>()
         var aliceHears = true
         var bobHears = true
-        private val a = w.alice.addresses.single().toPeerKey()
-        private val b = w.bob.addresses.single().toPeerKey()
+        private val a =
+            w.alice.addresses
+                .single()
+                .toPeerKey()
+        private val b =
+            w.bob.addresses
+                .single()
+                .toPeerKey()
 
         init {
             w.net.dropRule =
@@ -126,7 +132,11 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         s.waitForFailure()
         val sentBefore = s.aliceSent.size
         s.runForSeconds(120)
-        assertEquals(sentBefore, s.aliceSent.size, "RFC 7675 section 5.1: no datagram leaves on the revoked 5-tuple, not even an answer to a probe")
+        assertEquals(
+            sentBefore,
+            s.aliceSent.size,
+            "RFC 7675 section 5.1: no datagram leaves on the revoked 5-tuple, not even an answer to a probe",
+        )
     }
 
     @Test
@@ -136,8 +146,10 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         s.bobHears = false
         s.waitForFailure()
         val sentBefore = s.aliceSent.size
-        s.w.alice.machine.addRemoteCandidate(IceCandidate.host(v4(0, 3, 6000)))
-        s.w.alice.machine.addRemoteCandidate(IceCandidate.host(v4(0, 4, 6000)))
+        s.w.alice.machine
+            .addRemoteCandidate(IceCandidate.host(v4(0, 3, 6000)))
+        s.w.alice.machine
+            .addRemoteCandidate(IceCandidate.host(v4(0, 4, 6000)))
         s.runForSeconds(120)
         assertEquals(sentBefore, s.aliceSent.size, "a late candidate pairs on a finished generation and changes nothing")
         assertIs<IceConnectionState.Failed>(s.aliceState())
@@ -151,17 +163,38 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         s.waitForFailure()
         val before = s.w.alice.machine.localCredentials
         s.bobHears = true // the peer answers again, on new credentials, as a real one would after renegotiation
-        s.w.alice.machine.restart(s.w.net.now)
-        s.w.bob.machine.restart(s.w.net.now)
+        s.w.alice.machine
+            .restart(s.w.net.now)
+        s.w.bob.machine
+            .restart(s.w.net.now)
         s.runForSeconds(1)
         assertNotEquals(before, s.w.alice.machine.localCredentials)
-        s.w.alice.machine.setRemoteCredentials(s.w.bob.machine.localCredentials)
-        s.w.bob.machine.setRemoteCredentials(s.w.alice.machine.localCredentials)
-        for (a in s.w.alice.addresses) s.w.alice.machine.addLocalCandidate(IceCandidate.host(a))
-        for (b in s.w.bob.addresses) s.w.bob.machine.addLocalCandidate(IceCandidate.host(b))
-        for (b in s.w.bob.addresses) s.w.alice.machine.addRemoteCandidate(IceCandidate.host(b))
-        for (a in s.w.alice.addresses) s.w.bob.machine.addRemoteCandidate(IceCandidate.host(a))
-        assertTrue(s.w.run { s.w.bothConnected() && s.w.alice.machine.path is IcePath.Nominated }, "the restart revives the session: ${s.aliceState()}")
+        s.w.alice.machine
+            .setRemoteCredentials(s.w.bob.machine.localCredentials)
+        s.w.bob.machine
+            .setRemoteCredentials(s.w.alice.machine.localCredentials)
+        for (a in s.w.alice.addresses) {
+            s.w.alice.machine
+                .addLocalCandidate(IceCandidate.host(a))
+        }
+        for (b in s.w.bob.addresses) {
+            s.w.bob.machine
+                .addLocalCandidate(IceCandidate.host(b))
+        }
+        for (b in s.w.bob.addresses) {
+            s.w.alice.machine
+                .addRemoteCandidate(IceCandidate.host(b))
+        }
+        for (a in s.w.alice.addresses) {
+            s.w.bob.machine
+                .addRemoteCandidate(IceCandidate.host(a))
+        }
+        assertTrue(
+            s.w.run {
+                s.w.bothConnected() && s.w.alice.machine.path is IcePath.Nominated
+            },
+            "the restart revives the session: ${s.aliceState()}",
+        )
     }
 
     @Test

@@ -305,7 +305,7 @@ public class IceGatherer(
     public fun restart(
         host: DatagramHost,
         now: Nanos,
-        generation: IceGeneration = IceGeneration.fresh(),
+        generation: IceGeneration = ice.drawGeneration(),
     ): IceCredentials {
         withdraw(host, now)
         lastRound = lastRound.next()

@@ -326,7 +326,14 @@ class TurnServerMachine(
                         allocationsMade++
                         created
                     }
-                ok.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, live.relayEnd.toTransportAddress(), m.transactionId, factory))
+                ok.add(
+                    RawAttribute.ofXorAddress(
+                        StunAttributeType.XorRelayedAddress,
+                        live.relayEnd.toTransportAddress(),
+                        m.transactionId,
+                        factory,
+                    ),
+                )
                 ok.add(RawAttribute.ofLifetime(lifetime.inWholeSeconds.toUInt(), factory))
                 ok.add(RawAttribute.ofXorMappedAddress(client.toTransportAddress(), m.transactionId, factory))
             }

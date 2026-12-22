@@ -54,6 +54,7 @@ open class IceWorlds {
         val host: DatagramHost,
         val upper: PayloadPeer,
         val addresses: List<TransportAddress>,
+        val agent: IceAgent,
     ) {
         val connected get() = machine.state.let { it is IceConnectionState.Connected || it is IceConnectionState.Completed }
         val selected get() = (machine.path as? IcePath.Nominated)?.pair
@@ -90,11 +91,12 @@ open class IceWorlds {
         config: IceConfig = IceConfig(bufferFactory = factory),
     ): Peer {
         val upper = PayloadPeer(local, remote)
-        val machine = IceMachine(IceAgent(role, Random(seed), config), upper, local, remote)
+        val agent = IceAgent(role, Random(seed), config)
+        val machine = IceMachine(agent, upper, local, remote)
         val host = DatagramHost(machine, factory)
         for (a in addresses) host.add(a.toPeerKey(), net.link(a.toPeerKey()))
         for (a in addresses) machine.addLocalCandidate(IceCandidate.host(a))
-        return Peer(machine, host, upper, addresses)
+        return Peer(machine, host, upper, addresses, agent)
     }
 
     /** Full ICE: both sides know every candidate and the other's credentials from the start. */

@@ -750,16 +750,31 @@ internal class ReassemblyQueue(
         }
     }
 
+    private enum class Joining { Done, Owed }
+
+    private var joining = Joining.Done
+
+    /** What was complete already when no buffer could be had for it. */
+    fun takeOwed(): List<ReassembledMessage> = if (joining == Joining.Owed) reassembleDeliverable() else emptyList()
+
     // Assemble every complete B..E fragment run present, delivering unordered messages immediately and
-    // stashing ordered ones by SSN, then drain each ordered stream in SSN order.
+    // stashing ordered ones by SSN, then drain each ordered stream in SSN order. All runs are joined before
+    // any is taken out: a buffer factory that fails leaves the fragments here, for the next time.
     private fun reassembleDeliverable(): List<ReassembledMessage> {
+        joining = Joining.Owed
+        val runs = collectCompleteRuns()
+        val joined = joinAll(runs.map { it.second })
+        joining = Joining.Done
         val delivered = ArrayList<ReassembledMessage>()
-        for ((beginTsn, run) in collectCompleteRuns()) {
+        for ((index, entry) in runs.withIndex()) {
+            val (beginTsn, run) = entry
             val head = run.first()
-            val message = ReassembledMessage(head.streamId, head.ppid, head.flags.unordered, run.sumOf { it.bytes }, assemble(run))
+            val message = ReassembledMessage(head.streamId, head.ppid, head.flags.unordered, run.sumOf { it.bytes }, joined[index])
             // Un-charges the fragments as it removes them; the message re-charges the same total the moment
             // it is held, or leaves with it as a [DeliveryReceipt] when it is delivered.
             run.indices.forEach { takeFragment(beginTsn + it.toUInt()) }
+            // The fragment of a message that has only one is the message; of any other, its bytes have been copied.
+            if (run.size > 1) for (fragment in run) fragment.payload.freeIfNeeded()
             // A complete run is exactly one index entry (see [forgetRun]), so this retires it whole
             // rather than needing the rebuild the removal paths above pay for.
             forgetRun(beginTsn)
@@ -771,6 +786,19 @@ internal class ReassemblyQueue(
         }
         drainOrdered(delivered)
         return delivered
+    }
+
+    /** The payload of each of [runs], or nothing of any when a buffer cannot be had for one. */
+    private fun joinAll(runs: List<List<Fragment>>): List<ReadBuffer> {
+        val joined = ArrayList<ReadBuffer>(runs.size)
+        var done = false
+        try {
+            for (run in runs) joined += join(run)
+            done = true
+        } finally {
+            if (!done) for ((index, payload) in joined.withIndex()) if (runs[index].size > 1) payload.freeIfNeeded()
+        }
+        return joined
     }
 
     // Find every contiguous B..E run fully present in [fragments]; returns (beginTsn, fragments-in-order).
@@ -829,12 +857,9 @@ internal class ReassemblyQueue(
     }
 
     /**
-     * Join a complete B..E run into the one buffer the message is delivered as, **consuming the run**:
-     * every fragment copy in it is either transferred (the single-fragment case, where the fragment's own
-     * buffer *is* the message and no copy is made) or released here, once its bytes are in [dest]. The
-     * caller drops the run from [fragments] straight after, so this is the last reader either way.
+     * The one buffer a complete B..E run is delivered as: a copy, or of a single fragment its own buffer. Changes nothing in the run.
      */
-    private fun assemble(run: List<Fragment>): ReadBuffer {
+    private fun join(run: List<Fragment>): ReadBuffer {
         if (run.size == 1) return run.first().payload
         val total = run.sumOf { it.payload.remaining() }
         val dest = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
@@ -845,7 +870,6 @@ internal class ReassemblyQueue(
         }
         dest.resetForRead()
         dest.setLimit(total)
-        for (frag in run) frag.payload.freeIfNeeded()
         return dest
     }
 

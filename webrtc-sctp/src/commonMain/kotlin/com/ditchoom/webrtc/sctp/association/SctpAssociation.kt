@@ -575,12 +575,41 @@ public class SctpAssociation internal constructor(
             is Deadline.At -> earliest.instant
         }
 
-    /** Feed one event; returns the side effects for the driver to apply (ARCHITECTURE §5.1). Never throws. */
+    /**
+     * What an event had come to when the buffer factory failed in the middle of it. The state it goes with has changed already, so it is the
+     * beginning of what the next call returns.
+     */
+    private val carried = ArrayList<SctpOutput>()
+
+    /**
+     * Feed one event; returns the side effects for the driver to apply (ARCHITECTURE §5.1).
+     *
+     * Throws only what the buffer factory throws. The association then holds everything it held, no message is half queued or half read, and
+     * a message whose [SctpEvent.SendMessage] threw is not sent at all.
+     */
     public fun handle(
         event: SctpEvent,
         now: Instant,
     ): List<SctpOutput> {
-        val out = ArrayList<SctpOutput>()
+        val out = ArrayList<SctpOutput>(carried)
+        carried.clear()
+        try {
+            (tcb as? Tcb.Live)?.let { live -> for (message in live.reassembly.takeOwed()) out += deliver(message) }
+            dispatch(event, now, out)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            carried += out
+            throw threw
+        }
+        return out
+    }
+
+    private fun dispatch(
+        event: SctpEvent,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
         when (event) {
             SctpEvent.Associate -> onAssociate(now, out)
             is SctpEvent.DatagramReceived -> onDatagram(event.payload, now, out)
@@ -594,7 +623,6 @@ public class SctpAssociation internal constructor(
             SctpEvent.Abort -> onAbortRequested(out)
             SctpEvent.TimerFired -> onTimers(now, out)
         }
-        return out
     }
 
     /**
@@ -611,6 +639,16 @@ public class SctpAssociation internal constructor(
      */
     public fun close(): List<SctpOutput> {
         val out = ArrayList<SctpOutput>()
+        // Nobody has seen these, so nobody can still be sending or reading them.
+        for (output in carried) {
+            when (output) {
+                is SctpOutput.Transmit -> output.packet.freeIfNeeded()
+                is SctpOutput.MessageReceived -> output.payload.freeIfNeeded()
+                is SctpOutput.ReclaimRetained -> out += output
+                else -> Unit
+            }
+        }
+        carried.clear()
         cancelAllTimers()
         cancelHandshake()
         clearControlBlocks(out)
@@ -700,8 +738,12 @@ public class SctpAssociation internal constructor(
         // `ofValue` copies the cookie into the parameter's own padded buffer, so the encode buffer is dead
         // the moment the parameter exists — released here rather than left for the association to hold,
         // which is why an INIT flood costs nothing lasting even though a stateless responder retains no TCB.
-        val cookieParameter = SctpParameter.ofValue(com.ditchoom.webrtc.sctp.ParameterType.StateCookie, cookie)
-        cookie.freeIfNeeded()
+        val cookieParameter =
+            try {
+                SctpParameter.ofValue(com.ditchoom.webrtc.sctp.ParameterType.StateCookie, cookie)
+            } finally {
+                cookie.freeIfNeeded()
+            }
         val initAck =
             SctpChunk.InitAck(
                 initiateTag = advertised.ourTag,
@@ -812,6 +854,7 @@ public class SctpAssociation internal constructor(
                 ),
             out = out,
         )
+        clearCookieEcho() // of an INIT ACK whose echo could not be written
         val echo = SctpChunk.CookieEcho(copyOf(cookieParam.value))
         cookieEcho = echo
         emitPacket(listOf(echo), peerVerificationTag, out)
@@ -1298,68 +1341,90 @@ public class SctpAssociation internal constructor(
     ) {
         if (_state != SctpAssociationState.Established) return
         val options = event.options
-        val ssn: StreamSequenceNumber =
-            if (options.delivery == DeliveryOrder.Unordered) {
-                StreamSequenceNumber(0u)
-            } else {
-                val current = orderedSendSsn[options.streamId] ?: 0
-                orderedSendSsn[options.streamId] = current + 1
-                StreamSequenceNumber(current.toUShort())
-            }
-        enqueueFragments(options, ssn, event.payload, now, begins = true)
+        val ordered = options.delivery != DeliveryOrder.Unordered
+        val number = if (ordered) orderedSendSsn[options.streamId] ?: 0 else 0
+        val message = ArrayList<OutstandingData>()
+        allOrNothing(message) { cut(options, StreamSequenceNumber(number.toUShort()), event.payload, begins = true, now, nextTsn, message) }
+        if (ordered) orderedSendSsn[options.streamId] = number + 1
+        enqueue(message)
         trySend(now, out)
     }
 
+    /** Runs [cutting], which adds to [fresh]; when it throws, what it has added is given back. */
+    private inline fun allOrNothing(
+        fresh: List<OutstandingData>,
+        cutting: () -> Unit,
+    ) {
+        var done = false
+        try {
+            cutting()
+            done = true
+        } finally {
+            if (!done) for (data in fresh) data.packet.freeIfNeeded()
+        }
+    }
+
+    /** Puts [chunks] at the end of the send queue; their TSNs begin with [nextTsn]. */
+    private fun enqueue(chunks: List<OutstandingData>) {
+        for (data in chunks) enqueuePending(data)
+        if (chunks.isNotEmpty()) nextTsn = chunks.last().tsn.next()
+    }
+
     /**
-     * Cuts [payload] to the current [fragmentCeiling] and queues the pieces with consecutive TSNs from [nextTsn], all under [ssn].
+     * Cuts [payload] to the current [fragmentCeiling] and adds the pieces to [into], with consecutive TSNs from [firstTsn], all under [ssn].
      * [begins] is false for the rest of a message whose first fragments already went out. The last piece always ends the message.
+     * It changes nothing but [into].
      */
-    private fun enqueueFragments(
+    private fun cut(
         options: SctpSendOptions,
         ssn: StreamSequenceNumber,
         payload: ReadBuffer,
-        now: Instant,
         begins: Boolean,
-        enqueuedAt: Instant = now,
+        enqueuedAt: Instant,
+        firstTsn: Tsn,
+        into: MutableList<OutstandingData>,
     ) {
         val fragments = fragment(payload)
-        for ((index, fragmentPayload) in fragments.withIndex()) {
-            val beginning = begins && index == 0
-            val ending = index == fragments.lastIndex
-            val flags =
-                DataChunkFlags.of(beginning = beginning, ending = ending, unordered = options.delivery == DeliveryOrder.Unordered)
-            // Encode the whole packet now, while the caller's payload is still borrowed-valid: this single
-            // copy into the datagram *is* the owned copy the retransmission queue needs (directive #6), so
-            // the fragment views above never have to be materialized into buffers of their own.
-            val chunk =
-                SctpChunk.Data(
-                    flags = flags,
-                    tsn = nextTsn,
-                    streamId = options.streamId,
-                    streamSequenceNumber = ssn,
-                    payloadProtocolId = options.payloadProtocolId,
-                    userData = fragmentPayload,
-                )
-            val data =
-                OutstandingData(
-                    tsn = nextTsn,
-                    streamId = options.streamId,
-                    ssn = ssn,
-                    flags = flags,
-                    bytes = fragmentPayload.remaining(),
-                    packet = encodePacket(listOf(chunk), peerVerificationTag),
-                    reliability = options.reliability,
-                    enqueuedAt = enqueuedAt,
-                    origin = options.origin,
-                )
-            enqueuePending(data)
-            nextTsn = nextTsn.next()
+        try {
+            var tsn = firstTsn
+            for ((index, fragmentPayload) in fragments.withIndex()) {
+                val flags =
+                    DataChunkFlags.of(
+                        beginning = begins && index == 0,
+                        ending = index == fragments.lastIndex,
+                        unordered = options.delivery == DeliveryOrder.Unordered,
+                    )
+                // Encode the whole packet now, while the caller's payload is still borrowed-valid: this single
+                // copy into the datagram *is* the owned copy the retransmission queue needs (directive #6), so
+                // the fragment views above never have to be materialized into buffers of their own.
+                val chunk =
+                    SctpChunk.Data(
+                        flags = flags,
+                        tsn = tsn,
+                        streamId = options.streamId,
+                        streamSequenceNumber = ssn,
+                        payloadProtocolId = options.payloadProtocolId,
+                        userData = fragmentPayload,
+                    )
+                into +=
+                    OutstandingData(
+                        tsn = tsn,
+                        streamId = options.streamId,
+                        ssn = ssn,
+                        flags = flags,
+                        bytes = fragmentPayload.remaining(),
+                        packet = encodePacket(listOf(chunk), peerVerificationTag),
+                        reliability = options.reliability,
+                        enqueuedAt = enqueuedAt,
+                        origin = options.origin,
+                    )
+                tsn = tsn.next()
+            }
+        } finally {
+            // Each is a `slice()` of the caller's payload, and on a pooled buffer that is a reference: without this a message sent from a
+            // pooled factory would pin one chunk per fragment however carefully the caller freed the payload itself.
+            for (fragmentPayload in fragments) fragmentPayload.freeIfNeeded()
         }
-        // The views are spent the moment their bytes are inside the encoded packets above. They must be
-        // *released*, not merely dropped: each is a `slice()` of the caller's payload, and on a pooled
-        // buffer that is a reference — so a message sent from a pooled factory would pin one chunk per
-        // fragment however carefully the caller freed the payload itself.
-        for (fragmentPayload in fragments) fragmentPayload.freeIfNeeded()
     }
 
     /**
@@ -1578,8 +1643,17 @@ public class SctpAssociation internal constructor(
     ) {
         if (limit == SctpPacketLimit.Unknown || limit == packetLimit) return
         val ceilingBefore = fragmentCeiling
+        val before = packetLimit
         packetLimit = limit
-        if (fragmentCeiling < ceilingBefore) resegment(now, out)
+        if (fragmentCeiling < ceilingBefore) {
+            var done = false
+            try {
+                resegment(now, out)
+                done = true
+            } finally {
+                if (!done) packetLimit = before // it is told again with the next flush
+            }
+        }
         trySend(now, out)
     }
 
@@ -1605,18 +1679,15 @@ public class SctpAssociation internal constructor(
         val live = tcb.liveOrElse { return OversizedBacklog.None }
         val rq = live.retransmission
         val ceiling = fragmentCeiling
-        val stuck = if (peerExtensions.forwardTsn) rq.abandonStuckMessages(ceiling) else emptyList()
+        val stuck = if (peerExtensions.forwardTsn) rq.stuckMessages(ceiling) else emptyList()
         val unresolved = if (peerExtensions.forwardTsn) 0 else rq.oversized(ceiling)
         // Pending chunks, grouped into messages: a group that does not start with a Begin flag continues a message already sent.
+        val pending = pendingSend.toList()
         val groups = ArrayList<ArrayList<OutstandingData>>()
-        while (pendingSend.isNotEmpty()) {
-            val next = pendingSend.removeFirst()
-            dequeuePending(next)
+        for (next in pending) {
             if (groups.isEmpty() || next.flags.beginning) groups += ArrayList<OutstandingData>()
             groups.last() += next
         }
-        val firstPending = groups.firstOrNull()?.first()?.tsn
-        if (firstPending != null) nextTsn = firstPending // none of these TSNs was seen by the peer
         val continuation = groups.firstOrNull()?.takeIf { !it.first().flags.beginning }
         // An abandoned message whose rest is still in the send queue sends that rest as part of itself.
         val merged =
@@ -1627,63 +1698,78 @@ public class SctpAssociation internal constructor(
                         .flags.ending
             }
         if (continuation != null) groups.removeAt(0)
-        // The rest of a message that is not abandoned keeps its place in the TSN sequence, so it is queued first.
-        if (continuation != null && merged == null) enqueueAgain(emptyList(), continuation, now, out)
-        for (message in stuck) {
-            val unsent = if (message === merged) continuation.orEmpty() else emptyList()
-            if (message.letGo) {
-                reclaim(unsent.map { it.packet }, out)
-            } else {
-                enqueueAgain(message.fragments, unsent, now, out)
+
+        // Everything is cut before anything is changed, so that a buffer factory that fails leaves the queue as it is.
+        val firstTsn = pending.firstOrNull()?.tsn ?: nextTsn // none of the pending TSNs was seen by the peer
+        val fresh = ArrayList<OutstandingData>()
+        allOrNothing(fresh) {
+            // The rest of a message that is not abandoned keeps its place in the TSN sequence, so it is queued first.
+            if (continuation != null && merged == null) cutAgain(continuation, firstTsn, fresh)
+            for (message in stuck) {
+                val unsent = if (message === merged) continuation.orEmpty() else emptyList()
+                if (!message.letGo) cutAgain(message.fragments + unsent, firstTsn, fresh)
             }
-            reclaim(message.retired.map { it.packet }, out)
+            for (group in groups) cutAgain(group, firstTsn, fresh)
         }
-        for (group in groups) enqueueAgain(emptyList(), group, now, out)
+
+        while (pendingSend.isNotEmpty()) dequeuePending(pendingSend.removeFirst())
+        nextTsn = firstTsn
+        rq.abandon(stuck)
+        enqueue(fresh)
+        // The packets of the chunks that were never sent are done with; the sent ones leave through the queue's own purge.
+        reclaim(pending.map { it.packet }, out)
+        for (message in stuck) reclaim(message.retired.map { it.packet }, out)
         if (stuck.isNotEmpty()) flushAbandoned(emptyList(), rq, out)
         return if (unresolved > 0) OversizedBacklog.Present(unresolved) else OversizedBacklog.None
     }
 
     /**
-     * Queues the message made of [sent] (fragments that went out, in TSN order) followed by [unsent] (fragments that did not) again,
-     * cut to the current ceiling, with the stream sequence number, reliability and enqueue time it had. With nothing in [sent] and
-     * a first fragment without a Begin flag, it is the rest of a message and keeps continuing it.
+     * Cuts the message made of [chunks], in TSN order, to the current ceiling and adds the pieces to [into], with the stream sequence
+     * number, reliability and enqueue time it had. A first chunk without a Begin flag makes it the rest of a message, which it stays. The
+     * TSNs go on from the last of [into], or begin with [firstTsn].
      */
-    private fun enqueueAgain(
-        sent: List<OutstandingData>,
-        unsent: List<OutstandingData>,
-        now: Instant,
-        out: MutableList<SctpOutput>,
+    private fun cutAgain(
+        chunks: List<OutstandingData>,
+        firstTsn: Tsn,
+        into: MutableList<OutstandingData>,
     ) {
-        val all = sent + unsent
-        val first = all.first()
-        val total = all.sumOf { it.bytes }
+        val first = chunks.first()
+        val total = chunks.sumOf { it.bytes }
         val joined = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
-        for (data in all) {
-            val view = data.packet.slice()
-            view.position(SCTP_DATA_PACKET_OVERHEAD)
-            view.setLimit(SCTP_DATA_PACKET_OVERHEAD + data.bytes)
-            joined.write(view)
-            view.freeIfNeeded()
+        try {
+            for (data in chunks) {
+                val view = data.packet.slice()
+                try {
+                    view.position(SCTP_DATA_PACKET_OVERHEAD)
+                    view.setLimit(SCTP_DATA_PACKET_OVERHEAD + data.bytes)
+                    joined.write(view)
+                } finally {
+                    view.freeIfNeeded()
+                }
+            }
+            joined.resetForRead()
+            joined.setLimit(total)
+            val ppidView = first.packet.slice()
+            val ppid =
+                try {
+                    com.ditchoom.webrtc.sctp
+                        .PayloadProtocolId(ppidView.u32(PPID_OFFSET))
+                } finally {
+                    ppidView.freeIfNeeded()
+                }
+            val options =
+                SctpSendOptions(
+                    first.streamId,
+                    ppid,
+                    if (first.flags.unordered) DeliveryOrder.Unordered else DeliveryOrder.Ordered,
+                    first.reliability,
+                    first.origin,
+                )
+            val tsn = into.lastOrNull()?.tsn?.next() ?: firstTsn
+            cut(options, first.ssn, joined, first.flags.beginning, first.enqueuedAt, tsn, into)
+        } finally {
+            joined.freeIfNeeded()
         }
-        joined.resetForRead()
-        joined.setLimit(total)
-        val ppidView = first.packet.slice()
-        val ppid =
-            com.ditchoom.webrtc.sctp
-                .PayloadProtocolId(ppidView.u32(PPID_OFFSET))
-        ppidView.freeIfNeeded()
-        val options =
-            SctpSendOptions(
-                first.streamId,
-                ppid,
-                if (first.flags.unordered) DeliveryOrder.Unordered else DeliveryOrder.Ordered,
-                first.reliability,
-                first.origin,
-            )
-        enqueueFragments(options, first.ssn, joined, now, begins = first.flags.beginning, enqueuedAt = first.enqueuedAt)
-        joined.freeIfNeeded()
-        // The packets of the chunks that were never sent are done with; the sent ones leave through the queue's own purge.
-        reclaim(unsent.map { it.packet }, out)
     }
 
     // ─────────────────── stream reconfiguration (RFC 6525) — the requester half ───────────────────

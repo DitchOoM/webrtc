@@ -406,7 +406,14 @@ public class DataChannelMachine internal constructor(
         }
         while (!closed) {
             val command = inbox.tryReceive().getOrNull() ?: break
-            onCommand(command)
+            try {
+                onCommand(command)
+            } catch (
+                @Suppress("TooGenericExceptionCaught") threw: Throwable,
+            ) {
+                failCommand(command, null) // it is out of the queue, and whoever waits for its answer gets no other
+                throw threw
+            }
         }
         if (!closed) {
             val due = association.nextDeadline(this.now)
@@ -476,7 +483,15 @@ public class DataChannelMachine internal constructor(
                     } else {
                         command.options
                     }
-                apply(association.handle(SctpEvent.SendMessage(options, command.payload), now))
+                val outputs = association.handle(SctpEvent.SendMessage(options, command.payload), now)
+                try {
+                    apply(outputs)
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") threw: Throwable,
+                ) {
+                    command.deferred.completeExceptionally(SendFailedException(MessageFate.NotAcknowledged, null))
+                    throw threw
+                }
                 // Fast path: while the send buffer is shallow the caller is released immediately, so a
                 // well-behaved sender still pipelines at full rate and never pays for the check. Only once
                 // the association is genuinely behind does the caller park (released in releaseDrainedSenders).

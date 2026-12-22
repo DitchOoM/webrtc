@@ -249,17 +249,14 @@ internal class RetransmissionQueue(
     }
 
     /**
-     * Abandons every message that has a fragment still to reach the peer that is bigger than [maxUserBytes], whole: the fragments
-     * keep their TSNs and sizes, so only a new message under new TSNs can carry the data. Everything of such a message is marked
-     * abandoned (the peer is told to skip the TSNs with a FORWARD-TSN once the ack point passes them) and handed back, in the
-     * order the messages were sent. The peer never skips a Stream Sequence Number for them: the new message takes the old one, so
-     * ordered delivery keeps its place.
+     * Every message that has a fragment still to reach the peer that is bigger than [maxUserBytes], in the order the messages were sent. The
+     * fragments keep their TSNs and sizes, so only a new message under new TSNs can carry the data. Changes nothing: see [abandon].
      */
-    fun abandonStuckMessages(maxUserBytes: Int): List<SentMessage> {
+    fun stuckMessages(maxUserBytes: Int): List<SentMessage> {
         val chunks = ArrayList<OutstandingData>(straddle.size + outstanding.size)
         chunks.addAll(straddle)
         chunks.addAll(outstanding.values)
-        val taken = ArrayList<SentMessage>()
+        val found = ArrayList<SentMessage>()
         var start = 0
         while (start < chunks.size) {
             var end = start
@@ -267,18 +264,27 @@ internal class RetransmissionQueue(
             val group = chunks.subList(start, end + 1)
             start = end + 1
             if (group.none { it.isStuckAbove(maxUserBytes) }) continue
-            val leading = group.filter { it in straddle }
-            if (leading.isNotEmpty()) straddle.clear()
             val spent = group.any { it.txState == TxState.Abandoned } // the application let this message go already
-            for (data in group) {
+            found += SentMessage(ArrayList(group), group.filter { it in straddle }, spent)
+        }
+        return found
+    }
+
+    /**
+     * Abandons [messages], whole. The peer is told to skip their TSNs with a FORWARD-TSN once the ack point passes them. It never skips a
+     * Stream Sequence Number for them: the new message takes the old one, so ordered delivery keeps its place. Their
+     * [retired][SentMessage.retired] fragments are the caller's from now on.
+     */
+    fun abandon(messages: List<SentMessage>) {
+        for (message in messages) {
+            if (message.retired.isNotEmpty()) straddle.clear()
+            for (data in message.fragments) {
                 if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
                 data.txState = TxState.Abandoned
             }
-            taken += SentMessage(ArrayList(group), leading, spent)
         }
-        if (taken.isNotEmpty()) recomputeAdvancedAckPoint()
+        if (messages.isNotEmpty()) recomputeAdvancedAckPoint()
         if (outstandingBytes < 0) outstandingBytes = 0
-        return taken
     }
 
     fun setPeerReceiveWindow(rwnd: UInt) {

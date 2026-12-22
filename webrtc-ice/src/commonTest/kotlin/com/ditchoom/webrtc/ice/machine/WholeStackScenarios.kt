@@ -53,7 +53,6 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -364,7 +363,6 @@ open class WholeStackScenarios {
             false
         }
 
-
     internal fun restartAfterTheSelectedPairDies(k: Int): Int {
         val w = World(lostAt = k)
         w.openChannel()
@@ -399,14 +397,12 @@ open class WholeStackScenarios {
         return w.datagrams
     }
 
-
     /** Direct traffic between the two hosts is dropped both ways: the network says nothing, packets just do not arrive. */
     internal fun World.cutDirect() {
         val a = wifiA.toPeerKey()
         val b = wifiB.toPeerKey()
         rule { from, to -> (from == a && to == b) || (from == b && to == a) }
     }
-
 
     internal fun directPath(k: Int): Int {
         val w = World(lostAt = k)
@@ -456,10 +452,6 @@ open class WholeStackScenarios {
         return failures
     }
 
-
-
-
-
     internal fun switchToTheRelayWhenTheDirectPairDies(k: Int): Int {
         val w = World(relay = true, lostAt = k)
         w.signalWithRelay()
@@ -500,6 +492,4 @@ open class WholeStackScenarios {
         }
         return w.datagrams
     }
-
-
 }

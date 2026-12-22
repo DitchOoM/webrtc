@@ -2,8 +2,10 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramMachine
@@ -21,6 +23,7 @@ import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
 /**
@@ -30,13 +33,17 @@ import kotlin.time.ExperimentalTime
  *
  * - STUN datagrams (first byte 0 to 3, RFC 7983) go to the agent with the end they arrived on; what the agent sends leaves from
  *   the end it names.
- * - Every other datagram goes to [upper], as a datagram from [upperPeer] to [upperLocal]: two fixed
+ * - Every other datagram from one of the peer's addresses (a candidate it signalled, or the source of a check that carried our
+ *   password, in this generation or in the one a restart keeps) goes to [upper], as a datagram from [upperPeer] to [upperLocal]: two fixed
  *   names, so a point-to-point machine above (DTLS) never sees an address change. Which local end and which remote address it really
  *   came from is kept for the call in [arrivedOn] and [arrivedFrom]; the layer above is never denied it.
  * - [upper] writes through an outlet that sends over whatever pair is selected now. It is flushed only while a pair carries data
  *   ([IcePath.Nominated] or [IcePath.Restarting]). Its [DatagramOutlet.pathEpoch] moves when the selected pair changes and when the
  *   link under the selected end changes its own, so a layer above that sized datagrams or timed round trips over the old route
  *   starts again (RFC 8261 section 6.1 for SCTP, RFC 9147 section 4 for DTLS PMTU).
+ *
+ * - Data may overtake the check that makes its address known. A datagram from an address nobody has vouched for waits for that
+ *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
  * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
  * the next consent check forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
@@ -130,6 +137,7 @@ public class IceMachine(
     public fun release() {
         agent.close()
         while (transmits.isNotEmpty()) transmits.removeFirst().data.freeIfNeeded()
+        while (unvouched.isNotEmpty()) unvouched.removeFirst().payload.freeIfNeeded()
     }
 
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
@@ -192,16 +200,84 @@ public class IceMachine(
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
             apply(agent.handle(IceEvent.DatagramReceived(on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()))
+            deliverVouched(now)
+        } else if (isPeers(from)) {
+            pass(from, on, payload, mark, now)
         } else {
-            // Never dropped here, even before this side's own nomination completes (the peer's data can overtake the last check): the layer above is told which local end and which remote address this one came from
-            // ([arrivedOn], [arrivedFrom], valid during this call) and whether that is the pair carrying data ([arrivedOnSelectedPair]).
-            arrivedOn = on
-            arrivedFrom = from
-            arrivedOnSelectedPair = selected.carries(on, from) || previous.carries(on, from)
-            upper.onDatagram(upperPeer, upperLocal, payload, mark, now)
-            arrivedOn = PeerKey.Unknown
-            arrivedFrom = PeerKey.Unknown
+            wait(from, on, payload, mark, now)
         }
+    }
+
+    /** Whether [from] is the peer's. Asked for every datagram, so the pair in use is compared first, which costs nothing. */
+    private fun isPeers(from: PeerKey): Boolean =
+        selected.isTo(from) || previous.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
+
+    private class Waiting(
+        val from: PeerKey,
+        val on: PeerKey,
+        val mark: Ecn,
+        val since: Nanos,
+        val payload: PlatformBuffer,
+    )
+
+    private val unvouched = ArrayDeque<Waiting>()
+
+    /** Datagrams that wait for their address to be vouched for. */
+    internal val waiting: Int get() = unvouched.size
+
+    private fun wait(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        forgetOld(now)
+        if (unvouched.size >= MOST_WAITING || unvouched.count { it.from == from } >= MOST_WAITING_PER_SOURCE) return
+        val copy = agent.config.bufferFactory.allocate(payload.remaining().bytes)
+        val at = payload.position()
+        copy.write(payload)
+        payload.position(at)
+        copy.resetForRead()
+        unvouched.addLast(Waiting(from, on, mark, now, copy))
+    }
+
+    private fun forgetOld(now: Nanos) {
+        while (unvouched.isNotEmpty() && now.raw - unvouched.first().since.raw >= WAIT.inWholeNanoseconds) {
+            unvouched.removeFirst().payload.freeIfNeeded()
+        }
+    }
+
+    /** Delivers what waited, in the order it came, from every address that is the peer's by now. */
+    private fun deliverVouched(now: Nanos) {
+        if (unvouched.isEmpty()) return
+        forgetOld(now)
+        repeat(unvouched.size) {
+            val w = unvouched.removeFirst()
+            if (isPeers(w.from)) {
+                pass(w.from, w.on, w.payload, w.mark, now)
+                w.payload.freeIfNeeded()
+            } else {
+                unvouched.addLast(w)
+            }
+        }
+    }
+
+    private fun pass(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        // Also before this side's own nomination completes: the layer above is told which local end and which remote address this
+        // one came from ([arrivedOn], [arrivedFrom]) and whether that is the pair carrying data ([arrivedOnSelectedPair]).
+        arrivedOn = on
+        arrivedFrom = from
+        arrivedOnSelectedPair = selected.carries(on, from) || previous.carries(on, from)
+        upper.onDatagram(upperPeer, upperLocal, payload, mark, now)
+        arrivedOn = PeerKey.Unknown
+        arrivedFrom = PeerKey.Unknown
     }
 
     override fun onPeerRefused(
@@ -237,6 +313,7 @@ public class IceMachine(
         while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant))
+        deliverVouched(now) // a candidate signalled since may be where they came from
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
         if (path != IcePath.Unnominated) {
@@ -254,17 +331,22 @@ public class IceMachine(
             }
         }
         agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        unvouched.firstOrNull()?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.since.raw + WAIT.inWholeNanoseconds))) }
         return wake
     }
 
     /** The pair that carries [upper]'s datagrams: ends of the local host and the remote address, as socket keys. */
     private sealed interface Selected {
+        fun isTo(remote: PeerKey): Boolean
+
         fun carries(
             local: PeerKey,
             remote: PeerKey,
         ): Boolean
 
         data object None : Selected {
+            override fun isTo(remote: PeerKey): Boolean = false
+
             override fun carries(
                 local: PeerKey,
                 remote: PeerKey,
@@ -275,6 +357,8 @@ public class IceMachine(
             val local: PeerKey,
             val remote: PeerKey,
         ) : Selected {
+            override fun isTo(remote: PeerKey): Boolean = this.remote == remote
+
             override fun carries(
                 local: PeerKey,
                 remote: PeerKey,
@@ -333,8 +417,15 @@ public class IceMachine(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** RFC 7983 section 7: a first byte of 0 to 3 is STUN. */
-        const val STUN_LAST_FIRST_BYTE = 3
+        private const val STUN_LAST_FIRST_BYTE = 3
+
+        /** Long enough for a check that was lost once and comes again. */
+        private val WAIT = 2.seconds
+
+        /** A whole first flight of a handshake fits. */
+        private const val MOST_WAITING_PER_SOURCE = 8
+        internal const val MOST_WAITING = 16
     }
 }

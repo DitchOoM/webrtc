@@ -12,8 +12,8 @@ import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
 import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesGcm
-import com.ditchoom.buffer.secure
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.secure
 
 /**
  * DTLS 1.2 AEAD record protection for `AES_128_GCM` (RFC 5246 §6.2.3.3, RFC 5288, RFC 6347 §4.1.2). The

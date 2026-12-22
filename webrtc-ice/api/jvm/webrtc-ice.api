@@ -571,6 +571,13 @@ public final class com/ditchoom/webrtc/ice/IceEvent$DatagramReceived : com/ditch
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/IceEvent$NoLocalEnds : com/ditchoom/webrtc/ice/IceEvent {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceEvent$NoLocalEnds;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/IceEvent$PathHint : com/ditchoom/webrtc/ice/IceEvent {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceEvent$PathHint;
 	public fun equals (Ljava/lang/Object;)Z
@@ -632,10 +639,15 @@ public final class com/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs : c
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs;
 }
 
+public final class com/ditchoom/webrtc/ice/IceFailureReason$NoLocalCandidates : com/ditchoom/webrtc/ice/IceFailureReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceFailureReason$NoLocalCandidates;
+}
+
 public final class com/ditchoom/webrtc/ice/IceGatherer : com/ditchoom/io/datagram/DatagramMachine {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/LoopNetwork;Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/GatheringSink;)V
 	public final fun beginClose ()V
 	public final fun gather-c3ju1qE (Lcom/ditchoom/webrtc/ice/GatherPlan;ILcom/ditchoom/io/datagram/DatagramHost;)V
+	public final fun gatherNothing-X95yqZ8 (I)V
 	public final fun getRound-3BW834A ()I
 	public final fun holds (Lcom/ditchoom/webrtc/stun/TransportAddress;)Z
 	public final fun isOver ()Z
@@ -698,7 +710,6 @@ public abstract interface class com/ditchoom/webrtc/ice/IceGatheringPolicy {
 }
 
 public final class com/ditchoom/webrtc/ice/IceMachine : com/ditchoom/io/datagram/DatagramMachine {
-	public static final field STUN_LAST_FIRST_BYTE I
 	public fun <init> (Lcom/ditchoom/webrtc/ice/IceAgent;Lcom/ditchoom/io/datagram/DatagramMachine;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;)V
 	public final fun addLocalCandidate (Lcom/ditchoom/webrtc/ice/IceCandidate;)V
 	public final fun addRemoteCandidate (Lcom/ditchoom/webrtc/ice/IceCandidate;Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
@@ -713,6 +724,7 @@ public final class com/ditchoom/webrtc/ice/IceMachine : com/ditchoom/io/datagram
 	public final fun getRouteMoves ()I
 	public final fun getState ()Lcom/ditchoom/webrtc/ice/IceConnectionState;
 	public final fun hintNetworkChanged ()V
+	public final fun noLocalEnds ()V
 	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
 	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V

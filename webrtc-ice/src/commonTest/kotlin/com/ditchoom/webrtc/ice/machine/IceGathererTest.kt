@@ -2,8 +2,10 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.DatagramLoop
@@ -317,5 +319,42 @@ class IceGathererTest {
             assertTrue(network.openEnds.isEmpty())
             assertTrue(scope.coroutineContext.job.isActive, "the application's scope is not cancelled")
             scope.coroutineContext.job.cancelAndJoin()
+        }
+
+    /** A TURN permission is for an IP address, so another program on the peer's host does reach our relay (RFC 8656 section 9). */
+    @Test
+    fun aRelayCarriesThePeersDataAndNotThatOfAnotherPortOfItsHost() =
+        runTest {
+            val network = network()
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            // The two hosts reach each other only through the relay.
+            val hosts = setOf(v4(1, 0).toPeerKey().ipv4, v4(2, 0).toPeerKey().ipv4)
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from.ipv4 in hosts && to.ipv4 in hosts }
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            signal(a, b)
+            delay(10_000)
+            val relayed = assertIs<IceCandidate.Relayed>(assertIs<IcePath.Nominated>(a.ice.path).pair.local)
+
+            val stranger = network.net.link(v4(2, 6666).toPeerKey())
+            val outbox = DatagramOutbox(stranger, factory, 1, 1500)
+            val payload = factory.allocate(2.bytes)
+            payload.writeByte(0x16)
+            payload.writeByte(66)
+            payload.resetForRead()
+            outbox.put(relayed.address.toPeerKey(), stranger.local, payload)
+            stranger.send(outbox)
+            b.loop.post(LoopCommand { _, _ -> }) // a turn of any loop tells the others that something is on its way
+            delay(1)
+            assertEquals(1, a.ice.waiting, "it came through the relay and nobody vouches for it")
+
+            b.loop.post(LoopCommand { _, _ -> b.upper.send(byteArrayOf(0x16, 1)) })
+            a.loop.post(LoopCommand { _, _ -> a.upper.send(byteArrayOf(0x16, 2)) })
+            delay(60_000)
+            assertEquals(listOf(listOf<Byte>(0x16, 1)), a.upper.received.map { it.bytes.toList() })
+            assertEquals(listOf(listOf<Byte>(0x16, 2)), b.upper.received.map { it.bytes.toList() })
         }
 }

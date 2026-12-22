@@ -125,7 +125,12 @@ class GatheringNothingTest {
             channel.send(DataChannelPayload.Text("during"))
             assertEquals("during", channel.receive().first().contentAsString(), "the old pair still carries data")
             assertEquals(noEnds, withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } })
-            assertEquals(com.ditchoom.webrtc.ice.IceConfig().establishmentTimeout.inWholeMilliseconds, currentTime)
+            assertEquals(
+                com.ditchoom.webrtc.ice
+                    .IceConfig()
+                    .establishmentTimeout.inWholeMilliseconds,
+                currentTime,
+            )
 
             alice.restartIce()
             negotiate(alice, bob)

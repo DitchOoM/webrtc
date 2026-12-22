@@ -104,7 +104,7 @@ public data class IceConfig(
 public class IceAgent internal constructor(
     initialRole: IceRole,
     private val random: Random,
-    private val config: IceConfig = IceConfig(),
+    internal val config: IceConfig = IceConfig(),
 ) {
     public constructor(initialRole: IceRole, config: IceConfig = IceConfig()) : this(initialRole, EntropyRandom(), config)
 

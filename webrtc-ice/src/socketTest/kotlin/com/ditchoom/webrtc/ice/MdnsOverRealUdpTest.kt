@@ -153,6 +153,30 @@ class MdnsOverRealUdpTest {
         assertEquals(DatagramRefusal.Group.TooMany, reach.refusal)
     }
 
+    /** On a host with many interfaces the system takes milliseconds to answer for each, and this is asked for every question and answer. */
+    @Test
+    fun theSystemIsAskedOnceForEachInterfaceAndNotForEachMessage() {
+        val addresses = (1..3).flatMap { nic -> (1..4).map { local(nic, IpAddress.V4(0xC0000200u + (nic * 16 + it).toUInt())) } }
+        var there = addresses
+        val asked = ArrayList<String>()
+        val joins = ArrayList<Via>()
+        val system = Membership()
+        system.refuses = { false.also { _ -> joins += it } }
+        val reach =
+            JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { InterfaceSnapshot.Enumerated(there) }) {
+                asked += it.value
+                via(it.value.toInt())
+            }
+        repeat(20) { assertEquals(3, reach.interfaces().size) }
+        assertEquals(listOf("1", "2", "3"), asked)
+        assertEquals(3, joins.size)
+        there = addresses.filter { it.networkId.value != "2" }
+        assertEquals(2, reach.interfaces().size)
+        there = addresses
+        assertEquals(3, reach.interfaces().size)
+        assertEquals(listOf("1", "2", "3", "2"), asked, "one that comes back may have another number")
+    }
+
     private companion object {
         val WATCHDOG = 30.seconds
     }

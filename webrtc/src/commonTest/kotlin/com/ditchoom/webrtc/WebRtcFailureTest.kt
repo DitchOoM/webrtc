@@ -30,7 +30,10 @@ class WebRtcFailureTest {
             listOf(
                 PeerConnectionFailureReason.Ice(IceFailureReason.NoCandidatePairs),
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
-                PeerConnectionFailureReason.HostAddressesWithheld(MdnsDeclineReason.GroupUnavailable, IceFailureReason.NoCandidatePairs),
+                PeerConnectionFailureReason.HostAddressesWithheld(
+                    WithheldReason.NoNames(MdnsDeclineReason.GroupUnavailable),
+                    IceFailureReason.NoCandidatePairs,
+                ),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch),
                 PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeFailure),
                 PeerConnectionFailureReason.Sctp(SctpFailureReason.HandshakeTimeout),

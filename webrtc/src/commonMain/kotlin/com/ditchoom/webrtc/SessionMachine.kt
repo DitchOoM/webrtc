@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.EndFragmentation
@@ -245,7 +246,7 @@ internal class SessionMachine(
     ): GatheringRound {
         gatherer.restart(host, now, generation)
         patience = Patience.NotAsked // a new attempt has all of it
-        candidatesTold = 0
+        addressesTold = 0
         tellings = Tellings.Something
         derive()
         return gatherer.round
@@ -305,34 +306,45 @@ internal class SessionMachine(
         loop.stop()
     }
 
-    /** What the peer was told of our addresses. */
+    /** What the peer was told of where we are, in this generation. */
     private sealed interface Tellings {
-        /** At least one candidate, or none was withheld. */
+        /** An address, or nothing was withheld. */
         data object Something : Tellings
 
-        class Nothing(
-            val why: MdnsDeclineReason,
+        class Withheld(
+            val why: WithheldReason,
         ) : Tellings
 
         fun reasonOf(ice: IceFailureReason): PeerConnectionFailureReason.NoPath =
             when (this) {
                 Something -> PeerConnectionFailureReason.Ice(ice)
-                is Nothing -> PeerConnectionFailureReason.HostAddressesWithheld(why, ice)
+                is Withheld ->
+                    // A path that was there and is gone is not a matter of what was told.
+                    if (ice == IceFailureReason.ConsentExpired) {
+                        PeerConnectionFailureReason.Ice(ice)
+                    } else {
+                        PeerConnectionFailureReason.HostAddressesWithheld(why, ice)
+                    }
             }
     }
 
     private var tellings: Tellings = Tellings.Something
-    private var candidatesTold = 0
+    private var addressesTold = 0
 
-    /** The peer is told a candidate of ours. */
-    fun candidateTold() {
-        candidatesTold++
-        tellings = Tellings.Something
+    /** The peer is told a candidate of ours, with an address in it or with a name in its place. */
+    fun candidateTold(privacy: CandidatePrivacy) {
+        if (privacy is CandidatePrivacy.Obfuscated) {
+            if (addressesTold == 0) tellings = Tellings.Withheld(WithheldReason.OnlyNames)
+        } else {
+            addressesTold++
+            tellings = Tellings.Something
+        }
     }
 
     /** One is not told, because its address can get no name. */
     fun candidateWithheld(why: MdnsDeclineReason) {
-        if (candidatesTold == 0) tellings = Tellings.Nothing(why)
+        val names = (tellings as? Tellings.Withheld)?.why == WithheldReason.OnlyNames
+        if (addressesTold == 0 && !names) tellings = Tellings.Withheld(WithheldReason.NoNames(why))
     }
 
     // ------------------------------------------------------------------------------------------------ gathering

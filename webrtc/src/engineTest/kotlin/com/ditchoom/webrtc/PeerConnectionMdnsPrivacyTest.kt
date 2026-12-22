@@ -144,10 +144,23 @@ class PeerConnectionMdnsPrivacyTest {
             f.alice.setRemoteDescription(answerTo(offer))
             val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
             val reason = assertIs<PeerConnectionFailureReason.HostAddressesWithheld>(failed.why)
-            assertEquals(MdnsDeclineReason.GroupUnavailable, reason.why)
+            assertEquals<WithheldReason>(WithheldReason.NoNames(MdnsDeclineReason.GroupUnavailable), reason.why)
             assertTrue("HostNames.ResolvedOnly" in reason.description, reason.description)
             assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { f.alice.awaitConnected() }.kind)
             f.alice.restartIce() // a failure of the network, so there is a way back
+        }
+
+    /** The peer got names, and nobody on its side could make anything of them. "No candidate pairs" would say nothing of that. */
+    @Test
+    fun a_session_that_told_only_names_and_was_not_found_says_that() =
+        runTest {
+            val f = peers(advertise = true)
+            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
+            val lost = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
+            assertEquals<WithheldReason>(
+                WithheldReason.OnlyNames,
+                assertIs<PeerConnectionFailureReason.HostAddressesWithheld>(lost.why).why,
+            )
         }
 
     @Test

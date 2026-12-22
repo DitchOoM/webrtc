@@ -26,6 +26,9 @@ internal class JoinedInterfaces(
 ) : GroupReach {
     private val key = TransportAddress(group, 0u).toPeerKey()
     private var joined: List<Via> = emptyList()
+
+    /** The index of each interface that is there. Asking the system for one takes milliseconds, and this is asked for every question and answer. */
+    private var indexes: Map<NetworkId, Via> = emptyMap()
     private var ours: Set<IpAddress> = emptySet()
 
     /** Why the last interface that could not be joined was refused. */
@@ -43,10 +46,15 @@ internal class JoinedInterfaces(
             there
                 .filterNot { it.address.ip.isLoopback }
                 .ifEmpty { there }
-                .map { index(it.networkId) }
+                .map { it.networkId }
+                .distinct()
+                .associateWith { indexes[it]?.takeIf { known -> known != Via.Unknown } ?: index(it) }
+                .also { indexes = it }
+                .values
                 .distinct() - Via.Unknown
-        for (gone in joined - wanted.toSet()) groups.leave(key, gone)
-        joined = wanted.filter { isMember(groups.join(key, it)) }
+        val before = joined.toSet()
+        for (gone in before - wanted.toSet()) groups.leave(key, gone)
+        joined = wanted.filter { it in before || isMember(groups.join(key, it)) }
         return joined
     }
 

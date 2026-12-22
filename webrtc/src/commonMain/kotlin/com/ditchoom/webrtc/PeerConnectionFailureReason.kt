@@ -32,17 +32,16 @@ public sealed interface PeerConnectionFailureReason {
     }
 
     /**
-     * There is no way to the peer, and none of this host's own addresses was told to it: they are hidden behind names
-     * ([HostNames.Published]), and no name could be had for them, for [why]. With `ownStack { hostNames = HostNames.ResolvedOnly }` the
-     * addresses themselves are told; a STUN or TURN server helps as well. [ice] is what came of it. As with [Ice],
-     * [PeerConnection.restartIce] tries again.
+     * There is no way to the peer, and it was never told an address of this host, which is why it could not find one: see [why]. [HostNames] is the
+     * setting that hides them, and with `ownStack { hostNames = HostNames.ResolvedOnly }` they are told; a STUN or TURN server helps as well.
+     * [ice] is what came of it.
      */
     public class HostAddressesWithheld(
-        public val why: MdnsDeclineReason,
+        public val why: WithheldReason,
         public val ice: IceFailureReason,
     ) : NoPath {
         override val description: String
-            get() = "no address of this host was told, because it can get no name ($why); HostNames.ResolvedOnly tells the addresses"
+            get() = "no address of this host was told to the peer ($why); HostNames.ResolvedOnly tells the addresses"
 
         override fun equals(other: Any?): Boolean = other is HostAddressesWithheld && other.why == why && other.ice == ice
 
@@ -93,5 +92,22 @@ public sealed interface PeerConnectionFailureReason {
         override val description: String get() = "WebRTC failed inside: $cause"
 
         override fun toString(): String = "Internal(cause=$cause)"
+    }
+}
+
+/** What the peer was told in place of this host's addresses. */
+public sealed interface WithheldReason {
+    /** `<uuid>.local` names and nothing else. The peer reaches this host by them only when both are heard by multicast on one network. */
+    public data object OnlyNames : WithheldReason
+
+    /** Nothing: no name could be had, for [why]. */
+    public class NoNames(
+        public val why: MdnsDeclineReason,
+    ) : WithheldReason {
+        override fun equals(other: Any?): Boolean = other is NoNames && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "NoNames(why=$why)"
     }
 }

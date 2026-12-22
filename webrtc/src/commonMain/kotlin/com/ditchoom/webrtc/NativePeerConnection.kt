@@ -1249,7 +1249,7 @@ public class NativePeerConnection(
                 val generation = localGenerationOf(gathered.ufrag)
                 val line = IceCandidateLine.format(gathered.candidate, generation, publication.privacy)
                 val section = MediaSection.ByMid(config.dataChannelMid)
-                wire.post { candidateTold() }
+                wire.post { candidateTold(publication.privacy) }
                 tell(gathered.ufrag, IceTrickle.Candidate(line, section, generation))
             }
             is Publication.Withhold -> {

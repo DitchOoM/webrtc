@@ -70,8 +70,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
   when Wi-Fi was back, so the connection returned half a minute later.
 - **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when
-  a new address comes while the last one is still under way, and when the system has had no way to the peer for a second from the address in use and the host
-  has another one. Both are hints: they make a restart earlier and end nothing.
+  a new address comes while the last one is still under way, and when the system had no way to the peer from the address in use, nothing came from there for two
+  seconds, and the host has another one. Both are hints: they make a restart earlier and end nothing.
 - **A consent check that the system refuses is repeated after half a second, not at once.**
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
   timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.

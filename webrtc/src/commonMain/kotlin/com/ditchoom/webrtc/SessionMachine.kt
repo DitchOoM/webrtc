@@ -275,8 +275,8 @@ internal class SessionMachine(
     private var usable: List<LocalInterface> = emptyList()
 
     /**
-     * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them, or
-     * the system has no way to the peer from the one it stands on. A restart that is under way did not know of those that come during it.
+     * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them.
+     * A restart that is under way did not know of those that come during it.
      */
     fun wantsRestart(interfaces: List<LocalInterface>): Boolean {
         val before = usable.map { it.address.ip }
@@ -287,12 +287,25 @@ internal class SessionMachine(
             (
                 ice.state is IceConnectionState.Failed ||
                     !ice.standsOn(interfaces) ||
-                    (hasAssociation && ice.restartLacks(came)) ||
-                    isStrandedBesideAnother()
+                    (hasAssociation && ice.restartLacks(came))
             )
     }
 
-    private fun isStrandedBesideAnother() = ice.isStranded && usable.any { !ice.standsOn(listOf(it)) }
+    private enum class Stranded { No, Told }
+
+    private var stranded = Stranded.No
+
+    /** Tells once, for as long as the pair in use has no way to the peer, that there is an address nothing of ours stands on. */
+    private fun watchWay() {
+        when {
+            !ice.isStranded -> stranded = Stranded.No
+            stranded == Stranded.Told -> Unit
+            usable.any { !ice.standsOn(listOf(it)) } -> {
+                stranded = Stranded.Told
+                events.onStranded()
+            }
+        }
+    }
 
     /**
      * A description asks for another association than there is. The one there is is closed as [begin] closes it, within the same time, and
@@ -403,9 +416,7 @@ internal class SessionMachine(
         now: Nanos,
     ) {
         events.onDiagnostic(SessionDiagnostic.TransmitFailed(why.asNetworkRefusal()))
-        val wasStranded = ice.isStranded
         gatherer.onPeerRefused(peer, on, why, now)
-        if (!wasStranded && isStrandedBesideAnother()) events.onStranded()
     }
 
     override fun onLinkLost(
@@ -420,6 +431,7 @@ internal class SessionMachine(
     ): DatagramWake {
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
+        watchWay()
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
         derive()

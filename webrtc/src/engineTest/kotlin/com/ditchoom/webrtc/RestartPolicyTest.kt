@@ -261,14 +261,41 @@ class RestartPolicyTest {
             phone.hasButOnly(works = WIFI, WIFI, MOBILE)
             passes(4.seconds)
             assertEquals(emptyList(), phone.asked, "another address is no reason to leave one that works")
+            for ((from, to) in listOf(WIFI to MOBILE, MOBILE to WIFI, WIFI to MOBILE)) {
+                phone.clear()
+                phone.hasButOnly(works = to, WIFI, MOBILE, stranded = from)
+                phone.peers.alice.connectionState
+                    .first { it !is PeerConnectionState.Connected }
+                phone.peers.alice.connectionState
+                    .first { it is PeerConnectionState.Connected }
+                assertEquals(1, phone.asked.size, "from $from")
+                assertTrue(currentTimeSince(phone) < 10_000, "from $from it took ${currentTimeSince(phone)} ms")
+                phone.hasButOnly(works = to, WIFI, MOBILE)
+                passes(10.seconds)
+            }
+        }
+
+    /** As a phone does it that is back in Wi-Fi: the system refuses for a moment, and then takes what is sent and loses it. */
+    @Test
+    fun anAddressThatWasRefusedOnceAndIsSilentIsLeftForAnother() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            val channel = phone.connect()
+            phone.clear()
+            phone.hasButOnly(works = WIFI, WIFI, MOBILE)
+            passes(4.seconds)
+            assertEquals(emptyList(), phone.asked, "another address is no reason to leave one that works")
             phone.clear()
             phone.hasButOnly(works = MOBILE, WIFI, MOBILE, stranded = WIFI)
+            channel.send("on its way")
+            passes(400.milliseconds)
+            phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
             phone.peers.alice.connectionState
                 .first { it !is PeerConnectionState.Connected }
             phone.peers.alice.connectionState
                 .first { it is PeerConnectionState.Connected }
             assertEquals(1, phone.asked.size)
-            assertTrue(currentTimeSince(phone) < 10_000, "it took ${currentTimeSince(phone)} ms")
+            assertTrue(currentTimeSince(phone) < 4_000, "it took ${currentTimeSince(phone)} ms")
         }
 
     /** With nowhere else to go it stays, and goes when there is somewhere. */
@@ -288,6 +315,35 @@ class RestartPolicyTest {
                 .first { it is PeerConnectionState.Connected }
             assertEquals(listOf(20_000L), phone.asked)
             assertTrue(currentTimeSince(phone) < 21_000, "it took ${currentTimeSince(phone)} ms")
+        }
+
+    /** The plan leaves the other address out, so a restart does not help, and is not asked for again and again. */
+    @Test
+    fun anAddressTheApplicationLeavesOutIsNoWayOut() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            phone.connect()
+            phone.clear()
+            phone.hasButOnly(works = MOBILE, WIFI, LEFT_OUT, stranded = WIFI)
+            passes(20.seconds)
+            assertEquals(1, phone.asked.size, "${phone.asked}")
+        }
+
+    /** The system refuses for a moment, the next check is lost, and the one after it arrives. */
+    @Test
+    fun aCheckThatIsLostAfterARefusalDoesNotDecide() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            val channel = phone.connect()
+            phone.clear()
+            phone.hasButOnly(works = WIFI, WIFI, MOBILE, stranded = WIFI)
+            channel.send("on its way")
+            passes(300.milliseconds)
+            phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
+            passes(800.milliseconds)
+            phone.hasButOnly(works = WIFI, WIFI, MOBILE)
+            passes(20.seconds)
+            assertEquals(emptyList(), phone.asked)
         }
 
     /** A moment without a way is no reason to move. */

@@ -194,7 +194,7 @@ public class IceMachine(
     private sealed interface Way {
         data object Open : Way
 
-        /** It has refused what was sent there since [since], and nothing has come from there. */
+        /** It refused what was sent there at [since], and nothing has come from there. Checks go out one RTO apart until something does. */
         class Refused(
             val since: Nanos,
         ) : Way
@@ -202,7 +202,10 @@ public class IceMachine(
         data object Gone : Way
     }
 
-    /** The system has had no way from the pair in use to the peer for [WAY_GONE] and nothing came from there: a hint that another address may do better. */
+    /**
+     * The system had no way from the pair in use to the peer, and nothing has come from there for [WAY_GONE]: a hint that another address may do
+     * better. It need not go on refusing. A phone that is back in Wi-Fi takes what is sent from its old address and loses it.
+     */
     public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
 
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
@@ -379,7 +382,7 @@ public class IceMachine(
             if (why == DatagramRefusal.PeerRefusal.Unreachable.Host ||
                 why == DatagramRefusal.PeerRefusal.Unreachable.Interface
             ) {
-                pair.noWay(now)
+                if (pair.way == Way.Open) pair.way = Way.Refused(now)
             }
             upper.onPeerRefused(upperPeer, upperLocal, why, now)
         }
@@ -389,11 +392,14 @@ public class IceMachine(
         }
     }
 
-    private fun Selected.Pair.noWay(now: Nanos) {
-        when (val w = way) {
-            Way.Open -> way = Way.Refused(now)
-            is Way.Refused -> if (now.raw - w.since.raw >= WAY_GONE.inWholeNanoseconds) way = Way.Gone
-            Way.Gone -> Unit
+    /** Has the pair in use checked while its [Way] is in doubt. The next check is what this is looked at again for. */
+    private fun watchWay(now: Nanos) {
+        val pair = selected as? Selected.Pair ?: return
+        val refused = pair.way as? Way.Refused ?: return
+        if (now.raw - refused.since.raw >= WAY_GONE.inWholeNanoseconds) {
+            pair.way = Way.Gone
+        } else {
+            apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
         }
     }
 
@@ -416,6 +422,7 @@ public class IceMachine(
         applyCommands(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant), now)
+        watchWay(now)
         forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
@@ -536,8 +543,8 @@ public class IceMachine(
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds
 
-        /** An address that is being set up, or a neighbour that is asked for, is refused for less. */
-        private val WAY_GONE = 1.seconds
+        /** Four checks one RTO apart. An address that is being set up, or a neighbour that is asked for, is refused for less. */
+        private val WAY_GONE = 2.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

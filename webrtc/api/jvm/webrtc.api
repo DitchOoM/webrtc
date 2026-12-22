@@ -94,6 +94,7 @@ public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/ditchoom/webrtc/ice/IceConfig;

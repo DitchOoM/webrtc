@@ -1383,6 +1383,7 @@ public abstract interface class com/ditchoom/webrtc/sctp/association/PathMtuPoli
 }
 
 public final class com/ditchoom/webrtc/sctp/association/PathMtuPolicy$Discover : com/ditchoom/webrtc/sctp/association/PathMtuPolicy {
+	public fun <init> ()V
 	public synthetic fun <init> (IIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (IIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-eOjVlzU ()I
@@ -1525,6 +1526,7 @@ public final class com/ditchoom/webrtc/sctp/association/ReceiveOverrunWindows$Co
 public final class com/ditchoom/webrtc/sctp/association/SctpAssociation {
 	public static final field Companion Lcom/ditchoom/webrtc/sctp/association/SctpAssociation$Companion;
 	public static final field SCTP_DATA_CHANNEL_PORT S
+	public fun <init> ()V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;SSLcom/ditchoom/webrtc/sctp/TransportErrorDetection;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;SSLcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun close ()Ljava/util/List;
@@ -1596,6 +1598,7 @@ public final class com/ditchoom/webrtc/sctp/association/SctpAssociationState$Shu
 }
 
 public final class com/ditchoom/webrtc/sctp/association/SctpConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (JJJIIIIIJSSIIILcom/ditchoom/buffer/BufferFactory;ILcom/ditchoom/webrtc/sctp/association/ReceiveMessageLimit;Lcom/ditchoom/webrtc/sctp/association/StreamGrowthPolicy;Lcom/ditchoom/webrtc/sctp/ZeroChecksumPolicy;Lcom/ditchoom/webrtc/sctp/association/PathMtuPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JJJIIIIIJSSIIILcom/ditchoom/buffer/BufferFactory;ILcom/ditchoom/webrtc/sctp/association/ReceiveMessageLimit;Lcom/ditchoom/webrtc/sctp/association/StreamGrowthPolicy;Lcom/ditchoom/webrtc/sctp/ZeroChecksumPolicy;Lcom/ditchoom/webrtc/sctp/association/PathMtuPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-UwyO8pc ()J
@@ -2226,6 +2229,7 @@ public final class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity$Negotiat
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
+	public fun <init> ()V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/SctpReliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/SctpReliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;

@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 
 /** The two-agent worlds the ICE machine tests share: hosts of links on one virtual net, both sides knowing everything from the start. */
 open class IceWorlds {
-    val factory = BufferFactory.Default
+    open val factory: BufferFactory = BufferFactory.Default
 
     fun v4(
         c: Int,

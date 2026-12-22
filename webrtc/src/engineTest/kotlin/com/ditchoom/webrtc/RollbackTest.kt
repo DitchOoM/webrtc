@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** A rollback undoes what the description it rolls back had done, and nothing else. */
@@ -135,5 +136,22 @@ class RollbackTest {
             testScheduler.runCurrent()
             assertEquals(1, told.size, "$told")
             assertTrue("ufrag ${ufragOf(offer)}" in told.single(), told.single())
+        }
+
+    /** A browser's certificate is the connection's too. So a peer whose answer never came back can still be reached by the next offer. */
+    @Test
+    fun theCertificateOutlivesARollbackAndAPeerThatHasAnsweredInVainIsReached() =
+        runTest {
+            val p = TwoPeers(backgroundScope, testNet())
+            val first = p.alice.offerTo(p.bob)
+            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer()) // lost on the way
+            testScheduler.runCurrent()
+            p.alice.setLocalDescription(SdpType.Rollback, "")
+            val second = p.alice.offerTo(p.bob)
+            for (same in listOf("a=fingerprint:", "a=tls-id:")) assertEquals(valueOf(first, same), valueOf(second, same))
+            assertNotEquals(ufragOf(first), ufragOf(second))
+            p.bob.answerTo(p.alice)
+            TwoPeers.connected(p.alice)
+            TwoPeers.connected(p.bob)
         }
 }

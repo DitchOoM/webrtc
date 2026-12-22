@@ -158,6 +158,9 @@ internal class SessionMachine(
         promised: PromisedFingerprint,
     ) = slot.secure(role, promised)
 
+    /** Hands the certificate's engine back ([SecuredSlot.giveBack]); the session ends without it. */
+    fun giveBackEngine(): DtlsEngine = slot.giveBack()
+
     fun setPeerMessageLimit(limit: PeerMessageLimit) {
         peerLimit = limit
         slot.channels?.setPeerMessageLimit(limit)
@@ -268,7 +271,7 @@ internal class SessionMachine(
         val state = slot.channels?.state?.value
         when (val stage = slot.stage) {
             is SecuredSlot.Stage.Failed -> return conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(stage.reason)))
-            SecuredSlot.Stage.Waiting, is SecuredSlot.Stage.Running -> Unit
+            SecuredSlot.Stage.Waiting, SecuredSlot.Stage.GivenBack, is SecuredSlot.Stage.Running -> Unit
         }
         when (state) {
             null -> Unit

@@ -132,6 +132,9 @@ internal class SecuredSlot(
     sealed interface Stage {
         data object Waiting : Stage
 
+        /** The description that began the session is rolled back before anyone answered it, and the engine went back to the connection. */
+        data object GivenBack : Stage
+
         class Running(
             val role: DtlsRole,
             val dtls: DtlsMachine,
@@ -195,12 +198,20 @@ internal class SecuredSlot(
     private fun free(now: Nanos) {
         when (val s = stage) {
             Stage.Waiting -> engine.close()
+            Stage.GivenBack -> Unit
             is Stage.Running -> {
                 s.gate.onLinkLost(local, DatagramRefusal.Closed, now)
                 s.dtls.release()
             }
             is Stage.Failed -> Unit
         }
+    }
+
+    /** Hands the engine back unused, for the session that comes after this one. Only a session nobody has answered can do this. */
+    fun giveBack(): DtlsEngine {
+        check(stage == Stage.Waiting) { "the engine has begun a handshake" }
+        stage = Stage.GivenBack
+        return engine
     }
 
     /** Sends the peer a close_notify at the next flush. */

@@ -98,6 +98,9 @@ internal class LeakTrackingFactory(
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.wrap(array, byteOrder).also { handedOut += it }
 
+    /** Frees the idle chunks, which are native memory: a test that makes many trackers must not wait for a collection. */
+    fun free() = pool.trim(0.bytes)
+
     /** How many buffers this factory has handed out — the denominator an assertion should report. */
     val allocations: Int get() = handedOut.size
 

@@ -64,8 +64,8 @@ internal class PeerTerms private constructor(
                 setup = declared(sections.firstNotNullOfOrNull { it.setup() }),
                 tlsId = declared(sections.firstNotNullOfOrNull { (it.tlsId() as? TlsIdAttribute.Present)?.tlsId }),
                 fingerprints = PeerFingerprints.of(sections.map { it.fingerprints() }.firstOrNull { it.isNotEmpty() }.orEmpty()),
+                // Of the data channel section only: another section says nothing about the association (RFC 8841 section 6).
                 messageLimit =
-                    // Of the data channel section only: another section says nothing about the association (RFC 8841 section 6).
                     when (val section = description.dataChannelSection()) {
                         DataChannelSection.Absent -> Declared.Not
                         is DataChannelSection.Present -> Declared.As(section.media.maxMessageSizeAttribute().asPeerMessageLimit())

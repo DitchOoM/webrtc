@@ -129,15 +129,32 @@ public class NativePeerConnection(
         data object Never : ChannelsUp
     }
 
-    /** Who we are to the peer in one DTLS association: the certificate, and the `a=tls-id` (RFC 8842 section 5.3) that names it. */
+    /**
+     * Who we are to the peer: the certificate, and the `a=tls-id` (RFC 8842 section 5.3) of the one association a connection has. They are
+     * the same in every description, also after a rollback.
+     */
     private class Identity(
-        val engine: DtlsEngine,
+        val fingerprint: Fingerprint,
         val tlsId: TlsId,
     )
 
+    /** Where the certificate's engine is. It has one owner at a time, who closes it. */
+    private sealed interface Certificate {
+        /** Made when the first description is written, because its fingerprint is in it. */
+        data object NotMade : Certificate
+
+        class AtHand(
+            val identity: Identity,
+            val engine: DtlsEngine,
+        ) : Certificate
+
+        class WithTheSession(
+            val identity: Identity,
+        ) : Certificate
+    }
+
     /** A session on the wire: one machine on one loop, and the coroutines that wait for something outside it. */
     private class Wire(
-        val identity: Identity,
         val machine: SessionMachine,
         val loop: DatagramLoop,
         val listener: Listener,
@@ -160,32 +177,26 @@ public class NativePeerConnection(
     private sealed interface Announced {
         /** What was announced as ours. */
         val generation: IceGeneration
-        val identity: Identity
 
         /** What was agreed already: it began nothing. */
         class Same(
             session: Agreed.Session,
         ) : Announced {
             override val generation: IceGeneration = session.generation
-            override val identity: Identity = session.wire.identity
         }
 
         /** The session itself. */
         class FirstSession(
             val wire: Wire,
             override val generation: IceGeneration,
-        ) : Announced {
-            override val identity: Identity get() = wire.identity
-        }
+        ) : Announced
 
         /** One ICE generation beside the current one, for which [plan] is being made. */
         class Restart(
             val session: Agreed.Session,
             override val generation: IceGeneration,
             val plan: Job,
-        ) : Announced {
-            override val identity: Identity get() = session.wire.identity
-        }
+        ) : Announced
     }
 
     /** The exchange in progress. */
@@ -206,16 +217,6 @@ public class NativePeerConnection(
         class Provisional(
             val by: DescriptionEndpoint,
         ) : Proposal
-    }
-
-    /** What the first description will announce: drawn when the first one is written, and new after it was used. */
-    private sealed interface Draft {
-        data object Unwritten : Draft
-
-        class Written(
-            val identity: Identity,
-            val generation: IceGeneration,
-        ) : Draft
     }
 
     private val jsep = JsepSession()
@@ -309,9 +310,9 @@ public class NativePeerConnection(
     // Negotiation state: touched only under [negotiationLock].
     private var agreed: Agreed = Agreed.Nothing
     private var proposal: Proposal = Proposal.None
-    private var draft: Draft = Draft.Unwritten
+    private var certificate: Certificate = Certificate.NotMade
 
-    /** What the next restart will announce. */
+    /** What the next description that begins something will announce: until it is applied, a draft in as many texts as were written. */
     private var nextGeneration: IceGeneration = IceGeneration.fresh()
 
     /** The generations [restartIce] wants replaced; an offer that announces one of them restarts instead. */
@@ -429,11 +430,10 @@ public class NativePeerConnection(
         }
     }
 
-    /** Puts the session that [first] announces on the wire. */
-    private suspend fun begin(
-        first: Draft.Written,
-        role: IceRole,
-    ): Announced.FirstSession {
+    /** Puts the session on the wire, with [nextGeneration] as its first. */
+    private suspend fun begin(role: IceRole): Announced.FirstSession {
+        val own = certificate as? Certificate.AtHand ?: throw JsepStateException(JsepError.NotOurDescription)
+        val generation = nextGeneration
         val port = network.enter()
         val listener = Listener(SupervisorJob(scope.coroutineContext[Job]))
         lateinit var machine: SessionMachine
@@ -441,7 +441,7 @@ public class NativePeerConnection(
         val loop =
             try {
                 driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
-                    machine = SessionMachine(port, loop, role, first.generation, config, first.identity.engine, dtls.config, listener)
+                    machine = SessionMachine(port, loop, role, generation, config, own.engine, dtls.config, listener)
                     Driven(machine, machine)
                 }
             } catch (
@@ -451,9 +451,10 @@ public class NativePeerConnection(
                 _connectionState.value = PeerConnectionState.New
                 throw threw
             }
-        draft = Draft.Unwritten
-        val wire = Wire(first.identity, machine, loop, listener)
-        announcedUfrags.update { it + first.generation.credentials.ufrag }
+        certificate = Certificate.WithTheSession(own.identity)
+        nextGeneration = IceGeneration.fresh()
+        val wire = Wire(machine, loop, listener)
+        announcedUfrags.update { it + generation.credentials.ufrag }
         wire.helper(::report) { for (candidate in listener.gathered) signal(candidate) }
         wire.helper(::report) { bindPendingChannels() }
         when (val policy = config.iceRestartPolicy) {
@@ -462,7 +463,7 @@ public class NativePeerConnection(
                 wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor) }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
-        return Announced.FirstSession(wire, first.generation)
+        return Announced.FirstSession(wire, generation)
     }
 
     private fun report(threw: Throwable) = report(SessionDiagnostic.InternalFailure(threw))
@@ -489,7 +490,12 @@ public class NativePeerConnection(
             is Announced.Same -> Unit
             is Announced.FirstSession -> {
                 val wire = announced.wire
-                wire.onLoop { _, _ -> wire.listener.silence() }
+                val engine =
+                    wire.onLoop { _, _ ->
+                        wire.listener.silence()
+                        giveBackEngine()
+                    }
+                certificate = Certificate.AtHand(identity(), engine)
                 wire.end()
                 _connectionState.value = PeerConnectionState.New
             }
@@ -532,27 +538,29 @@ public class NativePeerConnection(
                     }
             }
 
-    private fun firstDraft(): Draft.Written =
-        when (val d = draft) {
-            Draft.Unwritten -> Draft.Written(Identity(dtls.newEngine(), TlsId.fresh()), IceGeneration.fresh()).also { draft = it }
-            is Draft.Written -> d
+    private fun identity(): Identity =
+        when (val c = certificate) {
+            Certificate.NotMade -> {
+                val engine = dtls.newEngine()
+                val identity = Identity(Fingerprint("sha-256", engine.localFingerprint.sdpValue), TlsId.fresh())
+                certificate = Certificate.AtHand(identity, engine)
+                identity
+            }
+            is Certificate.AtHand -> c.identity
+            is Certificate.WithTheSession -> c.identity
         }
 
     /** What an offer written now announces, whether it has begun or not. */
-    private fun offered(): Pair<Identity, IceGeneration> {
-        val current = announced
-        if (current != null && current.generation.credentials.ufrag !in unwanted) return current.identity to current.generation
-        return when (val a = agreed) {
-            Agreed.Nothing -> firstDraft().let { it.identity to it.generation }
-            is Agreed.Session -> a.wire.identity to nextGeneration
-        }
+    private fun offered(): IceGeneration {
+        val current = announced?.generation
+        return if (current != null && current.credentials.ufrag !in unwanted) current else nextGeneration
     }
 
     /** What the answer to [offer] announces: a new generation exactly when the peer restarted (RFC 9429 section 5.3.1). */
-    private fun answered(offer: PeerTerms): Pair<Identity, IceGeneration> =
+    private fun answered(offer: PeerTerms): IceGeneration =
         when (val a = agreed) {
-            Agreed.Nothing -> firstDraft().let { it.identity to it.generation }
-            is Agreed.Session -> a.wire.identity to if (offer.restartSince(a.peer)) nextGeneration else a.generation
+            Agreed.Nothing -> nextGeneration
+            is Agreed.Session -> if (offer.restartSince(a.peer)) nextGeneration else a.generation
         }
 
     /** Begins what one of our descriptions announces with [credentials], if it is anything new. */
@@ -561,7 +569,7 @@ public class NativePeerConnection(
         role: IceRole,
     ): Announced =
         when (val a = agreed) {
-            Agreed.Nothing -> begin(ours(credentials, (draft as? Draft.Written)?.takeIf { it.generation.credentials == credentials }), role)
+            Agreed.Nothing -> begin(role)
             is Agreed.Session ->
                 when (credentials) {
                     a.generation.credentials -> Announced.Same(a)
@@ -575,11 +583,6 @@ public class NativePeerConnection(
                     else -> throw JsepStateException(JsepError.NotOurDescription)
                 }
         }
-
-    private fun <T : Any> ours(
-        credentials: IceCredentials,
-        made: T?,
-    ): T = made ?: throw JsepStateException(JsepError.NotOurDescription)
 
     // ------------------------------------------------------------------------------------------------ RtcPeerConnection
 
@@ -604,23 +607,19 @@ public class NativePeerConnection(
                 Proposal.None, is Proposal.OurOffer -> Unit
                 is Proposal.TheirOffer, is Proposal.Provisional -> refusedIn(SdpType.Offer)
             }
-            val (identity, generation) = offered()
             // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
-            jsep.createOffer(localParams(identity, generation, SetupRole.ActPass)).toText()
+            jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
         }
 
     override suspend fun createAnswer(): String =
         negotiate {
             val text =
                 when (val p = proposal) {
-                    is Proposal.TheirOffer -> {
-                        val (identity, generation) = answered(p.peer)
-                        localParams(identity, generation, setupFor(p.peer))
-                    }
+                    is Proposal.TheirOffer -> localParams(answered(p.peer), setupFor(p.peer))
                     is Proposal.Provisional -> {
                         val session = agreed as? Agreed.Session
                         if (p.by == DescriptionEndpoint.Remote || session == null) refusedIn(SdpType.Answer)
-                        localParams(session.wire.identity, session.generation, session.role.asSetup())
+                        localParams(session.generation, session.role.asSetup())
                     }
                     Proposal.None, is Proposal.OurOffer -> refusedIn(SdpType.Answer)
                 }
@@ -687,10 +686,7 @@ public class NativePeerConnection(
 
     /** Whether [credentials] are those of a generation that has begun or can begin now. */
     private fun mayAnnounce(credentials: IceCredentials): Boolean =
-        when (val a = agreed) {
-            Agreed.Nothing -> (draft as? Draft.Written)?.generation?.credentials == credentials
-            is Agreed.Session -> credentials == a.generation.credentials || credentials == nextGeneration.credentials
-        }
+        credentials == nextGeneration.credentials || credentials == (agreed as? Agreed.Session)?.generation?.credentials
 
     private suspend fun applyOurAnswer(
         credentials: IceCredentials?,
@@ -706,7 +702,7 @@ public class NativePeerConnection(
         when (val p = proposal) {
             is Proposal.TheirOffer -> {
                 // The answer to an offer that was rolled back, or that another one replaced, can be told by these two.
-                val expected = answered(p.peer).second.credentials
+                val expected = answered(p.peer).credentials
                 if (role == null || credentials != expected || !complements(role, p.peer)) {
                     throw JsepStateException(JsepError.NotOurDescription)
                 }
@@ -876,7 +872,8 @@ public class NativePeerConnection(
         val had = before.peer.tlsId
         val has = peer.tlsId
         return when {
-            had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value -> DtlsFailureReason.NewAssociationRequested
+            had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value ->
+                DtlsFailureReason.NewAssociationRequested
             peer.fingerprints.promised == PromisedFingerprint.Missing -> DtlsFailureReason.FingerprintMissing
             peer.fingerprints != before.peer.fingerprints -> DtlsFailureReason.NewAssociationRequested
             role != before.role -> DtlsFailureReason.RoleChangeOnRenegotiation
@@ -1069,14 +1066,14 @@ public class NativePeerConnection(
         negotiationLock.withLock {
             withContext(NonCancellable) {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)
-                (draft as? Draft.Written)?.identity?.engine?.close()
-                draft = Draft.Unwritten
                 when (val current = announced) {
                     null -> Unit
                     is Announced.Same -> (agreed as Agreed.Session).wire.end()
                     is Announced.FirstSession -> current.wire.end()
                     is Announced.Restart -> current.session.wire.end()
                 }
+                (certificate as? Certificate.AtHand)?.engine?.close()
+                certificate = Certificate.NotMade
                 over(PeerConnectionState.Closed)
             }
         }
@@ -1139,20 +1136,19 @@ public class NativePeerConnection(
     }
 
     private fun localParams(
-        identity: Identity,
         generation: IceGeneration,
         setup: SetupRole,
     ): DataChannelParameters =
         DataChannelParameters(
             iceUfrag = generation.credentials.ufrag.value,
             icePwd = generation.credentials.password.value,
-            fingerprint = Fingerprint("sha-256", identity.engine.localFingerprint.sdpValue),
+            fingerprint = identity().fingerprint,
             setup = setup,
             mid = config.dataChannelMid,
             // The limit advertised is the one reassembly enforces (RFC 8841 section 6).
             maxMessageSize = advertisedMaxMessageSize(config.sctpConfig.receiveMessageLimit),
             // The same in every description of one association: a changed one asks for a new one (RFC 8842 section 5.5).
-            tlsId = identity.tlsId,
+            tlsId = identity().tlsId,
         )
 
     private fun parseOrThrow(sdp: String): SessionDescription =

@@ -50,7 +50,8 @@ class ReadmeTest {
                 .orEmpty()
                 .map { File(it, "api/jvm/${it.name}.api") }
                 .filter { it.isFile }
-                .map { it.readLines().filterNot { line -> " synthetic " in line }.joinToString("\n") } // the compiler's own, which nobody calls
+                // What is synthetic is the compiler's own, and nobody calls it.
+                .map { it.readLines().filterNot { line -> " synthetic " in line }.joinToString("\n") }
         assertTrue(dumps.size >= 7, "${dumps.size} dumps")
         val declared = dumps.flatMap { DECLARED.findAll(it) }.map { it.groupValues[1] }.toSet()
         val named = dumps.flatMap { NAMED.findAll(it) }.map { it.groupValues[1] }.toSet()

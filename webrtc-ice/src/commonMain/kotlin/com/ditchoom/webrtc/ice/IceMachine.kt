@@ -353,7 +353,9 @@ public class IceMachine(
         if (selected.carries(on, peer)) {
             commands.addLast(IceEvent.PathHint)
             upper.onPeerRefused(upperPeer, upperLocal, why, now)
-        } else if (why == DatagramRefusal.PeerRefusal.NotPermitted) {
+        }
+        // Data goes before the nomination, so a pair that carries it may have a check on its way as well.
+        if (why == DatagramRefusal.PeerRefusal.NotPermitted) {
             commands.addLast(IceEvent.CheckNotPermitted(on.toTransportAddress(), peer.toTransportAddress()))
         }
     }

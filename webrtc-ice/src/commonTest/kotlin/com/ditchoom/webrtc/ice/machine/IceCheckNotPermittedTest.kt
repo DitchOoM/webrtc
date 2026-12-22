@@ -43,6 +43,16 @@ class IceCheckNotPermittedTest : IceWorlds() {
         assertEquals(54, w.net.now.raw / MS, "50, and the two exchanges")
     }
 
+    /** The pair carries data already when the check that nominates it is refused: 2 ms for the first check, 50, and 2 again. */
+    @Test
+    fun theNominationIsSentAgainAsWell() {
+        val w = world(listOf(a1), listOf(b1), latencyMillis = 1)
+        val tried = w.refusing(DatagramRefusal.PeerRefusal.NotPermitted) { it == 2 }
+        assertTrue(w.run { w.alice.selected != null })
+        assertEquals(listOf(0L, 1L, 2L), tried.take(3), "the check, an answer and the nomination")
+        assertEquals(54, w.net.now.raw / MS)
+    }
+
     /** What the transaction does by itself (RFC 8489 section 6.2.1), and one send more. */
     @Test
     fun aRefusalThatStaysIsMetOnceMoreAndNoOftener() {

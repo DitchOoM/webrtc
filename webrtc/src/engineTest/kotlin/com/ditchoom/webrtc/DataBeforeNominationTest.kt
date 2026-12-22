@@ -129,16 +129,19 @@ class DataBeforeNominationTest {
     @Test
     fun theFirstPairDiesBeforeItIsNominated() {
         for (after in 0..8) {
-            for (latency in listOf(5L, 50L, 150L)) {
-                val outcome =
-                    run(latency) { it, before ->
-                        val first = before.firstOrNull { l -> l.nominates || l.isData } ?: it
-                        val data = before.count { l -> l.isData && l.pair == first.pair }
-                        it.pair == first.pair && (it.nominates || (it.isData && data >= after) || (data > after))
-                    }
-                assertTrue(outcome.handshakeOver.size > 1 || after > 6, "$after, $latency: ${outcome.handshakeOver}")
-                assertTrue(outcome.arrivedAt <= 8_000, "$after, $latency: ${outcome.arrivedAt}")
-            }
+            val arrivals =
+                listOf(5L, 50L, 150L).map { latency ->
+                    val outcome =
+                        run(latency) { it, before ->
+                            val first = before.firstOrNull { l -> l.nominates || l.isData } ?: it
+                            val data = before.count { l -> l.isData && l.pair == first.pair }
+                            it.pair == first.pair && (it.nominates || (it.isData && data >= after) || (data > after))
+                        }
+                    assertEquals(2, outcome.handshakeOver.size, "$after, $latency")
+                    outcome.arrivedAt
+                }
+            // The other pair is nominated 1.5 seconds after the first one. With eight datagrams the handshake itself is over by then.
+            assertEquals(if (after < 8) listOf(3_140L, 3_400L, 3_000L) else listOf(1_550L, 3_500L, 3_300L), arrivals, "$after")
         }
     }
 

@@ -216,8 +216,8 @@ public class IceAgent internal constructor(
 
     /**
      * Where data goes now. Before a pair is nominated that is the first one that has answered a check of ours: "An ICE agent MAY send data on any
-     * valid pair before selected pairs have been produced" (RFC 8445 section 12.1). It stays that one until it fails or a pair is nominated. The
-     * connection state and [IcePath] do not speak of it.
+     * valid pair before selected pairs have been produced" (RFC 8445 section 12.1). It stays that one until it fails, has answered nothing for
+     * [IceConfig.consentTimeout] (RFC 7675 section 5.1), or a pair is nominated. The connection state and [IcePath] do not speak of it.
      */
     internal fun carrier(): DataCarrier {
         val path = pathNow().carrier
@@ -262,6 +262,7 @@ public class IceAgent internal constructor(
                 // reaches a terminal.
                 if (current.state !is IceConnectionState.Failed) consider(current.establishmentDeadline)
                 if (current.nextToNominate() != null) consider(current.nominationOverdueAt())
+                ((current.first as? FirstPair.On)?.entry?.answered as? Answered.Yes)?.let { consider(it.at + config.consentTimeout) }
             }
             is Selection.Nominated -> {
                 // Consent has two independent deadlines and neither gates the other (RFC 7675 §4.1): the
@@ -300,7 +301,7 @@ public class IceAgent internal constructor(
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now)
             is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
-            is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, out)
+            is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, now, out)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
             is IceEvent.Restart -> onRestart(event.generation, out)
             IceEvent.RollbackRestart -> onRollbackRestart(out)
@@ -340,6 +341,7 @@ public class IceAgent internal constructor(
         generation.localCandidates.clear()
         for (entry in generation.checklist) clearTransaction(entry, becomes = CheckState.Failed)
         generation.checklist.clear()
+        findFirstPairAgain(now)
         if (retained is RetainedGeneration.Retained) {
             if (generation.establishmentDeadline == null) generation.establishmentDeadline = now + config.establishmentTimeout
         } else {
@@ -362,6 +364,7 @@ public class IceAgent internal constructor(
 
     private fun onLocalEndsFreed(
         kept: Set<TransportAddress>,
+        now: Instant,
         out: MutableList<IceOutput>,
     ) {
         val generation = current
@@ -371,6 +374,7 @@ public class IceAgent internal constructor(
             clearTransaction(entry, becomes = CheckState.Failed)
             generation.checklist.remove(entry)
         }
+        findFirstPairAgain(now)
         maybeComplete(out)
     }
 
@@ -726,6 +730,7 @@ public class IceAgent internal constructor(
         val pacingAt = generation.nextPacingAt
         val peer = generation.remote
         if (peer is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) startNextCheck(peer.ta, now, out)
+        findFirstPairAgain(now)
         // 3. Nomination (controlling): the best valid pair, and the next one when that does not answer in time.
         nominate(now, out)
         // 4. Consent freshness on the selected pair (RFC 7675).
@@ -1145,12 +1150,12 @@ public class IceAgent internal constructor(
                 generation.turns.giveBack(entry) // the check was refused for our role and says nothing about the path
                 armPacing(now) // re-arm pacing so the retry is actually scheduled (it may have gone idle)
             } else {
-                failCheck(entry, out)
+                failCheck(entry, now, out)
             }
             return
         }
         entry.state = CheckState.Succeeded
-        entry.answered = Answered.Yes
+        entry.answered = Answered.Yes(now)
         if (generation.first == FirstPair.None) generation.first = FirstPair.On(entry)
 
         if (wasNominating && generation.role == IceRole.Controlling) {
@@ -1291,7 +1296,7 @@ public class IceAgent internal constructor(
                 is StunTransactionOutput.Completed -> clearTransaction(entry, becomes = CheckState.Waiting)
                 is StunTransactionOutput.Failed -> {
                     clearTransaction(entry, becomes = CheckState.Failed)
-                    failCheck(entry, out)
+                    failCheck(entry, now, out)
                 }
             }
         }
@@ -1324,17 +1329,29 @@ public class IceAgent internal constructor(
         entry.state = becomes
     }
 
+    /** The first pair carries data as long as it is on the checklist, valid, and has answered in the time of a consent. Else the best such pair does. */
+    private fun findFirstPairAgain(now: Instant) {
+        val generation = current
+        val usable =
+            generation.checklist.filter {
+                (it.answered as? Answered.Yes)?.let { yes -> now < yes.at + config.consentTimeout } ==
+                    true
+            }
+        val first = (generation.first as? FirstPair.On)?.entry ?: return
+        if (first in usable) return
+        val other = usable.maxWithOrNull(bestLast(generation.role))
+        generation.first = if (other == null) FirstPair.None else FirstPair.On(other)
+    }
+
     private fun failCheck(
         entry: PairEntry,
+        now: Instant,
         out: MutableList<IceOutput>,
     ) {
         val generation = current
         entry.state = CheckState.Failed
         entry.answered = Answered.NotYet
-        if ((generation.first as? FirstPair.On)?.entry === entry) {
-            val other = generation.checklist.filter { it.answered == Answered.Yes }.maxWithOrNull(bestLast(generation.role))
-            generation.first = if (other == null) FirstPair.None else FirstPair.On(other)
-        }
+        findFirstPairAgain(now)
         val allDone =
             generation.checklist.none {
                 it.state == CheckState.Waiting ||
@@ -1435,6 +1452,7 @@ public class IceAgent internal constructor(
     ): IceCandidate {
         val prflx = peerReflexive(source, priorityHint, component)
         forgetOldestLearned(current)
+        findFirstPairAgain(now)
         current.remoteCandidates += prflx
         formPairs(now, out)
         return prflx
@@ -1447,7 +1465,8 @@ public class IceAgent internal constructor(
     private fun forgetOldestLearned(generation: Generation) {
         val learned = generation.remoteCandidates.filterIsInstance<IceCandidate.PeerReflexive>()
         if (learned.size < MAX_LEARNED_CANDIDATES) return
-        val spare = learned.filter { it != generation.selected?.pair?.remote }
+        val carrying = (generation.first as? FirstPair.On)?.entry?.takeIf { generation.selection == Selection.None }
+        val spare = learned.filter { it != generation.selected?.pair?.remote && it != carrying?.pair?.remote }
         val nominated =
             generation.nominatedEarly.mapTo(HashSet()) { it.second } +
                 generation.checklist.filter { it.nominatedByPeer }.map { it.pair.remote.address }
@@ -1737,7 +1756,14 @@ public class IceAgent internal constructor(
     }
 
     /** Whether a pair has answered a check of ours, which makes it valid; it stays so while it is asked again for the nomination. */
-    private enum class Answered { NotYet, Yes }
+    private sealed interface Answered {
+        data object NotYet : Answered
+
+        /** Last at [at]: what may go to the peer without a further answer is counted from there (RFC 7675 section 5.1). */
+        class Yes(
+            val at: Instant,
+        ) : Answered
+    }
 
     /** The pair that carries data until one is nominated. */
     private sealed interface FirstPair {

@@ -12,6 +12,7 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
@@ -93,6 +94,45 @@ class DtlsMachineOverVirtualNetTest {
             w.client.upper.received
                 .map { it.bytes.toList() },
         )
+    }
+
+    /** The host may deliver before it flushes for the first time: the peer was faster. */
+    @Test
+    fun aDatagramBeforeTheFirstFlushStartsTheMachine() {
+        for (role in listOf(DtlsRole.Server, DtlsRole.Client)) {
+            val (local, peer) = if (role == DtlsRole.Server) serverKey to clientKey else clientKey to serverKey
+            val machine =
+                DtlsMachine(
+                    DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(3))),
+                    role,
+                    local,
+                    peer,
+                    PayloadPeer(local, peer),
+                    factory,
+                    1200,
+                )
+            val other = DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(4)))
+            val hello = other.start(DtlsRole.Client, Nanos(0).toInstant()).records.single()
+            machine.onDatagram(peer, local, hello, Ecn.NotEct, Nanos(0))
+            assertTrue(machine.state is DtlsState.Handshaking, "$role was ${machine.state}")
+            machine.release()
+
+            val closedFirst =
+                DtlsMachine(
+                    DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(5))),
+                    role,
+                    local,
+                    peer,
+                    PayloadPeer(local, peer),
+                    factory,
+                    1200,
+                )
+            closedFirst.close(Nanos(0))
+            closedFirst.onDatagram(peer, local, other.onTimeout(Nanos(2_000_000_000).toInstant()).records.single(), Ecn.NotEct, Nanos(0))
+            assertTrue(closedFirst.state is DtlsState.Closed, "$role was ${closedFirst.state}")
+            closedFirst.release()
+            other.close()
+        }
     }
 
     @Test

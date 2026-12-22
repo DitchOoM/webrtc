@@ -89,8 +89,17 @@ public class DtlsMachine(
         now: Nanos,
     ) {
         if (lost || from != peer || on != local) return
+        begin(now)
+        if (!started) return // closed before it began
         take(engine.onDatagram(payload, now.toInstant()))
         deliver(now)
+    }
+
+    /** Starts the handshake with the host's first call, whichever it is; not after [close]. */
+    private fun begin(now: Nanos) {
+        if (started || closing) return
+        started = true
+        take(engine.start(role, now.toInstant()))
     }
 
     private var plaintext = ArrayList<ReadBuffer>()
@@ -142,10 +151,7 @@ public class DtlsMachine(
         now: Nanos,
     ): DatagramWake {
         val instant = now.toInstant()
-        if (!started) {
-            started = true
-            take(engine.start(role, instant))
-        }
+        begin(now)
         val due = engine.nextDeadline(instant)
         if (due != null && due <= instant) take(engine.onTimeout(instant))
         var wake = DatagramWake.Idle

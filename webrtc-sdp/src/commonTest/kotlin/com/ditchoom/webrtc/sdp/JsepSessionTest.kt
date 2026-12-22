@@ -245,6 +245,38 @@ class JsepSessionTest {
     }
 
     @Test
+    fun aRemoteOfferRollsAnUnansweredLocalOneBackAndSaysSo() {
+        val s = offerer()
+        s.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, s.createOffer(params(SetupRole.ActPass))), t0)
+        val theirs = answerer().createOffer(params(SetupRole.ActPass))
+        val out = s.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, theirs), t0)
+        assertEquals(JsepOutput.LocalOfferRolledBack, out.first())
+        assertStateChange(out, SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer)
+        assertNull(s.localDescription, "ours is gone")
+        assertEquals(theirs.toText(), s.remoteDescription?.toText())
+    }
+
+    @Test
+    fun aRollbackTakesTheSameOfferBackThroughEitherCallAndNoProvisionalAnswer() {
+        for (rollback in listOf(JsepEvent.SetLocalDescription.Rollback, JsepEvent.SetRemoteDescription.Rollback)) {
+            val local = offerer()
+            local.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, local.createOffer(params(SetupRole.ActPass))), t0)
+            assertStateChange(local.handle(rollback, t0), SignalingState.HaveLocalOffer, SignalingState.Stable)
+
+            val remote = answerer()
+            val offer = offerer().createOffer(params(SetupRole.ActPass))
+            remote.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, offer), t0)
+            assertStateChange(remote.handle(rollback, t0), SignalingState.HaveRemoteOffer, SignalingState.Stable)
+
+            remote.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, offer), t0)
+            val answer = remote.createAnswer(params(SetupRole.Active))
+            remote.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.PrAnswer, answer), t0)
+            assertIs<JsepError.InvalidTransition>(assertIs<JsepOutput.Rejected>(remote.handle(rollback, t0).single()).error)
+            assertEquals(SignalingState.HaveLocalPrAnswer, remote.signalingState)
+        }
+    }
+
+    @Test
     fun rollbackOnAClosedSessionIsRejectedAsClosedNotAsAnIllegalEdge() {
         // The closed check must still outrank the transition table for a rollback — it used to be a single
         // guard at the top of one function, and is now shared by two.

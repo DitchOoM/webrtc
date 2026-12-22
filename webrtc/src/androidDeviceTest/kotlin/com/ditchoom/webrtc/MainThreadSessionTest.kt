@@ -84,12 +84,7 @@ class MainThreadSessionTest {
         val settled = alice.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
         assertIs<PeerConnectionState.Connected>(settled, "$settled")
         chat.send("ping")
-        assertEquals(
-            "ping",
-            bob.incomingDataChannels
-                .first()
-                .nextText(),
-        )
+        assertEquals("ping", bob.incomingDataChannels.receive().nextText())
         alice.close()
         bob.close()
     }

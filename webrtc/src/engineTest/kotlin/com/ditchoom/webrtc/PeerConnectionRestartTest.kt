@@ -332,9 +332,10 @@ class PeerConnectionRestartTest {
             val alice = NativePeerConnection(backgroundScope, listening, GenerationalGathering(ALICE, 4000), config = config)
             val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
             TwoPeers(backgroundScope, net, alice, bob).connect()
+            val before = heard // this monitor tells what there is at first as well
             monitor.emit(listOf(iface("cellular", "10.0.0.9")))
             testScheduler.runCurrent()
-            assertEquals(1, heard)
+            assertEquals(before + 1, heard)
         }
 
     @Test

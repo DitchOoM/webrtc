@@ -130,43 +130,49 @@ class IceNominationLossOverVirtualNetTest : IceWorlds() {
 
     /** It comes back while the other one is being nominated or has been: whichever nomination arrives first, both end on the same pair. */
     @Test
-    fun aNominationThatArrivesLateAfterAllLeavesBothOnTheSamePair() {
+    fun aNominationThatArrivesLateAfterAllLeavesBothOnTheSamePair() = lateNominations(Dead.BothWays)
+
+    @Test
+    fun soDoesOneThatOnlyBobMissed() = lateNominations(Dead.FromAlice)
+
+    @Test
+    fun soDoesOneWhoseAnswerOnlyAliceMissed() = lateNominations(Dead.FromBob)
+
+    private fun lateNominations(dead: Dead) {
         var late = 0
-        for (dead in Dead.entries) {
-            for (alive in 0 until 8) {
-                for (lost in 1..14) {
-                    val label = "dead $dead after $alive datagrams, for $lost"
-                    val w = withASilentBestPair(alive until alive + lost, dead)
-                    val met = w.run(limit = 10_000) { w.alice.selected != null && w.bob.selected != null }
-                    assertTrue(met, "$label: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
-                    if (w.alice.selected!!
-                            .local.base == a &&
-                        w.bob.selected!!
-                            .local.base == b
-                    ) {
-                        continue // it came back in time
-                    }
-                    late++
-                    w.runFor(90_000)
-                    assertTrue(w.bothConnected(), "$label, later: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
-                    assertEquals(
-                        w.alice.selected!!
-                            .local.base,
-                        w.bob.selected!!
-                            .remote.address,
-                        label,
-                    )
-                    assertEquals(
-                        w.bob.selected!!
-                            .local.base,
-                        w.alice.selected!!
-                            .remote.address,
-                        label,
-                    )
+        for (alive in 0 until 8) {
+            for (lost in 1..14) {
+                val label = "dead $dead after $alive datagrams, for $lost"
+                val w = withASilentBestPair(alive until alive + lost, dead)
+                val met = w.run(limit = 10_000) { w.alice.selected != null && w.bob.selected != null }
+                assertTrue(met, "$label: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                if (w.alice.selected!!
+                        .local.base == a &&
+                    w.bob.selected!!
+                        .local.base == b
+                ) {
+                    continue // it came back in time
                 }
+                late++
+                w.runFor(40_000) // longer than consent lasts
+                assertTrue(w.bothConnected(), "$label, later: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
+                assertEquals(
+                    w.alice.selected!!
+                        .local.base,
+                    w.bob.selected!!
+                        .remote.address,
+                    label,
+                )
+                assertEquals(
+                    w.bob.selected!!
+                        .local.base,
+                    w.alice.selected!!
+                        .remote.address,
+                    label,
+                )
             }
         }
-        assertTrue(late > 50, "$late were late")
+        assertTrue(late > 10, "$late were late")
     }
 
     /** Pairs worked, and what was missing is the answer to every nomination: that is what the failure says, at the one that nominates. */

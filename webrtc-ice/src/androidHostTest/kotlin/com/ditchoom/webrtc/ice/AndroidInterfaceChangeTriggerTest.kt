@@ -267,7 +267,7 @@ class AndroidInterfaceChangeTriggerTest {
         // relation is a compile-time fact, so `assertIs<Available>` on a known Degraded proves nothing.
         val monitor =
             when (support) {
-                is NetworkMonitorSupport.Available -> support.monitor
+                is NetworkMonitorSupport.Available -> assertIs<SystemNetworkMonitor>(support.monitor)
                 is NetworkMonitorSupport.Unavailable ->
                     fail("Android reads java.net.NetworkInterface, so this enumerates — got ${support.reason}")
             }

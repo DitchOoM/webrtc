@@ -19,11 +19,13 @@ import kotlin.test.assertTrue
 class SctpPacketTooBigTest {
     private val count = 40
 
-    private fun World(): SctpStackWorld = SctpStackWorld(sctpConfig = { com.ditchoom.webrtc.sctp.association.SctpConfig(maxPayloadBytes = 1100) })
+    private fun World(): SctpStackWorld = SctpStackWorld()
 
     @Test
     fun theRouteDropsTo1000WhileFragmentsOfTheTransferAreOutstandingAndEveryMessageStillArrivesOnceInOrder() {
-        val w = World()
+        // every datagram waits 20 ms in the link before the net takes it, so those sent just before the drop meet the new limit
+        // there and are lost, as in-flight datagrams are when a route changes
+        val w = SctpStackWorld(impairment = Impairment { _, _, _, _ -> Fate.After(20 * MS) })
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
         w.send(0, count)

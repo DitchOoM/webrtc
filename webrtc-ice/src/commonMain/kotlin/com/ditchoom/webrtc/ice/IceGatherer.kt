@@ -10,11 +10,14 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.after
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.jvm.JvmInline
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A local candidate and the ICE generation it belongs to, named by its ufrag (RFC 8838 section 3.1). [offer] is its plan's: how much
@@ -104,8 +107,13 @@ public class IceGatherer(
         /** Told to the session already; nothing more comes of it. */
         data object Gone : RelayStage
 
-        /** Handed back to the server; its end closes when the server answered or did not. */
-        data object Returning : RelayStage
+        /** Handed back to the server, and the time until which its answer is waited for starts at the next flush. */
+        data object HandedBack : RelayStage
+
+        /** Its end closes when the server has answered, and at [until] whatever the server did. */
+        class Returning(
+            val until: Nanos,
+        ) : RelayStage
     }
 
     private class Relay(
@@ -267,15 +275,30 @@ public class IceGatherer(
         }
     }
 
-    public val isOver: Boolean get() = returning.all { it.settled }
+    public val isOver: Boolean get() = returning.all { it.stage == RelayStage.Gone }
+
+    /**
+     * Closes the host ends of a session that has said goodbye to its peer; only relays on their way back to their servers keep an end.
+     */
+    public fun closeHosts(
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        for (g in generations()) {
+            val hosts = g.hosts.toList()
+            g.hosts.clear()
+            for (local in hosts) host.remove(local.toPeerKey(), now)
+        }
+    }
 
     private val Relay.settled: Boolean get() = turn.state == TurnState.Released || turn.state is TurnState.Failed
 
-    /** Whether the server has something to be told. */
+    /** Whether the server has something to be told, now or when it answers the request it has already. */
     private fun handBack(relay: Relay): Boolean {
-        if (relay.turn.state !is TurnState.Allocated) return false
+        val state = relay.turn.state
         relay.turn.release()
-        relay.stage = RelayStage.Returning
+        if (state !is TurnState.Allocated && state != TurnState.Allocating) return false
+        relay.stage = RelayStage.HandedBack
         return true
     }
 
@@ -354,12 +377,12 @@ public class IceGatherer(
         now: Nanos,
     ): DatagramWake {
         val wake = bottom.onFlush(out, now)
-        settle()
-        return if (ice.hasCommands) DatagramWake.at(now) else wake
+        val settled = settle(now)
+        return if (ice.hasCommands) DatagramWake.at(now) else wake.earlier(settled)
     }
 
     /** Turns what the layers below ICE learned in this flush into candidates and notices. */
-    private fun settle() {
+    private fun settle(now: Nanos): DatagramWake {
         if (reflexive.hasAnswers) reflexive.drain(::onAnswer)
         for (relay in current.relays) onRelay(relay)
         val kept = outgoing
@@ -370,15 +393,32 @@ public class IceGatherer(
                 sink.later { host, now -> discard(kept.generation, host, now) }
             }
         }
-        if (returning.any { it.settled && it.stage == RelayStage.Returning }) {
-            for (relay in returning) if (relay.settled) relay.stage = RelayStage.Gone
-            sink.later { host, now ->
-                val done = returning.filter { it.settled }
-                returning.removeAll(done)
-                relink()
-                for (relay in done) close(relay, host, now)
+        return settleReturning(now)
+    }
+
+    /** Closes the relays that are back at their server, or whose time is up. Answers when the next one's is. */
+    private fun settleReturning(now: Nanos): DatagramWake {
+        var wake = DatagramWake.Idle
+        var done = false
+        for (relay in returning) {
+            if (relay.stage == RelayStage.HandedBack) relay.stage = RelayStage.Returning(now.after(RETURN_LIMIT))
+            val stage = relay.stage as? RelayStage.Returning ?: continue
+            if (relay.settled || now.raw >= stage.until.raw) {
+                relay.stage = RelayStage.Gone
+                done = true
+            } else {
+                wake = wake.earlier(DatagramWake.at(stage.until))
             }
         }
+        if (done) {
+            sink.later { host, at ->
+                val gone = returning.filter { it.stage == RelayStage.Gone }
+                returning.removeAll(gone)
+                relink()
+                for (relay in gone) close(relay, host, at)
+            }
+        }
+        return wake
     }
 
     private fun onAnswer(answer: ReflexiveAnswer) {
@@ -447,5 +487,10 @@ public class IceGatherer(
         val index = interfacesSeen.getOrElse(ip.family) { 0 }
         interfacesSeen[ip.family] = index + 1
         return CandidatePreferencePolicy.Default.localPreference(ip, index)
+    }
+
+    private companion object {
+        /** How long an end is kept for a server's last answer: three transmissions of a request (RFC 8489 section 6.2.1). */
+        val RETURN_LIMIT: Duration = 2.seconds
     }
 }

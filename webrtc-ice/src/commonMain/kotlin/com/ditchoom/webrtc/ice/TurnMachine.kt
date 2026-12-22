@@ -285,9 +285,12 @@ public class TurnMachine internal constructor(
         if (state == TurnState.Idle || state is TurnState.Failed || state == TurnState.Released) want = Want.Allocate
     }
 
-    /** Gives the allocation back (Refresh with LIFETIME 0) at the next flush. */
+    /**
+     * Gives the allocation back (Refresh with LIFETIME 0) at the next flush. One the server was asked for and has not answered about is
+     * given back as soon as it does; one that was never asked for is not.
+     */
     public fun release() {
-        if (state is TurnState.Allocated) want = Want.Release
+        want = if (state is TurnState.Allocated || state == TurnState.Allocating) Want.Release else Want.Nothing
     }
 
     /** Gives back the memory of every request in flight and of the scratch block. Call once, after the host stopped calling. */
@@ -360,7 +363,9 @@ public class TurnMachine internal constructor(
         if (m.messageType.stunClass == StunClass.ErrorResponse) {
             val error = m.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode() ?: StunErrorCode(0, "")
             val stale = error.code == UNAUTHORIZED || error.code == STALE_NONCE
-            val challenge = if (stale && r.attempt < MAX_CHALLENGES) challengeFrom(m) else null
+            // A challenge says that nothing was allocated: there is nothing left to give back, so it is not asked for again.
+            val unwanted = r.kind == Kind.Allocate && want == Want.Release
+            val challenge = if (stale && !unwanted && r.attempt < MAX_CHALLENGES) challengeFrom(m) else null
             if (challenge != null) {
                 credential = challenge
                 issue(r.kind, r.attempt + 1)
@@ -612,7 +617,7 @@ public class TurnMachine internal constructor(
             Want.Release -> if (state is TurnState.Allocated) issue(Kind.Refresh(0), 0)
             Want.Nothing -> Unit
         }
-        want = Want.Nothing
+        if (want != Want.Release || state != TurnState.Allocating) want = Want.Nothing
         if (state is TurnState.Allocated) maintain(now)
         val finished = ArrayList<TransactionId>()
         for ((id, r) in requests.entries.toList()) {

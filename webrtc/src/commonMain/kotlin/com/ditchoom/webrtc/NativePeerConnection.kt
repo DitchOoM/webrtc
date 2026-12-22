@@ -172,6 +172,7 @@ public class NativePeerConnection(
     private val publishedFoundations = HashMap<Foundation, Foundation>()
 
     private val channelsUp = CompletableDeferred<ChannelsUp>()
+    private val ended = CompletableDeferred<Remaining>()
 
     override val incomingDataChannels: Flow<Connection<DataChannelPayload>> =
         flow {
@@ -233,7 +234,13 @@ public class NativePeerConnection(
                 channelsUp.complete(ChannelsUp.Open(channels))
             }
 
-            override fun onOver(last: PeerConnectionState) = over(last)
+            override fun onOver(
+                last: PeerConnectionState,
+                remaining: Remaining,
+            ) {
+                over(last)
+                ended.complete(remaining)
+            }
         }
 
     /** Nothing more happens in this session: whoever waits for something from it is told. */
@@ -621,7 +628,11 @@ public class NativePeerConnection(
                 }
                 is Wire.Started -> {
                     w.loop.stop()
-                    w.loop.join()
+                    // Relays a server is slow to take back are not the application's to wait for.
+                    when (ended.await()) {
+                        Remaining.Nothing -> w.loop.join()
+                        Remaining.RelaysReturning -> Unit
+                    }
                 }
             }
             _connectionState.value = PeerConnectionState.Closed

@@ -80,6 +80,11 @@ public sealed interface IceGatheringNotice {
         public val url: String,
     ) : IceGatheringNotice
 
+    /** The host's addresses could not be read, so there is nothing to open an end at. */
+    public class InterfacesUnavailable(
+        public val reason: InterfaceEnumerationFailure,
+    ) : IceGatheringNotice
+
     /** No end could be opened at [address]. */
     public class AddressUnusable(
         public val address: TransportAddress,

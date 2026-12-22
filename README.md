@@ -26,35 +26,26 @@ bytes, and the part with no codec or hardware dependencies.
 
 ## Quickstart
 
-One thing has to be decided before a session exists, and the library asks rather than guessing: **which
-sockets to bind**. Everything else — interface enumeration, STUN/TURN gathering, the DTLS identity, mDNS
-candidate privacy — is defaulted by `nativePeerConnection`.
-
-The binder stays a parameter on purpose. A factory that bound its own UDP socket could never share one
-with a QUIC-P2P connection, which is the arrangement this stack is built for, so the constraint is
-structural rather than documented.
+`nativePeerConnection` sets up everything a session needs: an end on each interface, STUN and TURN, a certificate, the timers. What
+is left to say is which servers to use.
 
 ```kotlin
 fun peerConnection(
     scope: CoroutineScope,
-    seed: Long,
     iceServers: List<IceServer> = emptyList(), // listOf(IceServer("stun:stun.example.org"))
 ) = nativePeerConnection(
     scope = scope,
-    // The one seam between a virtual-time test and a real kernel — and a *parameter*, never
-    // something the factory binds for itself, so one demuxed UDP socket can carry more than
-    // this session.
-    binder = udpDatagramBinder(),
-    // `stun:` / `turn:` URLs. Parsed, resolved, and gathered on per address family; whatever is
-    // unusable (a `turns:` URL, a TURN server with no credential) is reported, never dropped.
+    // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
+    // credential, a name that does not resolve) is reported, never dropped in silence.
     iceServers = iceServers,
-    // Off here ONLY because both peers share this process: mDNS publishes host candidates as a
-    // `<uuid>.local` name the peer must resolve over real multicast. Leave it on in an app —
-    // that is the default, and what a browser does unconditionally.
+    // Tells the peer this host's addresses as they are. The default publishes a `<uuid>.local`
+    // name for each instead, as a browser does, which needs multicast on both hosts.
     mdns = false,
-    random = Random(seed),
 )
 ```
+
+The sockets are a parameter as well: `network` takes any `IceNetwork`, and defaults to `UdpIceNetwork()`, the operating system's. One
+network serves any number of sessions.
 
 That block is not an illustration — it is compiled and run on every build, as
 [`ReadmeQuickstartTest`](webrtc/src/jvmTest/kotlin/com/ditchoom/webrtc/ReadmeQuickstartTest.kt), which
@@ -63,7 +54,7 @@ stands two peers up over real loopback UDP and echoes a message between them.
 Then run the ordinary offer/answer dance and ship the results over **your** signaling:
 
 ```kotlin
-val pc = peerConnection(scope, seed = Random.nextLong(), iceServers = listOf(IceServer("stun:stun.example.org")))
+val pc = peerConnection(scope, iceServers = listOf(IceServer("stun:stun.example.org")))
 val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
 
 val offer = pc.createOffer()
@@ -121,7 +112,7 @@ discovered at runtime:
 ```kotlin
 val pc = when (val support = peerConnectionSupport()) {
     is PeerConnectionSupport.BrowserDelegated -> support.create(scope, iceServers)
-    PeerConnectionSupport.Native              -> nativePeerConnection(scope, binder, iceServers)
+    PeerConnectionSupport.Native              -> nativePeerConnection(scope, iceServers)
 }
 ```
 

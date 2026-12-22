@@ -2,12 +2,11 @@
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.buffer.flow.SocketAddress
-import com.ditchoom.socket.ScriptedNetworkMonitor
-import com.ditchoom.socket.canRouteOffLink
-import com.ditchoom.socket.networkId
-import com.ditchoom.socket.testkit.networkMonitorScriptFromTrace
-import com.ditchoom.socket.testkit.trace.TraceEvent
+import com.ditchoom.network.ScriptedNetworkMonitor
+import com.ditchoom.network.canRouteOffLink
+import com.ditchoom.network.networkId
+import com.ditchoom.testkit.networkMonitorScriptFromTrace
+import com.ditchoom.trace.TraceEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -18,7 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
-import com.ditchoom.socket.transport.NetworkId as SocketNetworkId
+import com.ditchoom.network.NetworkId as SocketNetworkId
 
 /**
  * A network flap **captured from a physical Android handset**, replayed through our own trigger on
@@ -276,9 +275,9 @@ v1 13649972336 NET Routable Link:Wifi:445787328525 Pending
 v1 35429576167 NET Offline
 v1 46677846544 NET Routable Link:Wifi:450082295821 Pending"""
 
-        val WIFI_1 = LocalInterface(NetworkId("wlan0"), SocketAddress.ofLiteral("192.168.7.31", 0))
-        val WIFI_2 = LocalInterface(NetworkId("wlan0"), SocketAddress.ofLiteral("192.168.7.52", 0))
-        val WIFI_3 = LocalInterface(NetworkId("wlan0"), SocketAddress.ofLiteral("192.168.7.77", 0))
+        val WIFI_1 = LocalInterface(NetworkId("wlan0"), addressOf("192.168.7.31"))
+        val WIFI_2 = LocalInterface(NetworkId("wlan0"), addressOf("192.168.7.52"))
+        val WIFI_3 = LocalInterface(NetworkId("wlan0"), addressOf("192.168.7.77"))
 
         val ADDRESS_BY_HANDLE =
             mapOf(
@@ -288,3 +287,5 @@ v1 46677846544 NET Routable Link:Wifi:450082295821 Pending"""
             )
     }
 }
+
+private fun addressOf(ip: String) = transportAddressOrNull(ip, 0) ?: error("not an address: $ip")

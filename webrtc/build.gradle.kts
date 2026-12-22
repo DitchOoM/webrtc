@@ -26,74 +26,17 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
 
-        // ── The native entry point: nativePeerConnection() (issue #136 / #135) ───────────────────
-        // It composes things that exist only where real UDP does — webrtc-ice's `systemIceGathering()`
-        // and `MulticastMdnsEndpoint`, both in THAT module's `socketMain` — so it compiles into exactly
-        // the same leaves, and the source set is named to match.
-        //
-        // It does NOT depend on socket-udp: ARCHITECTURE §11.6 keeps that dependency to webrtc-ice's
-        // socketMain alone, and this factory needs none of it directly. The binder is a REQUIRED
-        // parameter, so the entry point structurally cannot bind a socket of its own — which is the
-        // property that lets a WebRTC session and a QUIC-P2P connection share one demuxed socket, and
-        // the reason a native factory was deferred twice before this one.
-        //
-        // Same shared-source-set shape (and the same Dokka constraint — one file, one owning source set)
-        // as webrtc-ice's socketMain, and the same leaves for the same reason: js/wasm delegate to
-        // RTCPeerConnection. tvOS/watchOS were excluded here too until socket 4.1.6 (socket#297)
-        // published their socket-udp targets and closed webrtc#127; the leaf list tracks webrtc-ice's,
-        // which is where the full note lives.
+        // `socketMain` holds nativePeerConnection(), and compiles where webrtc-ice's `socketMain` does: every target with UDP. js and
+        // wasm delegate to RTCPeerConnection. It has no dependency on socket's udp: the sockets are webrtc-ice's.
         val socketMain by creating { dependsOn(commonMain.get()) }
-        val socketLeaves =
-            mutableListOf("jvmMain", "androidMain").apply {
-                if (providers.gradleProperty("webrtc.linux").orNull !=
-                    "false"
-                ) {
-                    add("linuxMain")
-                }
-            }
-        if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
-            socketLeaves += listOf("macosMain", "iosMain", "tvosMain", "watchosMain")
-        }
-        for (leaf in socketLeaves) {
-            named(leaf) { dependsOn(socketMain) }
-        }
-
-        // ── The test mirror: one real-socket suite, every platform that has a socket ──────────────
-        // Until this existed, **no real-socket test source set existed anywhere in the repo**. Linux's
-        // real-wire coverage came entirely from the Docker L2 harness and the harness module's own
-        // `JvmRealUdpLoopbackTest` — and `webrtc-harness-endpoint` is jvm + linuxX64 + linuxArm64 only, so
-        // it structurally cannot reach Apple. The result was that `macosArm64Test`/`iosSimulatorArm64Test`
-        // ran the vnet suite and nothing else: `udpDatagramBinder()`, the Apple send path (which reads
-        // `position()`/`remaining()` directly), and the `requiresNativeMemoryBuffers` bind check were
-        // compiled on Apple and never executed anywhere. That is the blind spot the buffer-crypto Apple
-        // AEAD leak sat in.
-        //
-        // Paired with `socketMain` and named to match, because it tests exactly what that source set adds.
-        // The leaves are the same minus Android: an Android *unit* test runs on a host JVM with no device,
-        // so a real bind there proves the JVM path a second time rather than the Android one — instrumented
-        // coverage is a different (and separately worthwhile) exercise. The `hostIsMac` guard is the same
-        // one above, for the same reason: those leaves do not exist when the host cannot build them.
+        // The same session over real sockets, on every platform whose sockets differ. `androidDeviceTest` and not `androidHostTest`: a
+        // unit test runs on the host's JVM.
         val socketTest by creating { dependsOn(commonTest.get()) }
-        // androidDeviceTest joins for the reason spelled out in webrtc-ice's copy: an Android host test
-        // is a host-JVM test, so only the instrumented compilation puts `RealUdpLoopbackTest` on ART.
-        val socketTestLeaves =
-            mutableListOf("jvmTest", "androidDeviceTest").apply {
-                if (providers.gradleProperty("webrtc.linux").orNull !=
-                    "false"
-                ) {
-                    add("linuxTest")
-                }
-            }
-        if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
-            socketTestLeaves += listOf("macosTest", "iosTest", "tvosTest", "watchosTest")
-        }
-        for (leaf in socketTestLeaves) {
-            named(leaf) { dependsOn(socketTest) }
-        }
+        for (leaf in listOf("jvmMain", "androidMain", "nativeMain")) named(leaf) { dependsOn(socketMain) }
+        for (leaf in listOf("jvmTest", "androidDeviceTest", "nativeTest")) named(leaf) { dependsOn(socketTest) }
     }
 }
 
-// Waiting for the real UDP network (webrtc-ice's own list has the rest): these lists only shrink.
 kotlin {
     compilerOptions {
         optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
@@ -103,8 +46,6 @@ kotlin {
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
             dependencies { implementation(libs.socket.io.testkit) }
         }
-        for (name in listOf("socketMain", "socketTest")) findByName(name)?.kotlin?.exclude("**")
-        jvmTest { kotlin.exclude("**/ReadmeQuickstartTest.kt") }
     }
 }
 

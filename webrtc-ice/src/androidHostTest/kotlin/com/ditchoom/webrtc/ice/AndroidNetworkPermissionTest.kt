@@ -4,8 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkRequest
 import androidx.test.core.app.ApplicationProvider
-import com.ditchoom.socket.installAndroidApplicationContext
-import com.ditchoom.socket.resetAndroidContextForTesting
+import com.ditchoom.network.installAndroidApplicationContext
+import com.ditchoom.network.resetAndroidContextForTesting
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,7 +21,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
-import com.ditchoom.socket.NetworkMonitor as SocketNetworkMonitor
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * **The permission residue.** `hasAndroidApplicationContext()` answers *"can socket reach a

@@ -8,7 +8,7 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 
-const val MS: Long = 1_000_000L
+internal const val MS: Long = 1_000_000L
 
 /**
  * Drives hosts over a [VirtualDatagramNet] on its manual clock: turn every host until a pass moves nothing (what one sends
@@ -16,7 +16,7 @@ const val MS: Long = 1_000_000L
  * sleep, no thread, no machine speed: the same run gives the same trace. Answers whether [done] held before nothing was left to do or
  * [limit] passed.
  */
-fun VirtualDatagramNet.run(
+internal fun VirtualDatagramNet.run(
     hosts: List<DatagramHost>,
     limit: Nanos = Nanos(600_000 * MS),
     impaired: List<ImpairedLink> = emptyList(),

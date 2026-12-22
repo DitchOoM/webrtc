@@ -39,10 +39,10 @@ open class IceWorlds {
     val upperA = PeerKey.v4(9, 0xC0000201L)
     val upperB = PeerKey.v4(9, 0xC0000202L)
 
-    class Peer(
+    class Peer internal constructor(
         val machine: IceMachine,
         val host: DatagramHost,
-        val upper: PayloadPeer,
+        internal val upper: PayloadPeer,
         val addresses: List<TransportAddress>,
         val agent: IceAgent,
     ) {

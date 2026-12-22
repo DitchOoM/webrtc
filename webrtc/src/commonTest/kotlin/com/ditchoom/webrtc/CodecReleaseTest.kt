@@ -95,7 +95,7 @@ class CodecReleaseTest {
             ).add(RawAttribute.ofText(StunAttributeType.Username, "alice:bob", BufferFactory.managed()))
             .add(RawAttribute.ofText(StunAttributeType.Software, "webrtc-kt", BufferFactory.managed()))
             .addFingerprint()
-            .encode(BufferFactory.managed())
+            .encode()
 
     private fun sctpInitPacket(): PlatformBuffer =
         SctpPacketBuilder(SOURCE_PORT, DESTINATION_PORT, VerificationTag(0u))

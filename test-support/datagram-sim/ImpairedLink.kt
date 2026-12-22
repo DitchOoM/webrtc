@@ -26,7 +26,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 
 /** What the network does to one datagram it took. */
-sealed interface Fate {
+internal sealed interface Fate {
     /** It is lost. */
     data object Lost : Fate
 
@@ -43,7 +43,7 @@ sealed interface Fate {
 }
 
 /** Decides each datagram's [Fate]; [index] counts every datagram this link took, from 0. */
-fun interface Impairment {
+internal fun interface Impairment {
     fun of(
         index: Int,
         from: PeerKey,
@@ -63,7 +63,7 @@ fun interface Impairment {
  *
  * The driver calls [release] before it turns the hosts and asks [nextRelease] for the next wake ([run] does both).
  */
-class ImpairedLink(
+internal class ImpairedLink(
     private val net: com.ditchoom.io.testkit.datagram.VirtualDatagramNet,
     val inner: VirtualDatagramLink,
     private val factory: BufferFactory,

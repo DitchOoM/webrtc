@@ -27,7 +27,7 @@ import kotlin.test.fail
  * `BufferPool` calls its backing factory exactly once per chunk it allocates, so [created] needs no model
  * of buckets, size classes, hits, or that byte-order path. Measure the thing; do not infer it.
  */
-class CountingBackingFactory(
+internal class CountingBackingFactory(
     private val delegate: BufferFactory = BufferFactory.deterministic(),
 ) : BufferFactory {
     var created: Int = 0
@@ -75,7 +75,7 @@ class CountingBackingFactory(
  * elsewhere in this repo that *did* decorate (to count slices) perturbed the very balance it was
  * measuring, because its own [assertNoLeaks] probe took a slice that nothing counted.
  */
-class LeakTrackingFactory(
+internal class LeakTrackingFactory(
     private val backing: CountingBackingFactory = CountingBackingFactory(),
     private val pool: BufferPool =
         BufferPool(
@@ -165,7 +165,7 @@ internal const val TRACKED_BUFFER_SIZE = 8 * 1024
 internal const val MAX_TRACKED_POOL = 4096
 
 /** A pool of tracked-size chunks over [factory]. */
-fun trackingPool(
+internal fun trackingPool(
     maxPoolSize: Int = MAX_TRACKED_POOL,
     defaultBufferSize: Int = TRACKED_BUFFER_SIZE,
     factory: BufferFactory = BufferFactory.deterministic(),

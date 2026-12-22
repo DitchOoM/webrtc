@@ -43,7 +43,7 @@ import kotlin.time.Duration.Companion.seconds
  * allocations that die when their lifetime runs out unrefreshed, all on the machine clock. It counts what it saw so a test can
  * say what went over the wire.
  */
-class TurnServerMachine(
+internal class TurnServerMachine(
     private val serverEnd: PeerKey,
     relayEnds: List<PeerKey>,
     private val factory: BufferFactory,

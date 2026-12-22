@@ -15,7 +15,7 @@ import com.ditchoom.buffer.PlatformBuffer
  * `use {}` and an unbalanced free is a real bug; GC-managed buffers (the default here) have no explicit
  * free to balance, so counting allocations is the meaningful invariant at this layer.
  */
-class CountingBufferFactory(
+internal class CountingBufferFactory(
     private val delegate: BufferFactory,
 ) : BufferFactory by delegate {
     var allocations: Int = 0

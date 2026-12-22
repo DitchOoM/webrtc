@@ -266,12 +266,15 @@ public final class com/ditchoom/webrtc/stun/StunMessageBuilder {
 	public synthetic fun <init> (SLcom/ditchoom/webrtc/stun/TransactionId;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun add (Lcom/ditchoom/webrtc/stun/RawAttribute;)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
 	public final fun addFingerprint ()Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
+	public final fun addFlag-qyveuPQ (S)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
 	public final fun addMessageIntegrity (Lcom/ditchoom/buffer/ReadBuffer;)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
 	public final fun addMessageIntegritySha256 (Lcom/ditchoom/buffer/ReadBuffer;I)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
 	public static synthetic fun addMessageIntegritySha256$default (Lcom/ditchoom/webrtc/stun/StunMessageBuilder;Lcom/ditchoom/buffer/ReadBuffer;IILjava/lang/Object;)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
-	public final fun build ()Lcom/ditchoom/webrtc/stun/StunMessage;
-	public final fun encode (Lcom/ditchoom/buffer/BufferFactory;)Lcom/ditchoom/buffer/PlatformBuffer;
-	public static synthetic fun encode$default (Lcom/ditchoom/webrtc/stun/StunMessageBuilder;Lcom/ditchoom/buffer/BufferFactory;ILjava/lang/Object;)Lcom/ditchoom/buffer/PlatformBuffer;
+	public final fun addText-1i-FKtQ (SLjava/lang/String;)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
+	public final fun addUInt-NvSCBsI (SI)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
+	public final fun addULong-u04bDm8 (SJ)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
+	public final fun addXorAddress-0gP_rzY (SLcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransactionId;)Lcom/ditchoom/webrtc/stun/StunMessageBuilder;
+	public final fun encode ()Lcom/ditchoom/buffer/PlatformBuffer;
 }
 
 public final class com/ditchoom/webrtc/stun/StunMessageBuilder$Companion {

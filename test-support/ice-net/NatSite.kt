@@ -36,7 +36,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 
 /** How a NAT picks the external address of an outbound datagram (RFC 4787 section 4.1). */
-enum class NatMapping {
+internal enum class NatMapping {
     /** One external port per internal source, whatever the destination (EIM). */
     EndpointIndependent,
 
@@ -48,7 +48,7 @@ enum class NatMapping {
 }
 
 /** Which inbound datagrams a NAT lets through an existing mapping (RFC 4787 section 5). */
-enum class NatFiltering {
+internal enum class NatFiltering {
     /** Anyone, once the mapping exists. */
     EndpointIndependent,
 
@@ -60,7 +60,7 @@ enum class NatFiltering {
 }
 
 /** A NAT's behaviour as two axes of RFC 4787. */
-class NatProfile(
+internal class NatProfile(
     val mapping: NatMapping,
     val filtering: NatFiltering,
 ) {
@@ -80,7 +80,7 @@ class NatProfile(
 }
 
 /** Whether [ip] is on a private segment (RFC 1918, or unique local v6): one that has no route across the public net. */
-fun isPrivate(ip: IpAddress): Boolean =
+internal fun isPrivate(ip: IpAddress): Boolean =
     when (ip) {
         is IpAddress.V4 -> {
             val b = ip.bits
@@ -97,7 +97,7 @@ fun isPrivate(ip: IpAddress): Boolean =
  *
  * Two hosts behind the same site cannot talk to each other (no hairpin); a test that needs it adds it.
  */
-class NatSite(
+internal class NatSite(
     private val outside: IceNetwork,
     val publicIp: IpAddress,
     val profile: NatProfile,

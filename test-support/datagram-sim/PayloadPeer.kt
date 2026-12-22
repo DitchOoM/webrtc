@@ -19,7 +19,7 @@ import com.ditchoom.sansio.Put
  * The simplest machine above a link: sends the datagrams queued with [send] to [peer] and records what arrives, with when. It
  * also records every [PathEpoch] and payload limit it saw at a flush, so a test can say what the layer below showed it.
  */
-class PayloadPeer(
+internal class PayloadPeer(
     private val local: PeerKey,
     private val peer: PeerKey,
 ) : DatagramMachine {

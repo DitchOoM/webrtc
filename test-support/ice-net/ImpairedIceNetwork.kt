@@ -25,7 +25,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * that instant of the underlying clock, so the net's own latency, loss rule and routing still apply, and a delay that differs from
  * one datagram to the next reorders them. The loop is woken for the next release: nothing sleeps, nothing is drawn.
  */
-class ImpairedIceNetwork(
+internal class ImpairedIceNetwork(
     private val under: IceNetwork,
     private val factory: BufferFactory,
     var impairment: Impairment,
@@ -146,7 +146,7 @@ class ImpairedIceNetwork(
  * golden-ratio sequence of its index (a fixed spread, so neighbours differ and arrive out of order). The same schedule gives the same
  * trace on every run and platform.
  */
-class PlacedImpairment(
+internal class PlacedImpairment(
     private val loss: Double = 0.0,
     private val duplicate: Double = 0.0,
     private val minDelayNanos: Long = 0,

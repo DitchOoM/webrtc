@@ -35,7 +35,7 @@ import kotlin.time.Duration.Companion.nanoseconds
  * An [IceNetwork] over one [VirtualDatagramNet], on the clock of a coroutine test: [clockNanos] reads the test scheduler, and a loop
  * waits by suspending on it, so a session's whole life runs in virtual time.
  */
-class VirtualIceNetwork(
+internal class VirtualIceNetwork(
     private val factory: BufferFactory,
     latencyNanos: Long = 0,
     private val clockNanos: () -> Long,

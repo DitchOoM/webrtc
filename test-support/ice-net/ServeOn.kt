@@ -17,7 +17,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
 
 /** Hosts [machine] on [ends] of this network, on a loop of its own: a server, or a peer, beside the sessions. */
-fun IceNetwork.serveOn(
+internal fun IceNetwork.serveOn(
     scope: CoroutineScope,
     machine: DatagramMachine,
     factory: BufferFactory,

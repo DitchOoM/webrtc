@@ -21,7 +21,7 @@ import com.ditchoom.webrtc.stun.toTransportAddress
  * An [IceNetwork] that writes down, for every end opened through it, where each datagram that arrived came from. A test that must
  * say "this peer is only ever shown address X" reads [sources] instead of trusting what the peer reports about itself.
  */
-class TappedIceNetwork(
+internal class TappedIceNetwork(
     private val under: IceNetwork,
 ) : IceNetwork {
     /** The remote address of every datagram received on any end opened here, in arrival order. */

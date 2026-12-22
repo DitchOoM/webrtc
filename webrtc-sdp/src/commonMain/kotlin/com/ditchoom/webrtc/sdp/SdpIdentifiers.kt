@@ -86,8 +86,8 @@ public value class TlsId(
          */
         private const val GENERATED_LENGTH = 24
 
-        /** 64 RFC 4566 `token-char`s — one alphabet symbol per 6 bits drawn, no rejection sampling. */
-        private const val TLS_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-."
+        /** 64 of the 66 `tls-id-char`s of RFC 8842 §5.3 — one alphabet symbol per 6 bits drawn, no rejection sampling. */
+        private const val TLS_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
         /** The [TlsId] for a signaled value, or null if it does not meet the grammar (typed-reject discipline). */
         public fun fromValue(value: String): TlsId? = if (isWellFormed(value)) TlsId(value) else null

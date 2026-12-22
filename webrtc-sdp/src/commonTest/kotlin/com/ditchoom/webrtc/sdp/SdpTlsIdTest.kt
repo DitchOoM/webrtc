@@ -68,6 +68,7 @@ class SdpTlsIdTest {
         // Directive #2: entropy is a seam, so the same seed replays the same id — and a different draw
         // from the same generator does not repeat it (144 bits over a 64-symbol alphabet).
         assertEquals(id, TlsId.random(Random(7)))
+        for (seed in 0..99) assertTrue(Regex("[A-Za-z0-9+/_-]{20,255}").matches(TlsId.random(Random(seed)).value), "RFC 8842 section 5.3")
         val stream = Random(7)
         assertNotEquals(TlsId.random(stream), TlsId.random(stream))
     }

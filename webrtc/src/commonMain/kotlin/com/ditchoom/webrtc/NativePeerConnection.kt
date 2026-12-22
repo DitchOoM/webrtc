@@ -37,8 +37,10 @@ import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
+import com.ditchoom.webrtc.sctp.datachannel.MessageFate
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
+import com.ditchoom.webrtc.sctp.datachannel.SendFailedException
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import com.ditchoom.webrtc.sdp.DescriptionEndpoint
@@ -1232,7 +1234,15 @@ public class NativePeerConnection(
         override val stream: ChannelStream
             get() = if (real.isCompleted && !real.isCancelled) real.getCompleted().stream else ChannelStream.None
 
-        override suspend fun send(message: DataChannelPayload) = real.await().send(message)
+        override suspend fun send(message: DataChannelPayload) {
+            val channel =
+                try {
+                    real.await()
+                } catch (over: SctpClosedException) {
+                    throw SendFailedException(MessageFate.NotSent, over.reason)
+                }
+            channel.send(message)
+        }
 
         override fun receive(): Flow<DataChannelPayload> = flow { emitAll(real.await().receive()) }
 

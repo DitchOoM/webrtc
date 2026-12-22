@@ -63,6 +63,7 @@ internal class MachinePair(
         Impairment { _, from, _, _ ->
             when {
                 from == clientEnd && blackholeClientToServer -> Fate.Lost
+                from == serverEnd && blackholeServerToClient -> Fate.Lost
                 lossRate > 0.0 && random.nextDouble() < lossRate -> Fate.Lost
                 else -> Fate.After(delay.inWholeNanoseconds)
             }
@@ -154,6 +155,9 @@ internal class MachinePair(
 
     /** While true every datagram the client sends is lost: a mute peer, not a gone one. */
     var blackholeClientToServer: Boolean = false
+
+    /** While true every datagram the server sends is lost. */
+    var blackholeServerToClient: Boolean = false
 
     /** Sees a copy of every datagram the client sends. */
     fun tapClient(tap: (ByteArray) -> Unit) {

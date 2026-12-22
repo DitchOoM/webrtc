@@ -2467,6 +2467,14 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelPayloadKt {
 	public static final fun send (Lcom/ditchoom/webrtc/sctp/datachannel/Connection;Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class com/ditchoom/webrtc/sctp/datachannel/MessageFate : java/lang/Enum {
+	public static final field NotAcknowledged Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
+	public static final field NotSent Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
+	public static fun values ()[Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
+}
+
 public final class com/ditchoom/webrtc/sctp/datachannel/MessageRefusedException : java/lang/IllegalArgumentException {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageRefusedReason;)V
 	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageRefusedReason;
@@ -2559,7 +2567,7 @@ public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Receiver {
 	public abstract fun receive ()Lkotlinx/coroutines/flow/Flow;
 }
 
-public final class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
+public class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
 	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
 }
@@ -2570,6 +2578,11 @@ public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enu
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
 	public static fun values ()[Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;
+}
+
+public final class com/ditchoom/webrtc/sctp/datachannel/SendFailedException : com/ditchoom/webrtc/sctp/datachannel/SctpClosedException {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
+	public final fun getFate ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Sender {

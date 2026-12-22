@@ -2211,13 +2211,18 @@ public class SctpAssociation internal constructor(
                     armShutdown(now)
                 }
             SctpAssociationState.ShutdownReceived ->
-                if (drained) {
-                    emitPacket(listOf(SctpChunk.ShutdownAck), peerVerificationTag, out)
-                    transition(SctpAssociationState.ShutdownAckSent, out)
-                    armShutdown(now)
-                }
+                if (drained) acknowledgeShutdown(now, out)
             else -> Unit
         }
+    }
+
+    private fun acknowledgeShutdown(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        emitPacket(listOf(SctpChunk.ShutdownAck), peerVerificationTag, out)
+        transition(SctpAssociationState.ShutdownAckSent, out)
+        armShutdown(now)
     }
 
     private fun onShutdown(
@@ -2231,6 +2236,8 @@ public class SctpAssociation internal constructor(
         if (_state == SctpAssociationState.Established || _state == SctpAssociationState.ShutdownPending) {
             transition(SctpAssociationState.ShutdownReceived, out)
         }
+        // Both began at once (RFC 4960 section 9.2): each answers the other's SHUTDOWN.
+        if (_state == SctpAssociationState.ShutdownSent) acknowledgeShutdown(now, out)
         maybeCompleteShutdown(now, out)
     }
 

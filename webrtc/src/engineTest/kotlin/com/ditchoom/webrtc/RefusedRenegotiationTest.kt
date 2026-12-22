@@ -5,7 +5,9 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
+import com.ditchoom.webrtc.sctp.datachannel.MessageFate
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
+import com.ditchoom.webrtc.sctp.datachannel.SendFailedException
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -112,7 +114,8 @@ class RefusedRenegotiationTest {
         val answered = ArrayList<String>()
         backgroundScope.launch { theirs.receive().collect { answered += it.contentAsString() } }
         backgroundScope.launch { runCatching { theirs.send(DataChannelPayload.Text("after")) } }
-        assertFailsWith<Exception>("$demand at $refuser") { channel.send(DataChannelPayload.Text("after")) }
+        val failure = assertFailsWith<SendFailedException>("$demand at $refuser") { channel.send(DataChannelPayload.Text("after")) }
+        assertEquals(MessageFate.NotSent, failure.fate)
         assertFailsWith<SctpClosedException> { refusing.createDataChannel(DataChannelConfig(label = "another")) }
         testScheduler.runCurrent()
         assertTrue(ended.isCompleted, "$demand at $refuser: its channel is over")
@@ -209,7 +212,7 @@ class RefusedRenegotiationTest {
             val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
             val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
             val pending = alice.createDataChannel(DataChannelConfig(label = "early"))
-            val sent = async { assertFailsWith<SctpClosedException> { pending.send(DataChannelPayload.Text("early")) } }
+            val sent = async { assertFailsWith<SendFailedException> { pending.send(DataChannelPayload.Text("early")) } }
             val none = async { alice.incomingDataChannels.toList() }
             alice.offerTo(bob)
             val answer = bob.createAnswer()

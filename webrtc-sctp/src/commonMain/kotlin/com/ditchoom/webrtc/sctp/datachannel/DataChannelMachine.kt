@@ -135,7 +135,27 @@ public class DataChannelMachine internal constructor(
     // briefly (bounded) and flushed when the OPEN lands, so an unordered first message that SCTP delivers
     // ahead of the still-in-order OPEN is not silently lost. Bounded to defeat a peer that never OPENs.
     private val pendingInbound = HashMap<StreamId, ArrayDeque<InboundDelivery>>()
-    private var closed = false
+
+    private sealed interface Life {
+        data object Running : Life
+
+        class Over(
+            val reason: SctpFailureReason?,
+        ) : Life
+    }
+
+    private var life: Life = Life.Running
+
+    /** Read by callers on any thread too; what they find when it is late is a closed inbox. */
+    private val closed: Boolean get() = life is Life.Over
+
+    /** Why the stack is over; a plain end of the transport or of the association has no reason. */
+    private val endReason: SctpFailureReason?
+        get() =
+            when (val l = life) {
+                Life.Running -> null
+                is Life.Over -> l.reason
+            }
 
     // The peer's `a=max-message-size` (RFC 8841 §6). Read and written ONLY on the drive loop — the send
     // gate consults it there, and [setPeerMessageLimit] posts rather than assigns — so it needs no
@@ -284,9 +304,14 @@ public class DataChannelMachine internal constructor(
     // down (either the `closed` flag is already set, or the inbox was closed under us mid-send) — so a
     // caller never suspends forever on a command that will not be processed.
     private fun post(command: Command) {
-        if (closed) throw SctpClosedException(null)
-        if (inbox.trySend(command).isFailure) throw SctpClosedException(null)
+        if (!offer(command)) throw SctpClosedException(endReason)
+    }
+
+    /** Whether the drive loop will see [command]. The reason of the end is written before the inbox is closed, so after a false it is there. */
+    private fun offer(command: Command): Boolean {
+        if (closed || inbox.trySend(command).isFailure) return false
         wake()
+        return true
     }
 
     override suspend fun acceptBidirectional(): Connection<DataChannelPayload> = accepted.receive()
@@ -424,6 +449,11 @@ public class DataChannelMachine internal constructor(
         when (command) {
             is OpenCommand -> onOpenCommand(command)
             is SendCommand -> {
+                // An association that shuts down takes no more messages (RFC 4960 section 9.2), and neither does one that has.
+                if (association.state != SctpAssociationState.Established) {
+                    failCommand(command, null)
+                    return
+                }
                 // RFC 8841 §6 / RFC 8831 §6.6: a message larger than the peer will accept never reaches
                 // the association. Gated HERE, before the ordering override and before `handle`, for the
                 // same reason the override is resolved here — the peer's ceiling is drive-loop state.
@@ -546,6 +576,14 @@ public class DataChannelMachine internal constructor(
      * dispatch, which is also where the reservation is given back if it fails.
      */
     private fun onOpenCommand(command: OpenCommand) {
+        when (association.state) {
+            SctpAssociationState.ShutdownPending,
+            SctpAssociationState.ShutdownSent,
+            SctpAssociationState.ShutdownReceived,
+            SctpAssociationState.ShutdownAckSent,
+            -> return failCommand(command, null)
+            else -> Unit // established, or on the way there
+        }
         when (val identity = command.config.identity) {
             ChannelIdentity.InBand -> Unit
             is ChannelIdentity.Negotiated -> {
@@ -800,6 +838,12 @@ public class DataChannelMachine internal constructor(
         if (state == SctpAssociationState.Established) {
             while (pendingOpens.isNotEmpty()) dispatchOpen(pendingOpens.removeFirst())
         }
+        if (state == SctpAssociationState.Closed) {
+            // An association that failed has said so before ([SctpOutput.Aborted]). This one has shut down, for which every message was
+            // acknowledged first.
+            while (awaitingDrain.isNotEmpty()) awaitingDrain.removeFirst().deferred.complete(Unit)
+            tearDown(null)
+        }
     }
 
     private fun onMessage(message: SctpOutput.MessageReceived) {
@@ -990,7 +1034,7 @@ public class DataChannelMachine internal constructor(
         val deferred = CompletableDeferred<Unit>()
         val options = SctpSendOptions(streamId, ppid, delivery = config.delivery, reliability = config.reliability)
         try {
-            post(SendCommand(options, payload, wireByteCount, deferred))
+            if (!offer(SendCommand(options, payload, wireByteCount, deferred))) throw notSent()
             deferred.await()
         } finally {
             // By the time the deferred settles — completed or failed — the association has either encoded
@@ -1149,7 +1193,7 @@ public class DataChannelMachine internal constructor(
     // processed suspends its caller coroutine forever (the leak the review caught).
     private fun tearDown(reason: SctpFailureReason?) {
         if (closed) return
-        closed = true
+        life = Life.Over(reason)
         val cause = SctpClosedException(reason)
         for (connection in channels.values) connection.closeLocal()
         channels.clear()
@@ -1188,22 +1232,27 @@ public class DataChannelMachine internal constructor(
         // the close is what guarantees no producer can enqueue behind us.
         while (true) {
             val command = inbox.tryReceive().getOrNull() ?: break
-            failCommand(command, cause)
+            failCommand(command, reason)
         }
         // …and every sender parked by backpressure. These are NOT in the inbox — their command was already
         // processed and their message queued; only the resume is outstanding. A tearDown that drained just
         // the inbox would leave them suspended forever on an association that will never drain again,
         // which is the same leak the review caught on the command path (directive: no unbounded suspension).
-        while (awaitingDrain.isNotEmpty()) awaitingDrain.removeFirst().deferred.completeExceptionally(cause)
+        while (awaitingDrain.isNotEmpty()) {
+            awaitingDrain.removeFirst().deferred.completeExceptionally(SendFailedException(MessageFate.NotAcknowledged, reason))
+        }
     }
+
+    /** What a message is told that was never given to the association. */
+    internal fun notSent(): SendFailedException = SendFailedException(MessageFate.NotSent, endReason)
 
     private fun failCommand(
         command: Command,
-        cause: SctpClosedException,
+        reason: SctpFailureReason?,
     ) {
         when (command) {
-            is OpenCommand -> command.deferred.completeExceptionally(cause)
-            is SendCommand -> command.deferred.completeExceptionally(cause)
+            is OpenCommand -> command.deferred.completeExceptionally(SctpClosedException(reason))
+            is SendCommand -> command.deferred.completeExceptionally(SendFailedException(MessageFate.NotSent, reason))
             // A credit that never reaches the association is not a lost resource: `association.close()`
             // drops every outstanding charge whole, so the window it would have reopened no longer exists.
             is CloseChannelCommand,
@@ -1487,9 +1536,24 @@ private fun InboundDelivery.creditTo(stack: DataChannelMachine) {
  * rest of the `SocketException` bridge: depending on `com.ditchoom:socket` collides socket's vendored
  * BoringSSL against buffer-crypto's on native (documented on the webrtc root's PeerConnectionFailureReason).
  */
-public class SctpClosedException(
+public open class SctpClosedException(
     public val reason: SctpFailureReason?,
 ) : Exception("SCTP data-channel stack closed${reason?.let { ": $it" } ?: ""}")
+
+/** What is known of a message whose [send][DataChannelConnection.send] did not succeed. */
+public enum class MessageFate {
+    /** Nothing of it left this side: it can be sent again without arriving twice. */
+    NotSent,
+
+    /** It was on its way when the association ended, and the peer had not confirmed all of it. It may have arrived. */
+    NotAcknowledged,
+}
+
+/** A message could not be sent because the channel or its association is over or is shutting down. [fate] says what became of it. */
+public class SendFailedException(
+    public val fate: MessageFate,
+    reason: SctpFailureReason?,
+) : SctpClosedException(reason)
 
 /**
  * One open data channel as a buffer-flow [Connection]<[ReadBuffer]> (RFC 8831). [send] posts one
@@ -1506,8 +1570,12 @@ public class SctpClosedException(
  * The suspension remains the whole contract for an ordinary producer loop. [bufferedAmount] and
  * [awaitBufferedAmountLow] are there for the callers suspension cannot serve — a producer that must decide
  * whether to produce at all this tick, and a multiplexer choosing which channel to feed — and neither
- * replaces it. If the association tears down while a caller is suspended, [send] throws
- * [SctpClosedException]; it never suspends forever.
+ * replaces it.
+ *
+ * [send] says what became of the message. It returns when the association has it, which then sees to its delivery, also through an
+ * orderly shutdown. When this channel or the association is over or shutting down it throws [SendFailedException], whose
+ * [fate][SendFailedException.fate] is [MessageFate.NotSent]; when the association ends while [send] waits for room,
+ * [MessageFate.NotAcknowledged].
  */
 public class DataChannelConnection internal constructor(
     internal val streamId: StreamId,
@@ -1532,7 +1600,7 @@ public class DataChannelConnection internal constructor(
     }
 
     override suspend fun send(message: DataChannelPayload) {
-        check(open) { "data channel ${streamId.value} is closed" }
+        if (!open) throw stack.notSent()
         stack.sendMessage(streamId, config, message)
     }
 

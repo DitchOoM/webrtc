@@ -268,6 +268,42 @@ class TwoVersionsAtOnceTest {
         }
     }
 
+    /** More requests than there are answers, in every period until the time is over. What is kept has a bound, and the end has a reason. */
+    @Test
+    fun requestsWithoutEndAreNotAllKeptAndTheHandshakeEndsWithAReason() {
+        if (!engineCryptoAvailable()) return
+
+        for (inEachPeriod in listOf(10, 1000)) {
+            now = Instant.fromEpochSeconds(0)
+            val memory = LeakTrackingFactory()
+            val config = DtlsConfig(bufferFactory = memory, keyExchangeGroup = KeyExchangeGroup.Secp256r1, random = Random(3))
+            val client = DtlsEngine(config).also { it.expect(ExpectedPeer.OneOf(setOf(identity.fingerprint))) }
+
+            fun DtlsStep.count() = records.size.also { records.forEach { sent -> sent.freeIfNeeded() } }
+            var sent = client.start(DtlsRole.Client, now).count()
+            val other = somebodyElse()
+            val server = ScriptedPeer12(DtlsRole.Server, identity)
+            var alive = 0
+            var seed = 100
+            repeat(20) { sent += client.onDatagram(other.helloVerifyRequest(buffer(2, seed = ++seed)), now).count() }
+            val end = now + config.handshakeTimeout
+            while (true) {
+                now = checkNotNull(client.nextDeadline(now)).takeIf { it < end } ?: break
+                sent += client.onTimeout(now).count()
+                repeat(inEachPeriod) { sent += client.onDatagram(other.helloVerifyRequest(buffer(2, seed = ++seed)), now).count() }
+                sent += client.onDatagram(server.helloVerifyRequest(buffer(20)), now).count()
+                alive = maxOf(alive, memory.outstandingChunks)
+            }
+            // The first hello, six answers at once, and then two hellos in each period of a timer.
+            assertTrue(sent <= 1 + 6 + 2 * 16, "$sent hellos beside $inEachPeriod in each period")
+            // Eight requests are kept, each with its message, our hello and what the handshake would go on with.
+            assertTrue(alive <= 8 * 5, "$alive buffers beside $inEachPeriod in each period")
+            assertEquals(DtlsFailureReason.HandshakeTimeout, client.whyUnfinished)
+            client.close()
+            memory.assertPoolDrained("$inEachPeriod in each period")
+        }
+    }
+
     /** How long the cookie of the hello in [datagram] is. */
     private fun cookieOf(datagram: ReadBuffer): Int =
         DtlsRecord

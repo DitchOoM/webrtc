@@ -19,6 +19,7 @@ const val MS: Long = 1_000_000L
 fun VirtualDatagramNet.run(
     hosts: List<DatagramHost>,
     limit: Nanos = Nanos(600_000 * MS),
+    impaired: List<ImpairedLink> = emptyList(),
     beforeTurn: (Nanos) -> Unit = {},
     done: () -> Boolean,
 ): Boolean {
@@ -29,12 +30,15 @@ fun VirtualDatagramNet.run(
         var moved = true
         var passes = 0
         while (moved && passes++ < 100) {
-            val before = takenCount
+            val before = takenCount + impaired.sumOf { it.sent }
+            for (link in impaired) link.release(now)
             for (host in hosts) wake = wake.earlier(host.turn(now))
-            moved = takenCount != before
+            for (link in impaired) link.release(now)
+            moved = takenCount + impaired.sumOf { it.sent } != before
         }
         if (done()) return true
         wake = wake.earlier(nextDelivery())
+        for (link in impaired) wake = wake.earlier(link.nextRelease())
         if (wake.isIdle) return done()
         val at = wake.fold({ now }, { it })
         if (at.raw > limit.raw) return done()

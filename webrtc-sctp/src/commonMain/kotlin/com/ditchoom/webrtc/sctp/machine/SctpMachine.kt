@@ -1,0 +1,145 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, ExperimentalTime::class)
+
+package com.ditchoom.webrtc.sctp.machine
+
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PeerFamily
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.sctp.association.PathAddressFamily
+import com.ditchoom.webrtc.sctp.association.PathIdentity
+import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
+import com.ditchoom.webrtc.sctp.association.SctpAssociation
+import com.ditchoom.webrtc.sctp.association.SctpEvent
+import com.ditchoom.webrtc.sctp.association.SctpOutput
+import com.ditchoom.webrtc.sctp.association.SctpPathProfile
+import com.ditchoom.webrtc.sctp.association.SctpSendOptions
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+/**
+ * An SCTP association as a socket [DatagramMachine]: every datagram is one SCTP packet from [peer], and what the association
+ * transmits leaves as datagrams to [peer]. It rides any datagram path, the link itself or a DTLS machine's decrypted side.
+ *
+ * Commands ([associate], [send], [shutdown]) and the association's outputs ([drain]) are the application's side and are
+ * called between turns of the host, never from inside one: a command is recorded and applied at the next flush, which is
+ * where output is written. The machine reads the path's epoch each flush; when it changes, the association is told its path
+ * moved (RFC 8261 section 6.1) with an identity of its own count, so PMTU probing and the retransmission budget start again.
+ */
+public class SctpMachine(
+    private val association: SctpAssociation,
+    private val local: PeerKey,
+    private val peer: PeerKey,
+    private val pathOverhead: PathOverheadBytes,
+) : DatagramMachine {
+    private val commands = ArrayDeque<SctpEvent>()
+    private val transmits = ArrayDeque<SctpOutput.Transmit>()
+    private val outputs = ArrayDeque<SctpOutput>()
+    private var seenEpoch: PathEpoch? = null
+    private var pathCount = 0u
+
+    /** The association, for its state. Drive it only through this machine. */
+    public val state: com.ditchoom.webrtc.sctp.association.SctpAssociationState get() = association.state
+
+    /** Begin the four-way handshake at the next flush. */
+    public fun associate() {
+        commands.addLast(SctpEvent.Associate)
+    }
+
+    /** Send one message at the next flush. The payload is read then;. */
+    public fun send(
+        options: SctpSendOptions,
+        payload: ReadBuffer,
+    ) {
+        commands.addLast(SctpEvent.SendMessage(options, payload))
+    }
+
+    /** Ask for an orderly shutdown at the next flush. */
+    public fun shutdown() {
+        commands.addLast(SctpEvent.Shutdown)
+    }
+
+    /** Hands every output the association produced since the last call (messages, state changes, aborts) to [sink], oldest first. */
+    public fun drain(sink: (SctpOutput) -> Unit) {
+        while (outputs.isNotEmpty()) sink(outputs.removeFirst())
+    }
+
+    private fun apply(list: List<SctpOutput>) {
+        for (o in list) {
+            when (o) {
+                is SctpOutput.Transmit -> transmits.addLast(o)
+                is SctpOutput.ReclaimRetained -> o.packet.freeIfNeeded()
+                else -> outputs.addLast(o)
+            }
+        }
+    }
+
+    override fun onDatagram(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        if (from != peer || on != local) return
+        apply(association.handle(SctpEvent.DatagramReceived(payload), now.toInstant()))
+    }
+
+    override fun onPeerRefused(
+        peer: PeerKey,
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) = Unit // the association has no liveness use of a refusal: its own timers decide (RFC 4960 section 8)
+
+    override fun onLinkLost(
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        if (on == local) apply(association.close())
+    }
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        val instant = now.toInstant()
+        val epoch = out.pathEpoch(local)
+        if (seenEpoch != epoch) {
+            seenEpoch = epoch
+            val family = if (peer.family == PeerFamily.V6) PathAddressFamily.Ipv6 else PathAddressFamily.Ipv4
+            val profile = SctpPathProfile.Assessed(PathIdentity(pathCount++), family, pathOverhead)
+            apply(association.handle(SctpEvent.PathChanged(profile), instant))
+        }
+        while (commands.isNotEmpty()) apply(association.handle(commands.removeFirst(), instant))
+        val due = association.nextDeadline(instant)
+        if (due != null && due <= instant) apply(association.handle(SctpEvent.TimerFired, instant))
+        while (transmits.isNotEmpty()) {
+            val packet = transmits.first().packet
+            if (out.put(peer, local, packet) == Put.Full) break
+            transmits.removeFirst().packet.freeIfNeeded() // put copied the packet; for a retained one this releases the view only
+        }
+        var wake = DatagramWake.Idle
+        association.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        return wake
+    }
+
+}
+
+private val ORIGIN: Instant = Instant.fromEpochSeconds(0)
+
+private fun Nanos.toInstant(): Instant = ORIGIN + raw.nanoseconds
+
+private fun Instant.toNanos(): Nanos = Nanos((this - ORIGIN).inWholeNanoseconds)

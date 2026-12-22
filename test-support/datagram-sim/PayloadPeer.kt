@@ -1,0 +1,88 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+
+package com.ditchoom.webrtc.testsupport
+
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.readByteArray
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
+
+/**
+ * The simplest machine above a link: sends the datagrams queued with [send] to [peer] and records what arrives, with when. It
+ * also records every [PathEpoch] and payload limit it saw at a flush, so a test can say what the layer below showed it.
+ */
+class PayloadPeer(
+    private val local: PeerKey,
+    private val peer: PeerKey,
+) : DatagramMachine {
+    class Arrival(
+        val bytes: ByteArray,
+        val at: Nanos,
+    )
+
+    private val queued = ArrayDeque<ByteArray>()
+    val received = ArrayList<Arrival>()
+    val epochs = ArrayList<PathEpoch>()
+    val limits = ArrayList<Int>()
+    val refusals = ArrayList<DatagramRefusal>()
+    var lost: Boolean = false
+        private set
+
+    fun send(bytes: ByteArray) {
+        queued.addLast(bytes)
+    }
+
+    override fun onDatagram(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        received += Arrival(payload.readByteArray(payload.remaining()), now)
+    }
+
+    override fun onPeerRefused(
+        peer: PeerKey,
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        refusals += why
+    }
+
+    override fun onLinkLost(
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        lost = true
+    }
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        val epoch = out.pathEpoch(local)
+        if (epochs.lastOrNull() != epoch) epochs += epoch
+        out.maxPayload(peer, local).fold({ limits += it.toIntOrThrow() }, {})
+        while (queued.isNotEmpty()) {
+            val next = queued.first()
+            val buffer = out.buffer(local)
+            if (buffer.remaining() < next.size) break
+            buffer.writeBytes(next)
+            if (out.cut(peer) == Put.Full) break
+            queued.removeFirst()
+        }
+        return DatagramWake.Idle
+    }
+}

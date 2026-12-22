@@ -1,0 +1,132 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+
+package com.ditchoom.webrtc.dtls
+
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.testsupport.Fate
+import com.ditchoom.webrtc.testsupport.ImpairedLink
+import com.ditchoom.webrtc.testsupport.Impairment
+import com.ditchoom.webrtc.testsupport.MS
+import com.ditchoom.webrtc.testsupport.PayloadPeer
+import com.ditchoom.webrtc.testsupport.run
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/** The unchanged [DtlsEngine] as a socket `DatagramMachine` with a payload machine above it, on socket's virtual network. */
+class DtlsMachineOverVirtualNetTest {
+    private val factory = BufferFactory.Default
+    private val clientKey = PeerKey.v4(5000, 0x0A000101L)
+    private val serverKey = PeerKey.v4(5001, 0x0A000102L)
+
+    private class Side(
+        val machine: DtlsMachine,
+        val upper: PayloadPeer,
+        val host: DatagramHost,
+        val link: ImpairedLink,
+    )
+
+    private class World(
+        val net: VirtualDatagramNet,
+        val client: Side,
+        val server: Side,
+    ) {
+        val hosts get() = listOf(client.host, server.host)
+        val links get() = listOf(client.link, server.link)
+    }
+
+    private fun world(
+        seed: Int = 1,
+        latencyMillis: Long = 0,
+        impairment: Impairment = Impairment.Clean,
+        version13: Boolean = true,
+    ): World {
+        val net = VirtualDatagramNet(factory, latencyNanos = latencyMillis * MS)
+        fun side(
+            role: DtlsRole,
+            local: PeerKey,
+            peer: PeerKey,
+            n: Int,
+        ): Side {
+            val config = DtlsConfig(bufferFactory = factory, enableDtls13 = version13, maxDatagramSize = 1200, random = Random(seed * 10 + n))
+            val upper = PayloadPeer(local, peer)
+            val machine = DtlsMachine(DtlsEngine(config), role, local, peer, upper, factory, 1200)
+            val link = ImpairedLink(net, net.link(local), factory, impairment)
+            val host = DatagramHost(machine, factory).also { it.add(local, link) }
+            return Side(machine, upper, host, link)
+        }
+        return World(net, side(DtlsRole.Client, clientKey, serverKey, 1), side(DtlsRole.Server, serverKey, clientKey, 2))
+    }
+
+    private fun World.established(): Boolean = client.machine.state is DtlsState.Established && server.machine.state is DtlsState.Established
+
+    private fun bytesOf(n: Int): ByteArray = ByteArray(40) { (n + it).toByte() }
+
+    @Test
+    fun theHandshakeCompletesAndDatagramsFlowBothWaysThroughTheUpperMachines() {
+        val w = world()
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        for (i in 0 until 10) {
+            w.client.upper.send(bytesOf(i))
+            w.server.upper.send(bytesOf(100 + i))
+        }
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.client.upper.received.size == 10 && w.server.upper.received.size == 10 })
+        assertEquals((0 until 10).map { bytesOf(it).toList() }, w.server.upper.received.map { it.bytes.toList() })
+        assertEquals((0 until 10).map { bytesOf(100 + it).toList() }, w.client.upper.received.map { it.bytes.toList() })
+    }
+
+    @Test
+    fun dtls12AlsoCompletesWhenOneSideOffersOnly12() {
+        val w = world(version13 = false)
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        assertEquals(DtlsVersion.Dtls12, (w.client.machine.state as DtlsState.Established).negotiatedVersion)
+    }
+
+    @Test
+    fun theHandshakeSurvivesLossOfTheFirstFlightsOnTheRetransmissionClock() {
+        // The network loses the first four datagrams it takes: the flights are sent again at the timers the core asked for.
+        val w = world(latencyMillis = 20, impairment = Impairment { i, _, _, _ -> if (i < 4) Fate.Lost else Fate.After(0) })
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        assertTrue(w.net.now.raw >= 1_000 * MS, "a lost flight waits out a retransmission timer: ${w.net.now.raw}")
+    }
+
+    @Test
+    fun reorderedAndDuplicatedDatagramsAreDeliveredOnceEachAndNothingIsInvented() {
+        val w = world()
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        val rnd = Random(99)
+        // From now on: each datagram is delayed 0..30 ms (so later ones overtake earlier ones) and a third are sent twice.
+        val chaos = Impairment { _, _, _, _ -> if (rnd.nextInt(3) == 0) Fate.Twice(rnd.nextLong(30) * MS, rnd.nextLong(30) * MS) else Fate.After(rnd.nextLong(30) * MS) }
+        w.links.forEach { it.impairment = chaos }
+        for (i in 0 until 40) w.client.upper.send(bytesOf(i))
+        assertTrue(w.net.run(w.hosts, impaired = w.links, limit = Nanos(5_000 * MS)) { w.server.upper.received.size >= 40 })
+        val got = w.server.upper.received.map { it.bytes.toList() }
+        assertEquals(40, got.size, "the anti-replay window drops the duplicates")
+        assertEquals((0 until 40).map { bytesOf(it).toList() }.toSet(), got.toSet())
+        assertNotEquals((0 until 40).map { bytesOf(it).toList() }, got, "the delays must have reordered something")
+    }
+
+    @Test
+    fun aRouteChangeBelowShowsTheUpperMachineANewEpochAndASmallerPayloadLimit() {
+        val w = world()
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        w.net.run(w.hosts, impaired = w.links) { false } // settle
+        val before = w.client.upper.limits.last()
+        w.client.link.inner.changeRoute(900)
+        w.server.link.inner.changeRoute(900)
+        w.client.upper.send(bytesOf(1))
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.server.upper.received.size == 1 })
+        assertEquals(2, w.client.upper.epochs.size, "the epoch changed once under the link: ${w.client.upper.epochs}")
+        assertEquals(1200 - 37, before)
+        assertEquals(900 - 37, w.client.upper.limits.last())
+    }
+}

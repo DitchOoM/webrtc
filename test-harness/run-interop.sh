@@ -402,7 +402,7 @@ turn_lifecycle_env() {
 # fails: an upgrade of a peer has to be seen, and so has a version of ours that meets nobody.
 dtls_of_peer() {
     case "$1" in
-        pion|node|chrome|firefox|webkit) echo Dtls12 ;;
+        pion|node) echo Dtls12 ;;
         *) echo Dtls13 ;;
     esac
 }

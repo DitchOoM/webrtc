@@ -623,6 +623,9 @@ function launcher() {
           // NAT lanes: false → real-IP host candidates our peer resolves directly. The same-LAN mdns lane
           // sets true → obfuscated `.local` host candidates our MulticastMdnsResolver resolves for real.
           'media.peerconnection.ice.obfuscate_host_addresses': cfg.mdnsObfuscate,
+          // Every address here is private, and Firefox asks the user before a page may reach one. Nobody is there to answer.
+          'network.lna.enabled': false,
+          'network.lna.blocking': false,
         },
       },
     };

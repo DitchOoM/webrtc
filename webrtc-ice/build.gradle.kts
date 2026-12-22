@@ -106,26 +106,11 @@ kotlin {
     }
     sourceSets {
         commonTest {
-            // Only the tests already ported (under machine/) and the shared virtual-network driver.
+            // The tests run on the virtual network; its test support is shared with the other modules as plain source.
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
             kotlin.srcDir(rootProject.file("test-support/leak"))
             kotlin.srcDir(rootProject.file("test-support/interfaces"))
-            kotlin.include(
-                "**/machine/**",
-                "*.kt",
-                "**/vnet/CountingBufferFactory.kt",
-                "**/ice/IcePriorityTest.kt",
-                "**/ice/IceCandidateLineTest.kt",
-                "**/ice/IceServerUrlTest.kt",
-                "**/ice/MdnsMessageTest.kt",
-                "**/ice/MdnsResponderTest.kt",
-                "**/ice/NetworkBufferTest.kt",
-                "**/ice/IceAddressV6Test.kt",
-                "**/ice/IceTest.kt",
-                "**/ice/IceDataPathTest.kt",
-                "**/ice/IceTrickleGenerationTest.kt",
-            )
             dependencies { implementation(libs.socket.io.testkit) }
         }
     }

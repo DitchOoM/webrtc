@@ -7,7 +7,7 @@ import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.readUByte
 import com.ditchoom.buffer.readUInt
 import com.ditchoom.buffer.readUShort
-import com.ditchoom.webrtc.ice.vnet.CountingBufferFactory
+import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.random.Random

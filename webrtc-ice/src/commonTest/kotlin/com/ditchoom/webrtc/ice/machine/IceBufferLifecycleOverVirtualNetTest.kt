@@ -18,7 +18,7 @@ import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.ReflexiveAnswer
 import com.ditchoom.webrtc.ice.ReflexiveMachine
-import com.ditchoom.webrtc.ice.vnet.CountingBufferFactory
+import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test

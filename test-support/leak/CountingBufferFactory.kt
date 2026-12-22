@@ -1,4 +1,4 @@
-package com.ditchoom.webrtc.ice.vnet
+package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteCount
@@ -15,7 +15,7 @@ import com.ditchoom.buffer.PlatformBuffer
  * `use {}` and an unbalanced free is a real bug; GC-managed buffers (the default here) have no explicit
  * free to balance, so counting allocations is the meaningful invariant at this layer.
  */
-internal class CountingBufferFactory(
+class CountingBufferFactory(
     private val delegate: BufferFactory,
 ) : BufferFactory by delegate {
     var allocations: Int = 0

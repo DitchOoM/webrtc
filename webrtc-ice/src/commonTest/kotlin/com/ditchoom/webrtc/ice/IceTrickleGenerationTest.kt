@@ -4,7 +4,7 @@ package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.ice.vnet.CountingBufferFactory
+import com.ditchoom.datagramsim.CountingBufferFactory
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.random.Random
 import kotlin.test.Test

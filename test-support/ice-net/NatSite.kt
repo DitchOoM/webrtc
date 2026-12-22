@@ -180,7 +180,7 @@ class NatSite(
                 }
                 val mapping = mappingFor(to)
                 if (mapping == null) {
-                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.Address.Unavailable))
+                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.NoRoute.Host))
                     continue
                 }
                 mapping.permitted += filterKey(to)

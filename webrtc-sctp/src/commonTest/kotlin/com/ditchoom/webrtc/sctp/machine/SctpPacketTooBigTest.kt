@@ -19,17 +19,25 @@ import kotlin.test.assertTrue
 class SctpPacketTooBigTest {
     private val count = 40
 
-    private fun World(): SctpStackWorld = SctpStackWorld()
+    private fun world(): SctpStackWorld = SctpStackWorld()
 
     @Test
     fun theRouteDropsTo1000WhileFragmentsOfTheTransferAreOutstandingAndEveryMessageStillArrivesOnceInOrder() {
-        // every datagram waits 20 ms in the link before the net takes it, so those sent just before the drop meet the new limit
+        // every datagram waits 100 ms in the link before the net takes it, so those sent just before the drop meet the new limit
         // there and are lost, as in-flight datagrams are when a route changes
-        val w = SctpStackWorld(impairment = Impairment { _, _, _, _ -> Fate.After(20 * MS) })
+        val w = SctpStackWorld(impairment = Impairment { _, _, _, _ -> Fate.After(100 * MS) })
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
         w.send(0, count)
-        assertTrue(w.runUntil { w.server.received.size >= 3 }, w.describe())
+        assertTrue(
+            w.runUntil {
+                w.server.received.size >= 3 &&
+                    !w.client.link
+                        .nextRelease()
+                        .isIdle
+            },
+            w.describe(),
+        )
         val droppedAt = w.net.now.raw
         w.routeDropsTo(1000)
         assertTrue(w.runUntil(limitMillis = 600_000) { w.server.received.size == count }, w.describe())
@@ -41,7 +49,7 @@ class SctpPacketTooBigTest {
 
     @Test
     fun theRouteDropsTo1000BeforeTheFirstMessageAndTheTransferAdaptsFromTheFirstRefusal() {
-        val w = World()
+        val w = world()
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
         w.routeDropsTo(1000)

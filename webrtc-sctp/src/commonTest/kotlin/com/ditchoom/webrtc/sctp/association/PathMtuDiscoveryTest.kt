@@ -236,15 +236,13 @@ class PathMtuDiscoveryTest {
 
     /**
      * A migration from a path that carried 1200-byte fragments to one that cannot leaves DATA chunks that
-     * are already encoded and already carry a TSN — classic SCTP cannot re-fragment them (RFC 4960 §6.1
-     * retains the packet; RFC 8260 I-DATA, which would allow it, is deliberately not implemented).
-     *
-     * They are reported, and they are skipped via RFC 3758 FORWARD-TSN so the peer's cumulative TSN can
-     * advance past them. The alternative — retransmitting a packet the path drops by definition — spends
-     * the association's error budget on a guaranteed failure.
+     * are already encoded and already carry a TSN. The ones that never went on the wire are invisible to
+     * the peer, so they are cut again to the new ceiling under fresh TSNs: nothing is stranded, and the
+     * message still arrives whole once the wire carries it. (Fragments that did go out are taken back as
+     * whole messages and sent again: `SctpPacketTooBigTest`.)
      */
     @Test
-    fun a_ceiling_that_drops_under_encoded_chunks_reports_and_skips_them() {
+    fun a_ceiling_that_drops_under_unsent_chunks_cuts_them_again_and_the_message_arrives_whole() {
         val sim = SctpSim()
         sim.associateA()
         sim.run()
@@ -263,9 +261,18 @@ class PathMtuDiscoveryTest {
 
         val drop = sim.pathMtuA.last()
         assertEquals(PathMtuChangeCause.PathAssessed(PathAddressFamily.Ipv6), drop.cause)
-        val backlog = drop.backlog
-        assertTrue(backlog is OversizedBacklog.Present, "chunks cut at 1200 cannot ride a path whose ceiling is 1164")
-        assertTrue(backlog.chunks >= 1)
+        assertEquals(OversizedBacklog.None, drop.backlog, "chunks that never left are cut again, so none is stranded")
+        sim.dropFilter = null
+        sim.runUntil(epoch + 5.minutes)
+        assertEquals(1, sim.inboxB.size)
+        assertEquals(
+            12_000,
+            sim.inboxB
+                .single()
+                .payload
+                .remaining(),
+        )
+        assertTrue(sim.abortsA.isEmpty())
     }
 
     /** The ceiling going **up** strands nothing — a larger path carries everything a smaller one did. */

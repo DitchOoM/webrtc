@@ -1611,7 +1611,13 @@ public class SctpAssociation(
         if (firstPending != null) nextTsn = firstPending // none of these TSNs was seen by the peer
         val continuation = groups.firstOrNull()?.takeIf { !it.first().flags.beginning }
         // An abandoned message whose rest is still in the send queue sends that rest as part of itself.
-        val merged = stuck.lastOrNull()?.takeIf { continuation != null && !it.fragments.last().flags.ending }
+        val merged =
+            stuck.lastOrNull()?.takeIf {
+                continuation != null &&
+                    !it.fragments
+                        .last()
+                        .flags.ending
+            }
         if (continuation != null) groups.removeAt(0)
         // The rest of a message that is not abandoned keeps its place in the TSN sequence, so it is queued first.
         if (continuation != null && merged == null) enqueueAgain(emptyList(), continuation, now, out)
@@ -1654,7 +1660,9 @@ public class SctpAssociation(
         joined.resetForRead()
         joined.setLimit(total)
         val ppidView = first.packet.slice()
-        val ppid = com.ditchoom.webrtc.sctp.PayloadProtocolId(ppidView.u32(PPID_OFFSET))
+        val ppid =
+            com.ditchoom.webrtc.sctp
+                .PayloadProtocolId(ppidView.u32(PPID_OFFSET))
         ppidView.freeIfNeeded()
         val options =
             SctpSendOptions(

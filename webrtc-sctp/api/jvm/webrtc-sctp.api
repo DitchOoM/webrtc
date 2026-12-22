@@ -1695,6 +1695,17 @@ public final class com/ditchoom/webrtc/sctp/association/SctpEvent$MessageConsume
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sctp/association/SctpEvent$PacketLimit : com/ditchoom/webrtc/sctp/association/SctpEvent {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit;)V
+	public final fun component1 ()Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit;
+	public final fun copy (Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit;)Lcom/ditchoom/webrtc/sctp/association/SctpEvent$PacketLimit;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sctp/association/SctpEvent$PacketLimit;Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sctp/association/SctpEvent$PacketLimit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLimit ()Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sctp/association/SctpEvent$PathChanged : com/ditchoom/webrtc/sctp/association/SctpEvent {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpPathProfile$Assessed;)V
 	public final fun component1 ()Lcom/ditchoom/webrtc/sctp/association/SctpPathProfile$Assessed;
@@ -1959,6 +1970,27 @@ public final class com/ditchoom/webrtc/sctp/association/SctpOutput$Transmit$Reta
 	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sctp/association/SctpOutput$Transmit$Retained;Lcom/ditchoom/buffer/PlatformBuffer;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sctp/association/SctpOutput$Transmit$Retained;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getPacket ()Lcom/ditchoom/buffer/PlatformBuffer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/sctp/association/SctpPacketLimit {
+}
+
+public final class com/ditchoom/webrtc/sctp/association/SctpPacketLimit$Bytes : com/ditchoom/webrtc/sctp/association/SctpPacketLimit {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit$Bytes;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit$Bytes;IILjava/lang/Object;)Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit$Bytes;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/association/SctpPacketLimit$Unknown : com/ditchoom/webrtc/sctp/association/SctpPacketLimit {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/association/SctpPacketLimit$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -7,7 +7,6 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.bytes
-import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
@@ -31,9 +30,7 @@ import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import kotlin.random.Random
-import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * Two SCTP associations, each above DTLS, each on its own host over one virtual net: the lower stack of a data channel.

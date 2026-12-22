@@ -111,7 +111,8 @@ public class SctpMachine(
         on: PeerKey,
         why: DatagramRefusal,
         now: Nanos,
-    ) = Unit // a too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest (RFC 4960 section 8)
+    ) = // A too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest.
+        Unit
 
     override fun onLinkLost(
         on: PeerKey,

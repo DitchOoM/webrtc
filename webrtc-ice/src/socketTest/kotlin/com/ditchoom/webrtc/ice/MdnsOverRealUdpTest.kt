@@ -45,26 +45,41 @@ class MdnsOverRealUdpTest {
             Duration.INFINITE, // a name that is not heard hangs, and only then does the watchdog matter
         )
 
-    private fun aNameIsFound(
+    /** [a] names [address], and [b] finds it. */
+    private fun named(
         family: IpFamily,
         address: IpAddress,
+        then: suspend (a: MdnsEndpoint, b: MdnsEndpoint, name: MdnsHostName) -> Unit,
     ) = runBlocking(Dispatchers.Default) {
         withTimeout(WATCHDOG) {
             val a = endpoint(family)
             val b = endpoint(family)
-            val name = assertIs<MdnsAdvertisement.Advertised>(a.advertise(address)).name
-            assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
+            then(a, b, assertIs<MdnsAdvertisement.Advertised>(a.advertise(address)).name)
             a.close()
             b.close()
         }
     }
 
     @Test
-    fun oneEndpointFindsTheNameAnotherGaveItsAddressOverTheIpv4Group() = aNameIsFound(IpFamily.V4, IpAddress.V4(0x0A000001u))
+    fun oneEndpointFindsTheNameAnotherGaveItsAddressOverTheIpv4Group() {
+        val address = IpAddress.V4(0x0A000001u)
+        named(IpFamily.V4, address) { a, b, name ->
+            assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
+            assertEquals(MdnsNameCheck.Answered, a.check(name))
+        }
+    }
 
+    /** Linux has no route for IPv6 multicast on its loopback interface: there the check has to say that the name is of no use. */
     @Test
-    fun oneEndpointFindsTheNameAnotherGaveItsAddressOverTheIpv6Group() =
-        aNameIsFound(IpFamily.V6, IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL))
+    fun theIpv6GroupCarriesTheNameOrTheCheckSaysThatItDoesNot() {
+        val address = IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL)
+        named(IpFamily.V6, address) { a, b, name ->
+            when (val check = a.check(name)) {
+                is MdnsNameCheck.Doubtful -> assertEquals(MdnsDoubt.NoMulticast, check.doubt)
+                else -> assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
+            }
+        }
+    }
 
     @Test
     fun aHostWithoutAnInterfaceOfTheFamilyRefusesTheGroupAndClosesWhatItOpened() =

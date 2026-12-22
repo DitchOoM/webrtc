@@ -46,6 +46,14 @@ class MdnsMachineTest {
         override fun toString() = "$to $via $length"
     }
 
+    private class On(
+        private val interfaces: List<Via>,
+    ) : GroupReach {
+        override fun interfaces(): List<Via> = interfaces
+
+        override fun isThisHost(address: IpAddress): Boolean = false
+    }
+
     private class Outlet(
         var room: Int = Int.MAX_VALUE,
     ) : DatagramOutlet {
@@ -97,7 +105,7 @@ class MdnsMachineTest {
 
     @Test
     fun aQuestionLeavesOnceByEveryInterfaceAndWhole() {
-        machine.joined(end, group, listOf(lan, wifi))
+        machine.joined(end, group, On(listOf(lan, wifi)))
         machine.query("x.local", end, 2.seconds, now) {}
         val sent = flushed()
         assertEquals(listOf(lan, wifi), sent.map { it.via })
@@ -107,7 +115,7 @@ class MdnsMachineTest {
 
     @Test
     fun whatFoundNoRoomGoesOnWhereItStoppedAndNoInterfaceHearsItTwice() {
-        machine.joined(end, group, listOf(lan, wifi))
+        machine.joined(end, group, On(listOf(lan, wifi)))
         machine.query("x.local", end, 2.seconds, now) {}
         assertEquals(listOf(lan), flushed(Outlet(room = 1)).map { it.via })
         assertEquals(listOf(wifi), flushed().map { it.via })
@@ -116,7 +124,7 @@ class MdnsMachineTest {
 
     @Test
     fun anAnswerLeavesByTheInterfaceTheQuestionCameInOn() {
-        machine.joined(end, group, listOf(lan, wifi))
+        machine.joined(end, group, On(listOf(lan, wifi)))
         val name = advertised()
         machine.onDatagram(asked(name, TransportAddress(IpAddress.V4(0x0A000002u), 5353u), wifi), now)
         assertEquals(listOf(wifi), flushed().map { it.via })
@@ -127,7 +135,7 @@ class MdnsMachineTest {
     /** RFC 6762 section 6.7: a resolver on a port of its own is answered there. Its link-local address needs the interface with it. */
     @Test
     fun anAnswerToOneHostGoesToItsAddressAsItCame() {
-        machine.joined(end, group, listOf(lan, wifi))
+        machine.joined(end, group, On(listOf(lan, wifi)))
         val asker = PeerKey.v6(40_000, 0xFE80_0000_0000_0000uL.toLong(), 5L, 7)
         val question = asked(advertised(), TransportAddress(IpAddress.V4(0u), 1u), wifi)
         question.lend(asker, end, end, group, wifi, Ecn.Unknown, HopLimit.Unknown, question.payload)
@@ -137,7 +145,7 @@ class MdnsMachineTest {
 
     @Test
     fun aQuestionWithoutATimeLimitIsStillOpenAfterAYear() {
-        machine.joined(end, group, listOf(lan))
+        machine.joined(end, group, On(listOf(lan)))
         val answers = ArrayList<MdnsResolution>()
         machine.query("x.local", end, Duration.INFINITE, Nanos(5)) { answers += it }
         machine.onFlush(Outlet(), Nanos(365.days.inWholeNanoseconds))
@@ -146,7 +154,7 @@ class MdnsMachineTest {
 
     @Test
     fun withoutAnInterfaceNothingIsSentAndNothingIsKept() {
-        machine.joined(end, group, emptyList())
+        machine.joined(end, group, On(emptyList()))
         machine.query("x.local", end, 2.seconds, now) {}
         assertEquals(emptyList(), flushed())
         assertTrue(machine.isQuiet)

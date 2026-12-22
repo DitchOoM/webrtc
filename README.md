@@ -143,7 +143,8 @@ where the handshake depends on a native library being present.
 - **mDNS candidate privacy** (RFC 8828), both directions: your addresses are told as `<uuid>.local` names and
   a peer's names are resolved, **by default** in `nativePeerConnection`. On Android the application must hold a
   `WifiManager.MulticastLock`, and on iOS, tvOS and watchOS have the multicast networking entitlement: without
-  them names stay unheard. `names = HostNames.ResolvedOnly` tells your addresses instead.
+  them names stay unheard. The session asks for its own names once and reports `SessionDiagnostic.HostNameDoubtful`
+  when they look useless; it never tells an address in their place. `names = HostNames.ResolvedOnly` does.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a

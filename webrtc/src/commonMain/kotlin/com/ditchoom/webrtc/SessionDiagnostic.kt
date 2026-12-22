@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.InterfaceEnumerationFailure
+import com.ditchoom.webrtc.ice.MdnsDoubt
 import com.ditchoom.webrtc.ice.MdnsHostName
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -152,6 +153,19 @@ public sealed interface SessionDiagnostic {
         public val cause: Throwable,
     ) : SessionDiagnostic {
         override fun toString(): String = "NameAdvertisingFailed($address, $cause)"
+    }
+
+    /**
+     * The peer was told [name] in place of [address], and it will likely find nothing behind it, for [doubt]. Without another way, such as a
+     * server-reflexive or relayed candidate, there will be no direct connection. The address itself is not told instead: that is the
+     * application's to decide, with [MdnsAdvertisePolicy.Disabled].
+     */
+    public class HostNameDoubtful(
+        public val address: TransportAddress,
+        public val name: MdnsHostName,
+        public val doubt: MdnsDoubt,
+    ) : SessionDiagnostic {
+        override fun toString(): String = "HostNameDoubtful($address as $name, $doubt)"
     }
 
     /** Something inside threw where the session could go on without it, such as one step of closing it. The other steps were taken. */

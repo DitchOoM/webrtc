@@ -3,13 +3,17 @@ package com.ditchoom.webrtc.ice.machine
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.datagram.LinkGroupReach
 import com.ditchoom.webrtc.ice.IpFamily
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
+import com.ditchoom.webrtc.ice.MdnsDoubt
 import com.ditchoom.webrtc.ice.MdnsEndpoint
+import com.ditchoom.webrtc.ice.MdnsNameCheck
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -17,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class MdnsEndpointOverVirtualNetTest {
@@ -88,5 +93,78 @@ class MdnsEndpointOverVirtualNetTest {
             a.close()
             assertEquals(MdnsDeclineReason.NoResponder, assertIs<MdnsAdvertisement.Declined>(a.advertise(alice)).reason)
             assertEquals(MdnsResolution.Unresolved, a.resolve("x.local"))
+        }
+
+    private suspend fun MdnsEndpoint.checkOf(ip: IpAddress) = check(assertIs<MdnsAdvertisement.Advertised>(advertise(ip)).name)
+
+    @Test
+    fun aNameWhoseQuestionComesBackIsAnsweredAtOnce() =
+        runTest {
+            assertEquals(MdnsNameCheck.Answered, endpoint(network(), alice).checkOf(alice))
+            assertEquals(0, currentTime)
+        }
+
+    @Test
+    fun aGroupThatSwallowsWhatIsSentIsFoundOutWhenTheTimeIsUpAndWithTheReasonThePlatformGives() =
+        runTest {
+            val network = network()
+            network.swallowsGroups = { true }
+            val doubts =
+                listOf(alice to LinkGroupReach.Ready, bob to LinkGroupReach.NeedsEntitlement).map { (host, needs) ->
+                    network.groupsNeed = needs
+                    assertIs<MdnsNameCheck.Doubtful>(endpoint(network, host).checkOf(host)).doubt
+                }
+            assertEquals(listOf(MdnsDoubt.NoMulticast, MdnsDoubt.AppleMulticastEntitlement), doubts)
+            assertEquals(4_000, currentTime, "two checks of two seconds")
+        }
+
+    @Test
+    fun anAnswerThatComesBackLateCountsUntilTheTimeIsUpAndNotAfter() =
+        runTest {
+            val network = network()
+            network.net.latencyNanos = 999.milliseconds.inWholeNanoseconds // there and back: 1998 ms
+            assertEquals(MdnsNameCheck.Answered, endpoint(network, alice).checkOf(alice))
+            assertEquals(1_998, currentTime)
+            network.net.latencyNanos = 1_001.milliseconds.inWholeNanoseconds
+            assertEquals(MdnsDoubt.NoMulticast, assertIs<MdnsNameCheck.Doubtful>(endpoint(network, bob).checkOf(bob)).doubt)
+            assertEquals(3_998, currentTime)
+        }
+
+    /** The system hands a host its own multicast before the Wi-Fi driver drops everybody else's, so its own answer proves nothing. */
+    @Test
+    fun whereALockMayBeMissingOnlyAnotherHostProvesThatNamesAreHeard() =
+        runTest {
+            val network = network()
+            network.groupsNeed = LinkGroupReach.NeedsMulticastLock
+            val a = endpoint(network, alice)
+            assertEquals(MdnsDoubt.AndroidMulticastLock, assertIs<MdnsNameCheck.Doubtful>(a.checkOf(alice)).doubt)
+            assertEquals(2_000, currentTime)
+
+            val again = async { a.checkOf(alice) }
+            delay(500)
+            endpoint(network, bob).advertise(bob)
+            val asked = async { endpoint(network, IpAddress.V4(0x0A000003u)).resolve("somebody.local") }
+            assertEquals(MdnsNameCheck.Answered, again.await(), "any word of another host will do")
+            assertEquals(2_500, currentTime)
+            assertEquals(MdnsNameCheck.Answered, a.checkOf(alice))
+            assertEquals(2_500, currentTime, "and it is remembered")
+            asked.await()
+        }
+
+    @Test
+    fun aNameThatIsGoneBeforeTheTimeIsUpIsNotWarnedOf() =
+        runTest {
+            val network = network()
+            network.swallowsGroups = { true }
+            val a = endpoint(network, alice)
+            val name = assertIs<MdnsAdvertisement.Advertised>(a.advertise(alice)).name
+            val check = async { a.check(name) }
+            delay(500)
+            a.withdraw(name)
+            assertEquals(MdnsNameCheck.NotChecked, check.await())
+            val closed = async { a.checkOf(alice) }
+            delay(500)
+            a.close()
+            assertEquals(MdnsNameCheck.NotChecked, closed.await())
         }
 }

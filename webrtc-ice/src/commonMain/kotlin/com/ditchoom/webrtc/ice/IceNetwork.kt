@@ -100,12 +100,15 @@ public sealed interface GroupOpened {
 
 /** Where a group's end is a member. The loop calls it. */
 @InternalIceApi
-public fun interface GroupReach {
+public interface GroupReach {
     /**
      * The interfaces the group is heard on now, after joining it on those that came and leaving those that went. A datagram to the
      * group names one of them, so reaching all of the group takes one datagram for each.
      */
     public fun interfaces(): List<Via>
+
+    /** Whether [address] was one of this host's when [interfaces] was last asked: the end hears what this host sends as well. */
+    public fun isThisHost(address: IpAddress): Boolean
 }
 
 /** The one door into a loop from other threads. */
@@ -129,7 +132,7 @@ public fun interface LoopCommand {
         now: Nanos,
     )
 
-    /** The loop ended before the command ran, and it never will. */
+    /** The loop ended before the command was done, and it never will be: it did not run, or threw. */
     public fun ended() {}
 }
 
@@ -246,8 +249,23 @@ private class DrivenLoop(
     }
 
     private fun turn(host: DatagramHost): DatagramWake {
-        while (true) commands.tryReceive().getOrNull()?.run(host, network.now()) ?: break
+        while (true) carryOut(commands.tryReceive().getOrNull() ?: break, host)
         return host.turn(network.now())
+    }
+
+    /** What [command] throws ends the loop. Whoever waits for the command hears of the end first: it is in no queue any more. */
+    private fun carryOut(
+        command: LoopCommand,
+        host: DatagramHost,
+    ) {
+        try {
+            command.run(host, network.now())
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            attempt({}) { command.ended() }
+            throw threw
+        }
     }
 
     private suspend fun goodbye(

@@ -303,6 +303,7 @@ public final class com/ditchoom/webrtc/ice/GroupOpened$Refused : com/ditchoom/we
 
 public abstract interface class com/ditchoom/webrtc/ice/GroupReach {
 	public abstract fun interfaces ()Ljava/util/List;
+	public abstract fun isThisHost (Lcom/ditchoom/webrtc/stun/IpAddress;)Z
 }
 
 public final class com/ditchoom/webrtc/ice/Ice {
@@ -1285,6 +1286,11 @@ public final class com/ditchoom/webrtc/ice/MdnsAdvertisement$Declined : com/ditc
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsAdvertiser {
 	public abstract fun advertise (Lcom/ditchoom/webrtc/stun/IpAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun check-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsAdvertiser$DefaultImpls {
+	public static fun check-s_WYxZ0 (Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsAdvertisingKt {
@@ -1336,11 +1342,21 @@ public final class com/ditchoom/webrtc/ice/MdnsDestination$Unicast : com/ditchoo
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/MdnsDoubt : java/lang/Enum {
+	public static final field AndroidMulticastLock Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static final field AppleMulticastEntitlement Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static final field NoMulticast Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static fun values ()[Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+}
+
 public final class com/ditchoom/webrtc/ice/MdnsEndpoint : com/ditchoom/webrtc/ice/MdnsAdvertiser, com/ditchoom/webrtc/ice/MdnsResolver {
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/jvm/functions/Function1;)V
 	public fun advertise (Lcom/ditchoom/webrtc/stun/IpAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun check-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun withdraw-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1349,6 +1365,7 @@ public final class com/ditchoom/webrtc/ice/MdnsEndpoint : com/ditchoom/webrtc/ic
 public final class com/ditchoom/webrtc/ice/MdnsEndpointKt {
 	public static final fun getDEFAULT_MDNS_QUERY_TIMEOUT ()J
 	public static final fun getIpFamily (Lcom/ditchoom/webrtc/stun/IpAddress;)Lcom/ditchoom/webrtc/ice/IpFamily;
+	public static final fun getNAME_CHECK_TIME ()J
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsHostName {
@@ -1368,6 +1385,29 @@ public final class com/ditchoom/webrtc/ice/MdnsHostName {
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsHostName$Companion {
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/MdnsNameCheck {
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$Answered : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsNameCheck$Answered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$Doubtful : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsDoubt;)V
+	public final fun getDoubt ()Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$NotChecked : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsNameCheck$NotChecked;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsResolution {

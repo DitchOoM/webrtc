@@ -369,6 +369,14 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$GatheringFailed : com/d
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/SessionDiagnostic$HostNameDoubtful : com/ditchoom/webrtc/SessionDiagnostic {
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsDoubt;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAddress ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun getDoubt ()Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public final fun getName-G48gZ24 ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/SessionDiagnostic$InterfaceProbeFailed : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;)V
 	public final fun component1 ()Lcom/ditchoom/webrtc/ice/InterfaceEnumerationFailure;

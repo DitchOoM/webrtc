@@ -44,7 +44,9 @@ internal class MdnsMachine(
 
     private class Group(
         val key: PeerKey,
+        val reach: GroupReach,
         val interfaces: List<Via>,
+        val heardOthers: Boolean,
     )
 
     private class Query(
@@ -55,17 +57,49 @@ internal class MdnsMachine(
         val result: MdnsQueryResult,
     )
 
+    /** Somebody who waits to hear of any other host on [on], until [until]. */
+    private class Watch(
+        val on: PeerKey,
+        val until: Nanos,
+        val heard: (Boolean) -> Unit,
+    )
+
+    private val watches = ArrayList<Watch>()
     private val groups = HashMap<PeerKey, Group>()
     private val sends = ArrayDeque<Send>()
     private val queries = ArrayList<Query>()
 
-    /** [end] is hosted and hears [group] on [interfaces] from now on. Between turns, as every function here. */
+    /**
+     * [end] is hosted and hears [group] where [reach] says it does now: the interfaces answered here. Between turns, as every function
+     * here.
+     */
     public fun joined(
         end: PeerKey,
         group: PeerKey,
-        interfaces: List<Via>,
+        reach: GroupReach,
+    ): List<Via> {
+        val interfaces = reach.interfaces()
+        groups[end] = Group(group, reach, interfaces, heardOthers = groups[end]?.heardOthers ?: false)
+        return interfaces
+    }
+
+    /** Tells [heard] whether any other host was heard on [end], as soon as one is or when [budget] is spent. */
+    public fun watch(
+        end: PeerKey,
+        budget: Duration,
+        now: Nanos,
+        heard: (Boolean) -> Unit,
     ) {
-        groups[end] = Group(group, interfaces)
+        val group = groups[end]
+        if (group == null || group.heardOthers) heard(group != null) else watches += Watch(end, now.after(budget), heard)
+    }
+
+    private fun tell(
+        these: List<Watch>,
+        heard: Boolean,
+    ) {
+        watches.removeAll(these)
+        for (w in these) w.heard(heard)
     }
 
     /** Whether [end] is open and hears its group. */
@@ -113,6 +147,7 @@ internal class MdnsMachine(
     public fun release() {
         while (sends.isNotEmpty()) sends.removeFirst().message.freeIfNeeded()
         answer(queries.toList(), MdnsResolution.Unresolved)
+        tell(watches.toList(), heard = false)
     }
 
     private fun answer(
@@ -131,6 +166,10 @@ internal class MdnsMachine(
         val on = d.on
         val payload = d.payload
         val group = groups[on] ?: return
+        if (!group.heardOthers && !group.reach.isThisHost(from.toTransportAddress().ip)) {
+            groups[on] = Group(group.key, group.reach, group.interfaces, heardOthers = true)
+            tell(watches.filter { it.on == on }, heard = true)
+        }
         val start = payload.position()
         val response = responder.respond(payload, from.toTransportAddress())
         onResponse(response)
@@ -187,6 +226,7 @@ internal class MdnsMachine(
     ) {
         groups.remove(on)
         answer(queries.filter { it.on == on }, MdnsResolution.Unresolved)
+        tell(watches.filter { it.on == on }, heard = false)
     }
 
     override fun onFlush(
@@ -198,8 +238,10 @@ internal class MdnsMachine(
             if (offer(s, out) == Put.Full) sends.addLast(s) else s.message.freeIfNeeded()
         }
         answer(queries.filter { it.until.raw <= now.raw }, MdnsResolution.Unresolved)
+        tell(watches.filter { it.until.raw <= now.raw }, heard = false)
         var wake = DatagramWake.Idle
         for (q in queries) wake = wake.earlier(DatagramWake.at(q.until))
+        for (w in watches) wake = wake.earlier(DatagramWake.at(w.until))
         return wake
     }
 

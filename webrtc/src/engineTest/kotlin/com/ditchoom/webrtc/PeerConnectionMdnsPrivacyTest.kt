@@ -6,17 +6,21 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IpFamily
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
+import com.ditchoom.webrtc.ice.MdnsDoubt
 import com.ditchoom.webrtc.ice.MdnsEndpoint
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
+import com.ditchoom.webrtc.ice.NAME_CHECK_TIME
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
@@ -129,6 +133,42 @@ class PeerConnectionMdnsPrivacyTest {
             assertEquals(emptyList(), signalled, "and nothing with her address was signalled")
         }
 
+    @Test
+    fun names_nobody_can_ask_for_are_reported_after_the_candidate_went_out_and_the_address_is_never_told() =
+        runTest {
+            val f = peers(advertise = true, groupCarries = false)
+            val signalled = mutableListOf<Pair<Long, String>>()
+            backgroundScope.launch { f.alice.localIceCandidates.collect { signalled += currentTime to it } }
+            f.negotiate()
+
+            val doubtful =
+                assertNotNull(
+                    withTimeoutOrNull(timeout) {
+                        f.alice.diagnostics
+                            .filterIsInstance<SessionDiagnostic.HostNameDoubtful>()
+                            .first()
+                    },
+                    "alice says that her name is of no use",
+                )
+            assertEquals(NAME_CHECK_TIME.inWholeMilliseconds, currentTime)
+            assertEquals(MdnsDoubt.NoMulticast, doubtful.doubt)
+            assertEquals(addressOf(ALICE_IP, ALICE_PORT), doubtful.address)
+            val (at, line) = signalled.single()
+            assertEquals(0, at, "the candidate waited for nothing")
+            assertTrue(doubtful.name.value in line && ALICE_IP !in line, line)
+        }
+
+    @Test
+    fun names_that_work_are_not_reported() =
+        runTest {
+            val f = peers(advertise = true)
+            val seen = mutableListOf<SessionDiagnostic>()
+            backgroundScope.launch { f.alice.diagnostics.collect { seen += it } }
+            f.negotiate()
+            delay(NAME_CHECK_TIME * 2)
+            assertEquals(emptyList(), seen.filterIsInstance<SessionDiagnostic.HostNameDoubtful>())
+        }
+
     // ---- fixture plumbing ---------------------------------------------------------------------------
 
     private class Peers(
@@ -171,9 +211,11 @@ class PeerConnectionMdnsPrivacyTest {
     private fun TestScope.peers(
         advertise: Boolean,
         groupAvailable: Boolean = true,
+        groupCarries: Boolean = true,
     ): Peers {
         val net = testNet()
         net.refusesGroups = { it == addressOf(ALICE_IP, 0).ip && !groupAvailable }
+        net.swallowsGroups = { !groupCarries }
         val scope: CoroutineScope = backgroundScope
 
         val aliceMdns = endpoint(scope, net, ALICE_IP)

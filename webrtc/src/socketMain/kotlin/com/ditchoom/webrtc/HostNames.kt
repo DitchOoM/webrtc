@@ -5,6 +5,8 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
+import com.ditchoom.webrtc.ice.MdnsHostName
+import com.ditchoom.webrtc.ice.MdnsNameCheck
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.stun.IpAddress
@@ -24,7 +26,8 @@ public sealed interface HostNames {
      * can get no name is left out and reported in [RtcPeerConnection.diagnostics]; it is never told instead.
      *
      * Names travel by multicast. On Android the application holds a `WifiManager.MulticastLock`; on iOS, tvOS and watchOS it needs the
-     * multicast networking entitlement. Without them the peer is told names that nobody answers for, and the system says nothing.
+     * multicast networking entitlement. Without them the peer is told names it cannot look up, which the session finds out as far as it can
+     * and reports as [SessionDiagnostic.HostNameDoubtful].
      */
     public data object Published : HostNames
 
@@ -82,4 +85,6 @@ internal class SessionNames(
     override suspend fun resolve(hostname: String): MdnsResolution = open().resolve(hostname)
 
     override suspend fun advertise(address: IpAddress): MdnsAdvertisement = open().advertise(address)
+
+    override suspend fun check(name: MdnsHostName): MdnsNameCheck = open().check(name)
 }

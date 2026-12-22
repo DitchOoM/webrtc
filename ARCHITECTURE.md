@@ -296,6 +296,12 @@ is a member of the group on every interface with an address of that family. A qu
 the interface its question came in on. An application on Android holds a `WifiManager.MulticastLock`, and one on iOS, tvOS or watchOS
 has the multicast networking entitlement: the system says nothing when they are missing, and the group is silent.
 
+So a session asks for each of its names once, beside everything else, and reports `HostNameDoubtful` when that fails (`MdnsEndpoint.check`,
+two seconds on the session's clock). The candidate is out by then and stays as it is: telling the address instead is the application's
+decision. The check proves the way out of this host and back into it. It cannot prove that the network carries multicast between hosts
+(an access point may keep it from its stations), and on Android the system hands a host its own multicast before the Wi-Fi driver drops
+everybody else's, so there the check also wants to hear any other host, and doubts the lock when it hears none.
+
 Everything but the socket is `commonMain`: the codec, the RFC 6762 §6 policy and the dispatch loop run
 over the vnet, with only the 5353 bind-and-join at the edge.
 

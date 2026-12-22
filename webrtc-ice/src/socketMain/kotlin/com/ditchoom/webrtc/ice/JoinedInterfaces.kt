@@ -26,6 +26,7 @@ internal class JoinedInterfaces(
 ) : GroupReach {
     private val key = TransportAddress(group, 0u).toPeerKey()
     private var joined: List<Via> = emptyList()
+    private var ours: Set<IpAddress> = emptySet()
 
     /** Why the last interface that could not be joined was refused. */
     var refusal: DatagramRefusal = DatagramRefusal.Group.NoSuchInterface
@@ -37,6 +38,7 @@ internal class JoinedInterfaces(
                 is InterfaceSnapshot.Unavailable -> return joined // not read is not gone
                 is InterfaceSnapshot.Enumerated -> snapshot.interfaces.filter { it.address.ip.ipFamily == group.ipFamily }
             }
+        ours = there.mapTo(HashSet()) { it.address.ip }
         val wanted =
             there
                 .filterNot { it.address.ip.isLoopback }
@@ -47,6 +49,8 @@ internal class JoinedInterfaces(
         joined = wanted.filter { isMember(groups.join(key, it)) }
         return joined
     }
+
+    override fun isThisHost(address: IpAddress): Boolean = address in ours
 
     private fun isMember(change: GroupChange): Boolean =
         when (change) {

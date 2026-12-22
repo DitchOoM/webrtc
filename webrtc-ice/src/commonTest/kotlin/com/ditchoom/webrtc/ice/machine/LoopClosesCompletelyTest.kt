@@ -50,6 +50,29 @@ class LoopClosesCompletelyTest {
         }
     }
 
+    @Test
+    fun whoeverWaitsForACommandThatThrowsIsToldThatItWillNotBeDone() =
+        runTest {
+            val network = VirtualIceNetwork(BufferFactory.Default) { currentTime * 1_000_000 }
+            val peer = PayloadPeer(at.toPeerKey(), PeerKey.Unknown)
+            val loop = driveDatagrams(backgroundScope, network.enter(), BufferFactory.Default) { Driven(peer) }
+            var told = 0
+            loop.post(
+                object : LoopCommand {
+                    override fun run(
+                        host: DatagramHost,
+                        now: Nanos,
+                    ) = error("half way")
+
+                    override fun ended() {
+                        told++
+                    }
+                },
+            )
+            loop.join()
+            assertEquals(1, told)
+        }
+
     private suspend fun TestScope.endWith(steps: Set<Step>) {
         val network = VirtualIceNetwork(BufferFactory.Default) { currentTime * 1_000_000 }
         val port = network.enter()

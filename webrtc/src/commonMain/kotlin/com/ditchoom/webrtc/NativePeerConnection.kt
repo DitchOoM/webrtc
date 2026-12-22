@@ -26,8 +26,10 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
+import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.MdnsHostName
+import com.ditchoom.webrtc.ice.MdnsNameCheck
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.driveDatagrams
@@ -59,6 +61,7 @@ import com.ditchoom.webrtc.sdp.icePwd
 import com.ditchoom.webrtc.sdp.iceUfrag
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
+import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
@@ -454,7 +457,12 @@ public class NativePeerConnection(
         announcedUfrags.update { it + generation.credentials.ufrag }
         wire.helper(::report) {
             val published = PublishedFoundations()
-            for (candidate in listener.gathered) signal(candidate, published)
+            for (candidate in listener.gathered) {
+                signal(
+                    candidate,
+                    published,
+                ) { advertiser, name -> checkInTheBackground(wire, advertiser, name, candidate.candidate.address) }
+            }
         }
         wire.helper(::report) { bindPendingChannels() }
         when (val policy = config.iceRestartPolicy) {
@@ -975,13 +983,30 @@ public class NativePeerConnection(
     private suspend fun signal(
         gathered: GatheredCandidate,
         published: PublishedFoundations,
-    ) = guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published) }
+        named: (MdnsAdvertiser, MdnsHostName) -> Unit,
+    ) = guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published, named) }
+
+    /** The candidate is out already, under a name. Whether the name is any good is found out beside the session and only reported. */
+    private fun checkInTheBackground(
+        wire: Wire,
+        advertiser: MdnsAdvertiser,
+        name: MdnsHostName,
+        address: TransportAddress,
+    ) {
+        wire.helper({ report(SessionDiagnostic.NameAdvertisingFailed(address, it)) }) {
+            when (val check = advertiser.check(name)) {
+                is MdnsNameCheck.Doubtful -> report(SessionDiagnostic.HostNameDoubtful(address, name, check.doubt))
+                MdnsNameCheck.Answered, MdnsNameCheck.NotChecked -> Unit
+            }
+        }
+    }
 
     private suspend fun publish(
         gathered: GatheredCandidate,
         published: PublishedFoundations,
+        named: (MdnsAdvertiser, MdnsHostName) -> Unit,
     ) {
-        when (val publication = publicationOf(gathered, published)) {
+        when (val publication = publicationOf(gathered, published, named)) {
             is Publication.Send -> {
                 val line = IceCandidateLine.format(gathered.candidate, localGenerationOf(gathered.ufrag), publication.privacy)
                 localCandidateChannel.trySend(LocalCandidate(gathered.ufrag, line))
@@ -1000,6 +1025,7 @@ public class NativePeerConnection(
     private suspend fun publicationOf(
         gathered: GatheredCandidate,
         published: PublishedFoundations,
+        named: (MdnsAdvertiser, MdnsHostName) -> Unit,
     ): Publication =
         when (val policy = config.mdnsAdvertising) {
             MdnsAdvertisePolicy.Disabled ->
@@ -1015,8 +1041,10 @@ public class NativePeerConnection(
                 when (candidate) {
                     is IceCandidate.Host ->
                         when (val advertisement = policy.advertiser.advertise(candidate.address.ip)) {
-                            is MdnsAdvertisement.Advertised ->
+                            is MdnsAdvertisement.Advertised -> {
+                                if (published.isNew(advertisement.name)) named(policy.advertiser, advertisement.name)
                                 Publication.Send(CandidatePrivacy.Obfuscated(advertisement.name, foundation))
+                            }
                             is MdnsAdvertisement.Declined -> Publication.Withhold(advertisement.reason)
                         }
                     // Public by nature, but for the local address they were learned from.
@@ -1044,6 +1072,10 @@ public class NativePeerConnection(
      */
     private class PublishedFoundations {
         private val tokens = HashMap<Foundation, Foundation>()
+        private val names = HashSet<MdnsHostName>()
+
+        /** Whether [name] is published for the first time: an address keeps its name through every restart. */
+        fun isNew(name: MdnsHostName): Boolean = names.add(name)
 
         fun forCandidate(foundation: Foundation): Foundation =
             tokens.getOrPut(foundation) {

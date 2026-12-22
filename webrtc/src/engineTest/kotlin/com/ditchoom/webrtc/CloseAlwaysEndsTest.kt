@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.BufferWrapper
 import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
@@ -85,7 +86,10 @@ class CloseAlwaysEndsTest {
 
         private inner class Kept(
             private val real: PlatformBuffer,
-        ) : PlatformBuffer by real {
+        ) : PlatformBuffer by real,
+            BufferWrapper {
+            override fun wrapped(): PlatformBuffer = real
+
             override fun freeNativeMemory() {
                 if (refuses) {
                     asked++

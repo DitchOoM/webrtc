@@ -57,8 +57,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
   for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
 - **After a silence only what is missing is sent again.** A chunk goes again after three acknowledgements that bring news from behind it, once, and
-  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over, where it took 23,800.
-- **DTLS 1.2 needs the extended master secret** (RFC 7627), which every peer we test with names. One that does not is refused.
+  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over.
+- **DTLS 1.2 needs the extended master secret** (RFC 7627), which every peer we test with names. A peer that
+  speaks 1.2 without it is refused: the connection ends with `Failed(Dtls(HandshakeFailure))`.
 - **Firefox 162 connects.** It takes no candidate whose foundation is not made of letters, digits, `+` and `/` (RFC 8839 section 5.1), and says nothing. Ours had
   colons and dots in it, unless `HostNames.Published` was set.
 - **`a=tls-id` is written with the characters RFC 8842 allows.** It could have a dot in it, and a peer's with a slash was not taken. No peer we test with
@@ -145,6 +146,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`EndOfCandidates`** is told when a generation has all its candidates.
 - **At most 32 candidates** wait for a description; what is dropped is a `SessionDiagnostic.RemoteCandidateDiscarded`.
 - `close()` closes the connection also when its caller has been cancelled.
+- **A peer that did not answer the shutdown of the data channels hears DTLS's `close_notify`** when `gracefulShutdownTimeout` is over, and ends with
+  `Closed(Side.Peer)` at once.
 - **Diagnostics name their reasons in this library's words**: `NetworkRefusal` for a socket that could not be opened or a datagram that could
   not be sent. `NameUnresolved` reports a peer's `.local` name without an address, and why.
 - **A session that measures its path MTU** (`PathMtuPolicy.Discover`) forbids routers to cut its datagrams, so a probe that arrives has

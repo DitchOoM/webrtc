@@ -20,10 +20,15 @@ internal class TwoAgents(
     config: IceConfig = IceConfig(),
     /** Who begins as the controlling one. */
     aliceIs: IceRole = IceRole.Controlling,
+    bobIs: IceRole = aliceIs.opposite,
     private val arrives: (from: TransportAddress, to: TransportAddress) -> Boolean,
 ) {
     val alice = IceAgent(aliceIs, Random(1), config)
-    val bob = IceAgent(aliceIs.opposite, Random(2), config)
+    val bob = IceAgent(bobIs, Random(2), config)
+
+    /** What each message that arrives arrives after, besides [latency]: one more copy for each. */
+    var copies: (number: Int) -> List<Duration> = { listOf(Duration.ZERO) }
+    private var sent = 0
 
     /** Takes the checks that nominate off the wire. */
     var losesNominations = false
@@ -92,7 +97,11 @@ internal class TwoAgents(
             watches(output.fromBase, message, copy.slice())
             val nominates = message.attributes.any { it.type == IceAttributes.USE_CANDIDATE }
             if (!arrives(output.fromBase, output.to) || (losesNominations && nominates)) continue
-            wire += Underway(now + latency, if (agent === alice) bob else alice, output.fromBase, output.to, copy)
+            for (more in copies(sent++)) {
+                val at = now + latency + more
+                val place = wire.indexOfFirst { it.at > at }.let { if (it < 0) wire.size else it }
+                wire.add(place, Underway(at, if (agent === alice) bob else alice, output.fromBase, output.to, copy.slice()))
+            }
         }
     }
 

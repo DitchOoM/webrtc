@@ -36,7 +36,7 @@ class FirstPairTest {
     private fun agents(
         config: IceConfig = IceConfig(),
         aliceIs: IceRole = IceRole.Controlling,
-    ) = TwoAgents(10.milliseconds, config, aliceIs, ::apart).also {
+    ) = TwoAgents(10.milliseconds, config, aliceIs, arrives = ::apart).also {
         it.losesNominations = true
         two = it
     }

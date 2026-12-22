@@ -890,13 +890,6 @@ public final class com/ditchoom/webrtc/WebRtcSupport$Unavailable : com/ditchoom/
 public abstract interface class com/ditchoom/webrtc/WebRtcUnavailable {
 }
 
-public final class com/ditchoom/webrtc/WebRtcUnavailable$NoBlockingKeyAgreement : com/ditchoom/webrtc/WebRtcUnavailable {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcUnavailable$NoBlockingKeyAgreement;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class com/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport : com/ditchoom/webrtc/WebRtcUnavailable {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport;
 	public fun equals (Ljava/lang/Object;)Z

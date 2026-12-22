@@ -9,5 +9,5 @@ internal actual fun platformWebRtc(config: WebRtcConfig): Platform =
             browserPeerConnection(scope, config.lostPathPatience) { JsPeer(iceServers, config.candidates) }
         }
     } else {
-        Platform.HasNot(WebRtcUnavailable.NoBlockingKeyAgreement)
+        Platform.HasNot(WebRtcUnavailable.NoDatagramTransport)
     }

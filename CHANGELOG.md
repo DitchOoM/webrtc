@@ -45,7 +45,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **The peer is told this host's addresses as they are, unless you say otherwise** (`HostNames.ResolvedOnly`). `ownStack { hostNames =
   HostNames.Published }` tells names instead, as a browser does. Names the peer tells are looked up either way; no multicast socket is opened before
   one arrives, and one that is not found costs a diagnostic and no time.
-- **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there.
+- **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there, and says why it is not:
+  `WebRtcUnavailable.NoDatagramTransport`, as on WebAssembly. `NoBlockingKeyAgreement` is gone.
 - **Hosts with many addresses find each other sooner.** Every address is checked once before any is checked with a second one: with 24 on each
   side after 1.2 seconds, where it took 26.
 - **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and

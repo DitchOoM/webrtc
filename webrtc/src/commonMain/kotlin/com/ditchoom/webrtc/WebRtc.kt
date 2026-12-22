@@ -75,12 +75,9 @@ public sealed interface WebRtcSupport {
 /** Why a platform has no WebRTC. */
 public sealed interface WebRtcUnavailable {
     /**
-     * JavaScript outside a browser (Node). There is no `RTCPeerConnection`, and our own stack needs a key agreement that blocks, which its
-     * WebCrypto does not have.
+     * JavaScript (Node) and WebAssembly outside a browser. There is no `RTCPeerConnection`, and our own stack, which runs there, has no UDP sockets
+     * it can use.
      */
-    public data object NoBlockingKeyAgreement : WebRtcUnavailable
-
-    /** WebAssembly outside a browser. There is no `RTCPeerConnection`, and there are no UDP sockets for our own stack. */
     public data object NoDatagramTransport : WebRtcUnavailable
 }
 

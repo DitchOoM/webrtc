@@ -39,9 +39,9 @@ class PeerConnectionDelegationTest {
             if (support !is WebRtcSupport.Available) {
                 // Node: nothing to delegate to — and the platform must SAY so.
                 assertEquals(
-                    WebRtcSupport.Unavailable(WebRtcUnavailable.NoBlockingKeyAgreement),
+                    WebRtcSupport.Unavailable(WebRtcUnavailable.NoDatagramTransport),
                     support,
-                    "js outside a browser must report the missing blocking raw-ECDH premaster at config time",
+                    "js outside a browser says that there are no UDP sockets for our own stack",
                 )
                 return@promise
             }

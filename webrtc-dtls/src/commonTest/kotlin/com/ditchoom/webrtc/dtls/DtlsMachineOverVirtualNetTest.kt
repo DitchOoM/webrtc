@@ -9,10 +9,10 @@ import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.arrived
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
@@ -113,7 +113,7 @@ class DtlsMachineOverVirtualNetTest {
                 )
             val other = DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(4)))
             val hello = other.start(DtlsRole.Client, Nanos(0).toInstant()).records.single()
-            machine.onDatagram(peer, local, hello, Ecn.NotEct, Nanos(0))
+            machine.onDatagram(arrived(peer, local, hello), Nanos(0))
             // Both have begun: the server takes the hello, and to a client a hello is no answer to its own.
             when (role) {
                 DtlsRole.Server -> assertTrue(machine.state is DtlsState.Handshaking, "$role was ${machine.state}")
@@ -132,7 +132,7 @@ class DtlsMachineOverVirtualNetTest {
                     1200,
                 )
             closedFirst.close(Nanos(0))
-            closedFirst.onDatagram(peer, local, other.onTimeout(Nanos(2_000_000_000).toInstant()).records.single(), Ecn.NotEct, Nanos(0))
+            closedFirst.onDatagram(arrived(peer, local, other.onTimeout(Nanos(2_000_000_000).toInstant()).records.single()), Nanos(0))
             assertTrue(closedFirst.state is DtlsState.Closed, "$role was ${closedFirst.state}")
             closedFirst.release()
             other.close()

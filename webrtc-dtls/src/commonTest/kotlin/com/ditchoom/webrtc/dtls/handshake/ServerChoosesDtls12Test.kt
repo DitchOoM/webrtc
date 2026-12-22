@@ -171,13 +171,22 @@ class ServerChoosesDtls12Test {
     fun aPeerWithoutTheExtendedMasterSecretIsRefusedInBothRoles() {
         if (!engineCryptoAvailable()) return
         for (dtls13 in listOf(true, false)) {
-            val client = client(dtls13)
-            client.start(DtlsRole.Client, now)
-            val server = ScriptedPeer12(DtlsRole.Server, identity)
-            val rest = listOf(server.serverHello(extendedMasterSecret = false), server.certificate(), server.serverKeyExchange())
-            for (record in rest) assertEquals(emptyList(), client.onDatagram(record, now).records)
-            assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
-            client.close()
+            for (named in listOf(false, true)) {
+                val client = client(dtls13)
+                val server = ScriptedPeer12(DtlsRole.Server, identity)
+                server.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
+                val flight =
+                    listOf(
+                        server.serverHello(extendedMasterSecret = named),
+                        server.certificate(),
+                        server.serverKeyExchange(),
+                        server.certificateRequest(),
+                        server.serverHelloDone(),
+                    )
+                assertEquals(named, flight.flatMap { client.onDatagram(it, now).records }.isNotEmpty())
+                if (!named) assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
+                client.close()
+            }
 
             for (named in listOf(false, true)) {
                 val answering = client(dtls13)

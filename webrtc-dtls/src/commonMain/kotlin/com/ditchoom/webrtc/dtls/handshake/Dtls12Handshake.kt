@@ -788,10 +788,8 @@ internal class Dtls12Handshake(
      * The server wants to see that we get what it sends to our address: our hello again, the same but for the cookie. The first hello and the
      * request are not part of what the handshake proves (RFC 6347 section 4.2.1), so what is heard begins anew.
      *
-     * Anybody can send this, so [Trials] has a count of the answers there are for a while. One that says the same again gets none, and there is none
-     * to a request that comes for the second hello, or when a server has proven its whole first flight. Before that, a request that is not the
-     * server's makes us send a hello to a server that has begun already. Whoever can do that can send the hello as well. OpenSSL and Firefox go on
-     * with the first one then; Pion, werift, Chromium and WebKit end the handshake.
+     * [Trials] counts the answers there are for a while. A request that says the same again gets none, and neither does one that comes for the
+     * second hello or after the server has proven its first flight.
      */
     private fun onHelloVerifyRequest(
         at: Candidate12,

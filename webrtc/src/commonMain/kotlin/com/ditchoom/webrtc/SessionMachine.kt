@@ -54,6 +54,7 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpRole
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** What a [SessionMachine] tells the peer connection, on the loop. None of it may block. */
 internal interface SessionEvents : ChannelArrivals {
@@ -65,6 +66,9 @@ internal interface SessionEvents : ChannelArrivals {
     fun onGathered(ufrag: Ufrag)
 
     fun onDiagnostic(diagnostic: SessionDiagnostic)
+
+    /** The system has no way to the peer from the address in use, and the host has another one: a restart may help. */
+    fun onStranded()
 
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: ChannelsOnWire)
@@ -123,8 +127,10 @@ internal class SessionMachine(
     private sealed interface Farewell {
         data object NotYet : Farewell
 
-        /** The association is shutting down (RFC 4960 section 9.2). */
-        data object Association : Farewell
+        /** The association is shutting down (RFC 9260 section 9.2), for as long as it takes but not beyond [until]. */
+        class Association(
+            val until: Nanos,
+        ) : Farewell
 
         /** DTLS and the relays say goodbye; [flushed] when their words have left the machine. */
         class Transport(
@@ -265,13 +271,41 @@ internal class SessionMachine(
         derive()
     }
 
+    /** What the monitor told last of what a candidate can stand on; nothing without one. */
+    private var usable: List<LocalInterface> = emptyList()
+
     /**
      * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them.
+     * A restart that is under way did not know of those that come during it.
      */
-    fun wantsRestart(interfaces: List<LocalInterface>): Boolean =
-        verdict == Verdict.None &&
-            interfaces.any { it.isGatherable } &&
-            (ice.state is IceConnectionState.Failed || !ice.standsOn(interfaces))
+    fun wantsRestart(interfaces: List<LocalInterface>): Boolean {
+        val before = usable.map { it.address.ip }
+        usable = interfaces.filter { it.isGatherable }
+        val came = usable.filter { it.address.ip !in before }
+        return verdict == Verdict.None &&
+            usable.isNotEmpty() &&
+            (
+                ice.state is IceConnectionState.Failed ||
+                    !ice.standsOn(interfaces) ||
+                    (hasAssociation && ice.restartLacks(came))
+            )
+    }
+
+    private enum class Stranded { No, Told }
+
+    private var stranded = Stranded.No
+
+    /** Tells once, for as long as the pair in use has no way to the peer, that there is an address nothing of ours stands on. */
+    private fun watchWay() {
+        when {
+            !ice.isStranded -> stranded = Stranded.No
+            stranded == Stranded.Told -> Unit
+            usable.any { !ice.standsOn(listOf(it)) } -> {
+                stranded = Stranded.Told
+                events.onStranded()
+            }
+        }
+    }
 
     /**
      * A description asks for another association than there is. The one there is is closed as [begin] closes it, within the same time, and
@@ -282,7 +316,7 @@ internal class SessionMachine(
         now: Nanos,
     ) {
         slot.channels?.shutdown()
-        refusal = Refusal.Closing(reason, Nanos(now.raw + budget.inWholeNanoseconds))
+        refusal = Refusal.Closing(reason, Nanos(now.raw + config.gracefulShutdownTimeout.inWholeNanoseconds))
     }
 
     /** Takes the refusal one step on after a flush; when it must be looked at again. */
@@ -403,11 +437,12 @@ internal class SessionMachine(
     ): DatagramWake {
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
+        watchWay()
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
         derive()
         val over = endLost(now)
-        return if (sayGoodbye(now)) DatagramWake.at(now) else wake.earlier(refused).earlier(over)
+        return sayGoodbye(now).earlier(wake).earlier(refused).earlier(over)
     }
 
     /** How long a lost path may still come back. */
@@ -528,26 +563,27 @@ internal class SessionMachine(
 
     // ------------------------------------------------------------------------------------------------ ending
 
-    override val budget: Duration get() = config.gracefulShutdownTimeout
+    /** What the association may take, and after it what the relays may. Whoever closes waits for the first only ([tellOver]). */
+    override val budget: Duration get() = config.gracefulShutdownTimeout + RELAYS_RETURN
 
     override fun begin(now: Nanos) {
         slot.channels?.shutdown()
-        farewell = Farewell.Association
+        farewell = Farewell.Association(until = Nanos(now.raw + config.gracefulShutdownTimeout.inWholeNanoseconds))
     }
 
-    /** Takes the goodbye one step on after a flush; whether there is something to send at once. */
-    private fun sayGoodbye(now: Nanos): Boolean =
+    /** Takes the goodbye one step on after a flush; when the next one is due. The peer hears DTLS's also when it never answered the association's. */
+    private fun sayGoodbye(now: Nanos): DatagramWake =
         when (val f = farewell) {
-            Farewell.NotYet -> false
-            Farewell.Association -> {
-                val gone = !shuttingDown()
-                if (gone) {
+            Farewell.NotYet -> DatagramWake.Idle
+            is Farewell.Association ->
+                if (shuttingDown() && now.raw < f.until.raw) {
+                    DatagramWake.at(f.until)
+                } else {
                     slot.close(now)
                     gatherer.beginClose()
                     farewell = Farewell.Transport()
+                    DatagramWake.at(now)
                 }
-                gone
-            }
             is Farewell.Transport -> {
                 if (!f.flushed && !gatherer.isOver) {
                     loop.post(
@@ -558,7 +594,7 @@ internal class SessionMachine(
                     )
                 }
                 f.flushed = true
-                false
+                DatagramWake.Idle
             }
         }
 
@@ -615,5 +651,8 @@ internal class SessionMachine(
 
         /** IPv6, UDP and a DTLS 1.2 record: never too little. The data channels are not flushed without a pair, so it is not used. */
         val UNKNOWN_PATH = SctpPathShape(PathAddressFamily.Ipv6, PathOverheadBytes(40 + 8 + 37))
+
+        /** For a server to take a relay back, one repetition included. */
+        val RELAYS_RETURN = 2.seconds
     }
 }

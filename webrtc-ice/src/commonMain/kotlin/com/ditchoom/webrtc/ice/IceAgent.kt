@@ -248,6 +248,13 @@ public class IceAgent internal constructor(
         return if (newest.localCandidates.isEmpty()) newest.supply == LocalSupply.Open else newest.localCandidates.any { it.isLeft() }
     }
 
+    /** Whether a restart that has not found its pair yet has no end on one of [interfaces]. One that is still being gathered may get it. */
+    public fun restartLacks(interfaces: List<LocalInterface>): Boolean {
+        val newest = (proposal as? Proposal.Made)?.generation ?: current
+        if (newest.selected != null || newest.localCandidates.isEmpty()) return false
+        return interfaces.any { i -> newest.localCandidates.none { it.localSocket.ip == i.address.ip } }
+    }
+
     /**
      * The earliest instant the driver must call `handle(TimerFired)` — the min of the pacing tick, every
      * in-flight check's retransmit deadline, and the consent refresh/expiry. Null means no timer armed.
@@ -400,10 +407,18 @@ public class IceAgent internal constructor(
         if (check.refusal == SendRefusal.None) check.refusal = SendRefusal.AgainAt(now + peer.ta)
     }
 
-    /** A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. */
+    /**
+     * A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. The system may refuse that
+     * check as well, which is the next hint, so there is the initial RTO (RFC 8445 section 14.3) between any two.
+     */
     private fun onPathHint(now: Instant) {
-        val nominated = current.selection as? Selection.Nominated ?: return
-        if (nominated.consent.nextCheckAt > now) nominated.consent.nextCheckAt = now
+        val consent = (current.selection as? Selection.Nominated)?.consent ?: return
+        val soonest =
+            when (val last = consent.last) {
+                LastCheck.None -> now
+                is LastCheck.At -> maxOf(now, last.time + config.checkPolicy.rto)
+            }
+        if (consent.nextCheckAt > soonest) consent.nextCheckAt = soonest
     }
 
     /**
@@ -886,6 +901,7 @@ public class IceAgent internal constructor(
         val ceiling = maxOutstandingConsentChecks()
         while (outstanding.size >= ceiling) outstanding.remove(outstanding.keys.first())
         outstanding[txid] = now
+        nominated.consent.last = LastCheck.At(now)
         out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, txid, nominate = false, remote))
     }
 
@@ -2036,6 +2052,7 @@ public class IceAgent internal constructor(
         var lastResponseAt: Instant,
         /** When the next check goes out — paced independently of any still-outstanding one (§4.1). */
         var nextCheckAt: Instant,
+        var last: LastCheck = LastCheck.None,
         /** Transaction ids sent but not yet answered, and when; insertion-ordered, bounded by the revocation window. */
         val outstanding: LinkedHashMap<TransactionId, Instant> = LinkedHashMap(),
         /** Whether an answer is due before the clock itself asks for one. */
@@ -2043,6 +2060,15 @@ public class IceAgent internal constructor(
         /** The peer has answered on this pair when any other nomination would long have come. */
         var settled: Boolean = false,
     )
+
+    /** When the last check for consent went out. */
+    private sealed interface LastCheck {
+        data object None : LastCheck
+
+        class At(
+            val time: Instant,
+        ) : LastCheck
+    }
 
     private sealed interface Doubt {
         data object None : Doubt

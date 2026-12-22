@@ -88,6 +88,7 @@ internal class Dtls13Handshake(
     private val certificate: SelfSignedCertificate,
     private val trials: Trials = Trials(),
     private val numbers: ClearTextNumbers = ClearTextNumbers(),
+    private val rounds: Rounds = Rounds.CountedHere,
     private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
@@ -179,7 +180,7 @@ internal class Dtls13Handshake(
                     first,
                     ClearTextMessages(factory, parses = ::parses),
                     trials,
-                    { timer.allRepetitions },
+                    { trials.rounds },
                     repetitionsNeeded =
                         if (role ==
                             DtlsRole.Client
@@ -254,7 +255,7 @@ internal class Dtls13Handshake(
         if (items.isEmpty() || now < deadline) return step(emptyList(), emptyList())
         val out = items.map { emit(it) }
         timer.repeated(now)
-        trials.timerFired()
+        if (rounds == Rounds.CountedHere) trials.timerFired()
         return step(out, emptyList())
     }
 
@@ -729,6 +730,15 @@ internal class Dtls13Handshake(
         }
     }
 
+    /** The one suite we offer, the empty session id we sent, and no extension but [allowed] (RFC 8446 sections 4.1.3 and 4.1.4). */
+    private fun isAnswerToOurHello(
+        sh: ServerHello,
+        allowed: Set<ExtensionType>,
+    ): Boolean =
+        sh.cipherSuite.value == CipherSuiteId.TlsAes128GcmSha256.value &&
+            sh.sessionId.remaining() == 0 &&
+            sh.extensions.all { it.type in allowed }
+
     /** Keeps no view of [sh]. */
     private fun onRealServerHello(
         at: Candidate13,
@@ -738,17 +748,12 @@ internal class Dtls13Handshake(
     ): Reaction<Dtls13Step, Flight13> {
         val versionExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.SupportedVersions.value }
         if (versionExt == null || Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) {
-            // We offered DTLS 1.3 but the peer selected a lower version (checked BEFORE the cipher
-            // suite, so a genuine 1.2 ServerHello is diagnosed as a downgrade, not a cipher mismatch).
-            // RFC 8446 §4.1.3: a 1.3-capable server that negotiates down stamps its Random with the
-            // downgrade sentinel, so its presence means it was not our 1.3 offer that it got. It gets the
-            // offer again with our next flight, and if it stays at this, the handshake ends with that reason.
-            return unusable(
-                at,
-                if (carriesDowngradeSentinel(sh.random)) DtlsFailureReason.DowngradeDetected else DtlsFailureReason.HandshakeFailure,
-            )
+            // An answer in a lower version is for the handshake that speaks it ([EitherVersion]), and not our server's until that one has
+            // proven it. So it ends nothing here. A server that speaks 1.3 as well has got another offer than ours (RFC 8446 section 4.1.3).
+            val why = if (carriesDowngradeSentinel(sh.random)) DtlsFailureReason.DowngradeDetected else DtlsFailureReason.HandshakeFailure
+            return Reaction.Refused(why, RestsOn.AnotherHandshake)
         }
-        if (sh.cipherSuite.value != CipherSuiteId.TlsAes128GcmSha256.value) return unusable(at)
+        if (!isAnswerToOurHello(sh, Tls13Bodies.OFFERED_EXTENSIONS)) return unusable(at)
         val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value } ?: return unusable(at)
         val serverShare = Tls13Bodies.parseKeyShareServerHello(ksExt.body) ?: return unusable(at)
         if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
@@ -859,6 +864,7 @@ internal class Dtls13Handshake(
         if (step.retry == RetryAllowance.Used) return unusable(at) // a second HRR is illegal
         val versionExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.SupportedVersions.value } ?: return unusable(at)
         if (Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) return unusable(at)
+        if (!isAnswerToOurHello(sh, Tls13Bodies.OFFERED_EXTENSIONS + ExtensionType.Cookie)) return unusable(at)
         val ksExt = sh.extensions.firstOrNull { it.type.value == ExtensionType.KeyShare.value }
         val cookieExt = sh.extensions.firstOrNull { it.type == ExtensionType.Cookie }
         if (cookieExt != null && cookieExt.body.remaining() > MAX_COOKIE_BYTES) return unusable(at)

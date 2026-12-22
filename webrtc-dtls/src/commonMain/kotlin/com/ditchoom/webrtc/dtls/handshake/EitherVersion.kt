@@ -3,7 +3,6 @@
 package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.wire.ContentType
@@ -21,11 +20,12 @@ import kotlin.time.Instant
 
 /**
  * A client whose hello offers DTLS 1.3 and 1.2. The server chooses with its first message, which is in clear text, so anybody can have sent it.
- * The first answer in DTLS 1.2 therefore puts a DTLS 1.2 handshake beside the one in 1.3, and the one whose peer proves itself is the one. There
- * are never more than these two, and what the second does is taken from the same [Trials].
+ * An answer in DTLS 1.2 therefore puts a DTLS 1.2 handshake beside the one in 1.3 and ends nothing there, and the one whose peer proves itself is
+ * the one. There are never more than these two, they share one [Trials], and while there are two, what one of them cannot use ends neither.
  */
 internal class EitherVersion(
     private val dtls13: Dtls13Handshake,
+    private val trials: Trials,
     private val continueIn12: (Beginning.HelloForBoth) -> Dtls12Handshake,
 ) : DtlsHandshakeFsm {
     private sealed interface Going {
@@ -50,10 +50,6 @@ internal class EitherVersion(
                 is Going.Both -> listOf(dtls13, g.dtls12)
                 is Going.Settled -> listOf(g.on)
             }
-
-    /** Those with something to repeat. The first hello is one for both, so one of them repeats it. */
-    private val repeating: List<DtlsHandshakeFsm>
-        get() = all.filter { fsm -> going !is Going.Both || fsm !is Dtls12Handshake || fsm.hasSpoken }
 
     override fun start(now: Instant): DtlsStep = dtls13.start(now)
 
@@ -89,15 +85,10 @@ internal class EitherVersion(
                     return DtlsStep(records, done.applicationData, done.state)
                 }
                 DtlsHandshakeFsm.Standing.Over -> {
-                    // Both have refused it for the same reason, and no version is left (RFC 8446 section 4.1.3).
-                    val isDowngrade = (done.state as? DtlsState.Failed)?.reason == DtlsFailureReason.DowngradeDetected
-                    if (others.isEmpty() || isDowngrade) {
-                        others.forEach { it.close() }
-                        going = Going.Settled(fsm)
-                        return DtlsStep(records, done.applicationData, done.state)
-                    }
+                    if (others.isEmpty()) return DtlsStep(records, done.applicationData, done.state)
                     fsm.close()
                     going = Going.Settled(others.single())
+                    (others.single() as? Dtls12Handshake)?.firstHelloRepeatedBy = Dtls12Handshake.FirstHelloRepeatedBy.Us
                 }
             }
         }
@@ -118,7 +109,17 @@ internal class EitherVersion(
         val fragments = HandshakeFragment.decodeAll(record.fragment) ?: return false
         try {
             return fragments.any {
-                it.msgType == HandshakeType.HelloVerifyRequest || (it.msgType == HandshakeType.ServerHello && !choosesDtls13(it))
+                when (it.msgType) {
+                    HandshakeType.ServerHello -> !choosesDtls13(it)
+                    // In 1.3 none of these is ever in clear text, and in 1.2 one can overtake the hello.
+                    HandshakeType.HelloVerifyRequest,
+                    HandshakeType.Certificate,
+                    HandshakeType.ServerKeyExchange,
+                    HandshakeType.CertificateRequest,
+                    HandshakeType.ServerHelloDone,
+                    -> true
+                    else -> false
+                }
             }
         } finally {
             fragments.releaseDecodedViews()
@@ -138,10 +139,20 @@ internal class EitherVersion(
         }
     }
 
-    override fun onTimeout(now: Instant): DtlsStep =
-        each(repeating.filter { fsm -> fsm.nextDeadline(now)?.let { it <= now } == true }) { it.onTimeout(now) }
+    override fun onTimeout(now: Instant): DtlsStep {
+        val due = all.filter { fsm -> fsm.nextDeadline(now)?.let { it <= now } == true }
+        // A period is that of the first one there is: two timers are not twice the time.
+        val first = all.first { it.nextDeadline(now) != null || it === all.last() }
+        val isPeriodOver = first in due
+        if (isPeriodOver) trials.timerFired()
+        val repeated = each(due) { it.onTimeout(now) }
+        val dtls12 = all.last() as? Dtls12Handshake
+        if (!isPeriodOver || dtls12 == null) return repeated
+        val more = each(listOf(dtls12)) { dtls12.goOn(now) }
+        return DtlsStep(repeated.records + more.records, repeated.applicationData + more.applicationData, more.state)
+    }
 
-    override fun nextDeadline(now: Instant): Instant? = repeating.mapNotNull { it.nextDeadline(now) }.minOrNull()
+    override fun nextDeadline(now: Instant): Instant? = all.mapNotNull { it.nextDeadline(now) }.minOrNull()
 
     override fun sealApplicationData(
         applicationData: ReadBuffer,
@@ -163,8 +174,12 @@ internal class EitherVersion(
 
     override val hasOpenedKeys: Boolean get() = all.any { it.hasOpenedKeys }
 
-    /** Of two, the one in DTLS 1.2 was begun because the peer spoke it, so it knows better why there is no handshake. */
-    override val standing: DtlsHandshakeFsm.Standing get() = all.last().standing
+    /** Of two, the one that has heard anything from the server knows better why there is no handshake. */
+    override val standing: DtlsHandshakeFsm.Standing
+        get() {
+            val dtls12 = (going as? Going.Both)?.dtls12 ?: return all.single().standing
+            return if (dtls12.hasHeardTheServer || dtls12.lastRefusal is Refusal.Because) dtls12.standing else dtls13.standing
+        }
 
     override fun pathMeasured(roundTrip: Duration) {
         this.roundTrip = roundTrip

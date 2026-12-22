@@ -66,6 +66,9 @@ internal class VirtualIceNetwork(
     /** Decides which addresses cannot be opened. */
     var refuses: (TransportAddress) -> Boolean = { false }
 
+    /** Decides from which addresses the system knows no way, though it still has them. */
+    var strands: (TransportAddress) -> Boolean = { false }
+
     /** The ends open now. */
     val openEnds: Set<TransportAddress> get() = open.keys.toSet()
 
@@ -171,17 +174,20 @@ internal class VirtualIceNetwork(
         }
 
         override suspend fun park(until: DatagramWake) {
-            // What this loop sent is news for the others, who are woken to look when it arrives.
-            if (net.takenCount != announced) {
-                announced = net.takenCount
-                for (loop in loops) if (loop !== this) loop.wake()
-            }
+            announce()
             val wait = until.earlier(net.nextDelivery()).fold({ Long.MAX_VALUE }, { it.raw - now().raw })
             when {
                 wait <= 0 -> yield()
                 wait == Long.MAX_VALUE -> news.receive()
                 else -> waitFor(wait)
             }
+        }
+
+        /** What this loop sent is news for the others, who are woken to look when it arrives. */
+        private fun announce() {
+            if (net.takenCount == announced) return
+            announced = net.takenCount
+            for (loop in loops) if (loop !== this) loop.wake()
         }
 
         @OptIn(ExperimentalCoroutinesApi::class)
@@ -195,11 +201,14 @@ internal class VirtualIceNetwork(
             news.trySend(Unit)
         }
 
+        /** What it said last arrives as well. */
         override fun close() {
+            announce()
             loops -= this
         }
     }
 
+    private val noWay = RecordOutcome.Refused(DatagramRefusal.PeerRefusal.Unreachable.Host)
     private val groups = HashMap<PeerKey, MutableSet<PeerKey>>()
 
     /** Sends a datagram for [group] to every other member, as a network segment does; everything else as it is. */
@@ -251,6 +260,12 @@ internal class VirtualIceNetwork(
         private val local: TransportAddress,
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
+        override fun send(records: SendRecords): SendResult {
+            if (!strands(local)) return inner.send(records)
+            for (i in 0 until records.count) records.settle(i, noWay)
+            return SendResult.Took(records.count)
+        }
+
         override fun close(): LinkClosed {
             open.remove(local)
             return inner.close()

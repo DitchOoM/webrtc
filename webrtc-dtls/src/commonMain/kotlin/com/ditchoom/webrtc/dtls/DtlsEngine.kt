@@ -14,6 +14,7 @@ import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
 import com.ditchoom.webrtc.dtls.handshake.EitherVersion
 import com.ditchoom.webrtc.dtls.handshake.Refusal
+import com.ditchoom.webrtc.dtls.handshake.Rounds
 import com.ditchoom.webrtc.dtls.handshake.Trials
 import com.ditchoom.webrtc.dtls.handshake.lastRefusal
 import kotlin.random.Random
@@ -414,9 +415,11 @@ public class DtlsEngine private constructor(
         if (!config.enableDtls13) return newHandshake(useDtls13 = false, DtlsRole.Client)
         val trials = Trials()
         val numbers = ClearTextNumbers()
-        val dtls13 = Dtls13Handshake(config, DtlsRole.Client, certificate, trials, numbers) { expected }
+        val dtls13 = Dtls13Handshake(config, DtlsRole.Client, certificate, trials, numbers, Rounds.CountedAbove) { expected }
         val client =
-            EitherVersion(dtls13) { hello -> Dtls12Handshake(config, DtlsRole.Client, certificate, trials, hello, numbers) { expected } }
+            EitherVersion(dtls13, trials) { hello ->
+                Dtls12Handshake(config, DtlsRole.Client, certificate, trials, hello, numbers, Rounds.CountedAbove) { expected }
+            }
         (roundTrip as? PathRoundTrip.Measured)?.let { client.pathMeasured(it.time) }
         return client
     }

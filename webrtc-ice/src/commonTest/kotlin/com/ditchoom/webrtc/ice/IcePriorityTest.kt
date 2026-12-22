@@ -106,6 +106,19 @@ class IcePriorityTest {
         assertTrue(first > second, "first-gathered interface ranks highest")
     }
 
+    /** RFC 8839 section 5.1: 1 to 32 letters, digits, "+" and "/". Firefox 162 takes no other candidate, and says nothing. */
+    @Test
+    fun a_foundation_is_written_as_the_grammar_has_it() {
+        val allowed = Regex("[A-Za-z0-9+/]{1,32}")
+        val addresses = listOf("10.0.0.1", "2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff", "0.0.0.0")
+        val all =
+            CandidateType.entries.flatMap { type ->
+                addresses.flatMap { base -> (addresses + null).map { Foundation.of(type, base, it, IceTransport.Udp) } }
+            }
+        assertEquals(all.size, all.toSet().size, "each of its own")
+        for (foundation in all) assertTrue(allowed.matches(foundation.value), foundation.value)
+    }
+
     @Test
     fun foundations_are_equal_iff_type_base_and_server_match() {
         val a = Foundation.of(CandidateType.ServerReflexive, "10.0.0.1", serverIp = "203.0.113.2", transport = IceTransport.Udp)

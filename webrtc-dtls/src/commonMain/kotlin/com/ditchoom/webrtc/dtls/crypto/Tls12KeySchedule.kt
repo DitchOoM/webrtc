@@ -53,22 +53,13 @@ internal class Tls12KeySchedule(
     }
 
     /**
-     * The 48-byte master secret. With [sessionHash] non-null this is the RFC 7627 extended master secret
-     * (`PRF(pms, "extended master secret", session_hash)`), which WebRTC always negotiates; the legacy
-     * form (`PRF(pms, "master secret", client_random ‖ server_random)`) is kept for a peer that omits the
-     * extension.
+     * The 48-byte extended master secret, `PRF(pms, "extended master secret", session_hash)` (RFC 7627 section 4). The form without the
+     * session hash is not here: a peer that does not name the extension is refused.
      */
     fun masterSecret(
         premaster: ReadBuffer,
-        clientRandom: ReadBuffer,
-        serverRandom: ReadBuffer,
-        sessionHash: ReadBuffer?,
-    ): ReadBuffer =
-        if (sessionHash != null) {
-            prf(premaster, "extended master secret", sessionHash, MASTER_SECRET_BYTES)
-        } else {
-            withSeed(concat(clientRandom, serverRandom)) { prf(premaster, "master secret", it, MASTER_SECRET_BYTES) }
-        }
+        sessionHash: ReadBuffer,
+    ): ReadBuffer = prf(premaster, "extended master secret", sessionHash, MASTER_SECRET_BYTES)
 
     /**
      * The key block `PRF(master_secret, "key expansion", server_random ‖ client_random)`, sized to

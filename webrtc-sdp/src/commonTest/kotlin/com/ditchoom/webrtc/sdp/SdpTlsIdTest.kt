@@ -39,8 +39,10 @@ class SdpTlsIdTest {
 
     @Test
     fun theGrammarIsTheConstructionInvariant() {
-        // RFC 8842 §5.3: tls-id-value = 20*(token-char). Exactly 20 is legal; 19 is not.
+        // RFC 8842 §5.3: tls-id-value = 20*255(tls-id-char).
         assertEquals(20, TlsId.MIN_LENGTH)
+        assertEquals(255, TlsId("a".repeat(255)).value.length)
+        assertFailsWith<IllegalArgumentException> { TlsId("a".repeat(256)) }
         assertEquals(wellFormed, TlsId(wellFormed).value)
         assertFailsWith<IllegalArgumentException> { TlsId(wellFormed.substring(1)) }
         assertFailsWith<IllegalArgumentException> { TlsId("has a space in it 12345") }
@@ -54,10 +56,8 @@ class SdpTlsIdTest {
         assertNull(TlsId.fromValue("tooshort"), "shorter than 20")
         assertNull(TlsId.fromValue("has a space in it 12345"), "space is not a token-char")
         assertNull(TlsId.fromValue("colons:are:not:token:chars"), "':' is not a token-char")
-        assertNull(TlsId.fromValue("slashes/are/not/token/chars"), "'/' is not a token-char")
-        // …and the whole of RFC 4566's token-char set really is accepted, not just the alphanumerics.
-        val everyShapeOfTokenChar = "!#\$%&'*+-.^_`{|}~ABCyz09"
-        assertEquals(everyShapeOfTokenChar, TlsId.fromValue(everyShapeOfTokenChar)?.value)
+        // The whole alphabet, and what older versions of this library wrote.
+        for (id in listOf("+/-_ABCyz09ABCyz09ABCyz09", "with.dots.up.to.version.0.35")) assertEquals(id, TlsId.fromValue(id)?.value)
     }
 
     @Test
@@ -65,6 +65,7 @@ class SdpTlsIdTest {
         val id = TlsId.random(Random(7))
         assertTrue(id.value.length >= TlsId.MIN_LENGTH)
         assertEquals(id, TlsId.fromValue(id.value), "a generated id survives its own parser")
+        repeat(200) { assertTrue(Regex("[A-Za-z0-9+/\\-_]{20,255}").matches(TlsId.random(Random(it)).value)) }
         // Directive #2: entropy is a seam, so the same seed replays the same id — and a different draw
         // from the same generator does not repeat it (144 bits over a 64-symbol alphabet).
         assertEquals(id, TlsId.random(Random(7)))

@@ -210,7 +210,8 @@ internal class ServerHello(
                 if (off + 3 > n) return@use null
                 val suite = CipherSuiteId(body.u16(off))
                 off += 2
-                off += 1 // compression method
+                if (body.u8(off) != 0) return@use null // compression: we offer none
+                off += 1
                 val exts = taken.addAll(Extension.decodeList(body, off, n)) ?: return@use null
                 taken.keep()
                 ServerHello(version, random, sid.first, suite, exts)

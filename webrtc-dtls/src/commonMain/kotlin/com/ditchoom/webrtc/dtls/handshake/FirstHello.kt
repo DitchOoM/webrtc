@@ -69,6 +69,17 @@ internal class HelloForDtls12(
     companion object {
         val CIPHER_SUITE = CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256
 
+        /** Of a hello that offers DTLS 1.2, with the two that name groups and signatures. */
+        val EXTENSIONS =
+            setOf(
+                ExtensionType.SupportedGroups,
+                ExtensionType.SignatureAlgorithms,
+                ExtensionType.EcPointFormats,
+                ExtensionType.ExtendedMasterSecret,
+                ExtensionType.RenegotiationInfo,
+                ExtensionType.UseSrtp,
+            )
+
         /** The DTLS-SRTP profiles we negotiate, most preferred first. */
         val SRTP_PROFILES = listOf(SrtpProtectionProfile.AeadAes128Gcm.value, SrtpProtectionProfile.Aes128CmHmacSha1_80.value)
 

@@ -66,8 +66,7 @@ class DtlsOpensslDifferentialJvmTest {
             for (dtls13 in listOf(true, false)) {
                 for (group in if (dtls13) listOf("X25519:P-256", "P-256") else listOf("P-256")) {
                     for (asksForACookie in listOf(false, true)) {
-                        val what = "1.3 offered: $dtls13, $group, cookie: $asksForACookie"
-                        ourClientMeets(cert, key, dtls13, group, asksForACookie, what)
+                        ourClientMeets(cert, key, Meeting(dtls13, "-dtls1_2", group, asksForACookie, SecondHello.None))
                     }
                 }
             }
@@ -76,22 +75,93 @@ class DtlsOpensslDifferentialJvmTest {
         }
     }
 
+    /** DTLS 1.3. With P-256 alone the server asks for another share than the one we send first. It has no `-listen` in this version. */
+    @Test
+    fun our_client_completes_a_dtls13_handshake_with_openssl_s_server() {
+        if (!opensslHas("-dtls1_3")) return println("[skip] this openssl has no DTLS 1.3: not run")
+        withCertificate { cert, key ->
+            for (group in listOf("X25519:P-256", "P-256")) {
+                ourClientMeets(cert, key, Meeting(dtls13 = true, "-dtls1_3", group, asksForACookie = false, SecondHello.None))
+            }
+        }
+    }
+
+    /**
+     * Somebody else asks for a cookie when the server has begun already. The hello that this brings about reaches the server in the middle of its
+     * flight, and it goes on with the first one.
+     */
+    @Test
+    fun a_second_hello_does_not_disturb_openssl_s_server() {
+        if (!opensslAvailable()) return println("[skip] openssl not on PATH: not run")
+        withCertificate { cert, key ->
+            for (version in listOf("-dtls1_2", "-dtls1_3").filter(::opensslHas)) {
+                ourClientMeets(
+                    cert,
+                    key,
+                    Meeting(dtls13 = true, version, "X25519:P-256", asksForACookie = false, SecondHello.AfterTheServerHasBegun),
+                )
+            }
+        }
+    }
+
+    private enum class SecondHello { None, AfterTheServerHasBegun }
+
+    private data class Meeting(
+        val dtls13: Boolean,
+        val version: String,
+        val group: String,
+        val asksForACookie: Boolean,
+        val secondHello: SecondHello,
+    )
+
+    private fun opensslHas(option: String): Boolean =
+        opensslAvailable() &&
+            ProcessBuilder("openssl", "s_server", "-help")
+                .redirectErrorStream(true)
+                .start()
+                .inputStream
+                .bufferedReader()
+                .readText()
+                .lineSequence()
+                .any { it.trim().startsWith("$option ") }
+
+    /** A HelloVerifyRequest with a cookie of three bytes, in a record with a high number. */
+    private fun requestForACookie(): ReadBuffer {
+        val body = byteArrayOf(-2, -1, 3, 7, 7, 7)
+        val message = byteArrayOf(3, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 6) + body
+        return toBuffer(byteArrayOf(22, -2, -3, 0, 0, 0, 0, 0, 0, 1, 0, 0, message.size.toByte()) + message)
+    }
+
+    private fun withCertificate(use: (File, File) -> Unit) {
+        val work =
+            File.createTempFile("dtls-openssl", "").apply {
+                delete()
+                mkdirs()
+            }
+        try {
+            val cert = File(work, "server-cert.pem")
+            val key = File(work, "server-key.pem")
+            generateEcdsaCert(cert, key)
+            use(cert, key)
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
     private fun ourClientMeets(
         cert: File,
         key: File,
-        dtls13: Boolean,
-        group: String,
-        asksForACookie: Boolean,
-        what: String,
+        meeting: Meeting,
     ) {
+        val what = "$meeting"
         val port = DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val command =
-            listOf("openssl", "s_server", "-dtls1_2", "-4", "-accept", "127.0.0.1:$port", "-cert", cert.path, "-key", key.path) +
-                listOf("-Verify", "1", "-groups", group) + if (asksForACookie) listOf("-listen") else emptyList()
+            listOf("openssl", "s_server", meeting.version, "-4", "-accept", "127.0.0.1:$port", "-cert", cert.path, "-key", key.path) +
+                listOf("-Verify", "1", "-groups", meeting.group) + if (meeting.asksForACookie) listOf("-listen") else emptyList()
         val proc = ProcessBuilder(command).redirectErrorStream(true).start()
         val said = ConcurrentLinkedQueue<String>()
         Thread { runCatching { proc.inputStream.bufferedReader().forEachLine { said.add(it) } } }.apply { isDaemon = true }.start()
-        val client = DtlsEngine(DtlsConfig(bufferFactory = factory, enableDtls13 = dtls13))
+        val client = DtlsEngine(DtlsConfig(bufferFactory = factory, enableDtls13 = meeting.dtls13))
         val t0 = System.nanoTime()
 
         fun now(): Instant = Instant.fromEpochSeconds(0) + (System.nanoTime() - t0).nanoseconds
@@ -106,7 +176,14 @@ class DtlsOpensslDifferentialJvmTest {
                 val end = System.nanoTime() + HANDSHAKE_TIMEOUT_NANOS
                 while (state !is DtlsState.Established && System.nanoTime() < end) {
                     val inbound = runCatching { receive(socket) }.getOrNull()
-                    if (inbound != null) datagrams++
+                    if (inbound != null) {
+                        datagrams++
+                        if (datagrams == 1 && meeting.secondHello == SecondHello.AfterTheServerHasBegun) {
+                            val second = client.onDatagram(requestForACookie(), now()).records
+                            assertEquals(1, second.size, "$what: our client answers it")
+                            sendAll(socket, second, peer)
+                        }
+                    }
                     val due = client.nextDeadline(now())?.let { it <= now() } == true
                     val step =
                         when {
@@ -118,7 +195,17 @@ class DtlsOpensslDifferentialJvmTest {
                     state = step.state
                 }
                 val established = assertIs<DtlsState.Established>(state, "$what, $datagrams datagrams: $said")
-                assertEquals(DtlsVersion.Dtls12, established.negotiatedVersion, what)
+                assertEquals(
+                    if (meeting.version ==
+                        "-dtls1_3"
+                    ) {
+                        DtlsVersion.Dtls13
+                    } else {
+                        DtlsVersion.Dtls12
+                    },
+                    established.negotiatedVersion,
+                    what,
+                )
                 assertEquals(sha256FingerprintOf(cert), established.peerFingerprint.sha256Hex, what)
                 val line = "to-openssl-$port"
                 sendAll(socket, client.send(toBuffer("$line\n".toByteArray(), line.length + 1), now()).records, peer)

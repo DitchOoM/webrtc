@@ -42,10 +42,6 @@ internal class RetransmitTimer {
     var repetitions: Int = 0
         private set
 
-    /** How often anything was sent again. */
-    var allRepetitions: Int = 0
-        private set
-
     /** A new flight went out. */
     fun sent(now: Instant) {
         repetitions = 0
@@ -56,7 +52,6 @@ internal class RetransmitTimer {
     /** The same flight went out again. */
     fun repeated(now: Instant) {
         repetitions++
-        allRepetitions++
         flight = Flight.Repeated
         interval = minOf(interval * 2, LONGEST)
         deadline = now + interval

@@ -23,6 +23,8 @@ import com.ditchoom.webrtc.dtls.engineCryptoAvailable
 import com.ditchoom.webrtc.dtls.wire.CipherSuiteId
 import com.ditchoom.webrtc.dtls.wire.ClientHello
 import com.ditchoom.webrtc.dtls.wire.DtlsRecord
+import com.ditchoom.webrtc.dtls.wire.Extension
+import com.ditchoom.webrtc.dtls.wire.ExtensionType
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
@@ -164,6 +166,38 @@ class ServerChoosesDtls12Test {
         }
     }
 
+    /** RFC 7627 sections 5.2 and 5.3. The other derivation is not in the code, so there is nothing to go on with. */
+    @Test
+    fun aPeerWithoutTheExtendedMasterSecretIsRefusedInBothRoles() {
+        if (!engineCryptoAvailable()) return
+        for (dtls13 in listOf(true, false)) {
+            for (named in listOf(false, true)) {
+                val client = client(dtls13)
+                val server = ScriptedPeer12(DtlsRole.Server, identity)
+                server.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
+                val flight =
+                    listOf(
+                        server.serverHello(extendedMasterSecret = named),
+                        server.certificate(),
+                        server.serverKeyExchange(),
+                        server.certificateRequest(),
+                        server.serverHelloDone(),
+                    )
+                assertEquals(named, flight.flatMap { client.onDatagram(it, now).records }.isNotEmpty())
+                if (!named) assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
+                client.close()
+            }
+
+            for (named in listOf(false, true)) {
+                val answering = client(dtls13)
+                answering.start(DtlsRole.Server, now)
+                val hello = ScriptedPeer12(DtlsRole.Client, identity).clientHello(extendedMasterSecret = named)
+                assertEquals(named, answering.onDatagram(hello, now).records.isNotEmpty())
+                answering.close()
+            }
+        }
+    }
+
     /** Clear text is anybody's. What the same request says again gets nothing, and different ones are paid for. */
     @Test
     fun aFloodOfRequestsGetsAHandfulOfHellos() {
@@ -239,7 +273,7 @@ class ServerChoosesDtls12Test {
             )
         val server = ScriptedPeer13(DtlsRole.Server, identity)
         server.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
-        val again = client.onDatagram(server.helloRetryRequest(cookie(40)), now).records.single()
+        val again = client.onDatagram(server.helloRetryRequest(Extension(ExtensionType.Cookie, cookie(40))), now).records.single()
         val point = server.receiveClientHello(again)
         client.onDatagram(server.serverHello(), now)
         server.deriveFrom(point)

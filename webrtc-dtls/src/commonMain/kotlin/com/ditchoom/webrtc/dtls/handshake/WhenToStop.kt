@@ -13,17 +13,28 @@ internal class Trials {
     private var trials = TRIALS
     private var operations = KEY_OPERATIONS
 
+    private var cookieAnswers = COOKIE_ANSWERS
+
+    /** For a hello with a server's cookie. It costs no key, so there is a count of its own, and it takes nothing from the proof of the peer. */
+    fun takeCookieAnswer(): Boolean = (cookieAnswers > 0).also { if (it) cookieAnswers-- }
+
     /** How often our timer has fired: the clock of what is said here. */
     var rounds = 0
         private set
 
     fun timerFired() {
         rounds++
+        cookieAnswers = minOf(cookieAnswers + 1, COOKIE_ANSWERS)
         trials = minOf(trials + TRIALS_BACK, TRIALS)
         operations = minOf(operations + OPERATIONS_BACK, KEY_OPERATIONS)
     }
 
     fun takeOne(): Boolean = (trials > 0).also { if (it) trials-- }
+
+    /** Nothing was done with it. */
+    fun giveOneBack() {
+        trials++
+    }
 
     fun hasOperations(count: Int): Boolean = operations >= count
 
@@ -34,6 +45,9 @@ internal class Trials {
         const val TRIALS_BACK = 4
         const val KEY_OPERATIONS = 24
         const val OPERATIONS_BACK = 2
+
+        /** At once; one comes back each time our timer fires. */
+        const val COOKIE_ANSWERS = 6
 
         /** What the most expensive answer to a ClientHello takes: a pair, an agreement, a signature. */
         const val OPERATIONS_OF_AN_ANSWER = 3
@@ -56,6 +70,9 @@ internal enum class RestsOn {
 
     /** It does not go with what came before it, which may be what was damaged. */
     WhatCameBefore,
+
+    /** It is for another handshake with the same peer ([EitherVersion]), and says nothing about this one. */
+    AnotherHandshake,
 }
 
 /**
@@ -84,3 +101,6 @@ internal class RefusedOnce(
             said.last.at - said.first.at >= RetransmitTimer.FIRST &&
             ownRepetitions - this.ownRepetitions >= repetitionsNeeded
 }
+
+/** Who tells [Trials] that a period is over: the only handshake with a peer, or what holds two of them, which are one client. */
+internal enum class Rounds { CountedHere, CountedAbove }

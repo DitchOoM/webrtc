@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 internal const val ALICE = "10.0.0.1"
 internal const val BOB = "10.0.0.2"
@@ -100,12 +102,22 @@ internal class TwoPeers(
     }
 }
 
+/** This, after [SdpGrammar] has had nothing against it. */
+internal fun Description.inTheGrammar(): Description =
+    also {
+        if (it.sdp.isNotEmpty()) assertEquals(emptyList(), SdpGrammar.faultsOf(it.sdp), it.sdp)
+    }
+
+internal fun IceTrickle.inTheGrammar(): IceTrickle =
+    also { if (it is IceTrickle.Candidate) assertNull(SdpGrammar.candidateFault(it.line), it.line) }
+
 /** Hears the [candidates] of the other side that arrive. One that comes after this connection is over is late, as on any signalling channel. */
 internal suspend fun PeerConnection.hearAll(
     candidates: ReceiveChannel<IceTrickle>,
     arrives: (IceTrickle) -> Boolean = { true },
 ) {
     for (candidate in candidates) {
+        candidate.inTheGrammar()
         if (!arrives(candidate)) continue
         try {
             addIceCandidate(candidate)
@@ -120,7 +132,7 @@ internal suspend fun DataChannel.openId(): StreamId = (state.first { it is DataC
 
 /** Makes an offer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): String {
-    val offer = createOffer().sdp
+    val offer = createOffer().inTheGrammar().sdp
     setLocalDescription(SdpType.Offer, offer)
     to.setRemoteDescription(SdpType.Offer, offer)
     return offer
@@ -128,7 +140,7 @@ internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): Str
 
 /** Makes an answer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.answerTo(to: NativePeerConnection): String {
-    val answer = createAnswer().sdp
+    val answer = createAnswer().inTheGrammar().sdp
     setLocalDescription(SdpType.Answer, answer)
     to.setRemoteDescription(SdpType.Answer, answer)
     return answer

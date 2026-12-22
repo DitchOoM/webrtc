@@ -59,11 +59,23 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
   chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
   for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
+- **After a silence only what is missing is sent again.** A chunk goes again after three acknowledgements that bring news from behind it, once, and
+  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over.
+- **DTLS 1.2 needs the extended master secret** (RFC 7627), which every peer we test with names. A peer that
+  speaks 1.2 without it is refused: the connection ends with `Failed(Dtls(HandshakeFailure))`.
+- **Firefox 162 connects.** It takes no candidate whose foundation is not made of letters, digits, `+` and `/` (RFC 8839 section 5.1), and says nothing. Ours had
+  colons and dots in it, unless `HostNames.Published` was set.
+- **`a=tls-id` is written with the characters RFC 8842 allows.** It could have a dot in it, and a peer's with a slash was not taken. No peer we test with
+  minds the dot.
 - **A phone without any network asks for restarts less and less.** `IceRestartPolicy.OnLostPath` asked again at once whenever a restart found no
   address, 2,670 times in 27 seconds on a phone, each time with an offer to signal. It now asks after 1, 2, 4 seconds and so on up to 30, for as long as
   `lostPathPatience`, and two requests are never closer than half a second.
 - **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
   when Wi-Fi was back, so the connection returned half a minute later.
+- **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when
+  a new address comes while the last one is still under way, and when the system had no way to the peer from the address in use, nothing came from there for two
+  seconds, and the host has another one. Both are hints: they make a restart earlier and end nothing.
+- **A consent check that the system refuses is repeated after half a second, not at once.**
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
   timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
 - **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No
@@ -141,6 +153,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`EndOfCandidates`** is told when a generation has all its candidates.
 - **At most 32 candidates** wait for a description; what is dropped is a `SessionDiagnostic.RemoteCandidateDiscarded`.
 - `close()` closes the connection also when its caller has been cancelled.
+- **A peer that did not answer the shutdown of the data channels hears DTLS's `close_notify`** when `gracefulShutdownTimeout` is over, and ends with
+  `Closed(Side.Peer)` at once.
 - **Diagnostics name their reasons in this library's words**: `NetworkRefusal` for a socket that could not be opened or a datagram that could
   not be sent. `NameUnresolved` reports a peer's `.local` name without an address, and why.
 - **A session that measures its path MTU** (`PathMtuPolicy.Discover`) forbids routers to cut its datagrams, so a probe that arrives has

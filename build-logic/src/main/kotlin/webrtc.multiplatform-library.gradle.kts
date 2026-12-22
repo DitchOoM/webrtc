@@ -75,6 +75,10 @@ val androidNamespace = "com.ditchoom." + name.replace('-', '.')
 // Lock the published public ABI so additive minors are proven non-breaking by `apiCheck`. Validate
 // the JVM dump only: it is host-independent and the common public surface is wholly contained in it,
 // whereas klib validation diverges between partial-target dev hosts and CI runners.
+//
+// The klib dumps must be on before the beta. They are to be made and checked on macOS only: this build configures the Apple targets nowhere
+// else, so a dump made on Linux replaces them instead of keeping them. What is missing is a socket release on a repository the Mac can
+// resolve every target from, Linux included.
 apiValidation {
     klib {
         enabled = false

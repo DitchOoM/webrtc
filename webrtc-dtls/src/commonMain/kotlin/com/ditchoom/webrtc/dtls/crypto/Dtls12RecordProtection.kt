@@ -65,13 +65,13 @@ internal class Dtls12RecordProtection private constructor(
         return fragment
     }
 
+    private val replay = ReplayWindow()
+
     /**
      * Decrypts a wire [fragment]; returns the plaintext, or null if the fragment is too short or the tag
      * fails to verify — a decrypt failure is a dropped record in DTLS (RFC 6347), never a fatal fault at
      * this layer.
      */
-    private val replay = ReplayWindow()
-
     fun open(
         fragment: ReadBuffer,
         epoch: Int,

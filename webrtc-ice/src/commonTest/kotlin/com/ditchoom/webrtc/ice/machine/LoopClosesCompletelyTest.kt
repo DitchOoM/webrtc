@@ -13,6 +13,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.InternalIceApi
 import com.ditchoom.webrtc.ice.LoopCommand
@@ -123,7 +124,13 @@ class LoopClosesCompletelyTest {
             }
         loop.post(
             LoopCommand { host, _ ->
-                host.add(at.toPeerKey(), ThrowingLink((port.open(at) as EndOpened.Opened).link, Step.LinkClose in steps))
+                host.add(
+                    at.toPeerKey(),
+                    ThrowingLink(
+                        (port.open(at, EndFragmentation.Allowed) as EndOpened.Opened).link,
+                        Step.LinkClose in steps,
+                    ),
+                )
             },
         )
         testScheduler.runCurrent()

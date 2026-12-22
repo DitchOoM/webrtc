@@ -28,6 +28,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A send says what became of the message**: `SendFailedException.fate` is `NotSent` or `NotAcknowledged`, also in the middle of a
   shutdown.
 - `close()` closes the connection also when its caller has been cancelled.
+- **Diagnostics name their reasons in this library's words**: `NetworkRefusal` for a socket that could not be opened or a datagram that could
+  not be sent. `NameUnresolved` reports a peer's `.local` name without an address, and why.
+- **A session that measures its path MTU** (`PathMtuPolicy.Discover`) forbids routers to cut its datagrams, so a probe that arrives has
+  arrived whole. Without measuring, the default, nothing changes.
 - **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
   description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`).
 - What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.

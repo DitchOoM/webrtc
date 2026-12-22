@@ -224,6 +224,14 @@ public final class com/ditchoom/webrtc/ice/Driven {
 	public final fun getMachine ()Lcom/ditchoom/io/datagram/DatagramMachine;
 }
 
+public final class com/ditchoom/webrtc/ice/EndFragmentation : java/lang/Enum {
+	public static final field Allowed Lcom/ditchoom/webrtc/ice/EndFragmentation;
+	public static final field Forbidden Lcom/ditchoom/webrtc/ice/EndFragmentation;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/EndFragmentation;
+	public static fun values ()[Lcom/ditchoom/webrtc/ice/EndFragmentation;
+}
+
 public abstract interface class com/ditchoom/webrtc/ice/EndOpened {
 }
 
@@ -694,7 +702,7 @@ public final class com/ditchoom/webrtc/ice/IceFailureReason$NoLocalCandidates : 
 }
 
 public final class com/ditchoom/webrtc/ice/IceGatherer : com/ditchoom/io/datagram/DatagramMachine {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/LoopNetwork;Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/GatheringSink;)V
+	public fun <init> (Lcom/ditchoom/webrtc/ice/LoopNetwork;Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/GatheringSink;Lcom/ditchoom/webrtc/ice/EndFragmentation;)V
 	public final fun beginClose ()V
 	public final fun closeHosts-K7UplKY (Lcom/ditchoom/io/datagram/DatagramHost;J)V
 	public final fun gather-c3ju1qE (Lcom/ditchoom/webrtc/ice/GatherPlan;ILcom/ditchoom/io/datagram/DatagramHost;)V
@@ -1254,7 +1262,7 @@ public abstract interface class com/ditchoom/webrtc/ice/LoopNetwork {
 	public abstract fun close ()V
 	public fun getContext ()Lkotlin/coroutines/CoroutineContext;
 	public abstract fun now-KZdvzcA ()J
-	public abstract fun open (Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/EndOpened;
+	public abstract fun open (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/EndFragmentation;)Lcom/ditchoom/webrtc/ice/EndOpened;
 	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/EndOpened;
 	public abstract fun park-pF5pTh0 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun wake ()V

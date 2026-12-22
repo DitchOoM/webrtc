@@ -48,8 +48,14 @@ public interface LoopNetwork {
     /** The network's clock: the only one a session has. */
     public fun now(): Nanos
 
-    /** Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. */
-    public fun open(at: TransportAddress): EndOpened
+    /**
+     * Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. [fragmentation] holds for
+     * everything the end sends.
+     */
+    public fun open(
+        at: TransportAddress,
+        fragmentation: EndFragmentation,
+    ): EndOpened
 
     /**
      * Opens an end on [port] that receives what is sent to [group] as well as what is sent to it, and shares the port with other
@@ -68,6 +74,19 @@ public interface LoopNetwork {
 
     /** The loop has ended and its links are closed. */
     public fun close()
+}
+
+/** Whether a router may cut what an end sends, and the receiver put it together again. */
+@InternalIceApi
+public enum class EndFragmentation {
+    /** As the system does by itself. A datagram larger than the way takes still arrives, in pieces, where nothing filters them. */
+    Allowed,
+
+    /**
+     * It is refused or lost instead. Whoever measures the way by what arrives needs this (RFC 8899 section 3): a probe that arrives in
+     * pieces says that the way takes a size it does not take.
+     */
+    Forbidden,
 }
 
 /** What [LoopNetwork.open] did. */

@@ -73,6 +73,7 @@ public class IceGatherer(
     private val ice: IceMachine,
     private val factory: BufferFactory,
     private val sink: GatheringSink,
+    private val fragmentation: EndFragmentation,
 ) : DatagramMachine {
     /** Passes everything to [next]; what lets a layer below ICE come and go while the ones around it stay. */
     private class Step(
@@ -277,7 +278,7 @@ public class IceGatherer(
         address: TransportAddress,
         host: DatagramHost,
     ): TransportAddress? =
-        when (val opened = network.open(address)) {
+        when (val opened = network.open(address, fragmentation)) {
             is EndOpened.Opened -> {
                 host.add(opened.local.toPeerKey(), opened.link)
                 opened.local

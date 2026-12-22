@@ -15,6 +15,7 @@ import com.ditchoom.io.datagram.RoomWake
 import com.ditchoom.io.datagram.SendWait
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.udp.DatagramEngine
+import com.ditchoom.udp.Fragmentation
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.LinkSpec
 import com.ditchoom.udp.Opened
@@ -102,7 +103,7 @@ class UdpIceNetworkTest {
             lateinit var loop: LoopNetwork
             val rig = rig { loop.wake() }
             loop = rig.loop
-            assertIs<EndOpened.Opened>(loop.open(loopback))
+            assertIs<EndOpened.Opened>(loop.open(loopback, EndFragmentation.Allowed))
             repeat(3) { loop.park(DatagramWake.Idle) }
             assertEquals(3, rig.poller.ended)
             loop.close()
@@ -151,9 +152,9 @@ class UdpIceNetworkTest {
         check {
             lateinit var send: () -> Unit
             val rig = rig { send() }
-            val server = (rig.loop.open(loopback) as EndOpened.Opened)
+            val server = (rig.loop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened)
             val clientLoop = UdpIceNetwork(factory).enter()
-            val clientEnd = clientLoop.open(loopback) as EndOpened.Opened
+            val clientEnd = clientLoop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened
             val client = StunClientMachine(clientEnd.local.toPeerKey())
             val clientHost = DatagramHost(client, factory)
             clientHost.add(clientEnd.local.toPeerKey(), clientEnd.link)
@@ -229,11 +230,31 @@ class UdpIceNetworkTest {
         }
     }
 
+    /** The real engine opens both kinds; that it sets the bit is its own test's business. */
+    @Test
+    fun anEndIsOpenedWithTheFragmentationItIsAskedFor() =
+        check {
+            val asked = ArrayList<Fragmentation>()
+            val real = udpEngine(factory)
+            val rig =
+                rig(
+                    object : DatagramEngine {
+                        override fun open(spec: LinkSpec): Opened {
+                            asked += spec.fragmentation
+                            return real.open(spec)
+                        }
+                    },
+                )
+            for (kind in EndFragmentation.entries) assertIs<EndOpened.Opened>(rig.loop.open(loopback, kind))
+            assertEquals(listOf(Fragmentation.Allowed, Fragmentation.DontFragment), asked)
+            rig.loop.close()
+        }
+
     @Test
     fun aLinkWithoutRoomIsWaitedOnUntilItHasSome() =
         check {
             val rig = rig(engineOf { Dressed(it, roomWake = RoomWake.Signalled, sendWait = SendWait.SocketFull) })
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback))
+            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
             rig.loop.park(DatagramWake.Idle) // the socket underneath has room, and nothing to read
             assertEquals(1, rig.poller.ended)
             rig.loop.close()
@@ -244,7 +265,7 @@ class UdpIceNetworkTest {
         check {
             val news = LoopWake()
             val rig = rig(engineOf { Dressed(it, waits = LinkWaits.Callbacks(news)) }) { news.fire() }
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback))
+            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
             rig.loop.park(DatagramWake.Idle)
             assertEquals(1, rig.poller.ended)
             rig.loop.close()
@@ -255,7 +276,7 @@ class UdpIceNetworkTest {
         check {
             val opened = ArrayList<Dressed>()
             val rig = rig(engineOf { link -> Dressed(link, waits = LinkWaits.Completions).also { opened += it } })
-            assertEquals(DatagramRefusal.Unsupported, assertIs<EndOpened.Refused>(rig.loop.open(loopback)).why)
+            assertEquals(DatagramRefusal.Unsupported, assertIs<EndOpened.Refused>(rig.loop.open(loopback, EndFragmentation.Allowed)).why)
             assertEquals(1, opened.single().closes)
             rig.loop.close()
         }
@@ -264,9 +285,12 @@ class UdpIceNetworkTest {
     fun aTakenPortIsRefusedWithItsReasonAndTheLoopGoesOn() =
         check {
             val rig = rig()
-            val first = rig.loop.open(loopback) as EndOpened.Opened
-            assertEquals(DatagramRefusal.Address.InUse, assertIs<EndOpened.Refused>(rig.loop.open(first.local)).why)
-            assertIs<EndOpened.Opened>(rig.loop.open(loopback))
+            val first = rig.loop.open(loopback, EndFragmentation.Allowed) as EndOpened.Opened
+            assertEquals(
+                DatagramRefusal.Address.InUse,
+                assertIs<EndOpened.Refused>(rig.loop.open(first.local, EndFragmentation.Allowed)).why,
+            )
+            assertIs<EndOpened.Opened>(rig.loop.open(loopback, EndFragmentation.Allowed))
             rig.loop.close()
         }
 
@@ -275,7 +299,10 @@ class UdpIceNetworkTest {
         check {
             val rig = rig()
             val elsewhere = TransportAddress(IpAddress.V4(0xC0000201u), 0u) // 192.0.2.1, documentation only (RFC 5737)
-            assertEquals(DatagramRefusal.Address.Unavailable, assertIs<EndOpened.Refused>(rig.loop.open(elsewhere)).why)
+            assertEquals(
+                DatagramRefusal.Address.Unavailable,
+                assertIs<EndOpened.Refused>(rig.loop.open(elsewhere, EndFragmentation.Allowed)).why,
+            )
             rig.loop.close()
         }
 
@@ -290,7 +317,10 @@ class UdpIceNetworkTest {
                     TimeSource.Monotonic,
                 )
             val loop = network.enter()
-            assertEquals(DatagramRefusal.Descriptors.Process, assertIs<EndOpened.Refused>(loop.open(loopback)).why)
+            assertEquals(
+                DatagramRefusal.Descriptors.Process,
+                assertIs<EndOpened.Refused>(loop.open(loopback, EndFragmentation.Allowed)).why,
+            )
             loop.wake()
             loop.park(DatagramWake.Idle)
             loop.close()

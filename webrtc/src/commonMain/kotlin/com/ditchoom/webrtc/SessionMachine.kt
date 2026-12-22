@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringRound
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -40,6 +41,7 @@ import com.ditchoom.webrtc.ice.ridesOneOf
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
+import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
@@ -147,7 +149,7 @@ internal class SessionMachine(
 
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER)
-    private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this)
+    private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var association = Association.NotUp
@@ -159,6 +161,13 @@ internal class SessionMachine(
     val agent: IceMachine get() = ice
 
     val gathering: IceGatherer get() = gatherer
+
+    /** Only an association that measures its path keeps to what it has measured; one that assumes a size needs the routers' help. */
+    private fun fragmentation(): EndFragmentation =
+        when (config.sctpConfig.pathMtu) {
+            PathMtuPolicy.Fixed -> EndFragmentation.Allowed
+            is PathMtuPolicy.Discover -> EndFragmentation.Forbidden
+        }
 
     /** Why the data channels are over, asked by them while they end. */
     private fun end(): ConnectionEnd {

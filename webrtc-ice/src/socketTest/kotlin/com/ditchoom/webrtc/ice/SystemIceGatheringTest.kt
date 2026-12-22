@@ -45,7 +45,7 @@ class SystemIceGatheringTest {
     fun thePlansEndsOpenOnThisHost() {
         val loop = UdpIceNetwork().enter()
         for (host in plan().hosts) {
-            val opened = assertIs<EndOpened.Opened>(loop.open(host), "$host")
+            val opened = assertIs<EndOpened.Opened>(loop.open(host, EndFragmentation.Allowed), "$host")
             assertEquals(host.ip, opened.local.ip)
             assertTrue(opened.local.port.toInt() != 0)
             opened.link.close()

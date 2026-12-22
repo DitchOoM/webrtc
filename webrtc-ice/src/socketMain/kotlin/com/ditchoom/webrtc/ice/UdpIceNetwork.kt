@@ -83,10 +83,13 @@ private class UdpLoop(
 
     override fun now(): Nanos = origin.asNanos()
 
-    override fun open(at: TransportAddress): EndOpened {
+    override fun open(
+        at: TransportAddress,
+        fragmentation: EndFragmentation,
+    ): EndOpened {
         val opened =
             try {
-                engine.open(specOf(at))
+                engine.open(specOf(at, fragmentation))
             } catch (
                 // An engine answers with a refusal. What it throws instead is still about this address and not about the session.
                 @Suppress("SwallowedException") e: UnsupportedOperationException,
@@ -109,16 +112,22 @@ private class UdpLoop(
         }
     }
 
-    private fun specOf(at: TransportAddress) =
-        LinkSpec(
-            local = at.toPeerKey(),
-            peering = Peering.AnyPeer,
-            binding = NetworkBinding.DefaultRoute,
-            share = PortShare.Alone,
-            buffers = SocketBufferSizes.PlatformDefault,
-            batching = UdpBatching.Newest,
-            fragmentation = Fragmentation.Allowed,
-        )
+    private fun specOf(
+        at: TransportAddress,
+        fragmentation: EndFragmentation,
+    ) = LinkSpec(
+        local = at.toPeerKey(),
+        peering = Peering.AnyPeer,
+        binding = NetworkBinding.DefaultRoute,
+        share = PortShare.Alone,
+        buffers = SocketBufferSizes.PlatformDefault,
+        batching = UdpBatching.Newest,
+        fragmentation =
+            when (fragmentation) {
+                EndFragmentation.Allowed -> Fragmentation.Allowed
+                EndFragmentation.Forbidden -> Fragmentation.DontFragment
+            },
+    )
 
     private fun watch(link: DatagramLink): Watched =
         when (val waits = link.waits) {
@@ -181,7 +190,10 @@ private class NoSockets(
 
     override fun now(): Nanos = origin.asNanos()
 
-    override fun open(at: TransportAddress): EndOpened = EndOpened.Refused(why)
+    override fun open(
+        at: TransportAddress,
+        fragmentation: EndFragmentation,
+    ): EndOpened = EndOpened.Refused(why)
 
     override fun openGroup(
         group: IpAddress,

@@ -3,6 +3,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceFailureReason
@@ -95,7 +96,7 @@ class RealUdpLoopbackTest {
     fun a_taken_port_is_a_notice_with_its_reason_and_the_session_ends() =
         check { scope ->
             val holder = UdpIceNetwork(factory).enter()
-            val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0)))
+            val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0), EndFragmentation.Allowed))
             val pc = session(scope, held.local)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
 

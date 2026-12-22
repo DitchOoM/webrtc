@@ -15,6 +15,7 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
@@ -65,7 +66,7 @@ internal class VirtualIceNetwork(
         val loop = enter()
         val driven = driveDatagrams(scope, loop, factory) { Driven(machine) }
         for (end in ends) {
-            val opened = loop.open(end) as EndOpened.Opened
+            val opened = loop.open(end, EndFragmentation.Allowed) as EndOpened.Opened
             driven.post(LoopCommand { host, _ -> host.add(end.toPeerKey(), opened.link) })
         }
         return driven
@@ -99,7 +100,11 @@ internal class VirtualIceNetwork(
             return now
         }
 
-        override fun open(at: TransportAddress): EndOpened {
+        /** Nothing cuts a datagram on this net; a [NarrowRoute] in front of it does. */
+        override fun open(
+            at: TransportAddress,
+            fragmentation: EndFragmentation,
+        ): EndOpened {
             now()
             if (refuses(at)) return EndOpened.Refused(DatagramRefusal.Address.Unavailable)
             val local = if (at.port.toInt() == 0) TransportAddress(at.ip, (nextPort++).toUShort()) else at
@@ -116,7 +121,7 @@ internal class VirtualIceNetwork(
             port: UShort,
         ): EndOpened {
             if (ip == NoHost || refusesGroups(ip) || ip.family != group.family) return EndOpened.Refused(DatagramRefusal.Unsupported)
-            val opened = open(TransportAddress(ip, port))
+            val opened = open(TransportAddress(ip, port), EndFragmentation.Allowed)
             if (opened !is EndOpened.Opened) return opened
             val at = TransportAddress(group, port).toPeerKey()
             val members = groups.getOrPut(at) { LinkedHashSet() }

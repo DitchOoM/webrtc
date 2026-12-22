@@ -14,6 +14,7 @@ import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopNetwork
@@ -64,8 +65,11 @@ internal class ImpairedIceNetwork(
             return now
         }
 
-        override fun open(at: TransportAddress): EndOpened =
-            when (val opened = inner.open(at)) {
+        override fun open(
+            at: TransportAddress,
+            fragmentation: EndFragmentation,
+        ): EndOpened =
+            when (val opened = inner.open(at, fragmentation)) {
                 is EndOpened.Opened -> EndOpened.Opened(opened.local, ImpairedEnd(opened.link).also { links += it })
                 is EndOpened.Refused -> opened
             }

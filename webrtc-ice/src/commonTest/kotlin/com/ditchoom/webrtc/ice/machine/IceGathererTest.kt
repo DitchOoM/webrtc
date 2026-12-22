@@ -11,6 +11,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
+import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.GatheredCandidate
@@ -82,7 +83,7 @@ class IceGathererTest {
         val upper = PayloadPeer(local, remote)
         val ice = IceMachine(IceAgent(role, Random(seed), IceConfig(bufferFactory = factory)), upper, local, remote)
         private val port = network.enter()
-        val gatherer = IceGatherer(port, ice, factory, this)
+        val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed)
         val loop: DatagramLoop =
             driveDatagrams(scope, port, factory) {
                 Driven(
@@ -426,7 +427,14 @@ class IceGathererTest {
                         },
                     )
                 }
-            loop.post(LoopCommand { host, _ -> host.add(v4(1, 4000).toPeerKey(), (port.open(v4(1, 4000)) as EndOpened.Opened).link) })
+            loop.post(
+                LoopCommand {
+                    host,
+                    _,
+                    ->
+                    host.add(v4(1, 4000).toPeerKey(), (port.open(v4(1, 4000), EndFragmentation.Allowed) as EndOpened.Opened).link)
+                },
+            )
             loop.post(LoopCommand { _, _ -> error("broken") })
             loop.join()
             assertEquals(listOf("failed broken", "released"), heard)

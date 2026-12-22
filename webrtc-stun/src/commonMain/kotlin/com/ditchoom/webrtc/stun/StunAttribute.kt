@@ -12,7 +12,6 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.utf8Size
 
 /**
  * One STUN attribute as a **type + zero-copy value view** (RFC 8489 §14). The TLV framing (2-byte
@@ -168,7 +167,7 @@ public class RawAttribute internal constructor(
             text: String,
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
-            val bytes = factory.allocate(text.utf8Size().bytes, ByteOrder.BIG_ENDIAN)
+            val bytes = factory.allocate(Utf8.Lenient.size(text).bytes, ByteOrder.BIG_ENDIAN)
             bytes.writeText(text, Utf8.Lenient)
             bytes.resetForRead()
             return ofScratch(type, bytes, factory)
@@ -201,7 +200,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
             val reason = error.reason
-            val body = factory.allocate((ADDR_HEADER_BYTES + reason.utf8Size()).bytes, ByteOrder.BIG_ENDIAN)
+            val body = factory.allocate((ADDR_HEADER_BYTES + Utf8.Lenient.size(reason)).bytes, ByteOrder.BIG_ENDIAN)
             body.writeShort(0) // 2 reserved bytes
             body.writeByte((error.code / ERROR_CLASS_DIVISOR).toByte()) // class (3..6)
             body.writeByte((error.code % ERROR_CLASS_DIVISOR).toByte()) // number (0..99)

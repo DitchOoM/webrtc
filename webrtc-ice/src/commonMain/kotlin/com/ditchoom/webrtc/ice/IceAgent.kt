@@ -6,7 +6,6 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.utf8Size
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.ice.IceAttributes.asPriority
 import com.ditchoom.webrtc.ice.IceAttributes.asTieBreaker
@@ -1118,7 +1117,7 @@ public class IceAgent(
         // `ice-char` (RFC 8445 §5.3, ASCII) in every implementation, so the bound only ever
         // over-allocated, and this buffer comes from the injected factory — on a pooled one, a
         // three-times-oversized request can take a larger chunk class for the whole call.
-        val buffer = config.bufferFactory.allocate(maxOf(1, text.utf8Size()), ByteOrder.BIG_ENDIAN)
+        val buffer = config.bufferFactory.allocate(maxOf(1, Utf8.Lenient.size(text)), ByteOrder.BIG_ENDIAN)
         buffer.writeText(text, Utf8.Lenient)
         buffer.resetForRead()
         try {

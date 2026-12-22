@@ -17,7 +17,6 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
-import com.ditchoom.buffer.utf8Size
 
 /**
  * A DCEP (Data Channel Establishment Protocol, RFC 8832) control message — the payload of an SCTP DATA
@@ -191,7 +190,7 @@ public sealed interface DataChannelMessage {
             factory: BufferFactory,
         ): ReadBuffer {
             if (text.isEmpty()) return ReadBuffer.EMPTY_BUFFER
-            val scratch = factory.allocate(text.utf8Size().bytes, ByteOrder.BIG_ENDIAN)
+            val scratch = factory.allocate(Utf8.Lenient.size(text).bytes, ByteOrder.BIG_ENDIAN)
             scratch.writeText(text, Utf8.Lenient)
             scratch.resetForRead()
             return scratch

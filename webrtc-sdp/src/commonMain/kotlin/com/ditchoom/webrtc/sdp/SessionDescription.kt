@@ -9,7 +9,6 @@ import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.readText
-import com.ditchoom.buffer.utf8Size
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.sdp.SdpParseResult.Reject
 import com.ditchoom.webrtc.sdp.SdpParseResult.Success
@@ -111,7 +110,7 @@ public class SessionDescription internal constructor(
      */
     public fun encode(factory: BufferFactory = BufferFactory.Default): PlatformBuffer {
         val text = toText()
-        val dest = factory.allocate(text.utf8Size().bytes, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate(Utf8.Lenient.size(text).bytes, ByteOrder.BIG_ENDIAN)
         dest.writeText(text, Utf8.Lenient)
         dest.resetForRead()
         return dest

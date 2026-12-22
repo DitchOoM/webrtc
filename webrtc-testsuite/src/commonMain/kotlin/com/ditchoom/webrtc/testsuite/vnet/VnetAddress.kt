@@ -9,7 +9,6 @@ import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.flow.ExperimentalDatagramApi
 import com.ditchoom.buffer.flow.SocketAddress
-import com.ditchoom.buffer.utf8Size
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -63,7 +62,7 @@ internal fun vnetAddress(
  * `encodeToByteArray`, so a camelCase method name hides the type from it.
  */
 internal fun utf8Buffer(text: String): PlatformBuffer {
-    val buffer = BufferFactory.Default.allocate(maxOf(1, text.utf8Size()), ByteOrder.BIG_ENDIAN)
+    val buffer = BufferFactory.Default.allocate(maxOf(1, Utf8.Lenient.size(text)), ByteOrder.BIG_ENDIAN)
     buffer.writeText(text, Utf8.Lenient)
     buffer.resetForRead()
     return buffer

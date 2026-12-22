@@ -68,6 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -145,6 +146,11 @@ public class NativePeerConnection(
     private sealed interface Certificate {
         /** Made when the first description is written, because its fingerprint is in it. */
         data object NotMade : Certificate
+
+        /** Being made since [makeCertificate]. */
+        class Coming(
+            val key: CompletableDeferred<Result<DtlsCertificate>>,
+        ) : Certificate
 
         class AtHand(
             val identity: Identity,
@@ -603,17 +609,34 @@ public class NativePeerConnection(
                     }
             }
 
-    private fun identity(): Identity =
+    /**
+     * Makes the certificate now, off the caller's thread and beside whatever the application does until it wants the first description. Call at
+     * most once, before anything else.
+     */
+    internal fun makeCertificate() {
+        val coming = Certificate.Coming(CompletableDeferred())
+        certificate = coming
+        // It runs also when the scope ends first: then [close] waits for the key and frees it.
+        scope.launch(network.setup, CoroutineStart.ATOMIC) { coming.key.complete(runCatching { dtls.newCertificate() }) }
+    }
+
+    private suspend fun identity(): Identity =
         when (val c = certificate) {
-            Certificate.NotMade -> {
-                val key = dtls.newCertificate()
-                val identity = Identity(Fingerprint("sha-256", key.fingerprint.sdpValue), TlsId.fresh())
-                certificate = Certificate.AtHand(identity, key)
-                identity
+            Certificate.NotMade -> have(dtls.newCertificate())
+            is Certificate.Coming -> {
+                val key = c.key.await()
+                if (key.isFailure) certificate = Certificate.NotMade // the next description tries again
+                have(key.getOrThrow())
             }
             is Certificate.AtHand -> c.identity
             is Certificate.WithTheSession -> c.identity
         }
+
+    private fun have(key: DtlsCertificate): Identity {
+        val identity = Identity(Fingerprint("sha-256", key.fingerprint.sdpValue), TlsId.fresh())
+        certificate = Certificate.AtHand(identity, key)
+        return identity
+    }
 
     /** What an offer written now announces, whether it has begun or not. */
     private fun offered(): IceGeneration {
@@ -725,7 +748,7 @@ public class NativePeerConnection(
 
     override suspend fun createAnswer(): Description.Answer = negotiate { writeAnswer() }
 
-    private fun writeOffer(): Description.Offer {
+    private suspend fun writeOffer(): Description.Offer {
         checkState(Side.Here, SdpType.Offer)
         // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
         val sdp = jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
@@ -733,7 +756,7 @@ public class NativePeerConnection(
         return Description.Offer(sdp)
     }
 
-    private fun writeAnswer(): Description.Answer {
+    private suspend fun writeAnswer(): Description.Answer {
         checkState(Side.Here, SdpType.Answer)
         val params =
             when (val p = proposal) {
@@ -1370,7 +1393,13 @@ public class NativePeerConnection(
                         is Announced.Restart -> current.session.wire.end()
                     }
                 }
-                step { (certificate as? Certificate.AtHand)?.key?.close() }
+                step {
+                    when (val c = certificate) {
+                        Certificate.NotMade, is Certificate.WithTheSession -> Unit
+                        is Certificate.Coming -> c.key.await().onSuccess { it.close() }
+                        is Certificate.AtHand -> c.key.close()
+                    }
+                }
                 certificate = Certificate.NotMade
                 over(ConnectionEnd.Closed(Side.Here))
             }
@@ -1468,7 +1497,7 @@ public class NativePeerConnection(
         }
     }
 
-    private fun localParams(
+    private suspend fun localParams(
         generation: IceGeneration,
         setup: SetupRole,
     ): DataChannelParameters =

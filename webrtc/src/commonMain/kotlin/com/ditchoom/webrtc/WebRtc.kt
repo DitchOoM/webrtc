@@ -36,7 +36,8 @@ public class WebRtc internal constructor(
     private val scope = scope + life
 
     /**
-     * A new connection. It does nothing until it is asked for a description or a channel.
+     * A new connection. Its certificate, which every description needs, is made in the background from now on; it does nothing else until it is
+     * asked for a description or a channel. One that is not used after all is closed like any other.
      *
      * @param iceServers in place of the configured ones, for TURN credentials that are made anew for each connection.
      * @throws WebRtcException when this has been closed, or the browser does not take the [iceServers].

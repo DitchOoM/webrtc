@@ -74,6 +74,7 @@ internal class OwnStack(
                 limit = limit,
             )
         names.belongTo(session)
+        session.makeCertificate()
         // A session has a loop of its own only from its first description on, and before that it ends with the scope as well.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {

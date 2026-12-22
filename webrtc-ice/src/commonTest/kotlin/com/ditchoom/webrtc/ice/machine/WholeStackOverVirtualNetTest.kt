@@ -11,6 +11,7 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost

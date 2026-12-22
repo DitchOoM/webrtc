@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.testsuite.harness
 
-import com.ditchoom.webrtc.testsuite.vnet.ImpairmentConfig
+import com.ditchoom.datagramsim.PlacedImpairment
 import kotlin.time.Duration
 
 /**
@@ -24,8 +24,13 @@ public data class NetworkImpairment(
         require(minDelay <= maxDelay) { "minDelay ($minDelay) must not exceed maxDelay ($maxDelay)" }
     }
 
-    internal fun toConfig(): ImpairmentConfig =
-        ImpairmentConfig(loss = loss, duplicate = duplicate, minDelay = minDelay, maxDelay = maxDelay)
+    internal fun toPlaced(): PlacedImpairment =
+        PlacedImpairment(
+            loss = loss,
+            duplicate = duplicate,
+            minDelayNanos = minDelay.inWholeNanoseconds,
+            maxDelayNanos = maxDelay.inWholeNanoseconds,
+        )
 
     public companion object {
         /**

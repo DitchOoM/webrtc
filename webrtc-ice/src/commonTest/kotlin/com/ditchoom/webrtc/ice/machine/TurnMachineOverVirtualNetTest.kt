@@ -7,6 +7,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
@@ -290,6 +291,24 @@ class TurnMachineOverVirtualNetTest {
         assertTrue(w.allocated, "state ${w.turn.state}")
         assertEquals(1, w.server.live)
         assertTrue(w.server.refreshes >= 1)
+    }
+
+    @Test
+    fun aRealmThatChangedUnderALiveAllocationIsAnsweredByDerivingTheKeyAgain() {
+        val w = world()
+        w.turn.allocate()
+        assertTrue(w.run { w.allocated })
+        assertEquals(0, w.server.refreshes)
+        w.server.rotateRealm("turn.rotated")
+        w.runFor(1_500_000)
+        assertEquals(1, w.server.realmRotations)
+        assertTrue(w.server.staleRealmChallenges >= 1, "a request signed under the old realm was refused: ${w.server.staleRealmChallenges}")
+        assertTrue(w.allocated, "state ${w.turn.state}")
+        assertEquals(1, w.server.live)
+        assertTrue(
+            w.server.refreshes >= 2,
+            "refreshes were granted after the rotation, which needs a key of the new realm: ${w.server.refreshes}",
+        )
     }
 
     @Test

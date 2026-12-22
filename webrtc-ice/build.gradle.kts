@@ -239,8 +239,6 @@ kotlin {
                 "SystemNetworkMonitor",
                 "IceDataPath",
                 "TurnAllocation",
-                "TurnMaintenance",
-                "TurnPermissionRefusal",
             )
         commonMain { kotlin.exclude(notYetPorted.map { "**/$it.kt" }) }
         for (name in listOf(

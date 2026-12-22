@@ -1,0 +1,849 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, ExperimentalTime::class)
+
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
+import com.ditchoom.buffer.writeUShort
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PayloadLimit
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.stun.EntropyRandom
+import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.RawAttribute
+import com.ditchoom.webrtc.stun.Stun
+import com.ditchoom.webrtc.stun.StunAttributeType
+import com.ditchoom.webrtc.stun.StunClass
+import com.ditchoom.webrtc.stun.StunDecodeResult
+import com.ditchoom.webrtc.stun.StunErrorCode
+import com.ditchoom.webrtc.stun.StunMessage
+import com.ditchoom.webrtc.stun.StunMessageBuilder
+import com.ditchoom.webrtc.stun.StunMethod
+import com.ditchoom.webrtc.stun.StunRetransmitPolicy
+import com.ditchoom.webrtc.stun.StunTransaction
+import com.ditchoom.webrtc.stun.StunTransactionEvent
+import com.ditchoom.webrtc.stun.StunTransactionOutput
+import com.ditchoom.webrtc.stun.TURN_FAMILY_IPV6
+import com.ditchoom.webrtc.stun.TransactionId
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.asErrorCode
+import com.ditchoom.webrtc.stun.asLifetimeSeconds
+import com.ditchoom.webrtc.stun.asText
+import com.ditchoom.webrtc.stun.asXorMappedAddress
+import com.ditchoom.webrtc.stun.longTermCredentialKey
+import com.ditchoom.webrtc.stun.ofChannelNumber
+import com.ditchoom.webrtc.stun.ofLifetime
+import com.ditchoom.webrtc.stun.ofRequestedAddressFamily
+import com.ditchoom.webrtc.stun.ofRequestedTransport
+import com.ditchoom.webrtc.stun.toInstant
+import com.ditchoom.webrtc.stun.toNanos
+import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.ExperimentalTime
+
+/** Why a TURN allocation is not there. */
+public sealed interface TurnFailure {
+    /** The server answered the Allocate with [error] (after the long-term credential exchange). */
+    public class Rejected(
+        public val error: StunErrorCode,
+    ) : TurnFailure
+
+    /** Nothing answered the Allocate after every retransmission. */
+    public data object NoResponse : TurnFailure
+
+    /** An answer that is not a TURN answer: no relayed address, or a challenge that cannot be used. */
+    public data object MalformedResponse : TurnFailure
+
+    /** A Refresh the server answered with an error: the allocation is gone (RFC 8656 section 8). */
+    public class Gone(
+        public val error: StunErrorCode,
+    ) : TurnFailure
+
+    /** The local end the allocation used is gone. */
+    public data object LinkLost : TurnFailure
+}
+
+/** Where a [TurnMachine] stands. */
+public sealed interface TurnState {
+    /** [TurnMachine.allocate] was not called yet. */
+    public data object Idle : TurnState
+
+    /** The Allocate exchange is in flight. */
+    public data object Allocating : TurnState
+
+    /** [relayed] is ours until the lifetime runs out unrefreshed. */
+    public class Allocated(
+        public val relayed: TransportAddress,
+    ) : TurnState
+
+    /** Deallocated on purpose (Refresh with LIFETIME 0). */
+    public data object Released : TurnState
+
+    public class Failed(
+        public val why: TurnFailure,
+    ) : TurnState
+}
+
+/** Whether the machine moves a peer onto a channel (RFC 8656 section 12) once its permission exists. */
+public sealed interface TurnChannels {
+    /** Always Send and Data indications. */
+    public data object Off : TurnChannels
+
+    /** Bind a channel per peer once its permission is installed; ChannelData (4 bytes of header) from then on. */
+    public data object Bind : TurnChannels
+}
+
+/**
+ * A TURN client (RFC 8656) as a layer over a [DatagramMachine]: allocate, refresh, permissions and channels over UDP, with the
+ * long-term credential, and **the relayed address as one more local end of the machine above** ([upper]).
+ *
+ * Below this layer: the end [local], which talks to the TURN [server]. Above it: the ends the host carries (passed through
+ * untouched) and the relayed end, named by the key [relayedKey] once [state] is [TurnState.Allocated]. A datagram [upper] puts
+ * from the relayed end to a peer leaves as a Send indication or ChannelData towards the server; Data indications and ChannelData
+ * from the server reach [upper] as datagrams from the peer on the relayed end. The relay is a route like any other: the machine
+ * keeps its own [PathEpoch] for it, which moves each time a new allocation appears.
+ *
+ * A put to a peer without a permission is **not now** ([Put.Full]): the machine asks for the permission, and the layer above
+ * keeps its datagram and writes it again at the next flush. Everything on the server's clock is kept on the machine's: Refresh
+ * and permission and channel re-installation follow [maintenance], and an unanswered round comes back sooner.
+ *
+ * Signals are hints: a refusal the network reports for the server only brings nothing forward and ends nothing; only the
+ * server's own answer (a refused Refresh) or a lost local end removes the allocation.
+ */
+public class TurnMachine(
+    private val upper: DatagramMachine,
+    private val local: PeerKey,
+    private val server: PeerKey,
+    private val username: String,
+    private val password: String,
+    private val factory: BufferFactory,
+    private val random: Random = EntropyRandom(),
+    private val maintenance: TurnMaintenance = TurnMaintenance.Renewing(),
+    private val channels: TurnChannels = TurnChannels.Bind,
+    private val policy: StunRetransmitPolicy = StunRetransmitPolicy(),
+) : DatagramMachine {
+    /** Where the allocation stands. */
+    public var state: TurnState = TurnState.Idle
+        private set
+
+    /** The key of the relayed end once allocated; [PeerKey.Unknown] before. */
+    public var relayedKey: PeerKey = PeerKey.Unknown
+        private set
+
+    /** CreatePermission and ChannelBind requests the server answered with an error, oldest first. */
+    public val refusals: List<TurnPermissionRefusal> get() = refused
+
+    private sealed interface Want {
+        data object Nothing : Want
+
+        data object Allocate : Want
+
+        data object Release : Want
+    }
+
+    private sealed interface Credential {
+        data object Unchallenged : Credential
+
+        class Challenged(
+            val realm: String,
+            val nonce: String,
+            val key: ReadBuffer,
+        ) : Credential
+    }
+
+    private sealed interface Kind {
+        data object Allocate : Kind
+
+        class Refresh(
+            val seconds: Int,
+        ) : Kind
+
+        class Permit(
+            val peers: List<PeerKey>,
+        ) : Kind
+
+        class Bind(
+            val peer: PeerKey,
+            val number: Int,
+        ) : Kind
+    }
+
+    private class Request(
+        val kind: Kind,
+        val attempt: Int,
+        val tx: StunTransaction,
+    ) {
+        var started = false
+    }
+
+    private sealed interface Permission {
+        data object None : Permission
+
+        /** Asked at [retryAfter] machine time unless answered. */
+        class Asked(
+            val retryAfter: Long,
+        ) : Permission
+
+        data object Installed : Permission
+
+        class Refused(
+            val retryAfter: Long,
+        ) : Permission
+    }
+
+    private sealed interface Channel {
+        data object None : Channel
+
+        class Binding(
+            val number: Int,
+        ) : Channel
+
+        class Bound(
+            val number: Int,
+        ) : Channel
+    }
+
+    private class Peer {
+        var permission: Permission = Permission.None
+        var channel: Channel = Channel.None
+    }
+
+    private sealed interface Due {
+        data object Never : Due
+
+        class At(
+            val raw: Long,
+        ) : Due
+    }
+
+    private sealed interface Lent {
+        data object None : Lent
+
+        data object Below : Lent
+
+        data object Scratch : Lent
+    }
+
+    private var want: Want = Want.Nothing
+    private var credential: Credential = Credential.Unchallenged
+    private var granted: Duration = DEFAULT_LIFETIME
+    private var refreshDue: Due = Due.Never
+    private var permissionDue: Due = Due.Never
+    private var nextChannel = FIRST_CHANNEL
+    private var now: Nanos = Nanos(0)
+    private var lent: Lent = Lent.None
+
+    private val requests = LinkedHashMap<TransactionId, Request>()
+    private val peers = HashMap<PeerKey, Peer>()
+    private val channelOwner = HashMap<Int, PeerKey>()
+    private val sends = ArrayList<ReadBuffer>()
+    private val refused = ArrayList<TurnPermissionRefusal>()
+    private val scratch: PlatformBuffer = factory.allocate(SCRATCH_BYTES.bytes)
+    private val outlet = RelayOutlet()
+    private var epoch: PathEpoch = PathEpoch.First
+    private var seenBelow: PathEpoch = PathEpoch.First
+
+    /** Starts the Allocate exchange at the next flush. */
+    public fun allocate() {
+        if (state == TurnState.Idle) want = Want.Allocate
+    }
+
+    /** Gives the allocation back (Refresh with LIFETIME 0) at the next flush. */
+    public fun release() {
+        if (state is TurnState.Allocated) want = Want.Release
+    }
+
+    // ------------------------------------------------------------------------------------------------ requests
+
+    private fun builder(
+        method: StunMethod,
+        id: TransactionId,
+    ): StunMessageBuilder {
+        val b = StunMessageBuilder.of(StunClass.Request, method, id, factory)
+        b.add(RawAttribute.ofText(StunAttributeType.Username, username, factory))
+        val c = credential
+        if (c is Credential.Challenged) {
+            b.add(RawAttribute.ofText(StunAttributeType.Realm, c.realm, factory))
+            b.add(RawAttribute.ofText(StunAttributeType.Nonce, c.nonce, factory))
+        }
+        return b
+    }
+
+    private fun issue(
+        kind: Kind,
+        attempt: Int,
+    ) {
+        val id = TransactionId.random(random)
+        val b =
+            when (kind) {
+                Kind.Allocate -> {
+                    val a = builder(StunMethod.Allocate, id).add(RawAttribute.ofRequestedTransport(factory = factory))
+                    if (server.toTransportAddress().ip is IpAddress.V6) {
+                        a.add(RawAttribute.ofRequestedAddressFamily(TURN_FAMILY_IPV6, factory))
+                    }
+                    a
+                }
+                is Kind.Refresh -> builder(StunMethod.Refresh, id).add(RawAttribute.ofLifetime(kind.seconds.toUInt(), factory))
+                is Kind.Permit -> {
+                    val p = builder(StunMethod.CreatePermission, id)
+                    for (peer in kind.peers) {
+                        p.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, peer.toTransportAddress(), id, factory))
+                    }
+                    p
+                }
+                is Kind.Bind ->
+                    builder(StunMethod.ChannelBind, id)
+                        .add(RawAttribute.ofChannelNumber(kind.number.toUShort(), factory))
+                        .add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, kind.peer.toTransportAddress(), id, factory))
+            }
+        (credential as? Credential.Challenged)?.let { b.addMessageIntegrity(it.key) }
+        requests[id] = Request(kind, attempt, StunTransaction(id, b.encode(factory), policy))
+    }
+
+    private fun challengeFrom(m: StunMessage): Credential.Challenged? {
+        val realm = m.firstOrNull(StunAttributeType.Realm)?.asText() ?: (credential as? Credential.Challenged)?.realm ?: return null
+        val nonce = m.firstOrNull(StunAttributeType.Nonce)?.asText() ?: return null
+        return Credential.Challenged(realm, nonce, longTermCredentialKey(username, realm, password))
+    }
+
+    private fun answered(
+        r: Request,
+        m: StunMessage,
+        at: Nanos,
+    ) {
+        if (m.messageType.stunClass == StunClass.ErrorResponse) {
+            val error = m.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode() ?: StunErrorCode(0, "")
+            val stale = error.code == UNAUTHORIZED || error.code == STALE_NONCE
+            val challenge = if (stale && r.attempt < MAX_CHALLENGES) challengeFrom(m) else null
+            if (challenge != null) {
+                credential = challenge
+                issue(r.kind, r.attempt + 1)
+                return
+            }
+            failed(r.kind, error, at)
+            return
+        }
+        val c = credential
+        if (c is Credential.Challenged && !m.verifyMessageIntegrity(c.key, factory)) return // not from the server we asked
+        succeeded(r.kind, m, at)
+    }
+
+    private fun succeeded(
+        kind: Kind,
+        m: StunMessage,
+        at: Nanos,
+    ) {
+        when (kind) {
+            Kind.Allocate -> {
+                val relayed = m.firstOrNull(StunAttributeType.XorRelayedAddress)?.asXorMappedAddress(m.transactionId)
+                if (relayed == null) {
+                    state = TurnState.Failed(TurnFailure.MalformedResponse)
+                    return
+                }
+                granted = m.firstOrNull(StunAttributeType.Lifetime)?.asLifetimeSeconds()?.let { it.toLong().seconds } ?: DEFAULT_LIFETIME
+                relayedKey = relayed.toPeerKey()
+                epoch = epoch.next()
+                state = TurnState.Allocated(relayed)
+                scheduleRefresh(at)
+                schedulePermissions(at)
+            }
+            is Kind.Refresh -> {
+                if (kind.seconds == 0) {
+                    state = TurnState.Released
+                    refreshDue = Due.Never
+                    permissionDue = Due.Never
+                } else {
+                    granted = m.firstOrNull(StunAttributeType.Lifetime)?.asLifetimeSeconds()?.let { it.toLong().seconds } ?: granted
+                    scheduleRefresh(at)
+                }
+            }
+            is Kind.Permit -> for (p in kind.peers) peers[p]?.permission = Permission.Installed
+            is Kind.Bind -> {
+                peers[kind.peer]?.let {
+                    it.permission = Permission.Installed
+                    it.channel = Channel.Bound(kind.number)
+                }
+                channelOwner[kind.number] = kind.peer
+            }
+        }
+    }
+
+    private fun failed(
+        kind: Kind,
+        error: StunErrorCode,
+        at: Nanos,
+    ) {
+        val retryAt = at.raw + ((maintenance as? TurnMaintenance.Renewing)?.permissionRetryDelay ?: RETRY_FALLBACK).inWholeNanoseconds
+        when (kind) {
+            Kind.Allocate -> state = TurnState.Failed(TurnFailure.Rejected(error))
+            is Kind.Refresh -> {
+                refreshDue = Due.Never
+                permissionDue = Due.Never
+                state = TurnState.Failed(TurnFailure.Gone(error))
+            }
+            is Kind.Permit ->
+                for (p in kind.peers) {
+                    peers[p]?.permission = Permission.Refused(retryAt)
+                    refused += TurnPermissionRefusal(relayAddress(), p.toTransportAddress(), error)
+                }
+            is Kind.Bind -> {
+                peers[kind.peer]?.let {
+                    it.channel = Channel.None
+                    it.permission = Permission.Refused(retryAt)
+                }
+                refused += TurnPermissionRefusal(relayAddress(), kind.peer.toTransportAddress(), error)
+            }
+        }
+    }
+
+    private fun relayAddress(): TransportAddress = (state as? TurnState.Allocated)?.relayed ?: server.toTransportAddress()
+
+    private fun timedOut(
+        r: Request,
+        at: Nanos,
+    ) {
+        when (val kind = r.kind) {
+            Kind.Allocate -> state = TurnState.Failed(TurnFailure.NoResponse)
+            is Kind.Refresh ->
+                if (kind.seconds != 0) refreshDue = Due.At(at.raw + retryDelay().inWholeNanoseconds) else state = TurnState.Released
+            is Kind.Permit -> for (p in kind.peers) peers[p]?.permission = Permission.None
+            is Kind.Bind -> {
+                peers[kind.peer]?.channel = Channel.None
+            }
+        }
+    }
+
+    private fun retryDelay(): Duration = (maintenance as? TurnMaintenance.Renewing)?.refreshRetryDelayFor(granted) ?: granted
+
+    private fun scheduleRefresh(at: Nanos) {
+        refreshDue =
+            when (val m = maintenance) {
+                is TurnMaintenance.Renewing -> Due.At(at.raw + m.refreshDelayFor(granted).inWholeNanoseconds)
+                TurnMaintenance.None -> Due.Never
+            }
+    }
+
+    private fun schedulePermissions(at: Nanos) {
+        permissionDue =
+            when (val m = maintenance) {
+                is TurnMaintenance.Renewing -> Due.At(at.raw + m.permissionRefreshDelay.inWholeNanoseconds)
+                TurnMaintenance.None -> Due.Never
+            }
+    }
+
+    private fun maintain(at: Nanos) {
+        val r = refreshDue
+        if (r is Due.At && r.raw <= at.raw) {
+            refreshDue = Due.Never
+            issue(Kind.Refresh(granted.inWholeSeconds.toInt()), 0)
+        }
+        val p = permissionDue
+        if (p is Due.At && p.raw <= at.raw) {
+            schedulePermissions(at)
+            val installed = peers.filter { it.value.permission == Permission.Installed && it.value.channel !is Channel.Bound }.keys.toList()
+            if (installed.isNotEmpty()) issue(Kind.Permit(installed), 0)
+            for ((peer, state) in peers) {
+                val c = state.channel
+                if (c is Channel.Bound) issue(Kind.Bind(peer, c.number), 0)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ inbound
+
+    override fun onDatagram(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        this.now = now
+        if (from != server || on != local || payload.remaining() == 0) {
+            upper.onDatagram(from, on, payload, mark, now)
+            return
+        }
+        val first = payload.get(payload.position()).toInt() and 0xFF
+        if (first in CHANNEL_DATA_FIRST_BYTES) onChannelData(payload, mark, now) else onStun(payload, mark, now)
+    }
+
+    private fun onChannelData(
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        if (payload.remaining() < CHANNEL_HEADER_BYTES) return
+        val at = payload.position()
+        val end = payload.limit()
+        val number = ((payload.get(at).toInt() and 0xFF) shl BYTE_BITS) or (payload.get(at + 1).toInt() and 0xFF)
+        val length = ((payload.get(at + 2).toInt() and 0xFF) shl BYTE_BITS) or (payload.get(at + 3).toInt() and 0xFF)
+        val peer = channelOwner[number] ?: return
+        if (CHANNEL_HEADER_BYTES + length > end - at || relayedKey == PeerKey.Unknown) return
+        payload.setLimit(at + CHANNEL_HEADER_BYTES + length)
+        payload.position(at + CHANNEL_HEADER_BYTES)
+        try {
+            upper.onDatagram(peer, relayedKey, payload, mark, now)
+        } finally {
+            payload.setLimit(end)
+            payload.position(at)
+        }
+    }
+
+    private fun onStun(
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        val message = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
+        try {
+            when (message.messageType.stunClass) {
+                StunClass.Indication -> {
+                    if (message.messageType.method != StunMethod.Data || relayedKey == PeerKey.Unknown) return
+                    val peer =
+                        message.firstOrNull(StunAttributeType.XorPeerAddress)?.asXorMappedAddress(message.transactionId)?.toPeerKey()
+                            ?: return
+                    val data = message.firstOrNull(StunAttributeType.Data) ?: return
+                    upper.onDatagram(peer, relayedKey, data.value, mark, now)
+                }
+                StunClass.SuccessResponse, StunClass.ErrorResponse -> {
+                    val r = requests[message.transactionId] ?: return
+                    val out = r.tx.handle(StunTransactionEvent.ResponseReceived(message), now.toInstant())
+                    for (o in out) if (o is StunTransactionOutput.Completed) answered(r, o.response, now)
+                    requests.remove(message.transactionId)
+                }
+                StunClass.Request -> Unit
+            }
+        } finally {
+            message.release()
+        }
+    }
+
+    override fun onPeerRefused(
+        peer: PeerKey,
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        // The server refusing us is a hint with nothing to act on (the retransmissions decide); a peer's refusal belongs above.
+        if (on == local && peer == server) return
+        upper.onPeerRefused(peer, if (on == local) relayedKey else on, why, now)
+    }
+
+    override fun onLinkLost(
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        if (on == local) {
+            for (r in requests.values) r.tx.abandon()
+            requests.clear()
+            if (state is TurnState.Allocated || state == TurnState.Allocating) state = TurnState.Failed(TurnFailure.LinkLost)
+            refreshDue = Due.Never
+            permissionDue = Due.Never
+            if (relayedKey != PeerKey.Unknown) upper.onLinkLost(relayedKey, why, now)
+        } else {
+            upper.onLinkLost(on, why, now)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ flush
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        this.now = now
+        outlet.bind(out)
+        val instant = now.toInstant()
+        when (want) {
+            Want.Allocate ->
+                if (state == TurnState.Idle) {
+                    state = TurnState.Allocating
+                    issue(Kind.Allocate, 0)
+                }
+            Want.Release -> if (state is TurnState.Allocated) issue(Kind.Refresh(0), 0)
+            Want.Nothing -> Unit
+        }
+        want = Want.Nothing
+        if (state is TurnState.Allocated) maintain(now)
+        val finished = ArrayList<TransactionId>()
+        for ((id, r) in requests.entries.toList()) {
+            if (!r.started) {
+                r.started = true
+                collect(r.tx.handle(StunTransactionEvent.Start, instant))
+            }
+            val due = r.tx.nextDeadline()
+            if (due != null && due.toNanos().raw <= now.raw) {
+                for (o in r.tx.handle(StunTransactionEvent.TimerExpired, instant)) {
+                    when (o) {
+                        is StunTransactionOutput.SendRequest -> sends += o.datagram
+                        is StunTransactionOutput.Failed -> {
+                            timedOut(r, now)
+                            finished += id
+                        }
+                        is StunTransactionOutput.Completed -> Unit
+                    }
+                }
+            }
+        }
+        for (id in finished) requests.remove(id)
+        var wake = upper.onFlush(outlet, now)
+        // Requests the layer above caused (a permission, a channel) are sent in this same flush.
+        for (r in requests.values.toList()) {
+            if (!r.started) {
+                r.started = true
+                collect(r.tx.handle(StunTransactionEvent.Start, instant))
+            }
+        }
+        val it = sends.iterator()
+        while (it.hasNext()) {
+            val bytes = it.next()
+            if (out.put(server, local, bytes) == Put.Full) break
+            it.remove()
+            bytes.freeIfNeeded() // put copied it into the host's block
+        }
+        if (sends.isNotEmpty()) wake = wake.earlier(DatagramWake.at(now))
+        for (r in requests.values) r.tx.nextDeadline()?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        (refreshDue as? Due.At)?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.raw))) }
+        (permissionDue as? Due.At)?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.raw))) }
+        return wake
+    }
+
+    private fun collect(outs: List<StunTransactionOutput>) {
+        for (o in outs) if (o is StunTransactionOutput.SendRequest) sends += o.datagram
+    }
+
+    // ------------------------------------------------------------------------------------------------ outbound
+
+    private fun peerOf(to: PeerKey): Peer = peers.getOrPut(to) { Peer() }
+
+    /** Whether a datagram to [to] may go now; asks for the permission (and the channel) when it may not. */
+    private fun ready(to: PeerKey): Boolean {
+        val peer = peerOf(to)
+        when (val p = peer.permission) {
+            Permission.Installed -> Unit
+            is Permission.Asked -> {
+                if (now.raw >= p.retryAfter) askPermission(to, peer)
+                return false
+            }
+            is Permission.Refused -> {
+                if (now.raw >= p.retryAfter) askPermission(to, peer)
+                return false
+            }
+            Permission.None -> {
+                askPermission(to, peer)
+                return false
+            }
+        }
+        if (channels == TurnChannels.Bind && peer.channel == Channel.None && nextChannel <= LAST_CHANNEL) {
+            val number = nextChannel++
+            peer.channel = Channel.Binding(number)
+            issue(Kind.Bind(to, number), 0)
+        }
+        return true
+    }
+
+    private fun askPermission(
+        to: PeerKey,
+        peer: Peer,
+    ) {
+        peer.permission = Permission.Asked(now.raw + policy.rto.inWholeNanoseconds * RETRY_ASK_RTOS)
+        issue(Kind.Permit(listOf(to)), 0)
+    }
+
+    /** Header bytes in front of the data for a datagram to [to]. */
+    private fun overhead(to: PeerKey): Int {
+        val c = peers[to]?.channel
+        if (c is Channel.Bound) return CHANNEL_HEADER_BYTES
+        val v6 = to.toTransportAddress().ip is IpAddress.V6
+        return STUN_HEADER_BYTES + TLV_HEADER_BYTES + (if (v6) ADDRESS_V6_BYTES else ADDRESS_V4_BYTES) + TLV_HEADER_BYTES
+    }
+
+    /** Writes [data] for [to] as ChannelData or a Send indication into [into]; false when it does not fit. */
+    private fun frame(
+        into: WriteBuffer,
+        to: PeerKey,
+        data: ReadBuffer,
+    ): Boolean {
+        val length = data.remaining()
+        val c = peers[to]?.channel
+        if (c is Channel.Bound) {
+            if (into.remaining() < CHANNEL_HEADER_BYTES + length) return false
+            into.writeUShort(c.number.toUShort())
+            into.writeUShort(length.toUShort())
+            into.write(data)
+            return true
+        }
+        val padded = length + ((ALIGNMENT - length % ALIGNMENT) % ALIGNMENT)
+        val v6 = to.toTransportAddress().ip is IpAddress.V6
+        val addressBytes = if (v6) ADDRESS_V6_BYTES else ADDRESS_V4_BYTES
+        val total = STUN_HEADER_BYTES + TLV_HEADER_BYTES + addressBytes + TLV_HEADER_BYTES + padded
+        if (into.remaining() < total) return false
+        val id = TransactionId.random(random)
+        into.writeUShort(SEND_INDICATION_TYPE)
+        into.writeUShort((total - STUN_HEADER_BYTES).toUShort())
+        into.writeUInt(Stun.MAGIC_COOKIE)
+        into.writeUInt(id.w0)
+        into.writeUInt(id.w1)
+        into.writeUInt(id.w2)
+        into.writeUShort(StunAttributeType.XorPeerAddress.value)
+        into.writeUShort(addressBytes.toUShort())
+        into.writeByte(0)
+        val address = to.toTransportAddress()
+        when (val ip = address.ip) {
+            is IpAddress.V4 -> {
+                into.writeByte(FAMILY_V4)
+                into.writeUShort((address.port.toInt() xor PORT_XOR).toUShort())
+                into.writeUInt(ip.bits xor Stun.MAGIC_COOKIE)
+            }
+            is IpAddress.V6 -> {
+                into.writeByte(FAMILY_V6)
+                into.writeUShort((address.port.toInt() xor PORT_XOR).toUShort())
+                into.writeULong(ip.hi xor ((Stun.MAGIC_COOKIE.toULong() shl WORD_BITS) or id.w0.toULong()))
+                into.writeULong(ip.lo xor ((id.w1.toULong() shl WORD_BITS) or id.w2.toULong()))
+            }
+        }
+        into.writeUShort(StunAttributeType.Data.value)
+        into.writeUShort(length.toUShort())
+        into.write(data)
+        repeat(padded - length) { into.writeByte(0) }
+        return true
+    }
+
+    /** What the layer above writes through: the relayed end goes to the server, every other end passes through. */
+    private inner class RelayOutlet : DatagramOutlet {
+        private lateinit var below: DatagramOutlet
+
+        fun bind(out: DatagramOutlet) {
+            below = out
+        }
+
+        private fun relayed(from: PeerKey): Boolean = relayedKey != PeerKey.Unknown && from == relayedKey && state is TurnState.Allocated
+
+        override fun buffer(from: PeerKey): WriteBuffer {
+            if (!relayed(from)) {
+                lent = Lent.Below
+                return below.buffer(from)
+            }
+            lent = Lent.Scratch
+            scratch.resetForWrite()
+            val room =
+                below.maxPayload(server, local).fold(
+                    known = { maxOf(0, it.toIntOrThrow() - MAX_OVERHEAD_BYTES) },
+                    unknown = { scratch.capacity },
+                )
+            scratch.setLimit(minOf(room, scratch.capacity))
+            return scratch
+        }
+
+        override fun cut(
+            to: PeerKey,
+            mark: Ecn,
+        ): Put {
+            val was = lent
+            lent = Lent.None
+            if (was != Lent.Scratch) return if (was == Lent.Below) below.cut(to, mark) else Put.Full
+            val written = scratch.position()
+            if (written == 0) return Put.Full
+            scratch.setLimit(written)
+            scratch.position(0)
+            val sent = sendRelayed(to, scratch, mark)
+            scratch.resetForWrite()
+            return sent
+        }
+
+        override fun put(
+            to: PeerKey,
+            from: PeerKey,
+            payload: ReadBuffer,
+            mark: Ecn,
+        ): Put = if (relayed(from)) sendRelayed(to, payload, mark) else below.put(to, from, payload, mark)
+
+        private fun sendRelayed(
+            to: PeerKey,
+            data: ReadBuffer,
+            mark: Ecn,
+        ): Put {
+            if (data.remaining() == 0 || !ready(to)) return Put.Full
+            val room = below.buffer(local)
+            if (!frame(room, to, data)) return Put.Full
+            return below.cut(server, mark)
+        }
+
+        override fun maxPayload(
+            to: PeerKey,
+            from: PeerKey,
+        ): PayloadLimit =
+            if (!relayed(from)) {
+                below.maxPayload(to, from)
+            } else {
+                below.maxPayload(server, local).fold(
+                    known = { PayloadLimit.of(maxOf(1, it.toIntOrThrow() - overhead(to))) },
+                    unknown = { PayloadLimit.Unknown },
+                )
+            }
+
+        override fun pathEpoch(from: PeerKey): PathEpoch {
+            if (!relayed(from)) return below.pathEpoch(from)
+            // The relay's own epoch moves with each new allocation, and with the route of the link the server is reached over.
+            val under = below.pathEpoch(local)
+            if (under != seenBelow) {
+                seenBelow = under
+                epoch = epoch.next()
+            }
+            return epoch
+        }
+
+        override fun routeChanged(from: PeerKey) {
+            if (relayed(from)) epoch = epoch.next() else below.routeChanged(from)
+        }
+    }
+
+    private companion object {
+        const val UNAUTHORIZED = 401
+        const val STALE_NONCE = 438
+
+        /** The first challenge is expected; one more covers a nonce that went stale in between. */
+        const val MAX_CHALLENGES = 2
+        val DEFAULT_LIFETIME: Duration = 600.seconds
+        val RETRY_FALLBACK: Duration = 15.seconds
+        const val RETRY_ASK_RTOS = 16L
+        const val SCRATCH_BYTES = 2048
+
+        /** RFC 8656 section 12: channel numbers 0x4000 to 0x4FFF (0x5000 to 0x7FFF are reserved). */
+        const val FIRST_CHANNEL = 0x4000
+        const val LAST_CHANNEL = 0x4FFF
+        val CHANNEL_DATA_FIRST_BYTES = 0x40..0x7F
+        const val CHANNEL_HEADER_BYTES = 4
+        const val STUN_HEADER_BYTES = 20
+        const val TLV_HEADER_BYTES = 4
+        const val ADDRESS_V4_BYTES = 8
+        const val ADDRESS_V6_BYTES = 20
+        const val MAX_OVERHEAD_BYTES = STUN_HEADER_BYTES + TLV_HEADER_BYTES + ADDRESS_V6_BYTES + TLV_HEADER_BYTES + 3
+        const val ALIGNMENT = 4
+        val SEND_INDICATION_TYPE: UShort = 0x0016u
+        const val FAMILY_V4: Byte = 1
+        const val FAMILY_V6: Byte = 2
+        const val PORT_XOR = 0x2112
+        const val WORD_BITS = 32
+        const val BYTE_BITS = 8
+    }
+}

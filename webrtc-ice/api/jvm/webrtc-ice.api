@@ -918,6 +918,168 @@ public final class com/ditchoom/webrtc/ice/TieBreaker$Companion {
 	public final fun random-mWZnPeY (Lkotlin/random/Random;)J
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/TurnChannels {
+}
+
+public final class com/ditchoom/webrtc/ice/TurnChannels$Bind : com/ditchoom/webrtc/ice/TurnChannels {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnChannels$Bind;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnChannels$Off : com/ditchoom/webrtc/ice/TurnChannels {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnChannels$Off;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/TurnFailure {
+}
+
+public final class com/ditchoom/webrtc/ice/TurnFailure$Gone : com/ditchoom/webrtc/ice/TurnFailure {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
+	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnFailure$LinkLost : com/ditchoom/webrtc/ice/TurnFailure {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnFailure$LinkLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnFailure$MalformedResponse : com/ditchoom/webrtc/ice/TurnFailure {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnFailure$MalformedResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnFailure$NoResponse : com/ditchoom/webrtc/ice/TurnFailure {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnFailure$NoResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnFailure$Rejected : com/ditchoom/webrtc/ice/TurnFailure {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
+	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnMachine : com/ditchoom/io/datagram/DatagramMachine {
+	public static final field ADDRESS_V4_BYTES I
+	public static final field ADDRESS_V6_BYTES I
+	public static final field ALIGNMENT I
+	public static final field BYTE_BITS I
+	public static final field CHANNEL_HEADER_BYTES I
+	public static final field FAMILY_V4 B
+	public static final field FAMILY_V6 B
+	public static final field FIRST_CHANNEL I
+	public static final field LAST_CHANNEL I
+	public static final field MAX_CHALLENGES I
+	public static final field MAX_OVERHEAD_BYTES I
+	public static final field PORT_XOR I
+	public static final field RETRY_ASK_RTOS J
+	public static final field SCRATCH_BYTES I
+	public static final field STALE_NONCE I
+	public static final field STUN_HEADER_BYTES I
+	public static final field TLV_HEADER_BYTES I
+	public static final field UNAUTHORIZED I
+	public static final field WORD_BITS I
+	public fun <init> (Lcom/ditchoom/io/datagram/DatagramMachine;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/TurnMaintenance;Lcom/ditchoom/webrtc/ice/TurnChannels;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;)V
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/DatagramMachine;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/random/Random;Lcom/ditchoom/webrtc/ice/TurnMaintenance;Lcom/ditchoom/webrtc/ice/TurnChannels;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun allocate ()V
+	public final fun getRefusals ()Ljava/util/List;
+	public final fun getRelayedKey ()Lcom/ditchoom/io/datagram/PeerKey;
+	public final fun getState ()Lcom/ditchoom/webrtc/ice/TurnState;
+	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public final fun release ()V
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/TurnMaintenance {
+}
+
+public final class com/ditchoom/webrtc/ice/TurnMaintenance$None : com/ditchoom/webrtc/ice/TurnMaintenance {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnMaintenance$None;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnMaintenance$Renewing : com/ditchoom/webrtc/ice/TurnMaintenance {
+	public fun <init> ()V
+	public synthetic fun <init> (DJDDILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (DJDDLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()D
+	public final fun component2-UwyO8pc ()J
+	public final fun component3 ()D
+	public final fun component4 ()D
+	public final fun copy-dWUq8MI (DJDD)Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;
+	public static synthetic fun copy-dWUq8MI$default (Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;DJDDILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnMaintenance$Renewing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPermissionLifetime-UwyO8pc ()J
+	public final fun getPermissionRefreshAt ()D
+	public final fun getRefreshAt ()D
+	public final fun getRetryAt ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnPermissionRefusal {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;)V
+	public final fun component1 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun component2 ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun component3 ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
+	public final fun copy (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;)Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;
+	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/stun/StunErrorCode;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcom/ditchoom/webrtc/stun/StunErrorCode;
+	public final fun getPeer ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun getRelay ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/TurnState {
+}
+
+public final class com/ditchoom/webrtc/ice/TurnState$Allocated : com/ditchoom/webrtc/ice/TurnState {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
+	public final fun getRelayed ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnState$Allocating : com/ditchoom/webrtc/ice/TurnState {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnState$Allocating;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnState$Failed : com/ditchoom/webrtc/ice/TurnState {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/TurnFailure;)V
+	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/TurnFailure;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnState$Idle : com/ditchoom/webrtc/ice/TurnState {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnState$Idle;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/TurnState$Released : com/ditchoom/webrtc/ice/TurnState {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/TurnState$Released;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/Ufrag {
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/Ufrag;
 	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;

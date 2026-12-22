@@ -170,7 +170,7 @@ webRtc(scope) {
         )
     lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
     ownStack {
-        hostNames = HostNames.ResolvedOnly // tell the peer this host's addresses as they are
+        hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
         gracefulShutdownTimeout = 1.seconds
         sctp { pathMtu = PathMtuPolicy.Discover() }
         when (val support = systemNetworkMonitor()) {
@@ -181,11 +181,14 @@ webRtc(scope) {
 }
 ```
 
-**Two peers that do not connect on one network** are most often `hostNames`. By default a connection tells the peer names
-(`<uuid>.local`) in place of this host's addresses, as a browser does, and both hosts need multicast to resolve them. On Android the
-application must hold a `WifiManager.MulticastLock`; on iOS, tvOS and watchOS it needs the multicast networking entitlement. An address that
-can get no name is not told at all: the connection reports it, and fails with `PeerConnectionFailureReason.HostAddressesWithheld` when nothing
-else worked. `HostNames.ResolvedOnly` tells the addresses. That is a decision about privacy, so the library never takes it for you.
+**What the peer learns of this host.** A connection tells the peer this host's addresses as they are, those of its local network too, and
+whoever carries your signalling can read them. With `HostNames.Published` it tells random names (`<uuid>.local`) instead, which only hosts on the
+same network can look up, by multicast. In a browser the browser decides, and it usually tells names.
+
+Looking a name up needs a `WifiManager.MulticastLock` on Android and the multicast networking entitlement on iOS, tvOS and watchOS. With the
+default you can do without: a browser's name is then not found, `diagnostics` says so, and the browser comes to the addresses it was told. With
+`Published` both hosts need it, and two peers on one network may not find each other without it; the connection then fails with
+`PeerConnectionFailureReason.HostAddressesWithheld`.
 
 These blocks are compiled, and the programs they come from run, on every build: [`webrtc-samples`](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples).
 There is also a server for many clients, a file transfer with progress, and the W3C's perfect negotiation.
@@ -229,8 +232,9 @@ where the handshake depends on a native library being present.
   freshness (RFC 7675), and **ICE restart** — including the part most stacks skip: the session *survives*
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
-- **mDNS candidate privacy** (RFC 8828), both directions and by default: your addresses are told as `<uuid>.local` names and a peer's names
-  are resolved (see Settings). The session asks for its own names once and reports `SessionDiagnostic.HostNameDoubtful` when they look useless.
+- **mDNS candidate privacy** (RFC 8828), both directions: a peer's `<uuid>.local` names are looked up by default, and with `HostNames.Published`
+  your addresses are told as such names (see Settings). The session then asks for its own names once and reports
+  `SessionDiagnostic.HostNameDoubtful` when they look useless.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a

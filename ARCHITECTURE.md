@@ -274,16 +274,17 @@ else is already detecting errors.
 
 ### 11.4 mDNS candidate privacy goes both ways
 
-A browser hides its LAN address behind a `<uuid>.local` precisely so the signaling server learns nothing
-about the private network. We resolve a peer's names **and** publish our own, because publishing ours in
-the clear would make a page using this library strictly less private than the same page using
-`RTCPeerConnection`.
+A browser hides its LAN address behind a `<uuid>.local`, because any page can open a connection and nobody asked its user. An application that
+brings this library is installed and trusted by its user, so it tells its addresses, and a phone needs no permission to connect. We can do both
+directions: look a peer's names up, and publish our own.
 
 What a session does is a choice with three names, `HostNames` in `ownStack { }`:
 
-- **`Published`, the default**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
+- **`ResolvedOnly`, the default**: the peer is told this host's addresses; its own names are looked up, beside everything else. A name that is not
+  found costs a diagnostic (`NameUnresolved`): the peer's checks come to the addresses it was told, and their source becomes a candidate. The
+  endpoint for names is made when the first one arrives, so a session without one opens no multicast socket and joins no group.
+- **`Published`**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
   without a name is left out and reported, never told instead; a session that failed with none told says that (`HostAddressesWithheld`).
-- **`ResolvedOnly`**: the peer is told this host's addresses; its own names are looked up.
 - **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
 
 A hand-built `PeerConnectionConfig` sets the two halves itself (`mdnsResolver`, `mdnsAdvertising`), or both from one endpoint with
@@ -292,7 +293,7 @@ is a member of the group on every interface with an address of that family. A qu
 the interface its question came in on. An application on Android holds a `WifiManager.MulticastLock`, and one on iOS, tvOS or watchOS
 has the multicast networking entitlement: the system says nothing when they are missing, and the group is silent.
 
-So a session asks for each of its names once, beside everything else, and reports `HostNameDoubtful` when that fails (`MdnsEndpoint.check`,
+So a session that publishes names asks for each of them, beside everything else, and reports `HostNameDoubtful` when that fails (`MdnsEndpoint.check`,
 two seconds on the session's clock). The candidate is out by then and stays as it is: telling the address instead is the application's
 decision. The check proves the way out of this host and back into it. It cannot prove that the network carries multicast between hosts
 (an access point may keep it from its stations), and on Android the system hands a host its own multicast before the Wi-Fi driver drops

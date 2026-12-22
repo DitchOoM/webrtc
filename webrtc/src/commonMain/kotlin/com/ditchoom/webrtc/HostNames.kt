@@ -1,27 +1,35 @@
 package com.ditchoom.webrtc
 
-/** What a session does with `<uuid>.local` names (RFC 8828): the ones it tells its peer, and the ones its peer tells. */
+/**
+ * What a session does with `<uuid>.local` names (RFC 8828): the ones it could tell its peer in place of this host's addresses, and the ones its
+ * peer tells. This is for the platforms where this library is the stack; in a browser the browser decides, and most tell names.
+ */
 public sealed interface HostNames {
     /**
-     * The peer is told a name in place of each address of this host, as a browser does, and its names are looked up. An address that
-     * can get no name is left out and reported in [PeerConnection.diagnostics]; it is never told instead, because that is a decision about
-     * privacy and the application's to take: `ownStack { hostNames = HostNames.ResolvedOnly }`. A session that failed because no address could
-     * be told says so ([PeerConnectionFailureReason.HostAddressesWithheld]).
+     * The peer, and whoever carries the signalling, is told this host's addresses as they are, also those of its local network. That needs nothing.
      *
-     * Names travel by multicast. On Android the application holds a `WifiManager.MulticastLock`; on iOS, tvOS and watchOS it needs the
-     * multicast networking entitlement. Without them the peer is told names it cannot look up, which the session finds out as far as it can
-     * and reports as [SessionDiagnostic.HostNameDoubtful].
+     * A name the peer tells is looked up by multicast, for which an application on Android holds a `WifiManager.MulticastLock` and one on iOS, tvOS
+     * and watchOS has the multicast networking entitlement. Without them the name is not found and [SessionDiagnostic.NameUnresolved] says so. Nothing
+     * waits for it: the peer comes to the addresses it was told, and is answered there. No socket for multicast is opened before a name arrives.
+     */
+    public data object ResolvedOnly : HostNames
+
+    /**
+     * The peer is told a random name in place of each address, as a browser does, so nobody learns an address who is not on its network. That needs
+     * multicast on both hosts: on Android the lock, on iOS, tvOS and watchOS the entitlement, as with [ResolvedOnly], and here a session on the same
+     * network may not connect without them.
+     *
+     * An address that can get no name is left out and reported in [PeerConnection.diagnostics]; it is never told instead. Names that nobody will find
+     * are reported as far as this host can tell ([SessionDiagnostic.HostNameDoubtful]), and a session that failed because no address was told says so
+     * ([PeerConnectionFailureReason.HostAddressesWithheld]). The peer's names are looked up as well.
      */
     public data object Published : HostNames
-
-    /** The peer is told this host's addresses as they are. Its own names are looked up, so a browser can be reached. */
-    public data object ResolvedOnly : HostNames
 
     /** The peer is told this host's addresses as they are, and its names are ignored. Nothing of mDNS is sent. */
     public data object Off : HostNames
 
     public companion object {
         /** What a connection does unless [OwnStackConfig.hostNames] says otherwise. */
-        public val Default: HostNames = Published
+        public val Default: HostNames = ResolvedOnly
     }
 }

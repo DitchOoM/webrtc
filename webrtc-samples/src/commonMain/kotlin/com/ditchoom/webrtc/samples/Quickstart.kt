@@ -149,7 +149,7 @@ fun settings(scope: CoroutineScope): WebRtcSupport =
             )
         lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
         ownStack {
-            hostNames = HostNames.ResolvedOnly // tell the peer this host's addresses as they are
+            hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
             gracefulShutdownTimeout = 1.seconds
             sctp { pathMtu = PathMtuPolicy.Discover() }
             when (val support = systemNetworkMonitor()) {

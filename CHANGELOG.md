@@ -42,6 +42,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`receiveOne { }`** reads one message, or says how the channel ended.
 - **The test kit has `webRtcOfOfferer()` and `webRtcOfAnswerer()`**: a `WebRtc` on the scenario's network, so an application's own code runs on it.
 - **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.
+- **The peer is told this host's addresses as they are, unless you say otherwise** (`HostNames.ResolvedOnly`). `ownStack { hostNames =
+  HostNames.Published }` tells names instead, as a browser does. Names the peer tells are looked up either way; no multicast socket is opened before
+  one arrives, and one that is not found costs a diagnostic and no time.
+- **Names are found in milliseconds on a host with many interfaces**, where it took seconds.
 - **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.HostAddressesWithheld`, and the
   setting that changes it.
 - **`diagnostics` is a `SharedFlow`** of the last 64, and says how many a slow reader missed.

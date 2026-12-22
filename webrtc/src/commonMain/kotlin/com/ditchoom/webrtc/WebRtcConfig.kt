@@ -61,7 +61,7 @@ public class WebRtcConfig private constructor(
 
 /** What a browser decides by itself and this library's own stack asks the application: see [WebRtcConfig.Builder.ownStack]. */
 public class OwnStackConfig private constructor(
-    /** What the peer learns of this host's addresses. */
+    /** What the peer learns of this host's addresses: the addresses, unless this says [HostNames.Published]. */
     public val hostNames: HostNames,
     /**
      * Memory for every layer. It must be memory the platform can send from, as [networkBuffer] is; a process that lives long passes a pool of

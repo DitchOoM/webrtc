@@ -175,7 +175,10 @@ public sealed interface SessionDiagnostic {
      */
     public data object LocalOfferRolledBack : SessionDiagnostic
 
-    /** The peer hid an address behind [name], and there is no address to be had for it, for [reason]. That candidate is not used. */
+    /**
+     * The peer hid an address behind [name], as browsers do, and there is no address to be had for it, for [reason]. That candidate is not used, and
+     * nothing waited for it. [MdnsUnresolvedReason.NoAnswer] on a phone is most often the permission for multicast (see [HostNames]).
+     */
     public class NameUnresolved(
         public val name: MdnsHostName,
         public val reason: MdnsUnresolvedReason,

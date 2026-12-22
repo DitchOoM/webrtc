@@ -263,8 +263,8 @@ catch-all maps every exception to "mDNS is unavailable here" and would swallow t
     floor it certifies a configuration no consumer can build.
 - **mDNS silently receives nothing on Android** until the application holds a
   `WifiManager.MulticastLock` (documented on `MdnsEndpoint` and `HostNames.Published`; nothing here or in socket acquires one) — without one the Wi-Fi driver filters inbound multicast not addressed to
-  the device's own MAC, so queries go out and no response ever arrives. mDNS defaults *on* in
-  `webRtc()`. Belongs in socket beside `bindMulticast` (`socket-udp`'s androidMain manifest
+  the device's own MAC, so queries go out and no response ever arrives. `webRtc()` looks names up
+  by default and publishes none, so what is lost is a peer's names and not the connection. Belongs in socket beside `bindMulticast` (`socket-udp`'s androidMain manifest
   already declares INTERNET, and `CHANGE_WIFI_MULTICAST_STATE` is `protectionLevel="normal"` — no user
   prompt). Note `socket-udp` does **not** depend on `network-monitor`, so the application `Context` is
   not reachable there either; that PR needs its own androidx.startup capture. An emulator cannot prove

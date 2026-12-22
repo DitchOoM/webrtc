@@ -121,7 +121,7 @@ class PeerConnectionTrickleGenerationTest {
             // fixtures above assert routing without looking at DTLS at all.
             val f = connectedPeers(TrickleGenerationPolicy.Tagged)
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "trickle/tlsid"))
-            val streamId = channel.id
+            val streamId = channel.stream
             assertEquals("before", echo(channel, "before"), "the channel works before the restart")
 
             val before = f.alice.createOffer()
@@ -148,7 +148,7 @@ class PeerConnectionTrickleGenerationTest {
             assertNotEquals(ufragOf(before), ufragOf(after), "the restart really did replace the ICE credentials…")
             assertEquals(tlsIdBefore, tlsIdOf(after), "…while re-offering the same tls-id (RFC 8842 §5.5)")
             assertEquals(fingerprintBefore, fingerprintOf(after), "…and the same fingerprint")
-            assertEquals(streamId, channel.id, "so the association was kept, stream ids and all")
+            assertEquals(streamId, channel.stream, "so the association was kept, stream ids and all")
             assertEquals("after", echo(channel, "after"), "and the channel still round-trips over the new pair")
         }
 
@@ -212,7 +212,7 @@ class PeerConnectionTrickleGenerationTest {
 
     private suspend fun TestScope.connectedPeers(policy: TrickleGenerationPolicy): Peers {
         val net = testNet()
-        val config = PeerConnectionConfig(trickleGeneration = policy)
+        val config = PeerConnectionConfig.Default.withTrickleGeneration(policy)
         val alice =
             NativePeerConnection(
                 scope = backgroundScope,

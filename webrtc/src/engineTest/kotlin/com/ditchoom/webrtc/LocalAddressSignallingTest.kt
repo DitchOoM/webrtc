@@ -39,7 +39,7 @@ class LocalAddressSignallingTest {
                     scope = backgroundScope,
                     network = net,
                     gathering = IceGatheringPolicy { GatherPlan(listOf(local), listOf(stun)) },
-                    config = PeerConnectionConfig().withMulticastMdns(names),
+                    config = PeerConnectionConfig.Default.withMulticastMdns(names),
                 )
             val lines = ArrayList<String>()
             backgroundScope.launch { pc.localIceCandidates.collect { lines += it } }

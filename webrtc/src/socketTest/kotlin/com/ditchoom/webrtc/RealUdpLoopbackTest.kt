@@ -46,10 +46,7 @@ class RealUdpLoopbackTest {
         gathering = IceGatheringPolicy { GatherPlan(listOf(at)) },
         dtls = PureKotlinDtls(DtlsConfig(bufferFactory = factory)),
         config =
-            PeerConnectionConfig(
-                iceConfig = IceConfig(bufferFactory = factory),
-                sctpConfig = SctpConfig(bufferFactory = factory),
-            ),
+            PeerConnectionConfig.Default.withIce(IceConfig(bufferFactory = factory)).withSctp(SctpConfig(bufferFactory = factory)),
     )
 
     private fun check(test: suspend (CoroutineScope) -> Unit) =

@@ -136,6 +136,13 @@ public final class com/ditchoom/webrtc/sdp/JsepError$InvalidTransition : com/dit
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sdp/JsepError$NotOurDescription : com/ditchoom/webrtc/sdp/JsepError {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepError$NotOurDescription;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/JsepError$SessionClosed : com/ditchoom/webrtc/sdp/JsepError {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepError$SessionClosed;
 	public fun equals (Ljava/lang/Object;)Z
@@ -211,6 +218,13 @@ public final class com/ditchoom/webrtc/sdp/JsepOutput$DescriptionApplied : com/d
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEndpoint ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
 	public final fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/JsepOutput$LocalOfferRolledBack : com/ditchoom/webrtc/sdp/JsepOutput {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepOutput$LocalOfferRolledBack;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -466,6 +480,13 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine : com/d
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getLine ()Ljava/lang/String;
 	public final fun getLineIndex ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MissingIceCredentials : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MissingIceCredentials;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

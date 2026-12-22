@@ -2,31 +2,11 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.datagramsim.VirtualIceNetwork
-import com.ditchoom.io.datagram.DatagramMachine
-import com.ditchoom.io.datagram.DatagramOutlet
-import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
-import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.sansio.Nanos
-import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sdp.SdpType
-import com.ditchoom.webrtc.stun.RawAttribute
-import com.ditchoom.webrtc.stun.StunAttributeType
-import com.ditchoom.webrtc.stun.StunClass
-import com.ditchoom.webrtc.stun.StunDecodeResult
-import com.ditchoom.webrtc.stun.StunMessage
-import com.ditchoom.webrtc.stun.StunMessageBuilder
-import com.ditchoom.webrtc.stun.StunMethod
-import com.ditchoom.webrtc.stun.asLifetimeSeconds
-import com.ditchoom.webrtc.stun.ofLifetime
-import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -46,82 +26,10 @@ class RelayGivenBackTest {
     private val turn = addressOf("10.0.0.91", 3478)
     private val local = addressOf("10.0.0.1", 4000)
 
-    private class Answer(
-        val to: PeerKey,
-        val dueNanos: Long,
-        val bytes: ReadBuffer,
-        val then: () -> Unit,
-    )
-
-    /** Answers an Allocate [answerAfterMillis] after its first request, and a Refresh at once. */
-    private inner class SlowTurnServer(
-        private val answerAfterMillis: Long,
-    ) : DatagramMachine {
-        private val answers = ArrayList<Answer>()
-        private val asked = HashSet<PeerKey>()
-        var granted = 0
-        var returned = 0
-
-        val live: Int get() = granted - returned
-
-        override fun onDatagram(
-            from: PeerKey,
-            on: PeerKey,
-            payload: ReadBuffer,
-            mark: Ecn,
-            now: Nanos,
-        ) {
-            val request = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
-            val method = request.messageType.method
-            val id = request.transactionId
-            val reply = StunMessageBuilder.of(StunClass.SuccessResponse, method, id)
-            if (method == StunMethod.Allocate && asked.add(from)) {
-                val relayed = addressOf("10.0.0.91", 50_000 + asked.size)
-                reply.add(RawAttribute.ofXorAddress(StunAttributeType.XorRelayedAddress, relayed, id))
-                reply.add(RawAttribute.ofLifetime(600u))
-                answers += Answer(from, now.raw + answerAfterMillis * 1_000_000, reply.encode()) { granted++ }
-            } else if (method == StunMethod.Refresh) {
-                val given = request.firstOrNull(StunAttributeType.Lifetime)?.asLifetimeSeconds() == 0u
-                answers += Answer(from, now.raw, reply.encode()) { if (given) returned++ }
-            }
-            request.release()
-        }
-
-        override fun onPeerRefused(
-            peer: PeerKey,
-            on: PeerKey,
-            why: DatagramRefusal,
-            now: Nanos,
-        ) = Unit
-
-        override fun onLinkLost(
-            on: PeerKey,
-            why: DatagramRefusal,
-            now: Nanos,
-        ) = Unit
-
-        override fun onFlush(
-            out: DatagramOutlet,
-            now: Nanos,
-        ): DatagramWake {
-            var wake = DatagramWake.Idle
-            for (answer in answers.toList()) {
-                if (answer.dueNanos > now.raw) {
-                    wake = wake.earlier(DatagramWake.at(Nanos(answer.dueNanos)))
-                } else if (out.put(answer.to, turn.toPeerKey(), answer.bytes) == Put.Taken) {
-                    answers -= answer
-                    answer.then()
-                    answer.bytes.freeIfNeeded()
-                }
-            }
-            return wake
-        }
-    }
-
     private fun TestScope.serve(
         net: VirtualIceNetwork,
         answerAfterMillis: Long,
-    ) = SlowTurnServer(answerAfterMillis).also { net.serve(backgroundScope, it, BufferFactory.Default, turn) }
+    ) = SlowTurnServer(turn, answerAfterMillis).also { net.serve(backgroundScope, it, BufferFactory.Default, turn) }
 
     private fun session(
         scope: CoroutineScope,

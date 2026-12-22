@@ -215,42 +215,43 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
                 gathering = gathering,
                 dtls = dtls,
                 config =
-                    PeerConnectionConfig(
+                    PeerConnectionConfig.Default
                         // RFC 7675 consent timing rides the same injected seam production uses. Left at the
                         // RFC's own defaults unless a lane compresses them (s9 — issue #80): revocation
                         // takes 30 s at the defaults, and no lane used to hold a session open even that
                         // long, which is exactly how a consent bug shipped and stayed invisible.
-                        iceConfig =
+                        .withIce(
                             IceConfig(
                                 bufferFactory = net,
                                 consentInterval = cfg.consentInterval,
                                 consentTimeout = cfg.consentTimeout,
                             ),
+                        )
                         // Resolve a peer's `<uuid>.local` host candidate (RFC 8828) over real multicast. Only
                         // fires when a `.local` candidate actually arrives (the same-LAN mDNS lane, where the
                         // browser advertises obfuscated hosts and shares our link); on the NAT'd lanes no
                         // `.local` is ever offered, so this stays dormant. Query only the lane's families.
-                        mdnsResolver = mdnsResolver,
+                        .withMdnsResolver(mdnsResolver)
                         // …and, on that same lane, publish OUR host candidates as `.local` names too, so the
                         // browser has to resolve one of ours (issue #88). Disabled everywhere else.
-                        mdnsAdvertising = mdnsAdvertising,
+                        .withMdnsAdvertising(mdnsAdvertising)
                         // Fast SCTP RTO for the harness's low-RTT network: the default 3s initial RTO
                         // (RFC 4960, tuned for the internet) means a single lost DATA chunk — e.g. the
                         // echo pong under the impaired lane's loss — waits 3s before the first retransmit,
                         // which races the answerer's teardown. Sub-second recovery makes loss reliable here.
-                        sctpConfig =
+                        .withSctp(
                             SctpConfig(
                                 bufferFactory = net,
                                 rtoInitial = 500.milliseconds,
                                 rtoMin = 100.milliseconds,
                             ),
+                        )
                         // s11 (issue #102) is the only lane that opts in, and it is the whole point of that
                         // lane: the PRODUCTION monitor — real netlink on Linux, through
                         // systemNetworkMonitor() — decides when to restart, with nothing in this peer
                         // calling restartIce(). Everywhere else the default `Manual` stands, which is also
                         // the library's default and the browser's behaviour.
-                        iceRestartPolicy = iceRestartPolicy,
-                    ),
+                        .withIceRestartPolicy(iceRestartPolicy),
             )
 
         // Two signaling sockets (PUT + poll), owned here so they are closed AFTER bg.cancel() stops the
@@ -834,7 +835,7 @@ private suspend fun originateReverseChannel(pc: NativePeerConnection): Boolean {
     val channel = pc.createDataChannel(DataChannelConfig(label = REVERSE_LABEL))
     channel.send(textBuffer(REVERSE_PAYLOAD))
     val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.receive().first() }?.peekText()
-    println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (stream ${channel.id}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
+    println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (${channel.stream}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
     return echo == REVERSE_PAYLOAD
 }
 

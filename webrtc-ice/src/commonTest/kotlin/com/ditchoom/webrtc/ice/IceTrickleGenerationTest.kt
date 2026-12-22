@@ -216,7 +216,7 @@ class IceTrickleGenerationTest {
          * make every assertion below vacuously true — the fixture would be asserting that nothing happens.
          */
         fun restart() {
-            handle(IceEvent.Restart)
+            handle(IceEvent.Restart(agent.drawGeneration()))
             gather()
         }
 

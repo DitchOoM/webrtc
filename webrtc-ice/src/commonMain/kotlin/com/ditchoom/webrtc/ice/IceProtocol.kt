@@ -15,9 +15,13 @@ import kotlin.time.ExperimentalTime
  */
 @InternalIceApi
 public sealed interface IceEvent {
-    /** A gathering driver produced a local candidate (host / srflx / relay). */
+    /**
+     * A gathering driver produced a local candidate (host / srflx / relay) for the generation of ours that [generation] names; untagged
+     * means the newest. One for a generation that is gone is ignored.
+     */
     public data class AddLocalCandidate(
         public val candidate: IceCandidate,
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
     ) : IceEvent
 
     /**
@@ -37,7 +41,10 @@ public sealed interface IceEvent {
         public val generation: CandidateGeneration = CandidateGeneration.Untagged,
     ) : IceEvent
 
-    /** The remote agent's ufrag/pwd arrived (from the SDP offer/answer). Pairing can begin. */
+    /**
+     * The remote agent's ufrag/pwd arrived (from the SDP offer/answer). Pairing can begin. When a [Restart] has proposed a generation,
+     * these are the answer to it, and it becomes the current one.
+     */
     public data class SetRemoteCredentials(
         public val credentials: IceCredentials,
     ) : IceEvent
@@ -64,28 +71,27 @@ public sealed interface IceEvent {
     public data object PathHint : IceEvent
 
     /**
-     * This generation has no local end and none is coming: gathering ended with nothing, or every end it had is gone. Without a
-     * nominated pair that is the end of the generation ([IceFailureReason.NoLocalCandidates]): at once, or, while a restart's
-     * outgoing pair still carries data, when the establishment limit has passed. With a nominated pair, consent decides.
+     * The generation of ours that [generation] names (untagged: the newest) has no local end and none is coming: gathering ended with
+     * nothing, or every end it had is gone. Without a nominated pair that is the end of the generation
+     * ([IceFailureReason.NoLocalCandidates]): at once, or, while a restart's outgoing pair still carries data, when the establishment
+     * limit has passed since the peer answered the restart. With a nominated pair, consent decides.
      */
-    public data object NoLocalEnds : IceEvent
+    public data class NoLocalEnds(
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) : IceEvent
 
     /**
-     * Begin an ICE restart (RFC 8445 §9): start a **new generation** with fresh local credentials and
-     * tie-breaker, while **retaining** the outgoing one. The driver then re-gathers and re-signals; the
-     * peer's new credentials arrive via [SetRemoteCredentials]. Retention is what makes §9's *"during
-     * the restart, data can continue to be sent using existing data sessions"* a stated fact rather
-     * than an accident: the outgoing nominated pair survives as [IcePath.Restarting.previous] until the
-     * new generation nominates. The role is **not** redetermined (§9 → §6.1.1) — the new generation
-     * inherits it.
+     * Propose an ICE restart (RFC 8445 section 9): [generation] stands beside the current one, which goes on in every respect: it
+     * checks, keeps its consent and carries data. The proposed one takes local candidates and answers checks that come early.
+     * [SetRemoteCredentials] is the peer's answer and puts it in the current one's place; the outgoing pair then carries data until
+     * the new generation nominates ([IcePath.Restarting]). It inherits the role (section 6.1.1). A second [Restart] before the answer
+     * replaces the proposal.
      */
-    public data object Restart : IceEvent
+    public class Restart(
+        public val generation: IceGeneration,
+    ) : IceEvent
 
-    /**
-     * Abandon the in-flight restart generation and restore the retained one — the ICE half of JSEP's
-     * `setLocalDescription(rollback)`. Without it a rolled-back restart offer would leave the agent
-     * advertising credentials no peer ever saw. A no-op when no restart is in flight.
-     */
+    /** The proposed restart is withdrawn with the description that announced it. Without one, nothing happens. */
     public data object RollbackRestart : IceEvent
 }
 
@@ -106,8 +112,8 @@ public sealed interface IcePath {
     ) : IcePath
 
     /**
-     * An ICE restart is in flight and the new generation has not nominated yet, so app data **continues
-     * on [previous]** — the retained generation's nominated pair, whose socket stays bound (RFC 8445 §9).
+     * An ICE restart is proposed, or agreed and not nominated yet, so app data **continues on [previous]**, whose socket stays bound
+     * (RFC 8445 §9).
      */
     public data class Restarting(
         public val previous: CandidatePair,

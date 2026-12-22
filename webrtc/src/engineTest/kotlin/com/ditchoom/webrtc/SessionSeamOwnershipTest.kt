@@ -66,10 +66,10 @@ class SessionSeamOwnershipTest {
                     gathering = hostAt("10.0.0.1", 4000),
                     dtls = PureKotlinDtls(DtlsConfig(bufferFactory = aliceDtls)),
                     config =
-                        PeerConnectionConfig(
-                            iceConfig = IceConfig(bufferFactory = aliceIce),
-                            sctpConfig = SctpConfig(bufferFactory = aliceSctp),
-                        ),
+                        PeerConnectionConfig.Default
+                            .withIce(
+                                IceConfig(bufferFactory = aliceIce),
+                            ).withSctp(SctpConfig(bufferFactory = aliceSctp)),
                 )
             val bob =
                 NativePeerConnection(
@@ -78,10 +78,10 @@ class SessionSeamOwnershipTest {
                     gathering = hostAt("10.0.0.2", 5000),
                     dtls = PureKotlinDtls(DtlsConfig(bufferFactory = bobDtls)),
                     config =
-                        PeerConnectionConfig(
-                            iceConfig = IceConfig(bufferFactory = bobIce),
-                            sctpConfig = SctpConfig(bufferFactory = bobSctp),
-                        ),
+                        PeerConnectionConfig.Default
+                            .withIce(
+                                IceConfig(bufferFactory = bobIce),
+                            ).withSctp(SctpConfig(bufferFactory = bobSctp)),
                 )
 
             trickle(backgroundScope, from = alice, to = bob)

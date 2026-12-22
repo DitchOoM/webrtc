@@ -6,6 +6,28 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — negotiation: a description owns what it begins (breaking)
+
+- **`createOffer` and `createAnswer` only write text.** Addresses are opened and candidates gathered when the description is passed to
+  `setLocalDescription`. A description that is not used needs no undoing. The answerer gathers when its answer is applied.
+- **A rollback takes back exactly what the pending offer began**, local or remote, with or without an ICE restart, through either
+  `set*Description`. A restart that was rolled back is still owed, and `renegotiationNeeded` says so.
+- **`setRemoteDescription(offer)` in `have-local-offer`** rolls the local offer back first, as a browser does
+  (`SessionDiagnostic.LocalOfferRolledBack`), so perfect negotiation works with the same code on every target.
+- **A provisional answer** connects the session. After one, a rollback is refused, as in a browser.
+- `setLocalDescription` refuses text this session did not write (`JsepError.NotOurDescription`), `createOffer` and `createAnswer` refuse
+  the states a browser refuses, and every call on a closed connection says `JsepError.SessionClosed`.
+- **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
+  description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`).
+- What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.
+  Everything a session runs ends with `close()`.
+
+| Before | Now |
+|---|---|
+| `PeerConnectionConfig(sctpConfig = c)`, `config.copy(…)` | `PeerConnectionConfig.Default.withSctp(c)`, `config.with…(…)` |
+| `connection.id` (`-1` without a stream) | `connection.stream`: `ChannelStream.Open(id)` or `ChannelStream.None` |
+| one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
+
 ### Changed — DTLS: strict handshake order and message limits
 
 No API change.

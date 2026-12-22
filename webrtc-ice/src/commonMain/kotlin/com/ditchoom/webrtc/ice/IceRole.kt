@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.EntropyRandom
 import com.ditchoom.webrtc.stun.TransactionId
 import kotlin.jvm.JvmInline
 import kotlin.random.Random
@@ -66,6 +67,21 @@ public data class IceCredentials(
             random: Random,
             length: Int,
         ): String = buildString(length) { repeat(length) { append(ICE_CHARS[random.nextInt(ICE_CHARS.length)]) } }
+    }
+}
+
+/**
+ * The credentials of an ICE generation of ours that may not have begun: what a description announces before it is applied. Only
+ * [fresh] makes one, from the platform's cryptographic source.
+ */
+@InternalIceApi
+public class IceGeneration internal constructor(
+    public val credentials: IceCredentials,
+) {
+    public companion object {
+        public fun fresh(): IceGeneration = random(EntropyRandom())
+
+        internal fun random(random: Random): IceGeneration = IceGeneration(IceCredentials.random(random))
     }
 }
 

@@ -33,8 +33,12 @@ class PeerConnectionLossRoundTripTest {
         }
     }
 
+    /**
+     * Three losses for each peer, fewer than the tries every layer has within its own limit. A pattern without an end would also count
+     * the consent checks, whose times are drawn, and could fall on the same retransmission again and again.
+     */
     @Test
-    fun losingEveryFourthDatagramOfBothPeersStillEstablishes() {
+    fun losingEveryFourthOfTheFirstDatagramsOfBothPeersStillEstablishes() {
         for (phase in 0 until 4) establishes("every fourth, from $phase") { _, index -> index < PLACES && index % 4 == phase }
     }
 

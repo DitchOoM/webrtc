@@ -10,7 +10,9 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.datachannel.ChannelStream
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -149,7 +151,8 @@ private class WasmBrowserDataChannel(
     private val inbound = Channel<DataChannelPayload>(Channel.UNLIMITED)
     private val opened = CompletableDeferred<Unit>()
 
-    override val id: Long get() = jsDataChannelId(dc).let { if (it < 0) -1L else it.toLong() }
+    override val stream: ChannelStream
+        get() = jsDataChannelId(dc).let { if (it < 0) ChannelStream.None else ChannelStream.Open(StreamId(it)) }
 
     init {
         jsDataChannelSetArrayBuffer(dc)

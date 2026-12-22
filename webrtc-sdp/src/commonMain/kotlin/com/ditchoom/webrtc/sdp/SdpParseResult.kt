@@ -32,6 +32,12 @@ public sealed interface SdpRejectReason {
     /** The bytes were not valid UTF-8 text (SDP is a text protocol, RFC 8866 §5). */
     public data object NotText : SdpRejectReason
 
+    /**
+     * Well-formed, but no `a=ice-ufrag` and `a=ice-pwd` for the data channel's transport, without which no session can come of it
+     * (RFC 9429 §5.8.3). The session layer says this, never the parser.
+     */
+    public data object MissingIceCredentials : SdpRejectReason
+
     /** A line was not of the form `<type>=<value>` with a single-character type (RFC 8866 §5). */
     public data class MalformedLine(
         public val lineIndex: Int,

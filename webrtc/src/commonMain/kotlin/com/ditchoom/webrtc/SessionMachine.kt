@@ -9,17 +9,20 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.GatheredCandidate
+import com.ditchoom.webrtc.ice.GatheringRound
 import com.ditchoom.webrtc.ice.GatheringSink
 import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidateLine
 import com.ditchoom.webrtc.ice.IceConnectionState
-import com.ditchoom.webrtc.ice.IceCredentials
 import com.ditchoom.webrtc.ice.IceGatherer
 import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGeneration
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IceOutput
 import com.ditchoom.webrtc.ice.IcePath
@@ -81,8 +84,10 @@ internal class SessionMachine(
     private val network: LoopNetwork,
     private val loop: DatagramLoop,
     role: IceRole,
+    generation: IceGeneration,
     private val config: PeerConnectionConfig,
-    dtls: PureKotlinDtls,
+    engine: DtlsEngine,
+    dtlsConfig: DtlsConfig,
     private val events: SessionEvents,
 ) : DatagramMachine,
     GatheringSink,
@@ -110,8 +115,8 @@ internal class SessionMachine(
 
     private enum class Association { NotUp, Handshaking, Up }
 
-    private val slot = SecuredSlot(LOCAL, PEER, dtls.take(), dtls.config) { _, dtlsRole -> openChannels(dtlsRole) }
-    private val ice = IceMachine(IceAgent(role, config.iceConfig), slot, LOCAL, PEER)
+    private val slot = SecuredSlot(LOCAL, PEER, engine, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
+    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this)
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
@@ -153,16 +158,36 @@ internal class SessionMachine(
         promised: PromisedFingerprint,
     ) = slot.secure(role, promised)
 
+    /** Hands the certificate's engine back ([SecuredSlot.giveBack]); the session ends without it. */
+    fun giveBackEngine(): DtlsEngine = slot.giveBack()
+
     fun setPeerMessageLimit(limit: PeerMessageLimit) {
         peerLimit = limit
         slot.channels?.setPeerMessageLimit(limit)
     }
 
-    /** A new ICE generation. DTLS and the association stay (RFC 8842 section 5.5) and ride it when it nominates. */
+    /**
+     * Proposes the ICE generation a description of ours announces, and answers what its plan is for. DTLS and the association stay
+     * (RFC 8842 section 5.5) and ride it when the peer has answered and it nominates.
+     */
     fun restart(
+        generation: IceGeneration,
         host: DatagramHost,
         now: Nanos,
-    ): IceCredentials = gatherer.restart(host, now).also { derive() }
+    ): GatheringRound {
+        gatherer.restart(host, now, generation)
+        derive()
+        return gatherer.round
+    }
+
+    /** Takes a [restart] back with the description that announced it. */
+    fun withdrawRestart(
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        gatherer.rollback(host, now)
+        derive()
+    }
 
     /** Whether a restart would help now that the host has [interfaces]: the pair stands on none of them, or ICE has failed. */
     fun wantsRestart(interfaces: List<LocalInterface>): Boolean =
@@ -246,7 +271,7 @@ internal class SessionMachine(
         val state = slot.channels?.state?.value
         when (val stage = slot.stage) {
             is SecuredSlot.Stage.Failed -> return conclude(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(stage.reason)))
-            SecuredSlot.Stage.Waiting, is SecuredSlot.Stage.Running -> Unit
+            SecuredSlot.Stage.Waiting, SecuredSlot.Stage.GivenBack, is SecuredSlot.Stage.Running -> Unit
         }
         when (state) {
             null -> Unit
@@ -342,10 +367,18 @@ internal class SessionMachine(
         last = PeerConnectionState.Failed(PeerConnectionFailureReason.Unknown(cause.toString()))
     }
 
+    override fun closingFailed(cause: Throwable) = events.onDiagnostic(SessionDiagnostic.InternalFailure(cause))
+
     override fun release() {
-        slot.release(network.now())
-        gatherer.release()
-        tellOver(Remaining.Nothing)
+        try {
+            slot.release(network.now())
+        } finally {
+            try {
+                gatherer.release()
+            } finally {
+                tellOver(Remaining.Nothing)
+            }
+        }
     }
 
     private enum class Told { NotYet, Over }

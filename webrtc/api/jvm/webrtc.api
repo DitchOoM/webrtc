@@ -37,9 +37,6 @@ public final class com/ditchoom/webrtc/IceRestartPolicy$Manual : com/ditchoom/we
 
 public final class com/ditchoom/webrtc/IceRestartPolicy$OnNetworkChange : com/ditchoom/webrtc/IceRestartPolicy {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/NetworkMonitor;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/NetworkMonitor;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/NetworkMonitor;)Lcom/ditchoom/webrtc/IceRestartPolicy$OnNetworkChange;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/IceRestartPolicy$OnNetworkChange;Lcom/ditchoom/webrtc/ice/NetworkMonitor;ILjava/lang/Object;)Lcom/ditchoom/webrtc/IceRestartPolicy$OnNetworkChange;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMonitor ()Lcom/ditchoom/webrtc/ice/NetworkMonitor;
 	public fun hashCode ()I
@@ -56,9 +53,6 @@ public abstract interface class com/ditchoom/webrtc/MdnsAdvertisePolicy {
 
 public final class com/ditchoom/webrtc/MdnsAdvertisePolicy$Advertise : com/ditchoom/webrtc/MdnsAdvertisePolicy {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;
-	public final fun copy (Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;)Lcom/ditchoom/webrtc/MdnsAdvertisePolicy$Advertise;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/MdnsAdvertisePolicy$Advertise;Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;ILjava/lang/Object;)Lcom/ditchoom/webrtc/MdnsAdvertisePolicy$Advertise;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAdvertiser ()Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;
 	public fun hashCode ()I
@@ -106,20 +100,7 @@ public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {
-	public fun <init> ()V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/ice/IceConfig;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sctp/association/SctpConfig;
-	public final fun component3-QcrJwnM ()Ljava/lang/String;
-	public final fun component4 ()Lcom/ditchoom/webrtc/ice/MdnsResolver;
-	public final fun component5-UwyO8pc ()J
-	public final fun component6 ()Lcom/ditchoom/webrtc/IceRestartPolicy;
-	public final fun component7 ()Lcom/ditchoom/webrtc/TrickleGenerationPolicy;
-	public final fun component8 ()Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;
-	public final fun copy-WQIGDog (Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
-	public static synthetic fun copy-WQIGDog$default (Lcom/ditchoom/webrtc/PeerConnectionConfig;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Ljava/lang/String;Lcom/ditchoom/webrtc/ice/MdnsResolver;JLcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/TrickleGenerationPolicy;Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;ILjava/lang/Object;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
-	public fun equals (Ljava/lang/Object;)Z
+	public static final field Companion Lcom/ditchoom/webrtc/PeerConnectionConfig$Companion;
 	public final fun getDataChannelMid-QcrJwnM ()Ljava/lang/String;
 	public final fun getGracefulShutdownTimeout-UwyO8pc ()J
 	public final fun getIceConfig ()Lcom/ditchoom/webrtc/ice/IceConfig;
@@ -128,8 +109,18 @@ public final class com/ditchoom/webrtc/PeerConnectionConfig {
 	public final fun getMdnsResolver ()Lcom/ditchoom/webrtc/ice/MdnsResolver;
 	public final fun getSctpConfig ()Lcom/ditchoom/webrtc/sctp/association/SctpConfig;
 	public final fun getTrickleGeneration ()Lcom/ditchoom/webrtc/TrickleGenerationPolicy;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
+	public final fun withDataChannelMid-mAWPnDw (Ljava/lang/String;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withGracefulShutdownTimeout-LRDsOJo (J)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withIce (Lcom/ditchoom/webrtc/ice/IceConfig;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withIceRestartPolicy (Lcom/ditchoom/webrtc/IceRestartPolicy;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withMdnsAdvertising (Lcom/ditchoom/webrtc/MdnsAdvertisePolicy;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withMdnsResolver (Lcom/ditchoom/webrtc/ice/MdnsResolver;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withSctp (Lcom/ditchoom/webrtc/sctp/association/SctpConfig;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+	public final fun withTrickleGeneration (Lcom/ditchoom/webrtc/TrickleGenerationPolicy;)Lcom/ditchoom/webrtc/PeerConnectionConfig;
+}
+
+public final class com/ditchoom/webrtc/PeerConnectionConfig$Companion {
+	public final fun getDefault ()Lcom/ditchoom/webrtc/PeerConnectionConfig;
 }
 
 public abstract interface class com/ditchoom/webrtc/PeerConnectionFailureReason {
@@ -297,7 +288,6 @@ public final class com/ditchoom/webrtc/PureKotlinDtls {
 	public fun <init> ()V
 	public fun <init> (Lcom/ditchoom/webrtc/dtls/DtlsConfig;)V
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/dtls/DtlsConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getLocalFingerprint ()Lcom/ditchoom/webrtc/sdp/Fingerprint;
 }
 
 public abstract interface class com/ditchoom/webrtc/RtcPeerConnection {
@@ -390,9 +380,36 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$InterfaceProbeFailed : 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/SessionDiagnostic$InternalFailure : com/ditchoom/webrtc/SessionDiagnostic {
+	public fun <init> (Ljava/lang/Throwable;)V
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/SessionDiagnostic$LocalEndLost : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
 	public final fun getBase ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/SessionDiagnostic$LocalOfferRolledBack : com/ditchoom/webrtc/SessionDiagnostic {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/SessionDiagnostic$LocalOfferRolledBack;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/SessionDiagnostic$NameAdvertisingFailed : com/ditchoom/webrtc/SessionDiagnostic {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Ljava/lang/Throwable;)V
+	public final fun getAddress ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/SessionDiagnostic$NameLookupFailed : com/ditchoom/webrtc/SessionDiagnostic {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getName-G48gZ24 ()Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 }
 

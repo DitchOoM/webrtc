@@ -61,21 +61,32 @@ public sealed interface IceRestartPolicy {
      * `NetworkInterface` poll on every non-browser target — and it hands back a **sealed** result, so a
      * platform that cannot see interfaces at all says so instead of handing you a monitor that never fires.
      */
-    public data class OnNetworkChange(
+    public class OnNetworkChange(
         public val monitor: NetworkMonitor,
-    ) : IceRestartPolicy
+    ) : IceRestartPolicy {
+        override fun equals(other: Any?): Boolean = other is OnNetworkChange && other.monitor == monitor
+
+        override fun hashCode(): Int = monitor.hashCode()
+
+        override fun toString(): String = "OnNetworkChange(monitor=$monitor)"
+    }
 }
 
 /**
  * Static configuration for a [NativePeerConnection] (W3C `RTCConfiguration`, the subset we honor).
  *
  * The local `a=fingerprint` is deliberately **not** here: certificate identity belongs to the DTLS
- * identity that holds the certificate ([PureKotlinDtls.localFingerprint]), so advertising a digest
+ * certificate each connection makes for itself, so advertising a digest
  * other than the one we present is unrepresentable rather than merely discouraged (DESIGN §4).
+ *
+ * Options are changed one at a time, from [Default]:
+ * ```
+ * PeerConnectionConfig.Default.withSctp(sctp).withIceRestartPolicy(policy)
+ * ```
  */
-public data class PeerConnectionConfig(
-    public val iceConfig: IceConfig = IceConfig(),
-    public val sctpConfig: SctpConfig = SctpConfig(),
+public class PeerConnectionConfig private constructor(
+    public val iceConfig: IceConfig,
+    public val sctpConfig: SctpConfig,
     /**
      * The media id of the **data-channel** `m=application` section (RFC 8829 §5.2.1).
      *
@@ -83,7 +94,7 @@ public data class PeerConnectionConfig(
      * once Phase 2 adds `m=audio`/`m=video` an unqualified `mid` on the session config would be
      * ambiguous about which section it identifies. It is the data channel's, and always was.
      */
-    public val dataChannelMid: Mid = Mid("0"),
+    public val dataChannelMid: Mid,
     /**
      * Resolves a peer's `<uuid>.local` mDNS host candidate (RFC 8838 privacy) to an address before a
      * connectivity check is sent to it. The `commonMain` default is a **no-op** — it resolves nothing, so
@@ -99,7 +110,7 @@ public data class PeerConnectionConfig(
      * [PeerConnectionSupport.Native] on every non-browser target and builds no config at all. Corrected
      * rather than deleted, because webrtc#100 was written on top of that sentence — see the issue.)
      */
-    public val mdnsResolver: MdnsResolver = MdnsResolver { MdnsResolution.Unresolved },
+    public val mdnsResolver: MdnsResolver,
     /**
      * How long [RtcPeerConnection.close] lets an ESTABLISHED SCTP association finish its graceful shutdown
      * (RFC 4960 §9.2 SHUTDOWN → SHUTDOWN-ACK → SHUTDOWN-COMPLETE) before the ICE transport underneath it is
@@ -111,7 +122,7 @@ public data class PeerConnectionConfig(
      * Closed, and is skipped entirely when there is nothing established to shut down. Set it to
      * [Duration.ZERO] for an immediate teardown.
      */
-    public val gracefulShutdownTimeout: Duration = 2.seconds,
+    public val gracefulShutdownTimeout: Duration,
     /**
      * Whether the session restarts ICE on its own when the network moves under it (RFC 8445 §9).
      * Defaults to [IceRestartPolicy.Manual] — the browser's behaviour, and still the default now that a
@@ -128,19 +139,73 @@ public data class PeerConnectionConfig(
      * if (support is NetworkMonitorSupport.Degraded) log("network changes are polled: ${support.reason}")
      * ```
      */
-    public val iceRestartPolicy: IceRestartPolicy = IceRestartPolicy.Manual,
+    public val iceRestartPolicy: IceRestartPolicy,
     /**
      * Whether trickled candidates carry their ICE generation (RFC 8838 §3.1). Defaults to
      * [TrickleGenerationPolicy.Tagged].
      */
-    public val trickleGeneration: TrickleGenerationPolicy = TrickleGenerationPolicy.Tagged,
+    public val trickleGeneration: TrickleGenerationPolicy,
     /**
      * Whether this session hides its own host addresses behind `<uuid>.local` names (RFC 8828 privacy).
      * Defaults to [MdnsAdvertisePolicy.Disabled] — see that type for why the default cannot be anything
      * else in `commonMain`, and how a platform consumer turns it on in one line.
      */
-    public val mdnsAdvertising: MdnsAdvertisePolicy = MdnsAdvertisePolicy.Disabled,
-)
+    public val mdnsAdvertising: MdnsAdvertisePolicy,
+) {
+    public fun withIce(iceConfig: IceConfig): PeerConnectionConfig = with(iceConfig = iceConfig)
+
+    public fun withSctp(sctpConfig: SctpConfig): PeerConnectionConfig = with(sctpConfig = sctpConfig)
+
+    public fun withDataChannelMid(dataChannelMid: Mid): PeerConnectionConfig = with(dataChannelMid = dataChannelMid)
+
+    public fun withMdnsResolver(mdnsResolver: MdnsResolver): PeerConnectionConfig = with(mdnsResolver = mdnsResolver)
+
+    public fun withGracefulShutdownTimeout(gracefulShutdownTimeout: Duration): PeerConnectionConfig =
+        with(gracefulShutdownTimeout = gracefulShutdownTimeout)
+
+    public fun withIceRestartPolicy(iceRestartPolicy: IceRestartPolicy): PeerConnectionConfig = with(iceRestartPolicy = iceRestartPolicy)
+
+    public fun withTrickleGeneration(trickleGeneration: TrickleGenerationPolicy): PeerConnectionConfig =
+        with(trickleGeneration = trickleGeneration)
+
+    public fun withMdnsAdvertising(mdnsAdvertising: MdnsAdvertisePolicy): PeerConnectionConfig = with(mdnsAdvertising = mdnsAdvertising)
+
+    private fun with(
+        iceConfig: IceConfig = this.iceConfig,
+        sctpConfig: SctpConfig = this.sctpConfig,
+        dataChannelMid: Mid = this.dataChannelMid,
+        mdnsResolver: MdnsResolver = this.mdnsResolver,
+        gracefulShutdownTimeout: Duration = this.gracefulShutdownTimeout,
+        iceRestartPolicy: IceRestartPolicy = this.iceRestartPolicy,
+        trickleGeneration: TrickleGenerationPolicy = this.trickleGeneration,
+        mdnsAdvertising: MdnsAdvertisePolicy = this.mdnsAdvertising,
+    ): PeerConnectionConfig =
+        PeerConnectionConfig(
+            iceConfig,
+            sctpConfig,
+            dataChannelMid,
+            mdnsResolver,
+            gracefulShutdownTimeout,
+            iceRestartPolicy,
+            trickleGeneration,
+            mdnsAdvertising,
+        )
+
+    public companion object {
+        /** What each option is unless it is changed; see the option. */
+        public val Default: PeerConnectionConfig =
+            PeerConnectionConfig(
+                iceConfig = IceConfig(),
+                sctpConfig = SctpConfig(),
+                dataChannelMid = Mid("0"),
+                mdnsResolver = MdnsResolver { MdnsResolution.Unresolved },
+                gracefulShutdownTimeout = 2.seconds,
+                iceRestartPolicy = IceRestartPolicy.Manual,
+                trickleGeneration = TrickleGenerationPolicy.Tagged,
+                mdnsAdvertising = MdnsAdvertisePolicy.Disabled,
+            )
+    }
+}
 
 /**
  * Whether this session publishes `<uuid>.local` names in place of its own host addresses (RFC 8828), and —
@@ -159,7 +224,7 @@ public data class PeerConnectionConfig(
  * targets, and `commonMain` cannot construct a multicast responder. A default of "advertise" would
  * therefore have to mean "advertise with nobody answering", which is worse than publishing the address: the
  * peer resolves nothing and simply loses the host candidate. On every target that *has* a responder,
- * turning it on is one argument — `mdnsAdvertising = MdnsAdvertisePolicy.Advertise(MdnsEndpoint(scope, network))`
+ * turning it on is one call — `withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(MdnsEndpoint(scope, network)))`
  * — and the same field is the opt-out the issue asks for, for a consumer on a trusted LAN who does not want
  * the extra resolution round trip, or for a deterministic lane that must assert on a literal address.
  */
@@ -178,9 +243,15 @@ public sealed interface MdnsAdvertisePolicy {
      * a server-reflexive candidate's related address *is* the host address the name exists to hide, sitting
      * in the clear two fields further along the very same line.
      */
-    public data class Advertise(
+    public class Advertise(
         public val advertiser: MdnsAdvertiser,
-    ) : MdnsAdvertisePolicy
+    ) : MdnsAdvertisePolicy {
+        override fun equals(other: Any?): Boolean = other is Advertise && other.advertiser == advertiser
+
+        override fun hashCode(): Int = advertiser.hashCode()
+
+        override fun toString(): String = "Advertise(advertiser=$advertiser)"
+    }
 }
 
 /**
@@ -295,14 +366,21 @@ public interface RtcPeerConnection {
     /** Open a data channel (RFC 8832). Returns immediately; the channel becomes live once SCTP is up. */
     public suspend fun createDataChannel(config: DataChannelConfig = DataChannelConfig()): Connection<DataChannelPayload>
 
-    /** Generate an SDP offer (RFC 8829). Does not apply it — pass it to [setLocalDescription]. */
+    /**
+     * Writes an SDP offer (RFC 9429 §4.1.8) and changes nothing: no address is opened and nothing is gathered until it is passed to
+     * [setLocalDescription]. One that is not used needs no undoing. In stable and have-local-offer only.
+     *
+     * Like every call that needs a live session, throws [IllegalStateException] on a closed one (W3C `InvalidStateError`); the native
+     * stack's is a [JsepStateException] that names [SessionClosed][com.ditchoom.webrtc.sdp.JsepError.SessionClosed].
+     */
     public suspend fun createOffer(): String
 
-    /** Generate an SDP answer to the applied remote offer. Does not apply it — pass it to [setLocalDescription]. */
+    /** Writes an SDP answer to the applied remote offer and changes nothing, as [createOffer]. In have-remote-offer and have-local-pranswer only. */
     public suspend fun createAnswer(): String
 
     /**
-     * Apply a local description (offer/answer/rollback). Throws [IllegalStateException] on an illegal
+     * Apply a local description: one that [createOffer] or [createAnswer] wrote, whose session or ICE generation begins here, or a
+     * rollback, which takes back exactly what the pending offer began, whichever side made it. Throws [IllegalStateException] on an illegal
      * offer/answer transition (W3C `InvalidStateError`) and [IllegalArgumentException] on malformed SDP —
      * signaling-API misuse, distinct from a transport [WebRtcException].
      */
@@ -311,7 +389,11 @@ public interface RtcPeerConnection {
         sdp: String,
     )
 
-    /** Apply a remote description; extracts the peer's ICE credentials + in-SDP candidates. */
+    /**
+     * Apply a remote description. An offer is kept until the answer to it is applied; an answer, a provisional one too, starts the
+     * session. An offer that meets our own unanswered one rolls ours back first (W3C "perfect negotiation": the impolite side simply does
+     * not apply it), which [diagnostics] reports. A rollback is the same as through [setLocalDescription].
+     */
     public suspend fun setRemoteDescription(
         type: SdpType,
         sdp: String,
@@ -379,7 +461,4 @@ public interface RtcPeerConnection {
  * which tells an observer that they belong to one host.
  */
 public fun PeerConnectionConfig.withMulticastMdns(endpoint: MdnsEndpoint): PeerConnectionConfig =
-    copy(
-        mdnsResolver = endpoint,
-        mdnsAdvertising = MdnsAdvertisePolicy.Advertise(endpoint),
-    )
+    withMdnsResolver(endpoint).withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(endpoint))

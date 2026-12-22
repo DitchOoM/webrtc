@@ -1,11 +1,11 @@
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.socket.MonitorMechanism
-import com.ditchoom.socket.androidOrNull
-import com.ditchoom.socket.hasAndroidApplicationContext
+import com.ditchoom.network.MonitorMechanism
+import com.ditchoom.network.androidOrNull
+import com.ditchoom.network.hasAndroidApplicationContext
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
-import com.ditchoom.socket.NetworkMonitor as SocketNetworkMonitor
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * The Android trigger: `ConnectivityManager.NetworkCallback`, through

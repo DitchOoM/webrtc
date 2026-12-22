@@ -8,6 +8,7 @@ import com.ditchoom.sansio.SystemEntropy
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidateGeneration
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidateParse
 import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.DatagramLoop
@@ -171,6 +172,7 @@ public class NativePeerConnection(
     private val publishedFoundations = HashMap<Foundation, Foundation>()
 
     private val channelsUp = CompletableDeferred<ChannelsUp>()
+    private val ended = CompletableDeferred<Remaining>()
 
     override val incomingDataChannels: Flow<Connection<DataChannelPayload>> =
         flow {
@@ -232,7 +234,13 @@ public class NativePeerConnection(
                 channelsUp.complete(ChannelsUp.Open(channels))
             }
 
-            override fun onOver(last: PeerConnectionState) = over(last)
+            override fun onOver(
+                last: PeerConnectionState,
+                remaining: Remaining,
+            ) {
+                over(last)
+                ended.complete(remaining)
+            }
         }
 
     /** Nothing more happens in this session: whoever waits for something from it is told. */
@@ -526,7 +534,7 @@ public class NativePeerConnection(
     }
 
     private suspend fun signal(gathered: GatheredCandidate) {
-        when (val publication = publicationOf(gathered.candidate)) {
+        when (val publication = publicationOf(gathered)) {
             is Publication.Send -> {
                 val line = IceCandidateLine.format(gathered.candidate, localGenerationOf(gathered.ufrag), publication.privacy)
                 localCandidateChannel.trySend(line)
@@ -542,10 +550,17 @@ public class NativePeerConnection(
      * How a candidate of ours is written (RFC 8828). Its name is answered for before the line exists, because the peer may ask the
      * moment it reads it.
      */
-    private suspend fun publicationOf(candidate: IceCandidate): Publication =
+    private suspend fun publicationOf(gathered: GatheredCandidate): Publication =
         when (val policy = config.mdnsAdvertising) {
-            MdnsAdvertisePolicy.Disabled -> Publication.Send(CandidatePrivacy.Disclosed)
+            MdnsAdvertisePolicy.Disabled ->
+                Publication.Send(
+                    when (gathered.offer) {
+                        CandidateOffer.All -> CandidatePrivacy.Disclosed
+                        CandidateOffer.RelayedOnly -> CandidatePrivacy.RelatedHidden
+                    },
+                )
             is MdnsAdvertisePolicy.Advertise -> {
+                val candidate = gathered.candidate
                 val foundation = publishedFoundationFor(candidate.foundation)
                 when (candidate) {
                     is IceCandidate.Host ->
@@ -615,7 +630,11 @@ public class NativePeerConnection(
                 }
                 is Wire.Started -> {
                     w.loop.stop()
-                    w.loop.join()
+                    // Relays a server is slow to take back are not the application's to wait for.
+                    when (ended.await()) {
+                        Remaining.Nothing -> w.loop.join()
+                        Remaining.RelaysReturning -> Unit
+                    }
                 }
             }
             _connectionState.value = PeerConnectionState.Closed

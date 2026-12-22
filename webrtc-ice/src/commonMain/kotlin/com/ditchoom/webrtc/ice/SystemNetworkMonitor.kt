@@ -144,7 +144,7 @@ public sealed interface InterfaceChangeDetection {
  * and a session would be told its interfaces "changed" the instant it started watching.
  */
 internal fun <M> platformMonitorSignals(
-    open: () -> M,
+    open: suspend () -> M,
     signals: (M) -> List<Flow<Any?>>,
     close: (M) -> Unit,
 ): Flow<Unit> =

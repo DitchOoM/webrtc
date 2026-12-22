@@ -288,6 +288,8 @@ kotlinxBenchmark = "0.4.17"
 # no runtime proof (webrtc#104); every other one asserts against a real platform API. 4.15.1 ships SDKs up
 # to 35, below our compileSdk 36, so the tests pin `@Config(sdk = ...)` rather than inherit it.
 robolectric = "4.16.1"
+# Lincheck model checks the lock-free gate between a session's loop and the threads that wake it, on the JVM.
+lincheck = "4.0"
 
 [libraries]
 buffer = { module = "com.ditchoom:buffer", version.ref = "buffer" }
@@ -322,6 +324,7 @@ kotlin-web = { module = "org.jetbrains.kotlin-wrappers:kotlin-web", version.ref 
 kotlin-js = { module = "org.jetbrains.kotlin-wrappers:kotlin-js", version.ref = "kotlinWrappers" }
 jazzer = { module = "com.code-intelligence:jazzer", version.ref = "jazzer" }
 kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinxBenchmark" }
+lincheck = { module = "org.jetbrains.lincheck:lincheck", version.ref = "lincheck" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]

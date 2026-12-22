@@ -5,13 +5,13 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
-import com.ditchoom.socket.MonitorMechanism
-import com.ditchoom.socket.ReachResolution
-import com.ditchoom.socket.androidOrNull
-import com.ditchoom.socket.hasAndroidApplicationContext
-import com.ditchoom.socket.installAndroidApplicationContext
-import com.ditchoom.socket.installAndroidContext
-import com.ditchoom.socket.resetAndroidContextForTesting
+import com.ditchoom.network.MonitorMechanism
+import com.ditchoom.network.ReachResolution
+import com.ditchoom.network.androidOrNull
+import com.ditchoom.network.hasAndroidApplicationContext
+import com.ditchoom.network.installAndroidApplicationContext
+import com.ditchoom.network.installAndroidContext
+import com.ditchoom.network.resetAndroidContextForTesting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -31,7 +31,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
-import com.ditchoom.socket.NetworkMonitor as SocketNetworkMonitor
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * The Android half of the [InterfaceChangeTrigger] contract, against a **real** `ConnectivityManager`

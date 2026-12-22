@@ -1,124 +1,76 @@
-@file:OptIn(ExperimentalTime::class)
-
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.crypto.secureRandom
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.ice.DatagramBinder
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceServer
-import com.ditchoom.webrtc.ice.MulticastMdnsEndpoint
+import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.ice.networkBuffer
 import com.ditchoom.webrtc.ice.systemIceGathering
 import kotlinx.coroutines.CoroutineScope
-import kotlin.random.Random
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
- * Build a working native [RtcPeerConnection] — the entry point issues #135 and #136 exist to close.
+ * A [RtcPeerConnection] over this host's own UDP sockets, with everything a session needs set up: an end on each interface, STUN and
+ * TURN from [iceServers], a certificate of its own.
  *
  * ```kotlin
- * val pc = nativePeerConnection(
- *     scope = scope,
- *     binder = udpDatagramBinder(),
- *     iceServers = listOf(IceServer("turn:turn.example.org", "user", "credential")),
- * )
+ * val pc = nativePeerConnection(scope, listOf(IceServer("turn:turn.example.org", "user", "credential")))
  * ```
  *
- * Everything a session needs and nobody should have to assemble by hand is defaulted here: interface
- * enumeration and STUN/TURN gathering (`systemIceGathering`), the pure-Kotlin DTLS transport, and —
- * unlike a hand-built [NativePeerConnection] — **mDNS candidate privacy is on**.
+ * ## What the peer learns
  *
- * ## The binder is required, and that is the design
+ * By default, `<uuid>.local` names in place of this host's addresses, as in a browser, and the address the outside sees when there is a
+ * STUN server. **Sockets have no multicast groups yet, so today no address gets a name, and none is told instead**: each is reported in
+ * [RtcPeerConnection.diagnostics]. To connect inside a local network without a STUN server until then, pass [HostNames.ResolvedOnly],
+ * which tells the addresses themselves to the peer and to whoever reads the signalling.
  *
- * A native factory that bound its own UDP socket could never be composed into the arrangement this
- * stack is built for: one demuxed UDP socket shared between a WebRTC session and a QUIC-P2P connection
- * (ARCHITECTURE §11.6). That is why a factory was deferred twice rather than written twice. Passing
- * [binder] in makes the constraint structural — there is no code path here that can bind anything the
- * caller did not hand over. Pass `udpDatagramBinder()` for a session that owns its sockets, or a
- * demuxed view of an existing one to share.
+ * [CandidateOffer.RelayedOnly] tells no address of this host at all. Everything goes through a TURN server, which is then required.
  *
- * ## mDNS is on
+ * ## What it costs
  *
- * A page using this library was, until now, **less private on the wire** than the same page using
- * `RTCPeerConnection`, which obfuscates host candidates unconditionally. This factory wires a real
- * [MulticastMdnsEndpoint] into both halves of the config (resolution *and* advertising), which also
- * turns on the `raddr` + foundation redaction that rides the same policy (RFC 8828).
+ * Each open session holds one thread of the platform's I/O pool, which sleeps while the session has nothing to do; the application's
+ * own threads are never blocked. That is nothing on a phone and adds up on a server with thousands of sessions.
  *
- * It is on **here only**: constructing [NativePeerConnection] directly is unchanged, so no existing
- * consumer's wire behaviour moves under them, and a test that must read a literal host address (the
- * `same-lan` lane gates on a selected pair, which mDNS makes unassertable) passes `mdns = false`.
- *
- * ## What it does not decide for you
- *
- * [bufferFactory] defaults to [networkBuffer], which resolves to the factory this platform's socket can
- * actually send from: [BufferFactory.Default] wherever it is already native-backed *and* automatically
- * reclaimed — Apple's ARC `MutableDataBuffer`, JVM 21's auto-arena, Android's `Cleaner`-backed direct
- * buffer — and [BufferFactory.deterministic] only on Kotlin/Native Linux, whose `Default` is a GC-heap
- * buffer with no native address that io_uring `sendmsg` rejects outright (issue #125).
- *
- * This used to default to `deterministic()` unconditionally, which fixed Linux by making every *other*
- * target manually freed. Only Linux pays that now, and only until `buffer` gives it a GC-managed native
- * buffer — [networkBuffer] probes rather than consulting a platform table, so it will pick `Default` back
- * up there on its own. For a long-lived server process, pass a pooled factory:
- * `BufferPool(factory = networkBuffer())` returns each buffer to the pool on free instead of growing.
- *
- * The [iceConfig][PeerConnectionConfig.iceConfig] and [sctpConfig][PeerConnectionConfig.sctpConfig]
- * inside [config] have their buffer factories replaced by [bufferFactory], since having those disagree is
- * a bug rather than a configuration. To set them apart, construct [NativePeerConnection] directly.
- *
- * A [bufferFactory] this platform's send path cannot transmit from is **refused at the first bind**, as
- * an [UnsendableBufferFactoryException][com.ditchoom.webrtc.ice.UnsendableBufferFactoryException] naming
- * the seam (issue #131) — rather than, as before, `send requires a native-memory buffer` raised from
- * inside io_uring on the first connectivity check, with gathering already reported successful. One
- * factory is fanned out to every layer here, so checking it where ICE binds covers the DTLS records and
- * SCTP-bearing datagrams that ride the same socket. A hand-built [NativePeerConnection] whose
- * `DtlsConfig.bufferFactory` differs from its `IceConfig.bufferFactory` is the one arrangement that
- * check cannot see, and is exactly the case this factory exists to stop anyone needing.
- *
- * @param onGatheringNotice non-fatal gathering refusals — an unsupported `turns:` URL, a name that did
- *   not resolve, a `turn:` server with no credential. Each explains an absent candidate, which is
- *   otherwise indistinguishable from a server that never answered. Defaults to discarding them.
+ * @param names whether this host is named or addressed. [config]'s own resolver and advertiser are used with [HostNames.Off] only.
+ * @param offer [CandidateOffer.RelayedOnly] keeps every address of this host from the peer and needs a TURN server.
+ * @param bufferFactory memory for every layer, in place of the ones [config] names. It must be memory the platform can send from, as
+ *   [networkBuffer] is; a process that lives long passes a pool of it.
+ * @param network the sockets. One [UdpIceNetwork] can serve any number of sessions.
+ * @param onGatheringNotice what a gathering plan had to leave out: a server that cannot be used, a name that does not resolve. What
+ *   goes wrong with the ends themselves is in [NativePeerConnection.diagnostics].
  */
 public fun nativePeerConnection(
     scope: CoroutineScope,
-    binder: DatagramBinder,
     iceServers: List<IceServer> = emptyList(),
-    bufferFactory: BufferFactory = networkBuffer(),
-    mdns: Boolean = true,
+    offer: CandidateOffer = CandidateOffer.All,
+    names: HostNames = HostNames.Published,
     config: PeerConnectionConfig = PeerConnectionConfig(),
-    random: Random = secureRandom,
-    @Suppress("UnseamedEntropy") clock: () -> Instant = { Clock.System.now() },
+    bufferFactory: BufferFactory = networkBuffer(),
+    network: IceNetwork = UdpIceNetwork(bufferFactory),
     onGatheringNotice: (IceGatheringNotice) -> Unit = {},
-): RtcPeerConnection {
-    val withFactories =
+): NativePeerConnection {
+    val oneFactory =
         config.copy(
             iceConfig = config.iceConfig.copy(bufferFactory = bufferFactory),
             sctpConfig = config.sctpConfig.copy(bufferFactory = bufferFactory),
         )
-    val resolved =
-        if (!mdns) {
-            withFactories
-        } else {
-            withFactories.withMulticastMdns(
-                MulticastMdnsEndpoint(scope = scope, bufferFactory = bufferFactory, random = random),
-            )
-        }
-    return NativePeerConnection(
-        scope = scope,
-        clock = clock,
-        random = random,
-        binder = binder,
-        gathering =
-            systemIceGathering(
-                binder = binder,
-                iceServers = iceServers,
-                onNotice = onGatheringNotice,
-            ),
-        dtls = PureKotlinDtls(scope, clock, DtlsConfig(bufferFactory = bufferFactory, random = random)),
-        config = resolved,
-    )
+    val sessionNames = SessionNames(scope, network, bufferFactory)
+    val session =
+        NativePeerConnection(
+            scope = scope,
+            network = network,
+            gathering = systemIceGathering(iceServers, offer, onNotice = onGatheringNotice),
+            dtls = PureKotlinDtls(DtlsConfig(bufferFactory = bufferFactory)),
+            config =
+                when (names) {
+                    HostNames.Off -> oneFactory
+                    HostNames.ResolvedOnly -> oneFactory.copy(mdnsResolver = sessionNames, mdnsAdvertising = MdnsAdvertisePolicy.Disabled)
+                    HostNames.Published ->
+                        oneFactory.copy(mdnsResolver = sessionNames, mdnsAdvertising = MdnsAdvertisePolicy.Advertise(sessionNames))
+                },
+        )
+    sessionNames.belongTo(session)
+    return session
 }

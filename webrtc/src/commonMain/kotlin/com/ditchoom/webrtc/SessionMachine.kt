@@ -54,8 +54,20 @@ internal interface SessionEvents {
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: DataChannelMachine)
 
-    /** The loop has ended, and the session with it, in the state [last]. */
-    fun onOver(last: PeerConnectionState)
+    /** The session has ended, in the state [last]; [remaining] says what of it is still running. Told once. */
+    fun onOver(
+        last: PeerConnectionState,
+        remaining: Remaining,
+    )
+}
+
+/** What an ended session still does. */
+internal enum class Remaining {
+    /** Nothing: its loop is ending. */
+    Nothing,
+
+    /** Its peer has been told and its host ends are closed; the loop lives on, briefly, to give relays back to their servers. */
+    RelaysReturning,
 }
 
 /**
@@ -253,6 +265,7 @@ internal class SessionMachine(
 
     /** The connection's state, from what the layers are now. */
     private fun derive() {
+        if (told == Told.Over) return // the last state was told with the end
         val ended = verdict
         val iceState = ice.state
         val path = ice.path
@@ -294,6 +307,14 @@ internal class SessionMachine(
                 gone
             }
             is Farewell.Transport -> {
+                if (!f.flushed && !gatherer.isOver) {
+                    loop.post(
+                        LoopCommand { host, at ->
+                            gatherer.closeHosts(host, at)
+                            tellOver(Remaining.RelaysReturning)
+                        },
+                    )
+                }
                 f.flushed = true
                 false
             }
@@ -324,7 +345,17 @@ internal class SessionMachine(
     override fun release() {
         slot.release(network.now())
         gatherer.release()
-        events.onOver(last)
+        tellOver(Remaining.Nothing)
+    }
+
+    private enum class Told { NotYet, Over }
+
+    private var told = Told.NotYet
+
+    private fun tellOver(remaining: Remaining) {
+        if (told == Told.Over) return
+        told = Told.Over
+        events.onOver(last, remaining)
     }
 
     private companion object {

@@ -1,14 +1,14 @@
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.socket.BlockReason
-import com.ditchoom.socket.InternetAccess
-import com.ditchoom.socket.MonitorCapability
-import com.ditchoom.socket.MonitorMechanism
-import com.ditchoom.socket.NetworkMonitor
-import com.ditchoom.socket.NetworkState
-import com.ditchoom.socket.ReachResolution
-import com.ditchoom.socket.transport.NetworkId
-import com.ditchoom.socket.transport.NetworkKind
+import com.ditchoom.network.BlockReason
+import com.ditchoom.network.InternetAccess
+import com.ditchoom.network.MonitorCapability
+import com.ditchoom.network.MonitorMechanism
+import com.ditchoom.network.NetworkId
+import com.ditchoom.network.NetworkKind
+import com.ditchoom.network.NetworkMonitor
+import com.ditchoom.network.NetworkState
+import com.ditchoom.network.ReachResolution
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -31,9 +31,7 @@ import kotlin.test.assertNotEquals
  * The suppression is only safe if it is *narrow*, so both halves are asserted: the verdict is erased,
  * and everything that genuinely relocates addresses still gets through.
  *
- * Lives in the shared `monitorReplayTest` set so it runs against **both** copies of [linkTopology] —
- * `javaMain`'s and `nativeMain`'s (they read the same `NetworkState` from different artifacts;
- * DitchOoM/socket#269). That matters most for [a_link_change_survives_the_erasure], which is the
+ * [a_link_change_survives_the_erasure] is the
  * assertion `DeviceFlapReplayTest` measurably cannot make: the captured handset timeline passes through
  * `Offline` between every reassociation, so it contains no direct link → link edge to discriminate on.
  */

@@ -1,15 +1,6 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class)
-
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
-import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.webrtc.ice.udpDatagramBinder
+import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.send
@@ -22,24 +13,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 
 /**
  * **The README's quickstart, compiled and run.**
  *
- * The wiring block in `README.md` — `peerConnection(...)` below — is this code verbatim, so a reader
- * copying it gets something that establishes rather than something that used to. A README snippet nobody
- * compiles is a snippet that rots at the first signature change.
- *
- * Two differences from what a real app runs, both because the two peers share one process: `iceServers`
- * is empty (loopback needs no reflexive or relayed candidate) and `mdns` is off (a `<uuid>.local` name
- * would have to resolve over real multicast). Everything else is what `nativePeerConnection` defaults —
- * interface enumeration, ephemeral binding, `PureKotlinDtls`, the offer/answer order, the trickle
- * wiring. If the README block and this one ever diverge, fix the README — this is the one that runs.
+ * The wiring block in `README.md` is `peerConnection(...)` below, character for character. The two peers share one process, so they need
+ * no server.
  *
  * Real sockets mean a real dispatcher and real time, so the watchdog is a [withTimeout] on observable
  * state, never a wall-clock budget (directive 4).
@@ -48,22 +30,15 @@ class ReadmeQuickstartTest {
     // ── README: "Quickstart" ─────────────────────────────────────────────────────────────────────
     private fun peerConnection(
         scope: CoroutineScope,
-        seed: Long,
         iceServers: List<IceServer> = emptyList(), // listOf(IceServer("stun:stun.example.org"))
     ) = nativePeerConnection(
         scope = scope,
-        // The one seam between a virtual-time test and a real kernel — and a *parameter*, never
-        // something the factory binds for itself, so one demuxed UDP socket can carry more than
-        // this session.
-        binder = udpDatagramBinder(),
-        // `stun:` / `turn:` URLs. Parsed, resolved, and gathered on per address family; whatever is
-        // unusable (a `turns:` URL, a TURN server with no credential) is reported, never dropped.
+        // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
+        // credential, a name that does not resolve) is reported, never dropped in silence.
         iceServers = iceServers,
-        // Off here ONLY because both peers share this process: mDNS publishes host candidates as a
-        // `<uuid>.local` name the peer must resolve over real multicast. Leave it on in an app —
-        // that is the default, and what a browser does unconditionally.
-        mdns = false,
-        random = Random(seed),
+        // Inside a local network without a STUN server, until names work over real sockets: tell the
+        // peer this host's addresses. The default hides them behind `<uuid>.local` names.
+        names = HostNames.ResolvedOnly,
     )
 
     @Test
@@ -72,8 +47,8 @@ class ReadmeQuickstartTest {
             withTimeout(WATCHDOG) {
                 val scope = CoroutineScope(coroutineContext + Job())
 
-                val offerer = peerConnection(scope, seed = 1L)
-                val answerer = peerConnection(scope, seed = 2L)
+                val offerer = peerConnection(scope)
+                val answerer = peerConnection(scope)
 
                 // ── README: "Signaling is yours" — here the two peers share a process, so the
                 // "signaling channel" is a pair of collectors. In an app these cross your transport.
@@ -95,9 +70,9 @@ class ReadmeQuickstartTest {
                 // ── README: "A data channel is a buffer-flow Connection<DataChannelPayload>"
                 val incoming: Connection<DataChannelPayload> = answerer.incomingDataChannels.first()
                 chat.send(DataChannelPayload.Text("ping"))
-                assertEquals("ping", incoming.receive().first().utf8(), "the answerer read the offerer's message")
+                assertEquals("ping", incoming.receive().first().contentAsString(), "the answerer read the offerer's message")
                 incoming.send(DataChannelPayload.Text("pong"))
-                assertEquals("pong", chat.receive().first().utf8(), "the offerer read the reply")
+                assertEquals("pong", chat.receive().first().contentAsString(), "the offerer read the reply")
 
                 scope.cancel()
                 offerer.close()
@@ -158,19 +133,6 @@ class ReadmeQuickstartTest {
         val terminal = pc.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
         if (terminal is PeerConnectionState.Failed) error("$who failed to connect: ${terminal.reason}")
     }
-
-    private fun utf8(text: String): ReadBuffer {
-        val buffer = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        buffer.writeText(text, Charset.UTF8)
-        buffer.resetForRead()
-        return buffer
-    }
-
-    private fun DataChannelPayload.utf8(): String =
-        when (this) {
-            is DataChannelPayload.Text -> text.toString()
-            is DataChannelPayload.Binary -> bytes.readText(bytes.remaining(), Charset.UTF8)
-        }
 
     private companion object {
         private val WATCHDOG = 60.seconds

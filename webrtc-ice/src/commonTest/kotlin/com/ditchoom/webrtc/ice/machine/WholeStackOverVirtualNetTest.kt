@@ -436,8 +436,12 @@ class WholeStackOverVirtualNetTest {
             val a = wifiA.toPeerKey()
             val b = wifiB.toPeerKey()
             w.net.dropRule = VirtualDatagramNet.DropRule { from, to, index -> index == k || (from == a && to == b) || (from == b && to == a) }
-            w.signalWithRelay()
-            w.openChannel()
+            try {
+                w.signalWithRelay()
+                w.openChannel()
+            } catch (e: IllegalStateException) {
+                throw AssertionError("datagram $k lost: ${e.message}\n${w.describe()}", e)
+            }
             val pair = w.alice.selected!!
             assertTrue(pair.local is IceCandidate.Relayed || pair.remote is IceCandidate.Relayed, "datagram $k lost: the pair traverses the relay: $pair")
             w.send(w.alice, 0 until 10)

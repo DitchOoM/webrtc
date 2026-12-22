@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.managed
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,13 +35,15 @@ class DtlsReplayWindowTest {
         val server = DtlsEngine(DtlsConfig(random = Random(2), enableDtls13 = dtls13))
         var toServer = client.start(DtlsRole.Client, epoch).records
         server.start(DtlsRole.Server, epoch)
-        var toClient = emptyList<ReadBuffer>()
+        var clientState: DtlsState = DtlsState.Handshaking
+        var serverState: DtlsState = DtlsState.Handshaking
         repeat(20) {
             val s = toServer.map { server.onDatagram(it, epoch) }
-            toClient = s.flatMap { it.records }
-            val c = toClient.map { client.onDatagram(it, epoch) }
+            s.lastOrNull()?.let { serverState = it.state }
+            val c = s.flatMap { it.records }.map { client.onDatagram(it, epoch) }
+            c.lastOrNull()?.let { clientState = it.state }
             toServer = c.flatMap { it.records }
-            if (client.state is DtlsState.Established && server.state is DtlsState.Established) return client to server
+            if (clientState is DtlsState.Established && serverState is DtlsState.Established) return client to server
         }
         error("handshake did not finish")
     }

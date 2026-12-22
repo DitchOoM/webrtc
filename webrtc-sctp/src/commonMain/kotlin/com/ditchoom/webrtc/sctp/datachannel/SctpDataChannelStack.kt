@@ -433,6 +433,11 @@ public class SctpDataChannelStack(
         when (command) {
             is OpenCommand -> onOpenCommand(command)
             is SendCommand -> {
+                // An association that shuts down takes no new data (RFC 4960 §9.2) and drops it without a word.
+                if (_state.value != SctpAssociationState.Established) {
+                    command.deferred.completeExceptionally(SctpClosedException(null))
+                    return
+                }
                 // RFC 8841 §6 / RFC 8831 §6.6: a message larger than the peer will accept never reaches
                 // the association. Gated HERE, before the ordering override and before `handle`, for the
                 // same reason the override is resolved here — the peer's ceiling is drive-loop state.

@@ -14,6 +14,7 @@ import com.ditchoom.webrtc.ice.systemIceGathering
 import kotlinx.coroutines.CoroutineScope
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -93,20 +94,44 @@ public fun nativePeerConnection(
     random: Random = secureRandom,
     @Suppress("UnseamedEntropy") clock: () -> Instant = { Clock.System.now() },
     onGatheringNotice: (IceGatheringNotice) -> Unit = {},
+): RtcPeerConnection =
+    nativePeerConnection(
+        scope = scope,
+        binder = binder,
+        lostPathPatience = DEFAULT_LOST_PATH_PATIENCE,
+        iceServers = iceServers,
+        bufferFactory = bufferFactory,
+        mdns = mdns,
+        config = config,
+        random = random,
+        clock = clock,
+        onGatheringNotice = onGatheringNotice,
+    )
+
+/**
+ * The same, for an application that wants a failed session to wait longer or shorter for [RtcPeerConnection.restartIce] than
+ * 30 seconds. After [lostPathPatience] it ends by itself and gives its sockets back; [kotlin.time.Duration.INFINITE] waits for ever.
+ */
+public fun nativePeerConnection(
+    scope: CoroutineScope,
+    binder: DatagramBinder,
+    lostPathPatience: Duration,
+    iceServers: List<IceServer> = emptyList(),
+    bufferFactory: BufferFactory = networkBuffer(),
+    mdns: Boolean = true,
+    config: PeerConnectionConfig = PeerConnectionConfig(),
+    random: Random = secureRandom,
+    @Suppress("UnseamedEntropy") clock: () -> Instant = { Clock.System.now() },
+    onGatheringNotice: (IceGatheringNotice) -> Unit = {},
 ): RtcPeerConnection {
     val withFactories =
         config.copy(
             iceConfig = config.iceConfig.copy(bufferFactory = bufferFactory),
             sctpConfig = config.sctpConfig.copy(bufferFactory = bufferFactory),
         )
-    val resolved =
-        if (!mdns) {
-            withFactories
-        } else {
-            withFactories.withMulticastMdns(
-                MulticastMdnsEndpoint(scope = scope, bufferFactory = bufferFactory, random = random),
-            )
-        }
+    // Made for this session alone, so it ends with it: it holds a socket for each address family.
+    val endpoints =
+        if (mdns) listOf(MulticastMdnsEndpoint(scope = scope, bufferFactory = bufferFactory, random = random)) else emptyList()
     return NativePeerConnection(
         scope = scope,
         clock = clock,
@@ -119,6 +144,8 @@ public fun nativePeerConnection(
                 onNotice = onGatheringNotice,
             ),
         dtls = PureKotlinDtls(scope, clock, DtlsConfig(bufferFactory = bufferFactory, random = random)),
-        config = resolved,
+        config = endpoints.fold(withFactories) { config, endpoint -> config.withMulticastMdns(endpoint) },
+        lostPathPatience = lostPathPatience,
+        onOver = { for (endpoint in endpoints) endpoint.close() },
     )
 }

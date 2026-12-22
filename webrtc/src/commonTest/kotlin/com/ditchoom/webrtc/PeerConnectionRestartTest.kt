@@ -31,9 +31,14 @@ import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.send
+import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
+import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -52,6 +57,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -623,6 +629,234 @@ class PeerConnectionRestartTest {
             assertEquals("after", echo(channel, "after"))
         }
 
+    /** RFC 8842 section 5.5: another fingerprint asks for a new association just as another tls-id does. */
+    @Test
+    fun a_re_answer_carrying_another_fingerprint_is_refused_as_a_new_association() =
+        runTest {
+            val f = connectedPeers()
+            f.alice.restartIce()
+            val offer = f.alice.createOffer()
+            f.alice.setLocalDescription(SdpType.Offer, offer)
+            f.bob.setRemoteDescription(SdpType.Offer, offer)
+            val answer = f.bob.createAnswer()
+            f.bob.setLocalDescription(SdpType.Answer, answer)
+            f.alice.setRemoteDescription(
+                SdpType.Answer,
+                answer.replace(
+                    FINGERPRINT,
+                    "a=fingerprint:sha-256 " + List(32) { "AB" }.joinToString(":"),
+                ),
+            )
+            val failed =
+                assertNotNull(
+                    withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Failed } },
+                    "refused, not ignored",
+                )
+            assertEquals(
+                PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested),
+                assertIs<PeerConnectionState.Failed>(failed).reason,
+            )
+        }
+
+    /** A session that says it has failed carries nothing any more, and everybody who waits on it is told. */
+    @Test
+    fun a_refused_association_carries_no_data_and_leaves_nobody_waiting() =
+        runTest {
+            val refusals =
+                mapOf<String, (String) -> String>(
+                    "another fingerprint" to
+                        { sdp -> sdp.replace(FINGERPRINT, OTHER_FINGERPRINT) },
+                    "another tls-id" to { sdp -> withTlsId(sdp, OTHER_TLS_ID) },
+                    "the other role" to { sdp ->
+                        if ("a=setup:active" in
+                            sdp
+                        ) {
+                            sdp.replace("a=setup:active", "a=setup:passive")
+                        } else {
+                            sdp.replace("a=setup:passive", "a=setup:active")
+                        }
+                    },
+                )
+            for ((name, change) in refusals) {
+                val f = connectedPeers()
+                val channel = f.alice.createDataChannel(DataChannelConfig(label = "refused"))
+                assertEquals("before", echo(channel, "before"), name)
+                val delivered = mutableListOf<String>()
+                val reader = backgroundScope.launch { channel.receive().collect { delivered += it.contentAsString() } }
+                val incoming = backgroundScope.launch { f.alice.incomingDataChannels.collect {} }
+
+                f.alice.restartIce()
+                val offer = f.alice.createOffer()
+                f.alice.setLocalDescription(SdpType.Offer, offer)
+                f.bob.setRemoteDescription(SdpType.Offer, offer)
+                val answer = f.bob.createAnswer()
+                f.bob.setLocalDescription(SdpType.Answer, answer)
+                f.alice.setRemoteDescription(SdpType.Answer, change(answer))
+                assertIs<PeerConnectionState.Failed>(f.alice.connectionState.value, name)
+
+                val sent = withTimeoutOrNull(timeout) { runCatching { channel.send(textBuffer("after")) } }
+                assertNotNull(sent, "$name: a send answers")
+                withTimeoutOrNull(QUIET) { awaitCancellation() }
+                assertEquals(emptyList(), delivered, "$name: nothing comes back, so nothing went out or in")
+                assertTrue(sent.isFailure, "$name: a send on a failed session is refused")
+                assertNotNull(withTimeoutOrNull(timeout) { reader.join() }, "$name: the reader is told")
+                assertNotNull(withTimeoutOrNull(timeout) { incoming.join() }, "$name: whoever waits for channels is told")
+                val opened =
+                    withTimeoutOrNull(
+                        timeout,
+                    ) { runCatching { f.alice.createDataChannel(DataChannelConfig(label = "late")).send(textBuffer("late")) } }
+                assertTrue(assertNotNull(opened, "$name: opening a channel answers").isFailure, name)
+                assertNotNull(
+                    withTimeoutOrNull(timeout) { f.bob.connectionState.first { it is PeerConnectionState.Closed } },
+                    "$name: the peer is told too",
+                )
+                f.alice.close()
+                assertIs<PeerConnectionState.Closed>(f.alice.connectionState.value, name)
+                f.bob.close()
+            }
+        }
+
+    /** The same for the side that answers: two of these are refused while the offer is applied, the role with the answer. */
+    @Test
+    fun a_refused_offer_ends_the_association_of_the_answerer() =
+        runTest {
+            val refusals =
+                mapOf<String, (String) -> String>(
+                    "another fingerprint" to
+                        { sdp -> sdp.replace(FINGERPRINT, OTHER_FINGERPRINT) },
+                    "another tls-id" to { sdp -> withTlsId(sdp, OTHER_TLS_ID) },
+                    "the other role" to { sdp -> sdp.replace("a=setup:actpass", "a=setup:active") },
+                )
+            for ((name, change) in refusals) {
+                val f = connectedPeers()
+                val channel = f.alice.createDataChannel(DataChannelConfig(label = "refused"))
+                assertEquals("before", echo(channel, "before"), name)
+                val ofBob = f.bob.createDataChannel(DataChannelConfig(label = "of bob"))
+                val reader = backgroundScope.launch { ofBob.receive().collect {} }
+
+                f.alice.restartIce()
+                val offer = f.alice.createOffer()
+                f.alice.setLocalDescription(SdpType.Offer, offer)
+                f.bob.setRemoteDescription(SdpType.Offer, change(offer))
+                f.bob.createAnswer()
+                assertIs<PeerConnectionState.Failed>(f.bob.connectionState.value, name)
+
+                val sent = withTimeoutOrNull(timeout) { runCatching { ofBob.send(textBuffer("after")) } }
+                assertTrue(assertNotNull(sent, "$name: a send answers").isFailure, "$name: and is refused")
+                assertNotNull(withTimeoutOrNull(timeout) { reader.join() }, "$name: the reader is told")
+                f.bob.close()
+                f.alice.close()
+            }
+        }
+
+    /** A peer that never confirms the close and floods us meanwhile, and a second description that comes in during it. */
+    @Test
+    fun the_end_of_a_refused_association_takes_no_longer_than_its_limit_and_nothing_is_applied_meanwhile() =
+        runTest {
+            val f = connectedPeers()
+            val channel = f.alice.createDataChannel(DataChannelConfig(label = "refused"))
+            assertEquals("before", echo(channel, "before"))
+            val ofBob = f.bob.createDataChannel(DataChannelConfig(label = "of bob"))
+
+            val offer = f.alice.createOffer()
+            f.alice.setLocalDescription(SdpType.Offer, offer)
+            f.bob.setRemoteDescription(SdpType.Offer, offer)
+            val answer = f.bob.createAnswer()
+            f.bob.setLocalDescription(SdpType.Answer, answer)
+            f.bob.restartIce()
+            val second = f.bob.createOffer().replace(Regex("a=max-message-size:\\d+"), "a=max-message-size:1234")
+            assertTrue("a=max-message-size:1234" in second)
+            val limitBefore = f.alice.peerMessageLimit.value
+
+            // Bob hears nothing from Alice any more, so he never confirms, while his data and records nobody can read keep coming.
+            f.net.mute(ALICE_IP)
+            var injected = 0
+            backgroundScope.launch {
+                // Until his own association has ended, too: from then on his sends fail.
+                while (runCatching { ofBob.send(textBuffer("still here")) }.isSuccess) delay(50.milliseconds)
+            }
+            backgroundScope.launch {
+                repeat(UNREADABLE_RECORDS) {
+                    f.net.inject(
+                        SocketAddress.ofLiteral(BOB_IP, BOB_FIRST_PORT),
+                        SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT),
+                        unreadableRecord(),
+                    )
+                    injected++
+                    delay(PeerConnectionConfig().gracefulShutdownTimeout / UNREADABLE_RECORDS)
+                }
+            }
+
+            val began = testScheduler.currentTime
+            val refused = launch { f.alice.setRemoteDescription(SdpType.Answer, answer.replace(FINGERPRINT, OTHER_FINGERPRINT)) }
+            delay(1.seconds)
+            assertIs<PeerConnectionState.Connected>(f.alice.connectionState.value, "the close still waits for the peer")
+            val meanwhile = async { runCatching { f.alice.setRemoteDescription(SdpType.Offer, second) } }
+            refused.join()
+            assertEquals(PeerConnectionConfig().gracefulShutdownTimeout.inWholeMilliseconds, testScheduler.currentTime - began)
+            assertEquals(UNREADABLE_RECORDS, injected, "the peer kept sending to the end")
+
+            val failure = assertIs<JsepStateException>(meanwhile.await().exceptionOrNull(), "the second description is refused")
+            assertEquals(JsepError.SessionClosed, failure.error)
+            assertEquals(SignalingState.Stable, f.alice.signalingState.value)
+            assertEquals(limitBefore, f.alice.peerMessageLimit.value)
+            assertEquals(
+                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested)),
+                f.alice.connectionState.value,
+            )
+            assertEquals(ufragOf(offer), ufragOf(f.alice.createOffer()), "nor did it restart ICE")
+            f.alice.close()
+            f.bob.close()
+        }
+
+    /** Whoever asks for a restart has the whole time again, and one that comes back has no end hanging over it. */
+    @Test
+    fun a_request_for_a_restart_starts_the_time_anew() =
+        runTest {
+            val f = connectedPeers()
+            val channel = f.alice.createDataChannel(DataChannelConfig(label = "served"))
+            assertEquals("hello", echo(channel, "hello"))
+            f.net.tearDown(SocketAddress.ofLiteral(ALICE_IP, ALICE_FIRST_PORT))
+            assertNotNull(
+                withTimeoutOrNull(1.minutes) { f.alice.connectionState.first { it is PeerConnectionState.Failed } },
+                "alice notices",
+            )
+
+            delay(25.seconds)
+            f.alice.restartIce()
+            f.bob.restartIce() // his path is gone as well, and his time runs, too
+            delay(25.seconds) // 50 s after the failure, 25 s after the requests
+            renegotiate(f.alice, f.bob)
+            assertNotNull(withTimeoutOrNull(timeout) { f.alice.awaitConnected() }, "the restart still brings it back")
+            delay(5.minutes)
+            assertEquals("still here", echo(channel, "still here"))
+            f.alice.close()
+            f.bob.close()
+        }
+
+    /** The same certificate, written in another way, and next to a digest we do not use. */
+    @Test
+    fun a_re_answer_that_writes_the_same_fingerprint_differently_keeps_the_association() =
+        runTest {
+            val f = connectedPeers()
+            val channel = f.alice.createDataChannel(DataChannelConfig(label = "same"))
+            assertEquals("before", echo(channel, "before"))
+            f.alice.restartIce()
+            val offer = f.alice.createOffer()
+            f.alice.setLocalDescription(SdpType.Offer, offer)
+            f.bob.setRemoteDescription(SdpType.Offer, offer)
+            val answer = f.bob.createAnswer()
+            f.bob.setLocalDescription(SdpType.Answer, answer)
+            val rewritten =
+                answer.replace(FINGERPRINT) { "a=fingerprint:sha-1 " + List(20) { "00" }.joinToString(":") + "\r\n" + it.value.lowercase() }
+            f.alice.setRemoteDescription(SdpType.Answer, rewritten)
+            assertEquals("after", echo(channel, "after"))
+            assertNotNull(
+                withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Connected } },
+                "still connected",
+            )
+        }
+
     @Test
     fun a_re_answer_carrying_a_new_tls_id_is_refused_as_a_new_association() =
         runTest {
@@ -1075,6 +1309,7 @@ class PeerConnectionRestartTest {
         aliceRestartPolicy: IceRestartPolicy = IceRestartPolicy.Manual,
         iceConfig: IceConfig = IceConfig(),
         signal: (String) -> String = { it },
+        aliceIsOver: () -> Unit = {},
     ): Peers {
         val net = TestNet()
         val binder = DatagramBinder { net.bind(it) }
@@ -1086,6 +1321,7 @@ class PeerConnectionRestartTest {
                 clock,
                 GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT),
                 PeerConnectionConfig(iceConfig = iceConfig, iceRestartPolicy = aliceRestartPolicy),
+                aliceIsOver,
             )
         val bob = peer(Random(2), binder, clock, GenerationalGathering(BOB_IP, BOB_FIRST_PORT), PeerConnectionConfig(iceConfig = iceConfig))
         trickle(backgroundScope, from = alice, to = bob)
@@ -1112,6 +1348,7 @@ class PeerConnectionRestartTest {
         clock: () -> Instant,
         gathering: IceGatheringPolicy,
         config: PeerConnectionConfig = PeerConnectionConfig(),
+        onOver: () -> Unit = {},
     ) = NativePeerConnection(
         scope = backgroundScope,
         clock = clock,
@@ -1120,6 +1357,8 @@ class PeerConnectionRestartTest {
         gathering = gathering,
         dtls = PlaintextDtls,
         config = config,
+        lostPathPatience = 30.seconds,
+        onOver = onOver,
     )
 
     /** Suspend until [pc] reports a terminal failure, and return it. */
@@ -1205,6 +1444,15 @@ class PeerConnectionRestartTest {
             }
         }
 
+    /** A DTLS 1.2 record with a sound header and content nobody can read. */
+    private fun unreadableRecord(): ReadBuffer {
+        val header = listOf(0x17, 0xFE, 0xFD, 0, 1, 0, 0, 0, 0, 0, 0x7F, 0, 100)
+        val buf = BufferFactory.managed().allocate(header.size + 100, ByteOrder.BIG_ENDIAN)
+        for (b in header + List(100) { 0x55 }) buf.writeByte(b.toByte())
+        buf.resetForRead()
+        return buf
+    }
+
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
         val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
@@ -1222,11 +1470,14 @@ class PeerConnectionRestartTest {
 
     private companion object {
         const val ALICE_IP = "10.0.0.1"
+        val FINGERPRINT = Regex("a=fingerprint:sha-256 [0-9A-Fa-f:]+")
+        val OTHER_FINGERPRINT = "a=fingerprint:sha-256 " + List(32) { "AB" }.joinToString(":")
         const val BOB_IP = "10.0.0.2"
         const val ALICE_FIRST_PORT = 4000
 
         /** What an interface enumeration reports for a port: nothing. */
         const val NO_PORT = 0
+        const val UNREADABLE_RECORDS = 100
         const val BOB_FIRST_PORT = 5000
 
         /** SDP's line terminator (RFC 8866 §5) — descriptions are rebuilt with it, never with a bare LF. */

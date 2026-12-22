@@ -273,7 +273,9 @@ buffer = "6.31.9"
 # file drives `buffer-crypto` off the same `buffer` version ref, so dropping that ref to 6.28.0 takes
 # buffer-crypto down with it and reverts the Android X25519 fix. Never let this repo's buffer pin fall
 # to or below 6.28.0, whatever any upstream POM says.
-socket = "4.5.0"
+# 4.30: on the JVM and Android, UDP receives run on a few shared loops instead of one parked thread for each socket. The send
+# errors PortUnreachable and SourceAddressUnavailable are new (TypedSendChannel).
+socket = "4.30.1"
 ksp = "2.3.13"
 androidxCore = "1.18.0"
 androidxTestRunner = "1.7.0"

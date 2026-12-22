@@ -443,7 +443,7 @@ echoing `ping`→`pong`.
     **What this lane cannot assert, and why** — the mirror of the note above. A `remote-candidate:
     type=host` at our IP never appears in the browser's `getStats()`, correctly: `lan0` has no NAT, so
     coturn reflects our own LAN address and our *srflx* candidate is the **same transport address**
-    (`172.33.0.100:40000`) as the host candidate behind the name; libwebrtc prunes the redundant pair, so the
+    (`172.33.0.100:20000`) as the host candidate behind the name; libwebrtc prunes the redundant pair, so the
     resolved host candidate is real but unobservable. The load-bearing proof is therefore `mdns answered`:
     the browser can only have queried a name it read out of our own candidate line. The browser's log
     corroborates from its side (`remote candidate: candidate:…<uuid>.local…`, and no `addIceCandidate

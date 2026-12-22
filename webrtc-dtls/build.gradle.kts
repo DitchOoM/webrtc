@@ -32,6 +32,8 @@ kotlin {
         commonMain.dependencies {
             api(libs.buffer)
             api(libs.buffer.pool)
+            api(libs.socket.io)
+            api(libs.socket.sans.io)
             // buffer-crypto supplies the PRODUCTION pure-Kotlin DTLS engine's crypto primitives (AES,
             // ECDHE, HMAC, …) on every target. On K/N Linux it vendors a canonical (unprefixed)
             // libcrypto for those primitives; the oracle below no longer depends on that libcrypto — it
@@ -269,6 +271,20 @@ if (org.jetbrains.kotlin.konan.target.HostManager.hostIsLinux) {
         }
         targets.matching { it.name == "linuxArm64" }.configureEach {
             (this as KotlinNativeTarget).configureDtlsCinterop("arm64", buildBoringsslOracleArm64)
+        }
+    }
+}
+
+// Datagram machines (socket's `DatagramMachine`) are written against socket's seam types, which are opt-in until beta, and tested
+// on socket's virtual network with the shared driver in test-support/datagram-sim.
+kotlin {
+    compilerOptions {
+        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+    }
+    sourceSets {
+        commonTest {
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            dependencies { implementation(libs.socket.io.testkit) }
         }
     }
 }

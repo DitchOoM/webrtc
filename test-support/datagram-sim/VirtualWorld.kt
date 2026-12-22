@@ -1,0 +1,44 @@
+@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+
+package com.ditchoom.webrtc.testsupport
+
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+
+const val MS: Long = 1_000_000L
+
+/**
+ * Drives hosts over a [VirtualDatagramNet] on its manual clock: turn every host until a pass moves nothing (what one sends
+ * is what another reads in the same instant), then jump to the earliest of the machines' wakes and the next delivery. No
+ * sleep, no thread, no machine speed: the same run gives the same trace. Answers whether [done] held before nothing was left to do or
+ * [limit] passed.
+ */
+fun VirtualDatagramNet.run(
+    hosts: List<DatagramHost>,
+    limit: Nanos = Nanos(600_000 * MS),
+    beforeTurn: (Nanos) -> Unit = {},
+    done: () -> Boolean,
+): Boolean {
+    var guard = 0
+    while (guard++ < 1_000_000) {
+        beforeTurn(now)
+        var wake = nextDelivery()
+        var moved = true
+        var passes = 0
+        while (moved && passes++ < 100) {
+            val before = takenCount
+            for (host in hosts) wake = wake.earlier(host.turn(now))
+            moved = takenCount != before
+        }
+        if (done()) return true
+        wake = wake.earlier(nextDelivery())
+        if (wake.isIdle) return done()
+        val at = wake.fold({ now }, { it })
+        if (at.raw > limit.raw) return done()
+        advanceTo(if (at.raw < now.raw) now else at)
+    }
+    error("the virtual network did not settle")
+}

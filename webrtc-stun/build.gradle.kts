@@ -14,6 +14,8 @@ kotlin {
             // datagram buffer (ARCHITECTURE §6), never extracted to arrays.
             api(libs.buffer)
             api(libs.buffer.pool)
+            api(libs.socket.io)
+            api(libs.socket.sans.io)
             api(libs.buffer.codec)
             // MESSAGE-INTEGRITY (HMAC-SHA1) + FINGERPRINT (CRC-32) are verified in place over slices
             // (ARCHITECTURE §6). CRC-32 is ReadBuffer.crc32 in buffer core; HMAC-SHA1 is buffer-crypto.
@@ -135,3 +137,17 @@ tasks.register<JavaExec>("stunCodecFuzz") {
 tasks
     .matching { it.name.startsWith("ksp") && it.name != "kspCommonMainKotlinMetadata" }
     .configureEach { dependsOn("kspCommonMainKotlinMetadata") }
+
+// Datagram machines (socket's `DatagramMachine`) are written against socket's seam types, which are opt-in until beta, and tested
+// on socket's virtual network with the shared driver in test-support/datagram-sim.
+kotlin {
+    compilerOptions {
+        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+    }
+    sourceSets {
+        commonTest {
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            dependencies { implementation(libs.socket.io.testkit) }
+        }
+    }
+}

@@ -35,7 +35,7 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 
 /** What came of one [ReflexiveMachine.ask]. */
-public sealed interface ReflexiveAnswer {
+internal sealed interface ReflexiveAnswer {
     public val local: PeerKey
     public val server: PeerKey
 
@@ -58,7 +58,7 @@ public sealed interface ReflexiveAnswer {
  * a pass-through layer. It keeps back only the answers to its own questions, told by the server's address, the end and the
  * transaction id; every other datagram, every write and every refusal passes untouched.
  */
-public class ReflexiveMachine internal constructor(
+internal class ReflexiveMachine internal constructor(
     private val upper: DatagramMachine,
     private val factory: BufferFactory,
     private val random: Random,
@@ -163,7 +163,16 @@ public class ReflexiveMachine internal constructor(
         why: DatagramRefusal,
         now: Nanos,
     ) {
-        // A refusal is a hint: the question goes on being asked until its retransmissions run out.
+        // A refusal is a hint, and the question goes on being asked until its retransmissions run out. But a request that is too large is
+        // too large every time.
+        if (why is DatagramRefusal.TooLarge) {
+            val asked = questions.filter { it.local == on && it.server == peer }
+            for (q in asked) {
+                q.tx.abandon()
+                questions.remove(q)
+                answers += ReflexiveAnswer.Missing(on, peer, ReflexiveFailure.Refused(why))
+            }
+        }
         upper.onPeerRefused(peer, on, why, now)
     }
 

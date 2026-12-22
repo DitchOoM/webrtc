@@ -99,8 +99,8 @@ load-bearing, because it is also what decides where the stack runs.
 | Zero-copy buffers, slices, pools, native handles | `buffer` | The slice-lifetime contract is what makes view-based parsing safe over pooled datagrams (§6) |
 | Wire codecs | `buffer-codec` | KSP-generated from `@ProtocolMessage` schemas for STUN and SCTP chunks; SDP is text, so it gets a hand parser held to the same rigor |
 | Crypto primitives | `buffer-crypto` | AEAD, HKDF (`extractInto`/`expandInto` separately — the TLS 1.3 key-schedule shape), X25519/P-256, ECDSA, streaming SHA-2, constant-time compare, `secureFixedPool` |
-| The datagram seam | `buffer-flow` `AddressedDatagramChannel` | The interface both the vnet and real UDP implement. The cores target **this**, never a socket |
-| Real UDP + multicast | `socket-udp` | Only at the platform edge — `udpDatagramBinder()`, `MulticastMdnsEndpoint`. Ships jvm/android/linux and **all eleven** Apple targets since 4.1.6 (tvOS/watchOS included); **not** wasm, which is the browser delegation of §1.1 |
+| The datagram seam | socket's `io`: `DatagramLink`, `DatagramMachine`, `DatagramHost` | Every layer is a machine over links; the virtual network and real UDP implement the same link |
+| Real UDP | socket's `udp` | Only at the platform edge, behind `UdpIceNetwork`. JVM, Android, Linux and Apple; **not** wasm, which is the browser delegation of §1.1 |
 | Network reactivity | `com.ditchoom:network-monitor` | *When* did the network change. We do not hand-roll it. One artifact on every leaf — jvm, android **and** the K/N ones: socket#275 gave `:network-monitor` its own netlink and Apple cinterops, so `com.ditchoom:socket` core is no longer a dependency of this repo at all |
 | Interface enumeration | ours (`java.net.NetworkInterface` / `getifaddrs(3)`) | *Which local addresses exist* — socket's monitor reports link identity and carries no addresses, while ICE compares the selected pair's local IP. The two answer different questions and both are needed |
 
@@ -283,17 +283,16 @@ about the private network. We resolve a peer's names **and** publish our own, be
 the clear would make a page using this library strictly less private than the same page using
 `RTCPeerConnection`.
 
-The default therefore depends on **who can see a socket**, and the two answers differ on purpose:
+What a session does is a choice with three names, `HostNames` in `nativePeerConnection(…)`:
 
-- **`nativePeerConnection(…)` advertises by default** (`mdns = true`, issues #100 / #135). It is in
-  `socketMain`, so it can construct the `MulticastMdnsEndpoint` that makes the promise good, and a
-  browser does this unconditionally — a page using this library should not be strictly less private
-  than the same page using `RTCPeerConnection`.
-- **A hand-built `PeerConnectionConfig` is opt-in** (`MdnsAdvertisePolicy`, wired through
-  `withMulticastMdns(…)`), and that is structural rather than conservative: `PeerConnectionConfig` is
-  `commonMain` and cannot construct a multicast responder, so a default of "advertise" *there* would
-  mean "advertise with nobody answering" — which costs the peer the candidate outright and is worse
-  than publishing the address.
+- **`Published`, the default**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
+  without a name is left out and reported, never told instead.
+- **`ResolvedOnly`**: the peer is told this host's addresses; its own names are looked up.
+- **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
+
+A hand-built `PeerConnectionConfig` sets the two halves itself (`mdnsResolver`, `mdnsAdvertising`), or both from one endpoint with
+`withMulticastMdns(…)`. `UdpIceNetwork` has no multicast groups until socket's `udp` has them: until then no name is published or
+resolved over real sockets, and a connection inside a local network without a STUN server needs `ResolvedOnly`.
 
 Everything but the socket is `commonMain`: the codec, the RFC 6762 §6 policy and the dispatch loop run
 over the vnet, with only the 5353 bind-and-join at the edge.
@@ -315,9 +314,8 @@ pure-Kotlin against it in both directions is the best available validation of a 
 
 ### 11.6 One UDP socket, shared with QUIC-P2P
 
-**The cores never open a socket.** They take an injected `DatagramBinder`, and the library does not
-depend on `socket` in `commonMain` or in the root consumer module. `socket-udp` is one production
-*default* a driver may inject — `udpDatagramBinder()` — not a coupling.
+**The cores never open a socket.** They run over an injected `IceNetwork`, and the library does not depend on socket's `udp` in
+`commonMain` or in the root consumer module. `UdpIceNetwork`, in `webrtc-ice`, is one implementation and not a coupling.
 
 That injection is what preserves a single demultiplexed UDP socket. On one port, inbound datagrams split
 by first byte (RFC 7983 already specifies this for STUN/DTLS/RTP; the table extends to QUIC's long and
@@ -332,14 +330,6 @@ Running that *and* WebRTC data channels over one socket and one candidate set ne
 connectivity substrate — gather once, punch once, demux the established path. A socket-owning factory
 cannot participate.
 
-**So there is no batteries-included factory that opens its own socket, and there must not be.** A
-convenience helper has to accept an externally owned channel so it can be handed the very socket QUIC is
-using. `udpDatagramBinder()` is deliberately the smaller thing: it binds when asked, owns no lifecycle
-and holds no state.
-
-That helper now exists, and it obeys the rule structurally rather than by promise: `nativePeerConnection`
-(and the `systemIceGathering()` policy beneath it, issue #136 / #135) takes the `DatagramBinder` as a
-**required parameter with no default**, so there is no code path in either that can bind something the
-caller did not hand over. Pass `udpDatagramBinder()` for a session that owns its sockets, or a demuxed
-view of an existing one to share it with QUIC-P2P. This is why the factory was deferred twice before it
-was written: the constraint had to be expressible in the signature, not in a comment above it.
+Sockets are therefore a parameter everywhere: a session opens its ends through an `IceNetwork` and names no socket type. `UdpIceNetwork`
+is the operating system's and the default of `nativePeerConnection(…)`; the tests use a virtual one; one that hands out ends of a socket
+shared with QUIC-P2P is a third implementation of the same interface.

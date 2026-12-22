@@ -6,11 +6,11 @@ WebRTC data channels for Kotlin Multiplatform — zero-copy, sans-io, and determ
 `buffer` and `socket` libraries. It is not a libwebrtc wrapper: the protocol cores are ours, sans-io and
 caller-clocked, so a full establishment replays under virtual time on every platform. Browsers are the
 one exception — there `peerConnectionSupport()` delegates to the platform's own `RTCPeerConnection`;
-every other target runs our stack over an injected `AddressedDatagramChannel`.
+every other target runs our stack over an injected `IceNetwork`.
 
-Start at `RtcPeerConnection` (the session API), `NativePeerConnection` (the native implementation and
-its injected seams), and `udpDatagramBinder()` in `webrtc-ice` (the real-UDP seam to hand it). A data
-channel is a buffer-flow `Connection<DataChannelPayload>`, where a message is `Text` or `Binary` — the
+Start at `nativePeerConnection()`, which sets up a session over this host's sockets, `RtcPeerConnection` (the
+session API) and `UdpIceNetwork` in `webrtc-ice` (the sockets, to pass or to replace). A data channel is a
+`Connection<DataChannelPayload>`, where a message is `Text` or `Binary` — the
 distinction RFC 8831 §6.6 draws on the wire, and the one a browser peer reads off `event.data`.
 
 Media (RTP/SRTP) is not implemented.

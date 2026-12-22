@@ -2,10 +2,6 @@
 
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.crypto.CryptoCapabilities
-import com.ditchoom.buffer.crypto.SignatureScheme
-import com.ditchoom.buffer.crypto.SignatureSupport
-import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
@@ -13,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
@@ -30,26 +28,36 @@ class PeerConnectionLossRoundTripTest {
 
     @Test
     fun losingAnyOneOfTheFirstDatagramsOfEitherPeerStillEstablishes() {
-        if (!engineCryptoAvailable()) return // the browsers' own stack does this there
         for (port in listOf(ALICE_PORT, BOB_PORT)) {
             for (lost in 0 until PLACES) establishes("$port loses datagram $lost") { from, index -> from == port && index == lost }
         }
     }
 
+    @Test
+    fun losingEveryFourthDatagramOfBothPeersStillEstablishes() {
+        for (phase in 0 until 4) establishes("every fourth, from $phase") { _, index -> index < PLACES && index % 4 == phase }
+    }
+
     /**
-     * Three losses for each peer, fewer than the tries every layer has within its own limit. A pattern without an end would also count
-     * the consent checks, whose times are drawn, and could fall on the same retransmission again and again.
+     * Bob is connected and alice waits for his COOKIE ACK, which is lost each time: the answers to her COOKIE ECHO at 4.5 s, 10.5 s and
+     * 22.5 s, then the COOKIE ECHO of 46.5 s itself (RFC 9260 section 5.1, the timer doubles from 3 s). The next one gets through.
      */
     @Test
-    fun losingEveryFourthOfTheFirstDatagramsOfBothPeersStillEstablishes() {
-        if (!engineCryptoAvailable()) return
-        for (phase in 0 until 4) establishes("every fourth, from $phase") { _, index -> index < 12 && index % 4 == phase }
+    fun theLastWordOfTheAssociationsHandshakeLostFourTimesStillEstablishes() {
+        establishes("COOKIE ACK lost") { from, index ->
+            when (currentTime) {
+                in 0L until 4_500L -> index % 4 == 3
+                4_500L, 10_500L, 22_500L -> from == BOB_PORT
+                46_500L -> from == ALICE_PORT
+                else -> false
+            }
+        }
     }
 
     /** [loses] is asked with the sender's port and how many datagrams that sender sent before. */
     private fun establishes(
         what: String,
-        loses: (from: Int, index: Int) -> Boolean,
+        loses: TestScope.(from: Int, index: Int) -> Boolean,
     ) = runTest {
         val net = testNet()
         val sent = HashMap<Int, Int>()
@@ -96,13 +104,14 @@ class PeerConnectionLossRoundTripTest {
             }
         }
 
-    private fun engineCryptoAvailable(): Boolean = CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) is SignatureSupport.Blocking
-
     private companion object {
         const val ALICE_PORT = 4000
         const val BOB_PORT = 5000
 
-        /** Every datagram up to the first exchange on the data channel, and some after it. */
+        /**
+         * Every datagram up to the first exchange on the data channel, and some after it. Not more: from then on the consent checks go
+         * out at times of their own random choice (RFC 7675 section 5.1), and which datagram is the next fourth one is chance.
+         */
         const val PLACES = 24
     }
 }

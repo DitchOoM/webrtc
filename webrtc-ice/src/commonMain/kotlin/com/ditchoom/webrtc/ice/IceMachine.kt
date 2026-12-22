@@ -52,6 +52,7 @@ import kotlin.time.ExperimentalTime
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
  * inside one; each is applied at the next flush. [drain] hands the agent's state changes to the application.
  */
+@InternalIceApi
 public class IceMachine(
     private val agent: IceAgent,
     private val upper: DatagramMachine,

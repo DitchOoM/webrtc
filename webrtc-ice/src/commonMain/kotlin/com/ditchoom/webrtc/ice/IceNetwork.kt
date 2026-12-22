@@ -26,12 +26,16 @@ import kotlin.time.Duration
  * Where a session's local ends come from: the operating system's UDP sockets, or a virtual network on a test's clock. Everything
  * above this interface is the same on both.
  */
+@OptIn(ExperimentalSubclassOptIn::class)
+@SubclassOptInRequired(InternalIceApi::class)
 public interface IceNetwork {
     /** What one loop opens its ends through and waits on. */
+    @InternalIceApi
     public fun enter(): LoopNetwork
 }
 
 /** One loop's side of an [IceNetwork]. The loop calls every member, except [wake]. */
+@InternalIceApi
 public interface LoopNetwork {
     /** The network's clock: the only one a session has. */
     public fun now(): Nanos
@@ -59,6 +63,7 @@ public interface LoopNetwork {
 }
 
 /** What [LoopNetwork.open] did. */
+@InternalIceApi
 public sealed interface EndOpened {
     public class Opened(
         public val local: TransportAddress,
@@ -71,6 +76,7 @@ public sealed interface EndOpened {
 }
 
 /** The one door into a loop from other threads. */
+@InternalIceApi
 public interface DatagramLoop {
     /** Runs [command] on the loop before its next turn, or tells it that the loop has ended ([LoopCommand.ended]). */
     public fun post(command: LoopCommand)
@@ -83,6 +89,7 @@ public interface DatagramLoop {
 }
 
 /** Something to do on the loop's thread, between two turns. */
+@InternalIceApi
 public fun interface LoopCommand {
     public fun run(
         host: DatagramHost,
@@ -94,6 +101,7 @@ public fun interface LoopCommand {
 }
 
 /** How a loop's machine says goodbye. A loop ends the same way whether it was stopped or its scope was cancelled. */
+@InternalIceApi
 public interface LoopEnding {
     /** The longest the goodbye may take. */
     public val budget: Duration
@@ -123,6 +131,7 @@ public interface LoopEnding {
 }
 
 /** What a loop drives: [machine], and how it says goodbye. */
+@InternalIceApi
 public class Driven(
     public val machine: DatagramMachine,
     public val ending: LoopEnding = LoopEnding.AtOnce,
@@ -133,6 +142,7 @@ public class Driven(
  * will run on, and is called before the first turn. When [scope] is cancelled or [DatagramLoop.stop] is called, the loop goes on,
  * bounded by [LoopEnding.budget], until the ending is over, and then closes its links.
  */
+@InternalIceApi
 @OptIn(ExperimentalCoroutinesApi::class)
 public fun driveDatagrams(
     scope: CoroutineScope,

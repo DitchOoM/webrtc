@@ -53,10 +53,19 @@ public sealed interface ReflexiveFailure {
     /** The server answered with [error]. */
     public class Rejected(
         public val error: StunErrorCode,
-    ) : ReflexiveFailure
+    ) : ReflexiveFailure {
+        override fun toString(): String = "Rejected(${error.code} ${error.reason})"
+    }
 
     /** The answer names no mapped address. */
     public data object MalformedResponse : ReflexiveFailure
+
+    /** The network refuses the request for good: it is larger than the end can ever send ([why]). */
+    public class Refused(
+        public val why: DatagramRefusal,
+    ) : ReflexiveFailure {
+        override fun toString(): String = "Refused($why)"
+    }
 
     /** The end was lost first. */
     public data object EndLost : ReflexiveFailure
@@ -68,41 +77,62 @@ public sealed interface IceGatheringNotice {
     public class ServerUrlRejected(
         public val url: String,
         public val reason: IceServerUrlRejection,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "ServerUrlRejected($url, $reason)"
+    }
 
     /** The server's name did not resolve to an address. */
     public class ServerUnresolved(
         public val url: String,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "ServerUnresolved($url)"
+    }
 
     /** A `turn:` URL without a credential: a relay always needs one. */
     public class ServerCredentialMissing(
         public val url: String,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "ServerCredentialMissing($url)"
+    }
+
+    /** The host's addresses could not be read, so there is nothing to open an end at. */
+    public class InterfacesUnavailable(
+        public val reason: InterfaceEnumerationFailure,
+    ) : IceGatheringNotice {
+        override fun toString(): String = "InterfacesUnavailable($reason)"
+    }
 
     /** No end could be opened at [address]. */
     public class AddressUnusable(
         public val address: TransportAddress,
         public val why: DatagramRefusal,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "AddressUnusable($address, $why)"
+    }
 
     /** The end [local] learned no server-reflexive address from [server]. */
     public class ReflexiveUnavailable(
         public val local: TransportAddress,
         public val server: TransportAddress,
         public val why: ReflexiveFailure,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "ReflexiveUnavailable($local from $server, $why)"
+    }
 
     /** The end [local] got no relay from [server], or lost the one it had. */
     public class RelayUnavailable(
         public val local: TransportAddress,
         public val server: TransportAddress,
         public val why: TurnFailure,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "RelayUnavailable($local from $server, $why)"
+    }
 
     /** Names were asked for and [address] could not be given one, so its host candidate was left out ([why] says what failed). */
     public class HostNameUnavailable(
         public val address: TransportAddress,
         public val why: MdnsDeclineReason,
-    ) : IceGatheringNotice
+    ) : IceGatheringNotice {
+        override fun toString(): String = "HostNameUnavailable($address, $why)"
+    }
 }

@@ -37,6 +37,7 @@ public interface NetworkMonitor {
  * has a live path to lose. Compares addresses without their ports, and by the local socket ([localSocket]), which for a relay is
  * the end that faces its server.
  */
+@InternalIceApi
 public fun IcePath.ridesOneOf(interfaces: List<LocalInterface>): Boolean =
     when (this) {
         IcePath.Unnominated, is IcePath.Restarting -> true

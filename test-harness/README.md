@@ -343,7 +343,7 @@ Grading is one greppable line from the offerer:
 ```
 [harness] phase s1: PASS (+412ms) 204800B echoed byte-identical, and so did a boundary probe at exactly the negotiated 262144B
 [harness] phase s7: PASS (+3ms) closed "s7/victim" mid-session: its neighbour kept echoing, the peer reset its own half (stream 17 came back after 1 probe(s)), and a new channel on the recycled id echoed
-[harness] phase s8: PASS (+1680ms) ICE restarted onto relay 172.30.0.10:64986 → srflx 172.30.0.32:40002 (was relay 172.30.0.10:60677 → srflx 172.30.0.32:40000), reachable at the new carrier 172.30.0.33; both channels kept their streams (1, 21) and still round-trip
+[harness] phase s8: PASS (+1680ms) ICE restarted onto relay 172.30.0.10:64986 → srflx 172.30.0.32:20002 (was relay 172.30.0.10:60677 → srflx 172.30.0.32:20000), reachable at the new carrier 172.30.0.33; both channels kept their streams (1, 21) and still round-trip
 [harness] semantics-summary: total=8 passed=8 failed=0 failed-phases=[]
 ```
 
@@ -443,7 +443,7 @@ echoing `ping`→`pong`.
     **What this lane cannot assert, and why** — the mirror of the note above. A `remote-candidate:
     type=host` at our IP never appears in the browser's `getStats()`, correctly: `lan0` has no NAT, so
     coturn reflects our own LAN address and our *srflx* candidate is the **same transport address**
-    (`172.33.0.100:40000`) as the host candidate behind the name; libwebrtc prunes the redundant pair, so the
+    (`172.33.0.100:20000`) as the host candidate behind the name; libwebrtc prunes the redundant pair, so the
     resolved host candidate is real but unobservable. The load-bearing proof is therefore `mdns answered`:
     the browser can only have queried a name it read out of our own candidate line. The browser's log
     corroborates from its side (`remote candidate: candidate:…<uuid>.local…`, and no `addIceCandidate

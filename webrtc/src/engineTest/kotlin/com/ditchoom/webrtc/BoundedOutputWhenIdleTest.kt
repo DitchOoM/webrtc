@@ -3,10 +3,6 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.crypto.CryptoCapabilities
-import com.ditchoom.buffer.crypto.SignatureScheme
-import com.ditchoom.buffer.crypto.SignatureSupport
-import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsRole
@@ -51,7 +47,6 @@ class BoundedOutputWhenIdleTest {
     /** DTLS: two Established engines, each driven only by its own timers with no inbound, must fall silent. */
     @Test
     fun established_dtls_engine_emits_bounded_output_when_idle() {
-        if (!engineCryptoAvailable()) return
         val (a, b, now) = establishDtls(seed = 1)
         assertQuiescesBounded("DTLS client") { probeDtlsIdle(a, now) }
         assertQuiescesBounded("DTLS server") { probeDtlsIdle(b, now) }
@@ -68,7 +63,6 @@ class BoundedOutputWhenIdleTest {
     /** Full stack: an Established DTLS+SCTP peer, idle, driving both cores' timers, must emit bounded output. */
     @Test
     fun established_full_stack_emits_bounded_output_when_idle() {
-        if (!engineCryptoAvailable()) return
         val (a, b, now) = establishFullStack(seed = 3)
         assertQuiescesBounded("full-stack client") { probeStackIdle(a, now) }
         assertQuiescesBounded("full-stack server") { probeStackIdle(b, now) }
@@ -328,8 +322,6 @@ class BoundedOutputWhenIdleTest {
         }
         return Triple(a, b, now)
     }
-
-    private fun engineCryptoAvailable(): Boolean = CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) is SignatureSupport.Blocking
 
     private companion object {
         const val STEP_GUARD = 100_000

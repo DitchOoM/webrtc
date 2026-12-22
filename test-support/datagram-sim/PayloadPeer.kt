@@ -47,7 +47,7 @@ class PayloadPeer(
         mark: Ecn,
         now: Nanos,
     ) {
-        received += Arrival(payload.readByteArray(payload.remaining()), now)
+        received += Arrival(payload.readByteArray(payload.remaining()).copyOf(), now) // on js the array is the lent memory itself
     }
 
     override fun onPeerRefused(

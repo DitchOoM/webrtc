@@ -26,35 +26,26 @@ bytes, and the part with no codec or hardware dependencies.
 
 ## Quickstart
 
-One thing has to be decided before a session exists, and the library asks rather than guessing: **which
-sockets to bind**. Everything else — interface enumeration, STUN/TURN gathering, the DTLS identity, mDNS
-candidate privacy — is defaulted by `nativePeerConnection`.
-
-The binder stays a parameter on purpose. A factory that bound its own UDP socket could never share one
-with a QUIC-P2P connection, which is the arrangement this stack is built for, so the constraint is
-structural rather than documented.
+`nativePeerConnection` sets up everything a session needs: an end on each interface, STUN and TURN, a certificate, the timers. What
+is left to say is which servers to use.
 
 ```kotlin
 fun peerConnection(
     scope: CoroutineScope,
-    seed: Long,
     iceServers: List<IceServer> = emptyList(), // listOf(IceServer("stun:stun.example.org"))
 ) = nativePeerConnection(
     scope = scope,
-    // The one seam between a virtual-time test and a real kernel — and a *parameter*, never
-    // something the factory binds for itself, so one demuxed UDP socket can carry more than
-    // this session.
-    binder = udpDatagramBinder(),
-    // `stun:` / `turn:` URLs. Parsed, resolved, and gathered on per address family; whatever is
-    // unusable (a `turns:` URL, a TURN server with no credential) is reported, never dropped.
+    // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
+    // credential, a name that does not resolve) is reported, never dropped in silence.
     iceServers = iceServers,
-    // Off here ONLY because both peers share this process: mDNS publishes host candidates as a
-    // `<uuid>.local` name the peer must resolve over real multicast. Leave it on in an app —
-    // that is the default, and what a browser does unconditionally.
-    mdns = false,
-    random = Random(seed),
+    // Inside a local network without a STUN server, until names work over real sockets: tell the
+    // peer this host's addresses. The default hides them behind `<uuid>.local` names.
+    names = HostNames.ResolvedOnly,
 )
 ```
+
+The sockets are a parameter as well: `network` takes any `IceNetwork`, and defaults to `UdpIceNetwork()`, the operating system's. One
+network serves any number of sessions.
 
 That block is not an illustration — it is compiled and run on every build, as
 [`ReadmeQuickstartTest`](webrtc/src/jvmTest/kotlin/com/ditchoom/webrtc/ReadmeQuickstartTest.kt), which
@@ -63,7 +54,7 @@ stands two peers up over real loopback UDP and echoes a message between them.
 Then run the ordinary offer/answer dance and ship the results over **your** signaling:
 
 ```kotlin
-val pc = peerConnection(scope, seed = Random.nextLong(), iceServers = listOf(IceServer("stun:stun.example.org")))
+val pc = peerConnection(scope, iceServers = listOf(IceServer("stun:stun.example.org")))
 val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
 
 val offer = pc.createOffer()
@@ -121,7 +112,7 @@ discovered at runtime:
 ```kotlin
 val pc = when (val support = peerConnectionSupport()) {
     is PeerConnectionSupport.BrowserDelegated -> support.create(scope, iceServers)
-    PeerConnectionSupport.Native              -> nativePeerConnection(scope, binder, iceServers)
+    PeerConnectionSupport.Native              -> nativePeerConnection(scope, iceServers)
 }
 ```
 
@@ -149,9 +140,10 @@ where the handshake depends on a native library being present.
   freshness (RFC 7675), and **ICE restart** — including the part most stacks skip: the session *survives*
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
-- **mDNS candidate privacy** (RFC 8828), both directions — resolve a peer's `<uuid>.local` and publish
-  your own instead of your LAN address. **On by default** in `nativePeerConnection` (`mdns = false` opts
-  out); a hand-built `NativePeerConnection` still wires it explicitly via `withMulticastMdns(…)`.
+- **mDNS candidate privacy** (RFC 8828), both directions: your addresses are told as `<uuid>.local` names and
+  a peer's names are resolved, **by default** in `nativePeerConnection`. Real sockets have no multicast groups
+  yet, so today no address gets a name and none is told: use a STUN or TURN server, or inside a local network
+  `names = HostNames.ResolvedOnly`, which tells your addresses.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a
@@ -241,7 +233,7 @@ Requires **JDK 21** (via toolchain). Apple targets build on macOS only.
 | `webrtc` | `PeerConnection`, the JSEP state machine, data channels — the consumer API |
 | `webrtc-sdp` | SDP parse/serialize — no I/O |
 | `webrtc-stun` | STUN/TURN wire codec (RFC 8489/8656) + sans-io client machines |
-| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering seams, `udpDatagramBinder()` |
+| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering, `UdpIceNetwork` |
 | `webrtc-dtls` | DTLS 1.2/1.3 + the DTLS-SRTP exporter |
 | `webrtc-sctp` | SCTP (RFC 8831) + DCEP (RFC 8832) |
 | `webrtc-testsuite` | The published harness above |

@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.SdpType
@@ -85,11 +86,11 @@ class PeerConnectionDelegationTest {
     }
 
     private fun textBuffer(s: String): ReadBuffer {
-        val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
-        for (b in bytes) buf.writeByte(b)
+        val text = s.encodeToByteArray()
+        val buf = BufferFactory.Default.allocate(maxOf(1, text.size).bytes, ByteOrder.BIG_ENDIAN)
+        for (b in text) buf.writeByte(b)
         buf.resetForRead()
-        buf.setLimit(bytes.size)
+        buf.setLimit(text.size)
         return buf
     }
 

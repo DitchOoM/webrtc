@@ -3,41 +3,16 @@ package com.ditchoom.webrtc.ice
 import kotlin.time.Duration
 
 /**
- * This platform's [InterfaceEnumerator] (`expect`/`actual`).
- *
- *  - **jvm / android** — `java.net.NetworkInterface`, up interfaces only.
- *  - **linux / macOS / iOS / watchOS / tvOS (K/N)** — POSIX `getifaddrs(3)`, up-and-running interfaces only.
- *  - **js / wasmJs** — [InterfaceEnumerationFailure.NoPlatformApi], always. A browser cannot enumerate
- *    NICs, and it does not need to: on a browser `peerConnectionSupport()` delegates to the platform
- *    `RTCPeerConnection`, which restarts ICE on a network change itself. Outside a browser the answer is
- *    the same, because neither target can host an ICE agent of ours to restart —
- *    `peerConnectionSupport()` returns `Unavailable` on both, for two *different* reasons: wasmJs has no
- *    raw-UDP actual at all, while js under Node has one and lacks only a blocking raw-ECDH premaster
- *    (webrtc#126).
- *
- *    (This bullet used to justify both with "there is no raw-UDP `AddressedDatagramChannel` actual on
- *    those targets". That is true of wasmJs and **false of js** — `socket-udp` publishes a full jsMain
- *    actual with `bind`/`connect`/`bindMulticast`. The conclusion held; the reason did not.)
+ * This platform's [InterfaceEnumerator]: `java.net.NetworkInterface` on the JVM and Android, `getifaddrs(3)` on Linux and Apple.
+ * A browser cannot see the machine's interfaces and Node has no ICE agent of ours, so js and wasm always answer
+ * [InterfaceEnumerationFailure.NoPlatformApi].
  */
 public expect fun systemInterfaceEnumerator(): InterfaceEnumerator
 
 /**
- * This platform's [InterfaceChangeTrigger] (`expect`/`actual`) — the *reactivity* half, delegated to
- * `com.ditchoom:network-monitor` and (at the two native leaves) `com.ditchoom:socket`.
- *
- *  - **jvm** — network-monitor's `defaultJvmNetworkMonitor()`: a JDK-21 FFM routing socket where
- *    available (shipped under `META-INF/versions/21`), its polling monitor below that. Either way it
- *    pushes to us, so we never poll.
- *  - **android** — the `ConnectivityManager.NetworkCallback` monitor, and since network-monitor 3.16.0
- *    **with nothing asked of the app**: an androidx.startup initializer captures the application `Context`
- *    before app code runs, so a reactive monitor is buildable out of the box. An app that installed its
- *    own still wins. Only a process where App Startup never ran degrades to
- *    [Polled] — [ReactivityDegradation.NoAndroidContext], which the app can act on.
- *  - **linux / apple (K/N)** — socket core's `NetworkMonitor.default()`: netlink on Linux, `NWPathMonitor`
- *    on Apple. These two stay in socket *core* because they reuse its `LinuxSockets` / `NWHelpers`
- *    cinterop, which `:network-monitor` deliberately stays free of — a known interim, DitchOoM/socket#269
- *    (still open: #270 answered that issue's *mechanism-accessor* ask, not its module-extraction one).
- *  - **js / wasmJs** — [Polled], and moot: the enumerator reports `NoPlatformApi` there anyway.
+ * What tells this platform's monitor to look again: `com.ditchoom:network-monitor` everywhere but on js and wasm. On Android it needs
+ * the application's context, which that library picks up at startup; without one the table is read on a timer
+ * ([ReactivityDegradation.NoAndroidContext]).
  */
 internal expect fun platformInterfaceChangeTrigger(pollInterval: Duration): InterfaceChangeTrigger
 

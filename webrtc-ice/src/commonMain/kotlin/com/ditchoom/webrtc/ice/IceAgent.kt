@@ -101,6 +101,7 @@ public data class IceConfig(
  * The tie-breaker, the credentials and every transaction id come from the platform's cryptographic source ([EntropyRandom]). Only
  * this module's tests can put a seeded one in its place, so that a scenario replays bit for bit.
  */
+@InternalIceApi
 public class IceAgent internal constructor(
     initialRole: IceRole,
     private val random: Random,
@@ -257,8 +258,35 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         if (current.remoteCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
+        val learned = current.remoteCandidates.indexOfFirst { it.address == candidate.address && it is IceCandidate.PeerReflexive }
+        if (learned >= 0) return nameLearned(learned, candidate, out)
         current.remoteCandidates += candidate
         formPairs(now, out)
+    }
+
+    /**
+     * The peer signals a candidate whose address its check has shown already (RFC 8838 section 11): the pairs with it take its type and
+     * priority, and keep their state. Nothing is checked again and the path does not move; who asks what the pair is gets the right answer.
+     */
+    private fun nameLearned(
+        index: Int,
+        candidate: IceCandidate,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        val learned = generation.remoteCandidates[index]
+        generation.remoteCandidates[index] = candidate
+        for (entry in generation.checklist) {
+            if (entry.pair.remote == learned) entry.pair = CandidatePair(entry.pair.local, candidate)
+        }
+        sortChecklist()
+        val chosen = generation.selected
+        when (generation.state) {
+            is IceConnectionState.Connected -> if (chosen != null) transition(IceConnectionState.Connected(chosen.pair), out)
+            is IceConnectionState.Completed -> if (chosen != null) transition(IceConnectionState.Completed(chosen.pair), out)
+            else -> Unit
+        }
+        publishPath(out)
     }
 
     private fun onSetRemoteCredentials(
@@ -1256,7 +1284,7 @@ public class IceAgent internal constructor(
      * kept in sync by hand.
      */
     private class PairEntry(
-        val pair: CandidatePair,
+        var pair: CandidatePair,
     ) {
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false

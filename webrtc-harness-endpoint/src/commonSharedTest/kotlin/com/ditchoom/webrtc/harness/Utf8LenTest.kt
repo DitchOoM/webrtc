@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.harness
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.writeText
 import kotlin.test.Test
@@ -28,7 +29,7 @@ class Utf8LenTest {
     // bytes per char — the widest UTF-8 gets — so it cannot be too small for any input, and so that what
     // is measured is what the encoder WRITES rather than what it was given room for.
     private fun encodedLength(s: String): Int {
-        val buf = BufferFactory.Default.allocate(maxOf(1, s.length * BYTES_PER_CHAR_MAX), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.Default.allocate(maxOf(1, s.length * BYTES_PER_CHAR_MAX).bytes, ByteOrder.BIG_ENDIAN)
         buf.writeText(s, Utf8.Lenient)
         return buf.position()
     }

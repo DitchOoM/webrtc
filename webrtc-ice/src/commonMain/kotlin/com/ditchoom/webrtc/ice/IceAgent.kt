@@ -200,6 +200,18 @@ public class IceAgent(
         return out
     }
 
+    /**
+     * Whether [address] belongs to the peer: a candidate it signaled, or the source of a check that carried our password
+     * (RFC 8445 section 7.3.1.3), in this generation or in the one a restart keeps alive.
+     */
+    internal fun isPeerAddress(address: TransportAddress): Boolean =
+        current.remoteCandidates.any { it.address == address } ||
+            (retained as? RetainedGeneration.Retained)
+                ?.generation
+                ?.remoteCandidates
+                .orEmpty()
+                .any { it.address == address }
+
     // ---- candidate + credential intake --------------------------------------------------------------
 
     private fun onAddLocalCandidate(

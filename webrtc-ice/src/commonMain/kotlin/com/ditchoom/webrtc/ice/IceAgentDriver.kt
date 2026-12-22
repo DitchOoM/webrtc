@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.flow.AddressedDatagramChannel
+import com.ditchoom.buffer.flow.Datagram
 import com.ditchoom.buffer.flow.DatagramReadResult
 import com.ditchoom.buffer.flow.ExperimentalDatagramApi
 import com.ditchoom.buffer.flow.SocketAddress
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
@@ -179,6 +181,15 @@ public class IceAgentDriver(
     // App-data (non-STUN) demux (RFC 7983): datagrams that are not STUN connectivity checks are DTLS/SCTP
     // and are routed here rather than into the agent, which ignores them. This is the seam SCTP rides.
     private val appInbound = Channel<ReadBuffer>(Channel.UNLIMITED)
+
+    /**
+     * The source addresses application data is taken from: the peer's, as [IceAgent.isPeerAddress] knows them. Not only the
+     * nominated pair, because the peer may send on any pair its own checks validated, before nomination and across a restart
+     * (RFC 8445 section 12.2, RFC 8842). An address stays for the life of the session, so data on its way when the pair
+     * changes still arrives. Written by the drive loop only; read by the forwarders for every datagram.
+     */
+    @Volatile
+    private var peerSources: Set<SocketAddress> = emptySet()
 
     private val _state = MutableStateFlow<IceConnectionState>(IceConnectionState.New)
 
@@ -602,6 +613,7 @@ public class IceAgentDriver(
         }
         while (true) {
             val command = inbox.tryReceive().getOrNull() ?: break
+            if (command is Command.Unvetted) command.datagram.payload.releaseReceived()
             val event = (command as? Command.Event)?.event
             if (event is IceEvent.DatagramReceived) event.data.releaseReceived()
         }
@@ -684,6 +696,10 @@ public class IceAgentDriver(
                     // The channel is UNLIMITED, so the only refusal is a closed inbox.
                     val event = IceEvent.DatagramReceived(base, datagram.peer.toTransportAddress(), datagram.payload)
                     if (inbox.trySend(Command.Event(event)).isFailure) datagram.payload.releaseReceived()
+                } else if (datagram.peer !in peerSources) {
+                    // The check that makes this address the peer's may still wait in the inbox. Queueing behind it lets the
+                    // drive loop decide in arrival order, so the peer's first DTLS datagram is not lost to that race.
+                    if (inbox.trySend(Command.Unvetted(datagram)).isFailure) datagram.payload.releaseReceived()
                 } else {
                     // → [IceDataTransport.receive], whose contract already says ownership transfers to
                     // the caller. A refused offer means the seam is closed and nobody will ever read it,
@@ -751,6 +767,7 @@ public class IceAgentDriver(
                 }
             when (command) {
                 Command.Timer -> apply(agent.handle(IceEvent.TimerFired, clock()))
+                is Command.Unvetted -> vet(command.datagram)
                 is Command.Event -> {
                     if (command.event == IceEvent.Restart) beginRestartGeneration()
                     val event = command.event
@@ -781,6 +798,13 @@ public class IceAgentDriver(
                 }
             }
         }
+    }
+
+    /** Application data from a source not seen before: the peer's goes up, a stranger's is dropped. */
+    private fun vet(datagram: Datagram) {
+        if (!agent.isPeerAddress(datagram.peer.toTransportAddress())) return datagram.payload.releaseReceived()
+        if (appInbound.trySend(datagram.payload).isFailure) datagram.payload.releaseReceived()
+        peerSources = peerSources + datagram.peer
     }
 
     private suspend fun apply(outputs: List<IceOutput>) {
@@ -848,6 +872,11 @@ public class IceAgentDriver(
 
         data class Event(
             val event: IceEvent,
+        ) : Command
+
+        /** Application data whose source is not known to be the peer's. The loop owns its payload. */
+        class Unvetted(
+            val datagram: Datagram,
         ) : Command
 
         data class Restart(

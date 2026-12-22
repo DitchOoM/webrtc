@@ -6,6 +6,24 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — DTLS: strict handshake order and message limits
+
+No API change.
+
+- **The handshake accepts exactly one message sequence** per role and version. Each step is a type, and an established
+  session can only be built from a verified certificate and a verified Finished. There is no renegotiation: after the
+  handshake, handshake records only tell us that the peer missed our last flight.
+- **Alerts count only when they decrypt** under the current keys, and an authenticated `close_notify` is a clean close
+  (`DtlsState.Closed`, before: `Failed`). A peer that refuses a handshake in clear text now ends in `HandshakeTimeout`.
+- **Application data is delivered once the session is established**, and a record that arrives twice is delivered once.
+- **Handshake messages are limited** to 32 KiB each and 64 KiB waiting, room enough for certificate chains and
+  post-quantum key shares. A ClientHello split over several datagrams now negotiates the version it offers.
+- **Invalid input is a typed failure**, never an exception in the application's coroutine scope.
+- **ICE passes application data on only from addresses it knows as the peer's**: signaled candidates and sources of
+  authenticated checks, on every path including a relay. If a NAT changes the peer's port in the middle of a session, data
+  from the new port is accepted with the peer's next check, at most 6 s later, and SCTP sends again what was dropped.
+- **Hello randoms and certificate serials** come from the platform's cryptographic random source by default.
+
 ### Fixed — three TURN receive-path leaks, and the gate that found them
 
 `TurnAllocation` released the datagram on three paths and not the **views decoded out of it**, which on a

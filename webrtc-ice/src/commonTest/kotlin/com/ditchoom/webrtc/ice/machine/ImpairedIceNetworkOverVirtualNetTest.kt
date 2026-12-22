@@ -99,6 +99,15 @@ class ImpairedIceNetworkOverVirtualNetTest {
         }
 
     @Test
+    fun aPatternWithAnEndLosesNothingAfterIt() =
+        runTest {
+            var lost = 0
+            val got = hundred(PlacedImpairment(loss = 0.5, lossEndsAfter = 20)) { lost = it.lost }
+            assertEquals(10, lost)
+            assertEquals((0 until 100).filter { it >= 20 || it % 2 == 0 }, got, "only the first 20 datagrams are placed: 1, 3, ... 19 are lost")
+        }
+
+    @Test
     fun theSameScheduleGivesTheSameTrace() =
         runTest {
             val schedule = PlacedImpairment(loss = 0.2, duplicate = 0.1, minDelayNanos = 2_000_000, maxDelayNanos = 30_000_000)

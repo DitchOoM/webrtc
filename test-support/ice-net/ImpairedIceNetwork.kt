@@ -151,6 +151,8 @@ class PlacedImpairment(
     private val duplicate: Double = 0.0,
     private val minDelayNanos: Long = 0,
     private val maxDelayNanos: Long = 0,
+    /** Loss and duplication place only the first [lossEndsAfter] datagrams; later ones are only delayed. A pattern needs an end. */
+    private val lossEndsAfter: Int = Int.MAX_VALUE,
 ) : Impairment {
     init {
         require(loss in 0.0..1.0 && duplicate in 0.0..1.0) { "loss and duplicate are fractions" }
@@ -169,8 +171,8 @@ class PlacedImpairment(
         bytes: Int,
     ): Fate =
         when {
-            crosses(loss, index.toDouble()) -> Fate.Lost
-            crosses(duplicate, index + HALF_STEP) -> Fate.Twice(delay(index * GOLDEN), delay((index + 1) * GOLDEN))
+            index < lossEndsAfter && crosses(loss, index.toDouble()) -> Fate.Lost
+            index < lossEndsAfter && crosses(duplicate, index + HALF_STEP) -> Fate.Twice(delay(index * GOLDEN), delay((index + 1) * GOLDEN))
             else -> Fate.After(delay(index * GOLDEN))
         }
 

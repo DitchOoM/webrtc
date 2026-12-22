@@ -30,9 +30,14 @@ public data class NetworkImpairment(
             duplicate = duplicate,
             minDelayNanos = minDelay.inWholeNanoseconds,
             maxDelayNanos = maxDelay.inWholeNanoseconds,
+            lossEndsAfter = PATTERN_DATAGRAMS,
         )
 
     public companion object {
+        // Loss and duplication place each peer's first datagrams only: later ones include consent checks, whose times are drawn by the
+        // library, so an endless pattern would land on different datagrams from run to run.
+        private const val PATTERN_DATAGRAMS = 12
+
         /**
          * A link with base [delay] ± [jitter] (netem `delay <delay> <jitter>`), [loss], and [duplicate].
          * The delay window is `[(delay - jitter).coerceAtLeast(0), delay + jitter]`.

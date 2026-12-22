@@ -58,7 +58,15 @@ public value class Foundation(
             baseIp: String,
             serverIp: String?,
             transport: IceTransport,
-        ): Foundation = Foundation("${type.token}:$baseIp:${serverIp ?: "-"}:${transport.token}")
+        ): Foundation {
+            // 1 to 32 letters, digits, "+" and "/" (RFC 8839 section 5.1), so not the four themselves but 64 bits of them (FNV-1a).
+            var hash = FNV_START
+            for (char in "${type.token} $baseIp $serverIp ${transport.token}") hash = (hash xor char.code.toULong()) * FNV_PRIME
+            return Foundation(hash.toString(radix = 16).padStart(length = 16, '0'))
+        }
+
+        private const val FNV_START = 0xCBF29CE484222325uL
+        private const val FNV_PRIME = 0x100000001B3uL
     }
 }
 

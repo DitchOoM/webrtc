@@ -48,9 +48,9 @@ import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import com.ditchoom.webrtc.sctp.dcep.ChannelType
+import com.ditchoom.webrtc.sctp.dcep.ChannelTypeReliability
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
-import com.ditchoom.webrtc.sctp.dcep.Reliability
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -351,7 +351,7 @@ open class WholeStackScenarios {
         )
         alice.sctp.send(
             SctpSendOptions(stream, PayloadProtocolId.WebRtcDcep),
-            DataChannelMessage.Open(ChannelType.of(true, Reliability.Reliable), 0u, 0u, "chat", "").encode(factory),
+            DataChannelMessage.Open(ChannelType.of(true, ChannelTypeReliability.Reliable), 0u, 0u, "chat", "").encode(factory),
         )
         assertTrue(run(120_000) { alice.channelOpen }, describe())
     }

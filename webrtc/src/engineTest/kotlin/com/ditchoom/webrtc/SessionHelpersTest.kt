@@ -150,8 +150,11 @@ class SessionHelpersTest {
                         { pc.setLocalDescription(SdpType.Offer, offer) },
                         { pc.setRemoteDescription(SdpType.Offer, offer) },
                         { pc.setLocalDescription(SdpType.Rollback, "") },
+                        { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
+                        { pc.createDataChannel() },
                     )
                 for (call in calls) assertIs<JsepError.SessionClosed>(assertFailsWith<JsepStateException> { call() }.error)
+                pc.restartIce() // the W3C lets it be called, and it does nothing
                 assertEquals(SignalingState.Closed, pc.signalingState.value)
                 assertEquals(PeerConnectionState.Closed, pc.connectionState.value)
                 pc.close()

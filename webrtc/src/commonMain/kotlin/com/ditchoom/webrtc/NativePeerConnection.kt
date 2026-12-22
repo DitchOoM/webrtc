@@ -32,15 +32,12 @@ import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.ice.resolveHostCandidate
-import com.ditchoom.webrtc.sctp.datachannel.ChannelStream
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sctp.datachannel.MessageFate
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
-import com.ditchoom.webrtc.sctp.datachannel.SendFailedException
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import com.ditchoom.webrtc.sdp.DescriptionEndpoint
@@ -61,7 +58,6 @@ import com.ditchoom.webrtc.sdp.icePwd
 import com.ditchoom.webrtc.sdp.iceUfrag
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +76,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -303,8 +298,7 @@ public class NativePeerConnection(
         diagnosticChannel.trySend(diagnostic)
     }
 
-    // Channels asked for before the peer was verified, in the order they were asked for.
-    private val pendingChannels = Channel<PendingChannel>(Channel.UNLIMITED)
+    private val waitingChannels = WaitingChannels()
 
     // Negotiation state: touched only under [negotiationLock].
     private var agreed: Agreed = Agreed.Nothing
@@ -398,8 +392,7 @@ public class NativePeerConnection(
     /** Whoever waits for a data channel is told that none comes. */
     private fun noChannels() {
         channelsUp.complete(ChannelsUp.Never)
-        pendingChannels.close()
-        while (true) (pendingChannels.tryReceive().getOrNull() ?: break).fail(SctpClosedException(null))
+        waitingChannels.end()
     }
 
     /** Runs [action] on the loop and waits for its answer. @throws JsepStateException ([JsepError.SessionClosed]) when the loop has ended. */
@@ -481,7 +474,7 @@ public class NativePeerConnection(
             val published = PublishedFoundations()
             for (candidate in listener.gathered) signal(candidate, published)
         }
-        wire.helper(::report) { bindPendingChannels() }
+        wire.helper(::report) { bindWaitingChannels() }
         when (val policy = config.iceRestartPolicy) {
             IceRestartPolicy.Manual -> Unit
             is IceRestartPolicy.OnNetworkChange ->
@@ -542,10 +535,10 @@ public class NativePeerConnection(
         }
     }
 
-    private suspend fun bindPendingChannels() {
+    private suspend fun bindWaitingChannels() {
         when (val up = channelsUp.await()) {
             ChannelsUp.Never -> Unit
-            is ChannelsUp.Open -> for (pending in pendingChannels) pending.bind(up.machine)
+            is ChannelsUp.Open -> waitingChannels.bindTo(up.machine)
         }
     }
 
@@ -929,6 +922,7 @@ public class NativePeerConnection(
         generation: CandidateGeneration,
     ): Unit =
         negotiationLock.withLock {
+            if (finished.isCompleted) throw JsepStateException(JsepError.SessionClosed)
             val trickled = trickled(candidate, generation)
             val p = proposal
             // A candidate for the offer that waits for our answer goes the way of that offer.
@@ -936,7 +930,6 @@ public class NativePeerConnection(
             when (val a = agreed) {
                 Agreed.Nothing ->
                     when {
-                        finished.isCompleted -> Unit // late, and of no use to anyone
                         p is Proposal.TheirOffer && forTheirOffer -> proposal = Proposal.TheirOffer(p.peer, p.heard + trickled)
                         else -> early += trickled
                     }
@@ -1103,33 +1096,43 @@ public class NativePeerConnection(
         }
 
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> {
-        if (channelsUp.isCompleted) {
-            return when (val up = channelsUp.await()) {
-                is ChannelsUp.Open -> up.machine.open(config)
-                ChannelsUp.Never -> throw SctpClosedException(null)
-            }
+        if (finished.isCompleted) throw JsepStateException(JsepError.SessionClosed)
+        if (!channelsUp.isCompleted) return waitingChannels.add(config)
+        return when (val up = channelsUp.await()) {
+            is ChannelsUp.Open -> up.machine.open(config)
+            ChannelsUp.Never -> throw SctpClosedException(null)
         }
-        // Nothing can carry it yet: what comes back stands for the channel and becomes it when the peer is verified.
-        val pending = PendingChannel(config)
-        if (pendingChannels.trySend(pending).isFailure) throw SctpClosedException(null)
-        return pending
     }
 
+    /** It ends the connection also when its caller has been cancelled, and whatever goes wrong in a step of it. */
     override suspend fun close(): Unit =
-        negotiationLock.withLock {
-            withContext(NonCancellable) {
+        withContext(NonCancellable) {
+            negotiationLock.withLock {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)
-                when (val current = announced) {
-                    null -> Unit
-                    is Announced.Same -> (agreed as Agreed.Session).wire.end()
-                    is Announced.FirstSession -> current.wire.end()
-                    is Announced.Restart -> current.session.wire.end()
+                step {
+                    when (val current = announced) {
+                        null -> Unit
+                        is Announced.Same -> (agreed as Agreed.Session).wire.end()
+                        is Announced.FirstSession -> current.wire.end()
+                        is Announced.Restart -> current.session.wire.end()
+                    }
                 }
-                (certificate as? Certificate.AtHand)?.engine?.close()
+                step { (certificate as? Certificate.AtHand)?.engine?.close() }
                 certificate = Certificate.NotMade
                 over(PeerConnectionState.Closed)
             }
         }
+
+    /** One step of [close]: the next ones are taken whatever it throws. */
+    private inline fun step(action: () -> Unit) {
+        try {
+            action()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            report(threw)
+        }
+    }
 
     /**
      * Asks for a restart when the pair in use stands on no interface that is left, or when ICE has failed already. Any other change
@@ -1223,51 +1226,6 @@ public class NativePeerConnection(
                 CandidateGeneration.Untagged -> true
                 is CandidateGeneration.Tagged -> generation.ufrag == ufrag
             }
-    }
-
-    /** A data channel asked for before the peer was verified: it becomes the real one when [bind] succeeds. */
-    private class PendingChannel(
-        private val config: DataChannelConfig,
-    ) : Connection<DataChannelPayload> {
-        private val real = CompletableDeferred<Connection<DataChannelPayload>>()
-
-        override val stream: ChannelStream
-            get() = if (real.isCompleted && !real.isCancelled) real.getCompleted().stream else ChannelStream.None
-
-        override suspend fun send(message: DataChannelPayload) {
-            val channel =
-                try {
-                    real.await()
-                } catch (over: SctpClosedException) {
-                    throw SendFailedException(MessageFate.NotSent, over.reason)
-                }
-            channel.send(message)
-        }
-
-        override fun receive(): Flow<DataChannelPayload> = flow { emitAll(real.await().receive()) }
-
-        override suspend fun close() {
-            // Closed before it was opened: whoever waits on it is told, and [bind] closes what it opens.
-            if (!real.completeExceptionally(SctpClosedException(null)) && !real.isCancelled) real.getCompleted().close()
-        }
-
-        suspend fun bind(machine: DataChannelMachine) {
-            try {
-                val connection = machine.open(config)
-                if (!real.complete(connection)) connection.close()
-            } catch (e: CancellationException) {
-                fail(SctpClosedException(null))
-                throw e
-            } catch (
-                @Suppress("TooGenericExceptionCaught") e: Exception,
-            ) {
-                fail(e)
-            }
-        }
-
-        fun fail(cause: Throwable) {
-            real.completeExceptionally(cause)
-        }
     }
 
     private companion object {

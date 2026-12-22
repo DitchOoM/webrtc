@@ -451,7 +451,10 @@ public interface RtcPeerConnection {
      */
     public suspend fun restartIce()
 
-    /** Close the session and release every socket/stream. Idempotent. */
+    /**
+     * Ends the connection and gives everything back: the peer is told, within [PeerConnectionConfig.gracefulShutdownTimeout]. It does so
+     * also for a caller that has been cancelled, so `finally { close() }` is enough. A second call does nothing.
+     */
     public suspend fun close()
 }
 

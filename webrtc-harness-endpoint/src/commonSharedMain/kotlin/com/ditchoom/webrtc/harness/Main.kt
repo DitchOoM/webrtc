@@ -1,13 +1,10 @@
-@file:OptIn(ExperimentalDatagramApi::class, ExperimentalTime::class)
+@file:OptIn(ExperimentalTime::class)
 
 package com.ditchoom.webrtc.harness
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.deterministic
-import com.ditchoom.buffer.flow.AddressFamily
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
 import com.ditchoom.webrtc.PureKotlinDtls
-import com.ditchoom.webrtc.IceGatheringPolicy
 import com.ditchoom.webrtc.IceRestartPolicy
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
@@ -15,15 +12,20 @@ import com.ditchoom.webrtc.MdnsAdvertisePolicy
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.ice.CandidateOffer
+import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
+import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.MdnsEndpoint
+import com.ditchoom.webrtc.ice.TurnServer
+import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.MdnsResponse
-import com.ditchoom.webrtc.ice.MulticastMdnsEndpoint
-import com.ditchoom.webrtc.ice.MulticastMdnsResolver
-import com.ditchoom.webrtc.ice.RelayGatheringResult
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -48,7 +50,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 import kotlin.system.exitProcess
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -61,19 +62,14 @@ import kotlin.time.Instant
  * The L2/L3 interop **peer** — the "our side" endpoint the container harness runs behind real NAT kernels
  * (webrtc HANDOFF: the interop endpoint MUST be the native binary, the only one with a real DTLS
  * handshake). It composes the exact production stack — [NativePeerConnection] + [PureKotlinDtls] over the
- * real-UDP [realUdpBinder] — gathers host/srflx(coturn)/relay(coturn TURN) candidates, exchanges
+ * real UDP of [UdpIceNetwork] — gathers host/srflx(coturn)/relay(coturn TURN) candidates, exchanges
  * offer/answer/candidates over the UDP [UdpSignaling] rendezvous, and proves the data path with a
  * ping/pong over a data channel. Exit 0 = established + echoed; non-zero = a typed failure or timeout.
  */
 fun main() {
     val cfg = HarnessConfig.fromEnv()
-    // `seed=` is load-bearing for deterministic replay: cfg.seed drives EVERY entropy source (ICE ufrag /
-    // tie-breaker / STUN txn-ids / SCTP init-tag via Random(cfg.seed) below, AND the DTLS handshake randoms
-    // + ephemeral keys via the derived DtlsConfig.random). Logging it is what lets a real-UDP CI flake be
-    // reconstructed as a seeded virtual-time vnet fixture (standing directive #5) — see
-    // docs/HARNESS_IPV6_DIAGNOSTICS_DESIGN.md. Without this line the seed that drove a failure is in no artifact.
     val binds = cfg.bindings.joinToString(", ") { "${it.family}=${it.localIp}" }
-    println("[harness] role=${cfg.role} session=${cfg.session} policy=${cfg.icePolicy} local=[$binds]:${cfg.localPort} dtls13=${cfg.enableDtls13} seed=${cfg.seed}")
+    println("[harness] role=${cfg.role} session=${cfg.session} policy=${cfg.icePolicy} local=[$binds]:${cfg.localPort} dtls13=${cfg.enableDtls13}")
     // The consent schedule this run actually installed. s9's whole verdict is "we outlived a revocation
     // window", so the window it outlived has to be in the artifact — otherwise a lane that silently ran on
     // the RFC defaults would report the same PASS while proving nothing (see phaseConsentIdle).
@@ -84,7 +80,7 @@ fun main() {
 }
 
 // Wrap the mDNS resolver so every `.local` resolution is observable in the peer log — the same-LAN mDNS
-// interop lane greps this to prove our MulticastMdnsResolver actually fired on the browser's obfuscated
+// interop lane greps this to prove our resolver actually fired on the browser's obfuscated
 // `<uuid>.local` candidate (as opposed to the connection winning via a peer-reflexive pair, which on a
 // no-NAT shared segment can short-circuit resolution). Harness-only; the library resolver stays silent.
 // [onResolved] fires once per successful resolution so [runPeer] can gate the require-mDNS lane on it.
@@ -135,15 +131,10 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // native allocation is acceptable here — pooled release is a deferred production refactor.)
         val net = BufferFactory.deterministic()
 
-        // Seed the DTLS entropy off the SAME cfg.seed (a fixed derivation, xor 0xD715) so the handshake
-        // randoms + ephemeral X25519 keys are byte-reproducible from the one logged seed — otherwise
-        // DtlsConfig.random defaults to CryptoRandom and a DTLS-layer flake (e.g. the post-Established
-        // handshake-record storm) can't be replayed even given the seed. This is a driver, not a core, so a
-        // seeded default is correct (the whole peer is deterministic-by-seed for replay).
-        @Suppress("UnseamedEntropy") val dtlsRandom = Random(cfg.seed xor 0xD715L)
-        val dtls = PureKotlinDtls(bg, clock, DtlsConfig(bufferFactory = net, enableDtls13 = cfg.enableDtls13, random = dtlsRandom))
+        val dtls = PureKotlinDtls(DtlsConfig(bufferFactory = net, enableDtls13 = cfg.enableDtls13))
+        val network = UdpIceNetwork(net)
 
-        // Completes the first time our MulticastMdnsResolver resolves a browser `.local` (via the `.logged`
+        // Completes the first time our resolver resolves a browser `.local` (via the `.logged`
         // wrapper). The require-mDNS lane awaits it after echo (watchdog-bounded) so a rc=0 there PROVES
         // resolution fired; every other lane leaves it uncompleted and never waits on it. See issue #48.
         val mdnsResolved = CompletableDeferred<Unit>()
@@ -153,44 +144,26 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // a rc=0 there proves a browser could resolve OUR `.local` — not merely that it tolerated one.
         val mdnsAnswered = CompletableDeferred<Unit>()
 
-        // The mDNS actual. Advertising off (every NAT lane, and production until a consumer asks for it):
-        // the resolve-only [MulticastMdnsResolver], holding a socket only while a query is in flight.
-        // Advertising on (the same-LAN lane): ONE [MulticastMdnsEndpoint] serving both halves over one
-        // socket per family, because a responder must hold 5353 and a second socket on it would take a
-        // hash-chosen share of the unicast replies to our own queries.
+        // One endpoint for both directions, on the lanes of one shared network only. UDP has no multicast groups yet, so those lanes wait
+        // for them: here the endpoint resolves nothing and names nothing, and says so.
         val families =
             cfg.bindings
-                .map { if (it.family == IpFamily.V4) AddressFamily.IPv4 else AddressFamily.IPv6 }
+                .map { if (it.family == IpFamily.V4) com.ditchoom.webrtc.ice.IpFamily.V4 else com.ditchoom.webrtc.ice.IpFamily.V6 }
                 .distinct()
-        @Suppress("UnseamedEntropy") val mdnsRandom = Random(cfg.seed xor MDNS_SEED_DERIVATION)
-        val mdnsEndpoint =
-            if (!cfg.advertiseMdns) {
-                null
-            } else {
-                MulticastMdnsEndpoint(
-                    scope = bg,
-                    families = families,
-                    bufferFactory = net,
-                    random = mdnsRandom,
-                    onResponse = { response ->
-                        // Every responder decision, answers AND typed silences, in the peer's own log. The
-                        // silences matter as much: on a shared group most traffic is somebody else's, and a
-                        // lane that saw only "answered" could not tell "nobody asked" from "we were mute".
-                        when (response) {
-                            is MdnsResponse.Answer -> {
-                                println("[harness] mdns answered ${response.names.joinToString(",") { it.value }} (${response.destination})")
-                                mdnsAnswered.complete(Unit)
-                            }
-                            is MdnsResponse.Silent -> println("[harness] mdns silent: ${response.reason}")
-                        }
-                    },
-                )
+        val names =
+            MdnsEndpoint(bg, network, families, net) { response ->
+                // Answers and silences: on a shared group most traffic is somebody else's, and a lane that saw only answers could not tell
+                // "nobody asked" from "we were mute".
+                when (response) {
+                    is MdnsResponse.Answer -> {
+                        println("[harness] mdns answered ${response.names.joinToString(",") { it.value }} (${response.destination})")
+                        mdnsAnswered.complete(Unit)
+                    }
+                    is MdnsResponse.Silent -> println("[harness] mdns silent: ${response.reason}")
+                }
             }
-        val mdnsResolver: MdnsResolver =
-            (mdnsEndpoint ?: MulticastMdnsResolver(families = families, bufferFactory = net))
-                .logged(onResolved = { mdnsResolved.complete(Unit) })
-        val mdnsAdvertising =
-            if (mdnsEndpoint == null) MdnsAdvertisePolicy.Disabled else MdnsAdvertisePolicy.Advertise(mdnsEndpoint)
+        val mdnsResolver = names.logged(onResolved = { mdnsResolved.complete(Unit) })
+        val mdnsAdvertising = if (cfg.advertiseMdns) MdnsAdvertisePolicy.Advertise(names) else MdnsAdvertisePolicy.Disabled
 
         // ── s11 (issue #102): the automatic-restart lane's two halves ────────────────────────────────
         // Built ONLY for that lane, so every other lane's behaviour is byte-identical to what it has
@@ -216,57 +189,29 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         val iceRestartPolicy =
             networkMonitor?.let { IceRestartPolicy.OnNetworkChange(it) } ?: IceRestartPolicy.Manual
 
-        // Which ICE generation the next gather belongs to. The stack re-invokes this policy once per
-        // RFC 8445 §9 restart (s8), and the OUTGOING generation's sockets deliberately stay bound until the
-        // new one nominates — that is the continuity guarantee — so re-gathering onto the same pinned port
-        // would be asking the kernel to re-bind an address that is still open. A real stack takes a fresh
-        // ephemeral port per generation; the harness pins its ports so the NAT rules can name them, so it
-        // STEPS them instead: generation g binds localPort + g*stride, keeping every lane's first
-        // generation byte-identical to what it has always used and every later one readable in a pcap.
-        var iceGeneration = 0
+        // Asked once per ICE generation (RFC 8445 section 9). The outgoing generation's ends stay open until the new one nominates, so each
+        // generation has a port of its own: `localPort` and then every [GENERATION_PORT_STRIDE]th after it. They are fixed so that the NAT
+        // rules can name them, and below the ephemeral range, which the relays' and the signaling's own sockets draw from.
+        var generation = 0
         val gathering =
-            IceGatheringPolicy { driver ->
-                val portStep = iceGeneration++ * GENERATION_PORT_STRIDE
-                // One host(+srflx)+relay per configured family. A dual-stack lane advertises BOTH v4 and v6
-                // candidates, exercising the RFC 6724 candidate-priority ordering (webrtc-ice, PR #37); a
-                // single-stack lane advertises exactly one. Real WebRTC stacks (pion, the browsers) gather
-                // per family by enumerating interfaces — our explicit-bind peer mirrors that by looping the
-                // injected per-family [FamilyBinding]s, each with its own coturn address for that family.
-                // On the interface-swap lane the configured primary address may no longer EXIST — the
-                // harness has deleted it, which is the network event the lane is built around — so
-                // gathering consults the live interface table and binds whichever address this host
-                // currently holds. That is what pion and the browsers do anyway; the harness pins an
-                // address only so the NAT rules can name it. Off this lane the table is never read and
-                // the configured bindings are used exactly as before.
-                val live = networkMonitor?.interfaces()?.map { it.address.host }?.toSet()
-                for (b in cfg.bindingsPresentIn(live)) {
-                    val stun = resolveAddress(b.stunHost, cfg.stunPort)
-                    val turn = resolveAddress(b.turnHost, cfg.turnPort)
-                    if (cfg.icePolicy != IcePolicy.RelayOnly) {
-                        driver.gatherHost(b.localIp, cfg.localPort + portStep, stunServer = stun)
-                    }
-                    // Relay is always gathered — the fallback path, and the only path under relayOnly.
-                    //
-                    // The result was being computed, typed, and dropped, exactly as `pc.diagnostics` was
-                    // before it: `gatherRelay` answers a sealed `RelayGatheringResult` carrying the
-                    // allocation's own typed cause, and a lane that never prints it cannot tell a relay
-                    // the server REFUSED (486 quota, 401 credentials) from one that simply never answered
-                    // — both present as "no relay candidate". The `turn-quota` lane asserts on this line.
-                    when (val relay = driver.gatherRelay(turn, cfg.turnUser, cfg.turnPass, b.localIp, cfg.relayPort + portStep)) {
-                        is RelayGatheringResult.Gathered ->
-                            println("[harness] relay ${b.family}: gathered ${relay.candidate.address}")
-                        is RelayGatheringResult.Unavailable ->
-                            println("[harness] relay ${b.family}: unavailable ${relay.cause}")
-                    }
-                }
+            IceGatheringPolicy {
+                val port = cfg.localPort + generation++ * GENERATION_PORT_STRIDE
+                // The interface-swap lanes delete the configured address in the middle of a run, so there the interface table says which ones
+                // are left. On every other lane it is not read.
+                val live = networkMonitor?.interfaces()?.map { it.address.ip.toString() }?.toSet()
+                val bindings = cfg.bindingsPresentIn(live)
+                GatherPlan(
+                    hosts = bindings.map { addressOf(it.localIp, port) },
+                    stunServers = bindings.map { resolveAddress(it.stunHost, cfg.stunPort) },
+                    turnServers = bindings.map { TurnServer(resolveAddress(it.turnHost, cfg.turnPort), cfg.turnUser, cfg.turnPass) },
+                    offer = if (cfg.icePolicy == IcePolicy.RelayOnly) CandidateOffer.RelayedOnly else CandidateOffer.All,
+                )
             }
 
         val pc =
             NativePeerConnection(
                 scope = bg,
-                clock = clock,
-                random = Random(cfg.seed),
-                binder = realUdpBinder(),
+                network = network,
                 gathering = gathering,
                 dtls = dtls,
                 config =
@@ -343,7 +288,12 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // Timestamped from the same `t0` as the state trace so the two can be read against each other, and
         // against pcap timestamps, without arithmetic.
         bg.launch {
-            pc.diagnostics.collect { d -> println("[harness] diag +${clock() - t0}  $d") }
+            pc.diagnostics.collect { d ->
+                println("[harness] diag +${clock() - t0}  $d")
+                // The turn-quota lane asserts on this line: a relay the server refused is not one that never answered.
+                val notice = (d as? SessionDiagnostic.CandidateUnavailable)?.notice
+                if (notice is IceGatheringNotice.RelayUnavailable) println("[harness] relay ${notice.local}: unavailable ${notice.why}")
+            }
         }
 
         // The replay inputs the seed alone can't reconstruct: the exact SDP this side offered/answered and

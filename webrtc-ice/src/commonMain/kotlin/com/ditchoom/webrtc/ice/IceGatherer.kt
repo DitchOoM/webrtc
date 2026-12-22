@@ -23,6 +23,7 @@ import kotlin.time.Duration.Companion.seconds
  * A local candidate and the ICE generation it belongs to, named by its ufrag (RFC 8838 section 3.1). [offer] is its plan's: how much
  * of the candidate may be signalled.
  */
+@InternalIceApi
 public class GatheredCandidate(
     public val candidate: IceCandidate,
     public val ufrag: Ufrag,
@@ -30,6 +31,7 @@ public class GatheredCandidate(
 )
 
 /** Which gathering a plan was made for: a plan that comes back after another restart is for ends nobody wants any more. */
+@InternalIceApi
 @JvmInline
 public value class GatheringRound internal constructor(
     private val ordinal: Int,
@@ -38,6 +40,7 @@ public value class GatheringRound internal constructor(
 }
 
 /** What a gatherer tells its session, on the loop. */
+@InternalIceApi
 public interface GatheringSink {
     /** [gathered] was given to the agent and can be signalled. */
     public fun onGathered(gathered: GatheredCandidate)
@@ -60,6 +63,7 @@ public interface GatheringSink {
  *
  * Everything is called on the loop; the functions that take a host, between two turns.
  */
+@InternalIceApi
 public class IceGatherer(
     private val network: LoopNetwork,
     private val ice: IceMachine,

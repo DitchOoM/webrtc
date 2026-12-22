@@ -9,6 +9,7 @@ import kotlin.random.Random
  * nominated for use — and the other is **controlled**. In JSEP the offerer is controlling. A role is a
  * closed, dataless pair, so an enum (DESIGN_PRINCIPLES §3).
  */
+@InternalIceApi
 public enum class IceRole {
     Controlling,
     Controlled,
@@ -25,7 +26,7 @@ public enum class IceRole {
  * Wrapped so it is never a bare `Long` (it is compared as **unsigned**, which a bare `Long` would get wrong).
  */
 @JvmInline
-public value class TieBreaker(
+internal value class TieBreaker(
     public val value: Long,
 ) {
     /** Unsigned comparison, per RFC 8445 §7.3.1.1 (the tie-breaker is an unsigned 64-bit number). */
@@ -42,6 +43,7 @@ public value class TieBreaker(
  * against which a peer's connectivity checks are authenticated. Generated from injected entropy so a
  * test replays the exact ufrag/pwd (directive #2).
  */
+@InternalIceApi
 public data class IceCredentials(
     public val ufrag: Ufrag,
     public val password: IcePassword,

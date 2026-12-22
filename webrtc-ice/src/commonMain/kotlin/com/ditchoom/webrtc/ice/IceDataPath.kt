@@ -61,6 +61,7 @@ public data class IceDataPath(
  * there is no path to be had, and a `when` over the two arms is a decision rather than an elvis
  * (DESIGN_PRINCIPLES §5).
  */
+@InternalIceApi
 public sealed interface DataCarrier {
     /** Nothing is nominated: application data has nowhere to go (DTLS/SCTP have not started). */
     public data object None : DataCarrier
@@ -115,6 +116,7 @@ public sealed interface DataCarrier {
  * projection one consumer of it wants. The `when` is exhaustive with no `else`, so a fourth [IcePath]
  * case would fail to compile here rather than silently answering [DataCarrier.None].
  */
+@InternalIceApi
 public val IcePath.carrier: DataCarrier
     get() =
         when (this) {

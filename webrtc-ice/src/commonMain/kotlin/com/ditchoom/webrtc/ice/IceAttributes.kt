@@ -17,7 +17,7 @@ import com.ditchoom.webrtc.stun.StunAttributeType
  * on the public [RawAttribute.ofRaw] escape hatch. The [StunAttributeType] constructor is public, so
  * each is just a registry point plus a fixed-shape value.
  */
-public object IceAttributes {
+internal object IceAttributes {
     /** PRIORITY (RFC 8445 §16.1) — the priority the sender would assign the prflx candidate. */
     public val PRIORITY: StunAttributeType = StunAttributeType(0x0024u)
 

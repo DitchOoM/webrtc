@@ -101,6 +101,7 @@ public data class IceConfig(
  * The tie-breaker, the credentials and every transaction id come from the platform's cryptographic source ([EntropyRandom]). Only
  * this module's tests can put a seeded one in its place, so that a scenario replays bit for bit.
  */
+@InternalIceApi
 public class IceAgent internal constructor(
     initialRole: IceRole,
     private val random: Random,

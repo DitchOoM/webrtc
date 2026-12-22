@@ -35,7 +35,7 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 
 /** What came of one [ReflexiveMachine.ask]. */
-public sealed interface ReflexiveAnswer {
+internal sealed interface ReflexiveAnswer {
     public val local: PeerKey
     public val server: PeerKey
 
@@ -58,7 +58,7 @@ public sealed interface ReflexiveAnswer {
  * a pass-through layer. It keeps back only the answers to its own questions, told by the server's address, the end and the
  * transaction id; every other datagram, every write and every refusal passes untouched.
  */
-public class ReflexiveMachine internal constructor(
+internal class ReflexiveMachine internal constructor(
     private val upper: DatagramMachine,
     private val factory: BufferFactory,
     private val random: Random,

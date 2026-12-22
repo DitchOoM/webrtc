@@ -2,10 +2,6 @@
 
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.crypto.CryptoCapabilities
-import com.ditchoom.buffer.crypto.SignatureScheme
-import com.ditchoom.buffer.crypto.SignatureSupport
-import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
@@ -32,7 +28,6 @@ class PeerConnectionLossRoundTripTest {
 
     @Test
     fun losingAnyOneOfTheFirstDatagramsOfEitherPeerStillEstablishes() {
-        if (!engineCryptoAvailable()) return // the browsers' own stack does this there
         for (port in listOf(ALICE_PORT, BOB_PORT)) {
             for (lost in 0 until PLACES) establishes("$port loses datagram $lost") { from, index -> from == port && index == lost }
         }
@@ -44,7 +39,6 @@ class PeerConnectionLossRoundTripTest {
      */
     @Test
     fun losingEveryFourthOfTheFirstDatagramsOfBothPeersStillEstablishes() {
-        if (!engineCryptoAvailable()) return
         for (phase in 0 until 4) establishes("every fourth, from $phase") { _, index -> index < PLACES && index % 4 == phase }
     }
 
@@ -54,7 +48,6 @@ class PeerConnectionLossRoundTripTest {
      */
     @Test
     fun theLastWordOfTheAssociationsHandshakeLostFourTimesStillEstablishes() {
-        if (!engineCryptoAvailable()) return
         establishes("COOKIE ACK lost") { from, index ->
             when (currentTime) {
                 in 0L until 4_500L -> index % 4 == 3
@@ -114,8 +107,6 @@ class PeerConnectionLossRoundTripTest {
                 else -> false
             }
         }
-
-    private fun engineCryptoAvailable(): Boolean = CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) is SignatureSupport.Blocking
 
     private companion object {
         const val ALICE_PORT = 4000

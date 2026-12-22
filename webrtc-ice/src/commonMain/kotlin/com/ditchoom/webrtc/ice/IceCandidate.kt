@@ -212,6 +212,7 @@ internal fun TransportAddress.ip(): String = ip.toString()
  * on and no interface for. There is no type saying which side a candidate came from, so this is the
  * caller's to know: it is `pair.local` that has a local socket, never `pair.remote`.
  */
+@InternalIceApi
 public val IceCandidate.localSocket: TransportAddress
     get() =
         when (this) {

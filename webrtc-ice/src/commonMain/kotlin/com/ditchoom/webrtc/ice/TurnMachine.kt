@@ -65,7 +65,9 @@ public sealed interface TurnFailure {
     /** The server answered the Allocate with [error] (after the long-term credential exchange). */
     public class Rejected(
         public val error: StunErrorCode,
-    ) : TurnFailure
+    ) : TurnFailure {
+        override fun toString(): String = "Rejected(${error.code} ${error.reason})"
+    }
 
     /** Nothing answered the Allocate after every retransmission. */
     public data object NoResponse : TurnFailure
@@ -76,14 +78,16 @@ public sealed interface TurnFailure {
     /** A Refresh the server answered with an error: the allocation is gone (RFC 8656 section 8). */
     public class Gone(
         public val error: StunErrorCode,
-    ) : TurnFailure
+    ) : TurnFailure {
+        override fun toString(): String = "Gone(${error.code} ${error.reason})"
+    }
 
     /** The local end the allocation used is gone. */
     public data object LinkLost : TurnFailure
 }
 
 /** Where a [TurnMachine] stands. */
-public sealed interface TurnState {
+internal sealed interface TurnState {
     /** [TurnMachine.allocate] was not called yet. */
     public data object Idle : TurnState
 
@@ -104,7 +108,7 @@ public sealed interface TurnState {
 }
 
 /** Whether the machine moves a peer onto a channel (RFC 8656 section 12) once its permission exists. */
-public sealed interface TurnChannels {
+internal sealed interface TurnChannels {
     /** Always Send and Data indications. */
     public data object Off : TurnChannels
 
@@ -129,7 +133,7 @@ public sealed interface TurnChannels {
  * Signals are hints: a refusal the network reports for the server only brings nothing forward and ends nothing; only the
  * server's own answer (a refused Refresh) or a lost local end removes the allocation.
  */
-public class TurnMachine internal constructor(
+internal class TurnMachine internal constructor(
     private val upper: DatagramMachine,
     private val local: PeerKey,
     private val server: PeerKey,

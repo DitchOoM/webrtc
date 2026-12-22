@@ -114,7 +114,9 @@ public sealed interface SessionDiagnostic {
     /** Gathering did not get a candidate it was asked for. The others stand. */
     public class CandidateUnavailable(
         public val notice: IceGatheringNotice,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun toString(): String = "CandidateUnavailable($notice)"
+    }
 
     /**
      * The gathering policy threw instead of answering with a plan. This ICE generation has no candidates of ours, and ends with
@@ -122,7 +124,9 @@ public sealed interface SessionDiagnostic {
      */
     public class GatheringFailed(
         public val cause: Throwable,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun toString(): String = "GatheringFailed($cause)"
+    }
 
     /**
      * The local end [base] is gone: its socket closed under the session, or a TURN server gave its relay up. Pairs that use it fail
@@ -130,7 +134,9 @@ public sealed interface SessionDiagnostic {
      */
     public class LocalEndLost(
         public val base: TransportAddress,
-    ) : SessionDiagnostic
+    ) : SessionDiagnostic {
+        override fun toString(): String = "LocalEndLost($base)"
+    }
 
     /**
      * A **TURN server refused a permission** (RFC 8656 §9), so that relay allocation will not carry

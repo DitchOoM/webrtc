@@ -1,6 +1,30 @@
 public abstract interface annotation class com/ditchoom/webrtc/ExternalRtcPeerConnectionImplementation : java/lang/annotation/Annotation {
 }
 
+public abstract interface class com/ditchoom/webrtc/HostNames {
+}
+
+public final class com/ditchoom/webrtc/HostNames$Off : com/ditchoom/webrtc/HostNames {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/HostNames$Off;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/HostNames$Published : com/ditchoom/webrtc/HostNames {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/HostNames$Published;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/HostNames$ResolvedOnly : com/ditchoom/webrtc/HostNames {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/HostNames$ResolvedOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/IceRestartPolicy {
 }
 
@@ -74,6 +98,11 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 	public fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun setLocalDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun setRemoteDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
+	public static final fun nativePeerConnection (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/webrtc/ice/CandidateOffer;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/webrtc/PeerConnectionConfig;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceNetwork;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/NativePeerConnection;
+	public static synthetic fun nativePeerConnection$default (Lkotlinx/coroutines/CoroutineScope;Ljava/util/List;Lcom/ditchoom/webrtc/ice/CandidateOffer;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/webrtc/PeerConnectionConfig;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceNetwork;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/NativePeerConnection;
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {
@@ -328,6 +357,7 @@ public abstract interface class com/ditchoom/webrtc/SessionDiagnostic {
 public final class com/ditchoom/webrtc/SessionDiagnostic$CandidateUnavailable : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Lcom/ditchoom/webrtc/ice/IceGatheringNotice;)V
 	public final fun getNotice ()Lcom/ditchoom/webrtc/ice/IceGatheringNotice;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/SessionDiagnostic$DataPathMigrated : com/ditchoom/webrtc/SessionDiagnostic {
@@ -346,6 +376,7 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$DataPathMigrated : com/
 public final class com/ditchoom/webrtc/SessionDiagnostic$GatheringFailed : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Ljava/lang/Throwable;)V
 	public final fun getCause ()Ljava/lang/Throwable;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/SessionDiagnostic$InterfaceProbeFailed : com/ditchoom/webrtc/SessionDiagnostic {
@@ -362,6 +393,7 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$InterfaceProbeFailed : 
 public final class com/ditchoom/webrtc/SessionDiagnostic$LocalEndLost : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
 	public final fun getBase ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/SessionDiagnostic$NetworkWatcherStopped : com/ditchoom/webrtc/SessionDiagnostic {

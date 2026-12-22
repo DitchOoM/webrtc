@@ -17,7 +17,7 @@ import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.time.Duration
 
 /** Told what became of a [MdnsMachine.query], on the loop, once. */
-public fun interface MdnsQueryResult {
+internal fun interface MdnsQueryResult {
     public fun answered(resolution: MdnsResolution)
 }
 
@@ -26,7 +26,7 @@ public fun interface MdnsQueryResult {
  * of [responder] and asks for the names of others, over the same end, because on a shared port the answer to a question can only be
  * told from a neighbour's announcement by whoever asked.
  */
-public class MdnsMachine(
+internal class MdnsMachine(
     private val responder: MdnsResponder,
     private val factory: BufferFactory,
     private val onResponse: (MdnsResponse) -> Unit = {},

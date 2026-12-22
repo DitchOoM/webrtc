@@ -22,6 +22,7 @@ import kotlin.time.Duration.Companion.seconds
  * to be signalled cannot exist without the signal that drives it (the flow and the claim are one value,
  * not two fields that can disagree).
  */
+@InternalIceApi
 public sealed interface InterfaceChangeTrigger {
     /**
      * A platform network monitor pushes. [signals] is a **cold** flow that registers with the platform
@@ -180,124 +181,126 @@ internal fun <M> platformMonitorSignals(
  * platform and cancelling it is what unregisters; this is built for the one collector a session has
  * ([IceRestartPolicy.OnNetworkChange] collects it once).
  */
-public class SystemNetworkMonitor(
-    private val enumerator: InterfaceEnumerator,
-    private val trigger: InterfaceChangeTrigger,
-    private val coalesceWindow: Duration = DEFAULT_COALESCE_WINDOW,
-) : NetworkMonitor {
-    // Conflated: N refreshes between two probes are one probe's worth of work, and a refresh that races
-    // a signal is never a reason to enumerate twice.
-    private val nudges = Channel<Unit>(Channel.CONFLATED)
+public class SystemNetworkMonitor
+    @InternalIceApi
+    constructor(
+        private val enumerator: InterfaceEnumerator,
+        private val trigger: InterfaceChangeTrigger,
+        private val coalesceWindow: Duration = DEFAULT_COALESCE_WINDOW,
+    ) : NetworkMonitor {
+        // Conflated: N refreshes between two probes are one probe's worth of work, and a refresh that races
+        // a signal is never a reason to enumerate twice.
+        private val nudges = Channel<Unit>(Channel.CONFLATED)
 
-    private val _lastSnapshot = MutableStateFlow(enumerator.enumerate())
+        private val _lastSnapshot = MutableStateFlow(enumerator.enumerate())
 
-    // The last successfully read set. A StateFlow rather than a plain `var` for its visibility guarantee:
-    // refresh() and the collector can sit on different threads, and a torn read here would be a phantom
-    // interface change. Nothing observes it — lastSnapshot is the seam a caller reads.
-    private val knownInterfaces =
-        MutableStateFlow(
-            when (val first = _lastSnapshot.value) {
-                is InterfaceSnapshot.Enumerated -> first.interfaces
-                is InterfaceSnapshot.Unavailable -> emptyList()
-            },
-        )
+        // The last successfully read set. A StateFlow rather than a plain `var` for its visibility guarantee:
+        // refresh() and the collector can sit on different threads, and a torn read here would be a phantom
+        // interface change. Nothing observes it — lastSnapshot is the seam a caller reads.
+        private val knownInterfaces =
+            MutableStateFlow(
+                when (val first = _lastSnapshot.value) {
+                    is InterfaceSnapshot.Enumerated -> first.interfaces
+                    is InterfaceSnapshot.Unavailable -> emptyList()
+                },
+            )
 
-    /** How this monitor learns the network moved — signalled by the platform, or polled by us. */
-    public val detection: InterfaceChangeDetection
-        get() =
-            when (trigger) {
-                is InterfaceChangeTrigger.Signalled -> InterfaceChangeDetection.PlatformSignalled
-                is InterfaceChangeTrigger.Polled -> InterfaceChangeDetection.Polled(trigger.interval)
-            }
-
-    /**
-     * The most recent reading, successful or not — the diagnostic seam. A caller that wants to know
-     * *why* automatic restarts are quiet reads this; it is a sealed [InterfaceSnapshot], so a failure
-     * carries its typed reason rather than being inferred from a suspiciously empty interface list.
-     */
-    public val lastSnapshot: StateFlow<InterfaceSnapshot> get() = _lastSnapshot
-
-    /**
-     * The failure half of [lastSnapshot], as an event stream (webrtc#106) — so a session can report
-     * *"automatic restart is running on a stale view"* without a caller polling a `StateFlow` it would
-     * have to diff itself.
-     *
-     * Derived rather than separately maintained, so it cannot drift from what [probe] actually saw.
-     * Consecutive identical failures collapse, because the underlying `StateFlow` conflates by equality —
-     * which is the behaviour worth having: a `getifaddrs` that fails the same way on every signal is one
-     * condition, not a stream of news.
-     */
-    override val probeFailures: Flow<InterfaceEnumerationFailure> =
-        _lastSnapshot.filterIsInstance<InterfaceSnapshot.Unavailable>().map { it.reason }
-
-    /** The last **successfully** read interface set — a failed probe leaves the previous one standing. */
-    override fun interfaces(): List<LocalInterface> = probe()
-
-    override val changes: Flow<List<LocalInterface>> =
-        channelFlow {
-            // Seed from what is already known, so the first wakeup reports a *change* rather than
-            // re-announcing the set the session was established on.
-            var known = knownInterfaces.value
-            val wakeups =
+        /** How this monitor learns the network moved — signalled by the platform, or polled by us. */
+        public val detection: InterfaceChangeDetection
+            get() =
                 when (trigger) {
-                    is InterfaceChangeTrigger.Signalled -> trigger.signals
-                    is InterfaceChangeTrigger.Polled -> ticks(trigger.interval)
+                    is InterfaceChangeTrigger.Signalled -> InterfaceChangeDetection.PlatformSignalled
+                    is InterfaceChangeTrigger.Polled -> InterfaceChangeDetection.Polled(trigger.interval)
                 }
-            // Everything that can wake us funnels through the ONE conflated channel — platform signals,
-            // poll ticks and refresh() alike. That is what makes coalescing real: a burst of platform
-            // callbacks collapses in the channel itself, so it cannot queue up behind the settling window
-            // and re-probe once per callback afterwards. (Collecting the signals here, as a child of this
-            // flow's scope, is also what ties platform registration and teardown to collection.)
-            launch { wakeups.collect { nudges.trySend(Unit) } }
-            for (wakeup in nudges) {
-                // Coalesce the burst. One physical event (Wi-Fi→cellular) surfaces as several platform
-                // callbacks — the link goes down, the id changes, addresses settle — and probing on
-                // each would re-enumerate repeatedly and could publish a half-configured interface set as
-                // though it were a network change. Tens of milliseconds: a settling window, never a
-                // polling interval in disguise, and it rides the collector's virtual clock so a fixture
-                // can prove it has not quietly grown into one.
-                delay(coalesceWindow)
-                while (nudges.tryReceive().isSuccess) {
-                    // drain whatever else arrived while the burst was settling
-                }
-                val current = probe()
-                if (current != known) {
-                    known = current
-                    send(current)
+
+        /**
+         * The most recent reading, successful or not — the diagnostic seam. A caller that wants to know
+         * *why* automatic restarts are quiet reads this; it is a sealed [InterfaceSnapshot], so a failure
+         * carries its typed reason rather than being inferred from a suspiciously empty interface list.
+         */
+        public val lastSnapshot: StateFlow<InterfaceSnapshot> get() = _lastSnapshot
+
+        /**
+         * The failure half of [lastSnapshot], as an event stream (webrtc#106) — so a session can report
+         * *"automatic restart is running on a stale view"* without a caller polling a `StateFlow` it would
+         * have to diff itself.
+         *
+         * Derived rather than separately maintained, so it cannot drift from what [probe] actually saw.
+         * Consecutive identical failures collapse, because the underlying `StateFlow` conflates by equality —
+         * which is the behaviour worth having: a `getifaddrs` that fails the same way on every signal is one
+         * condition, not a stream of news.
+         */
+        override val probeFailures: Flow<InterfaceEnumerationFailure> =
+            _lastSnapshot.filterIsInstance<InterfaceSnapshot.Unavailable>().map { it.reason }
+
+        /** The last **successfully** read interface set — a failed probe leaves the previous one standing. */
+        override fun interfaces(): List<LocalInterface> = probe()
+
+        override val changes: Flow<List<LocalInterface>> =
+            channelFlow {
+                // Seed from what is already known, so the first wakeup reports a *change* rather than
+                // re-announcing the set the session was established on.
+                var known = knownInterfaces.value
+                val wakeups =
+                    when (trigger) {
+                        is InterfaceChangeTrigger.Signalled -> trigger.signals
+                        is InterfaceChangeTrigger.Polled -> ticks(trigger.interval)
+                    }
+                // Everything that can wake us funnels through the ONE conflated channel — platform signals,
+                // poll ticks and refresh() alike. That is what makes coalescing real: a burst of platform
+                // callbacks collapses in the channel itself, so it cannot queue up behind the settling window
+                // and re-probe once per callback afterwards. (Collecting the signals here, as a child of this
+                // flow's scope, is also what ties platform registration and teardown to collection.)
+                launch { wakeups.collect { nudges.trySend(Unit) } }
+                for (wakeup in nudges) {
+                    // Coalesce the burst. One physical event (Wi-Fi→cellular) surfaces as several platform
+                    // callbacks — the link goes down, the id changes, addresses settle — and probing on
+                    // each would re-enumerate repeatedly and could publish a half-configured interface set as
+                    // though it were a network change. Tens of milliseconds: a settling window, never a
+                    // polling interval in disguise, and it rides the collector's virtual clock so a fixture
+                    // can prove it has not quietly grown into one.
+                    delay(coalesceWindow)
+                    while (nudges.tryReceive().isSuccess) {
+                        // drain whatever else arrived while the burst was settling
+                    }
+                    val current = probe()
+                    if (current != known) {
+                        known = current
+                        send(current)
+                    }
                 }
             }
+
+        /**
+         * Probe now instead of waiting for the next signal — for a caller that has its own reason to think
+         * the network moved. Non-suspending and never blocking; the probe happens on the collector.
+         */
+        public fun refresh() {
+            nudges.trySend(Unit)
         }
 
-    /**
-     * Probe now instead of waiting for the next signal — for a caller that has its own reason to think
-     * the network moved. Non-suspending and never blocking; the probe happens on the collector.
-     */
-    public fun refresh() {
-        nudges.trySend(Unit)
+        private fun ticks(interval: Duration): Flow<Unit> =
+            flow {
+                while (true) {
+                    delay(interval)
+                    emit(Unit)
+                }
+            }
+
+        private fun probe(): List<LocalInterface> {
+            val snapshot = enumerator.enumerate()
+            _lastSnapshot.value = snapshot
+            return when (snapshot) {
+                is InterfaceSnapshot.Enumerated -> {
+                    knownInterfaces.value = snapshot.interfaces
+                    snapshot.interfaces
+                }
+                // Keep the last known good set: an unreadable table is not evidence that the interface
+                // carrying our selected pair went away.
+                is InterfaceSnapshot.Unavailable -> knownInterfaces.value
+            }
+        }
     }
-
-    private fun ticks(interval: Duration): Flow<Unit> =
-        flow {
-            while (true) {
-                delay(interval)
-                emit(Unit)
-            }
-        }
-
-    private fun probe(): List<LocalInterface> {
-        val snapshot = enumerator.enumerate()
-        _lastSnapshot.value = snapshot
-        return when (snapshot) {
-            is InterfaceSnapshot.Enumerated -> {
-                knownInterfaces.value = snapshot.interfaces
-                snapshot.interfaces
-            }
-            // Keep the last known good set: an unreadable table is not evidence that the interface
-            // carrying our selected pair went away.
-            is InterfaceSnapshot.Unavailable -> knownInterfaces.value
-        }
-    }
-}
 
 /**
  * Whether this platform can watch the OS interface table — sealed, so a caller cannot obtain a monitor

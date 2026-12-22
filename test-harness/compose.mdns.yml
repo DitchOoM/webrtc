@@ -50,7 +50,6 @@ services:
       WEBRTC_SESSION: "${SESSION:-mdns}"
       WEBRTC_LOCAL_IP: "${PEER_MDNS_IP}"
       WEBRTC_LOCAL_PORT: "${ICE_PORT}"
-      WEBRTC_RELAY_PORT: "${RELAY_BIND_PORT}"
       WEBRTC_STUN_HOST: "${COTURN_LAN0_IP}"
       WEBRTC_STUN_PORT: "${STUN_PORT}"
       WEBRTC_TURN_HOST: "${COTURN_LAN0_IP}"
@@ -89,7 +88,6 @@ services:
       WEBRTC_CONSENT_INTERVAL_MS: "${PEER_CONSENT_INTERVAL_MS:-}"
       WEBRTC_CONSENT_TIMEOUT_MS: "${PEER_CONSENT_TIMEOUT_MS:-}"
       WEBRTC_IDLE_MS: "${PEER_IDLE_MS:-}"
-      WEBRTC_SEED: "${SEED_A:-}"
     networks:
       lan0: { ipv4_address: "${PEER_MDNS_IP}" }
     depends_on:

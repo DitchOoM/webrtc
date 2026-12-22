@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.seconds
  * and the same relay demonstrably dies), which is the only way a "the relay survived" assertion is worth
  * anything.
  */
-public sealed interface TurnMaintenance {
+internal sealed interface TurnMaintenance {
     /**
      * Refresh the allocation and re-install its permissions ahead of expiry — the production default.
      *

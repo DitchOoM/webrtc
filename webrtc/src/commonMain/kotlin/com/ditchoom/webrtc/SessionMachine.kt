@@ -1,12 +1,11 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.DtlsConfig
@@ -215,17 +214,14 @@ internal class SessionMachine(
     // ------------------------------------------------------------------------------------------------ turns
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
-    ) = gatherer.onDatagram(from, on, payload, mark, now)
+    ) = gatherer.onDatagram(d, now)
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         events.onDiagnostic(SessionDiagnostic.TransmitFailed(why))
@@ -234,7 +230,7 @@ internal class SessionMachine(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) = gatherer.onLinkLost(on, why, now)
 

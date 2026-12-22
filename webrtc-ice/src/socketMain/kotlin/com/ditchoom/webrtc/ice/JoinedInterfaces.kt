@@ -1,0 +1,61 @@
+@file:OptIn(InternalDatagramLoopApi::class)
+
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.Via
+import com.ditchoom.udp.GroupChange
+import com.ditchoom.udp.InternalDatagramLoopApi
+import com.ditchoom.udp.LinkGroups
+import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toPeerKey
+
+/** The system's index of the interface [id] names, or [Via.Unknown] when it is gone. */
+internal expect fun indexOf(id: NetworkId): Via
+
+/**
+ * The membership of one link in [group], on every interface with an address of its family. Loopback counts only on a host that has
+ * nothing else: whoever listens on this host hears what leaves by the other interfaces too.
+ */
+internal class JoinedInterfaces(
+    private val group: IpAddress,
+    private val groups: LinkGroups,
+    private val enumerator: InterfaceEnumerator,
+    private val index: (NetworkId) -> Via = ::indexOf,
+) : GroupReach {
+    private val key = TransportAddress(group, 0u).toPeerKey()
+    private var joined: List<Via> = emptyList()
+
+    /** Why the last interface that could not be joined was refused. */
+    var refusal: DatagramRefusal = DatagramRefusal.Group.NoSuchInterface
+        private set
+
+    override fun interfaces(): List<Via> {
+        val there =
+            when (val snapshot = enumerator.enumerate()) {
+                is InterfaceSnapshot.Unavailable -> return joined // not read is not gone
+                is InterfaceSnapshot.Enumerated -> snapshot.interfaces.filter { it.address.ip.ipFamily == group.ipFamily }
+            }
+        val wanted =
+            there
+                .filterNot { it.address.ip.isLoopback }
+                .ifEmpty { there }
+                .map { index(it.networkId) }
+                .distinct() - Via.Unknown
+        for (gone in joined - wanted.toSet()) groups.leave(key, gone)
+        joined = wanted.filter { isMember(groups.join(key, it)) }
+        return joined
+    }
+
+    private fun isMember(change: GroupChange): Boolean =
+        when (change) {
+            GroupChange.Done -> true
+            GroupChange.NotAGroupLink -> false
+            is GroupChange.Refused -> {
+                val already = change.refusal == DatagramRefusal.Group.AlreadyJoined
+                if (!already) refusal = change.refusal
+                already
+            }
+        }
+}

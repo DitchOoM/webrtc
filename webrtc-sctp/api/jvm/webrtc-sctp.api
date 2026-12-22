@@ -2351,10 +2351,10 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelMachine : com
 	public fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun acceptUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun open (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun openBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun openUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -2763,10 +2763,10 @@ public final class com/ditchoom/webrtc/sctp/machine/SctpMachine : com/ditchoom/i
 	public final fun drain (Lkotlin/jvm/functions/Function1;)V
 	public final fun getPathsSeen ()I
 	public final fun getState ()Lcom/ditchoom/webrtc/sctp/association/SctpAssociationState;
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun send (Lcom/ditchoom/webrtc/sctp/association/SctpSendOptions;Lcom/ditchoom/buffer/ReadBuffer;)V
 	public final fun shutdown ()V
 }

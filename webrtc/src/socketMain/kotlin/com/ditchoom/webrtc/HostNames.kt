@@ -23,7 +23,8 @@ public sealed interface HostNames {
      * The peer is told a name in place of each address of this host, as a browser does, and its names are looked up. An address that
      * can get no name is left out and reported in [RtcPeerConnection.diagnostics]; it is never told instead.
      *
-     * Sockets have no multicast groups yet, so today no address gets a name.
+     * Names travel by multicast. On Android the application holds a `WifiManager.MulticastLock`; on iOS, tvOS and watchOS it needs the
+     * multicast networking entitlement. Without them the peer is told names that nobody answers for, and the system says nothing.
      */
     public data object Published : HostNames
 

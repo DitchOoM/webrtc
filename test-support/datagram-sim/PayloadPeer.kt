@@ -2,13 +2,12 @@
 
 package com.ditchoom.datagramsim
 
-import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
@@ -41,19 +40,18 @@ internal class PayloadPeer(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val on = d.on
+        val payload = d.payload
         received += Arrival(payload.readByteArray(payload.remaining()).copyOf(), now) // on js the array is the lent memory itself
     }
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         refusals += why
@@ -61,7 +59,7 @@ internal class PayloadPeer(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         lost = true

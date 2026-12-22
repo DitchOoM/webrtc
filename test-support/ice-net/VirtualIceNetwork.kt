@@ -11,11 +11,14 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
+import com.ditchoom.io.datagram.Via
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndOpened
+import com.ditchoom.webrtc.ice.GroupOpened
+import com.ditchoom.webrtc.ice.GroupReach
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopNetwork
@@ -114,14 +117,22 @@ internal class VirtualIceNetwork(
         override fun openGroup(
             group: IpAddress,
             port: UShort,
-        ): EndOpened {
-            if (ip == NoHost || refusesGroups(ip) || ip.family != group.family) return EndOpened.Refused(DatagramRefusal.Unsupported)
-            val opened = open(TransportAddress(ip, port))
-            if (opened !is EndOpened.Opened) return opened
+        ): GroupOpened {
+            if (ip == NoHost ||
+                refusesGroups(ip) ||
+                ip.family != group.family
+            ) {
+                return GroupOpened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
+            }
+            val opened =
+                when (val end = open(TransportAddress(ip, port))) {
+                    is EndOpened.Refused -> return GroupOpened.Refused(end.why)
+                    is EndOpened.Opened -> end
+                }
             val at = TransportAddress(group, port).toPeerKey()
             val members = groups.getOrPut(at) { LinkedHashSet() }
             members += opened.local.toPeerKey()
-            return EndOpened.Opened(opened.local, GroupLink(at, opened.local.toPeerKey(), opened.link))
+            return GroupOpened.Opened(opened.local, GroupLink(at, opened.local.toPeerKey(), opened.link), oneInterface)
         }
 
         override suspend fun park(until: DatagramWake) {
@@ -191,6 +202,7 @@ internal class VirtualIceNetwork(
 
     private companion object {
         val NoHost: IpAddress = IpAddress.V4(0u)
+        val oneInterface = GroupReach { listOf(Via.Unknown) }
     }
 
     private inner class OpenLink(

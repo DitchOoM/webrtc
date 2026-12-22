@@ -286,6 +286,25 @@ public abstract interface class com/ditchoom/webrtc/ice/GatheringSink {
 	public abstract fun onRelayRefusal (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;)V
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/GroupOpened {
+}
+
+public final class com/ditchoom/webrtc/ice/GroupOpened$Opened : com/ditchoom/webrtc/ice/GroupOpened {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/io/datagram/DatagramLink;Lcom/ditchoom/webrtc/ice/GroupReach;)V
+	public final fun getLink ()Lcom/ditchoom/io/datagram/DatagramLink;
+	public final fun getLocal ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun getReach ()Lcom/ditchoom/webrtc/ice/GroupReach;
+}
+
+public final class com/ditchoom/webrtc/ice/GroupOpened$Refused : com/ditchoom/webrtc/ice/GroupOpened {
+	public fun <init> (Lcom/ditchoom/io/datagram/DatagramRefusal;)V
+	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/GroupReach {
+	public abstract fun interfaces ()Ljava/util/List;
+}
+
 public final class com/ditchoom/webrtc/ice/Ice {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/Ice;
 	public static final field MODULE Ljava/lang/String;
@@ -677,10 +696,10 @@ public final class com/ditchoom/webrtc/ice/IceGatherer : com/ditchoom/io/datagra
 	public final fun getRound-3BW834A ()I
 	public final fun holds (Lcom/ditchoom/webrtc/stun/TransportAddress;)Z
 	public final fun isOver ()Z
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun release ()V
 	public final fun restart-cXJvGDg (Lcom/ditchoom/io/datagram/DatagramHost;JLcom/ditchoom/webrtc/ice/IceGeneration;)Lcom/ditchoom/webrtc/ice/IceCredentials;
 	public static synthetic fun restart-cXJvGDg$default (Lcom/ditchoom/webrtc/ice/IceGatherer;Lcom/ditchoom/io/datagram/DatagramHost;JLcom/ditchoom/webrtc/ice/IceGeneration;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceCredentials;
@@ -776,10 +795,10 @@ public final class com/ditchoom/webrtc/ice/IceMachine : com/ditchoom/io/datagram
 	public final fun hintNetworkChanged ()V
 	public final fun noLocalEnds (Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
 	public static synthetic fun noLocalEnds$default (Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/webrtc/ice/CandidateGeneration;ILjava/lang/Object;)V
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun release ()V
 	public final fun restart-BCEHIn4 (JLcom/ditchoom/webrtc/ice/IceGeneration;)Lcom/ditchoom/webrtc/ice/IceCredentials;
 	public static synthetic fun restart-BCEHIn4$default (Lcom/ditchoom/webrtc/ice/IceMachine;JLcom/ditchoom/webrtc/ice/IceGeneration;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceCredentials;
@@ -1230,7 +1249,7 @@ public abstract interface class com/ditchoom/webrtc/ice/LoopNetwork {
 	public fun getContext ()Lkotlin/coroutines/CoroutineContext;
 	public abstract fun now-KZdvzcA ()J
 	public abstract fun open (Lcom/ditchoom/webrtc/stun/TransportAddress;)Lcom/ditchoom/webrtc/ice/EndOpened;
-	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/EndOpened;
+	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/GroupOpened;
 	public abstract fun park-pF5pTh0 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun wake ()V
 }

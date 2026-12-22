@@ -4,18 +4,17 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
@@ -56,25 +55,25 @@ private class RelayUser : DatagramMachine {
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val on = d.on
+        val payload = d.payload
         received += Arrival(from, on, payload.readByteArray(payload.remaining()).copyOf())
     }
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) = Unit
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         lost += on

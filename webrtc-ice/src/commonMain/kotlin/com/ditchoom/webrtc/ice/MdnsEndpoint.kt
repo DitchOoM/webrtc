@@ -36,6 +36,10 @@ internal val IpFamily.mdnsGroup: IpAddress
  * over one end per family on the mDNS port. One endpoint serves any number of sessions, on a loop of its own, and lives as long as
  * [scope]: a peer may ask for a name long after the session that signalled it moved on.
  *
+ * It hears and asks on every interface of this host that has an address of the family; interfaces that came are found by the next
+ * call. On Android the application holds a `WifiManager.MulticastLock` for as long as names are to be heard on Wi-Fi, and on iOS,
+ * tvOS and watchOS it needs the multicast networking entitlement: without them the group is silent, and nothing says so.
+ *
  * The group's end is opened by the first call that needs it. Where it cannot be, [advertise] declines and [resolve] finds nothing.
  */
 public class MdnsEndpoint internal constructor(
@@ -69,6 +73,7 @@ public class MdnsEndpoint internal constructor(
     private sealed interface GroupEnd {
         class Open(
             val local: TransportAddress,
+            val reach: GroupReach,
         ) : GroupEnd
 
         data object Unavailable : GroupEnd
@@ -189,15 +194,24 @@ public class MdnsEndpoint internal constructor(
         host: DatagramHost,
     ): GroupEnd {
         val open = ends[family]
-        if (open != null && machine.hears(open.local.toPeerKey())) return open
+        if (open != null && machine.hears(open.local.toPeerKey())) return reached(family, open)
         return when (val opened = port.openGroup(family.mdnsGroup, MDNS_UDP_PORT.toUShort())) {
-            is EndOpened.Refused -> GroupEnd.Unavailable
-            is EndOpened.Opened -> {
+            is GroupOpened.Refused -> GroupEnd.Unavailable
+            is GroupOpened.Opened -> {
                 host.add(opened.local.toPeerKey(), opened.link)
-                machine.joined(opened.local.toPeerKey(), TransportAddress(family.mdnsGroup, MDNS_UDP_PORT.toUShort()).toPeerKey())
-                GroupEnd.Open(opened.local).also { ends[family] = it }
+                reached(family, GroupEnd.Open(opened.local, opened.reach).also { ends[family] = it })
             }
         }
+    }
+
+    /** [end] on the interfaces there are now. */
+    private fun reached(
+        family: IpFamily,
+        end: GroupEnd.Open,
+    ): GroupEnd {
+        val interfaces = end.reach.interfaces()
+        machine.joined(end.local.toPeerKey(), TransportAddress(family.mdnsGroup, MDNS_UDP_PORT.toUShort()).toPeerKey(), interfaces)
+        return if (interfaces.isEmpty()) GroupEnd.Unavailable else end
     }
 
     /** Says goodbye for every name, closes the ends and returns when both are done. */

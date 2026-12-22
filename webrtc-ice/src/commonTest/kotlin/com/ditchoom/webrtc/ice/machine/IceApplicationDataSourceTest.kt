@@ -5,6 +5,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.arrived
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramOutbox
@@ -200,7 +201,7 @@ class IceApplicationDataSourceTest {
         payload.writeByte(0x16)
         payload.writeByte(9)
         payload.resetForRead()
-        w.bob.ice.onDatagram(a1.toPeerKey(), b1.toPeerKey(), payload, com.ditchoom.io.datagram.Ecn.NotEct, w.net.now)
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload), w.net.now)
         assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
     }
 }

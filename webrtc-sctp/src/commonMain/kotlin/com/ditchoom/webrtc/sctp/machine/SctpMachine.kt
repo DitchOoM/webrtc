@@ -5,11 +5,11 @@ package com.ditchoom.webrtc.sctp.machine
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
@@ -96,12 +96,12 @@ public class SctpMachine(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val on = d.on
+        val payload = d.payload
         if (from != peer || on != local) return
         apply(association.handle(SctpEvent.DatagramReceived(payload), now.toInstant()))
     }
@@ -109,14 +109,14 @@ public class SctpMachine(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) = // A too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest.
         Unit
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         if (on == local) apply(association.close())

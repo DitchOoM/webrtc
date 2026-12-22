@@ -12,15 +12,16 @@ import com.ditchoom.buffer.writeUInt
 import com.ditchoom.buffer.writeULong
 import com.ditchoom.buffer.writeUShort
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
@@ -435,7 +436,7 @@ internal class TurnMachine internal constructor(
                 state = TurnState.Failed(TurnFailure.Gone(error))
                 // Reported, not repaired: the layer above (ICE) decides whether to gather again or restart, and asks for a new
                 // allocation with [allocate] if it wants one. Nothing here allocates another address.
-                if (relayedKey != PeerKey.Unknown) upper.onLinkLost(relayedKey, DatagramRefusal.Closed, at)
+                if (relayedKey != PeerKey.Unknown) upper.onLinkLost(relayedKey, DatagramRefusal.LinkRefusal.Closed, at)
             }
             is Kind.Permit ->
                 for (h in kind.hosts) {
@@ -501,27 +502,30 @@ internal class TurnMachine internal constructor(
 
     // ------------------------------------------------------------------------------------------------ inbound
 
+    /** What the layer above is given of a datagram that came through the relay: from its sender, to the relayed end. */
+    private val up = Arrived()
+
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val on = d.on
+        val payload = d.payload
         this.now = now
         if (from != server || on != local || payload.remaining() == 0) {
-            upper.onDatagram(from, on, payload, mark, now)
+            upper.onDatagram(d, now)
             return
         }
         val first = payload.get(payload.position()).toInt() and 0xFF
-        if (first in CHANNEL_DATA_FIRST_BYTES) onChannelData(payload, mark, now) else onStun(payload, mark, now)
+        if (first in CHANNEL_DATA_FIRST_BYTES) onChannelData(d, now) else onStun(d, now)
     }
 
     private fun onChannelData(
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val payload = d.payload
         if (payload.remaining() < CHANNEL_HEADER_BYTES) return
         val at = payload.position()
         val end = payload.limit()
@@ -532,7 +536,8 @@ internal class TurnMachine internal constructor(
         payload.setLimit(at + CHANNEL_HEADER_BYTES + length)
         payload.position(at + CHANNEL_HEADER_BYTES)
         try {
-            upper.onDatagram(peer, relayedKey, payload, mark, now)
+            up.relay(d, peer, relayedKey, payload)
+            upper.onDatagram(up, now)
         } finally {
             payload.setLimit(end)
             payload.position(at)
@@ -540,10 +545,10 @@ internal class TurnMachine internal constructor(
     }
 
     private fun onStun(
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val payload = d.payload
         val message = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
         try {
             when (message.messageType.stunClass) {
@@ -553,7 +558,8 @@ internal class TurnMachine internal constructor(
                         message.firstOrNull(StunAttributeType.XorPeerAddress)?.asXorMappedAddress(message.transactionId)?.toPeerKey()
                             ?: return
                     val data = message.firstOrNull(StunAttributeType.Data) ?: return
-                    upper.onDatagram(peer, relayedKey, data.value, mark, now)
+                    up.relay(d, peer, relayedKey, data.value)
+                    upper.onDatagram(up, now)
                 }
                 StunClass.SuccessResponse, StunClass.ErrorResponse -> {
                     val r = requests[message.transactionId] ?: return
@@ -571,7 +577,7 @@ internal class TurnMachine internal constructor(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         // The server refusing us is a hint with nothing to act on (the retransmissions decide); a peer's refusal belongs above.
@@ -581,7 +587,7 @@ internal class TurnMachine internal constructor(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         if (on == local) {
@@ -801,16 +807,16 @@ internal class TurnMachine internal constructor(
 
         override fun cut(
             to: PeerKey,
-            mark: Ecn,
+            with: SendOptions,
         ): Put {
             val was = lent
             lent = Lent.None
-            if (was != Lent.Scratch) return if (was == Lent.Below) below.cut(to, mark) else Put.Full
+            if (was != Lent.Scratch) return if (was == Lent.Below) below.cut(to, with) else Put.Full
             val written = scratch.position()
             if (written == 0) return Put.Full
             scratch.setLimit(written)
             scratch.position(0)
-            val sent = sendRelayed(to, scratch, mark)
+            val sent = sendRelayed(to, scratch, with)
             scratch.resetForWrite()
             return sent
         }
@@ -819,18 +825,18 @@ internal class TurnMachine internal constructor(
             to: PeerKey,
             from: PeerKey,
             payload: ReadBuffer,
-            mark: Ecn,
-        ): Put = if (relayed(from)) sendRelayed(to, payload, mark) else below.put(to, from, payload, mark)
+            with: SendOptions,
+        ): Put = if (relayed(from)) sendRelayed(to, payload, with) else below.put(to, from, payload, with)
 
         private fun sendRelayed(
             to: PeerKey,
             data: ReadBuffer,
-            mark: Ecn,
+            with: SendOptions,
         ): Put {
             if (data.remaining() == 0 || !ready(to)) return Put.Full
             val room = below.buffer(local)
             if (!frame(room, to, data)) return Put.Full
-            return below.cut(server, mark)
+            return below.cut(server, with)
         }
 
         override fun maxPayload(
@@ -855,10 +861,6 @@ internal class TurnMachine internal constructor(
                 epoch = epoch.next()
             }
             return epoch
-        }
-
-        override fun routeChanged(from: PeerKey) {
-            if (relayed(from)) epoch = epoch.next() else below.routeChanged(from)
         }
     }
 

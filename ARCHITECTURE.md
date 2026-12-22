@@ -230,9 +230,9 @@ than incidental — worth stating plainly, because "it compiles" is not the same
   32-bit `arm64_32` *device*. `buffer-crypto` publishes no klib for it and our matrix omits it to match,
   so both watchOS artifacts we ship are simulator ones. Simulator coverage is real coverage (the tvOS
   simulator lane runs the whole suite on the same `appleMain` sources), but a watch app cannot link this
-  library until that klib exists upstream. Also unproven on tvOS/watchOS specifically: mDNS, because no
-  test anywhere binds real multicast — every mDNS fixture substitutes an in-memory binder, so the
-  multicast entitlement those platforms require has never been exercised.
+  library until that klib exists upstream. Also unproven on tvOS/watchOS specifically: mDNS. The group tests
+  (`MdnsOverRealUdpTest`) run over loopback on hosts and simulators, where the multicast entitlement those
+  platforms require of a device is not asked for.
 - **Windows** — through the JVM. There is no Kotlin/Native Windows target in the matrix.
 
 ## 10. Non-goals
@@ -291,8 +291,10 @@ What a session does is a choice with three names, `HostNames` in `nativePeerConn
 - **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
 
 A hand-built `PeerConnectionConfig` sets the two halves itself (`mdnsResolver`, `mdnsAdvertising`), or both from one endpoint with
-`withMulticastMdns(…)`. `UdpIceNetwork` has no multicast groups until socket's `udp` has them: until then no name is published or
-resolved over real sockets, and a connection inside a local network without a STUN server needs `ResolvedOnly`.
+`withMulticastMdns(…)`. Over real sockets an endpoint has one end per family on port 5353, shared with the system's own responder, and
+is a member of the group on every interface with an address of that family. A question leaves once by each of them; an answer leaves by
+the interface its question came in on. An application on Android holds a `WifiManager.MulticastLock`, and one on iOS, tvOS or watchOS
+has the multicast networking entitlement: the system says nothing when they are missing, and the group is silent.
 
 Everything but the socket is `commonMain`: the codec, the RFC 6762 §6 policy and the dispatch loop run
 over the vnet, with only the 5353 bind-and-join at the edge.

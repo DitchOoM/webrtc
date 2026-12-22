@@ -82,7 +82,7 @@ class StunMachineOverVirtualNetTest {
         assertTrue(net.run(hosts) { c.results.size == 2 })
         val refused = c.results.filterIsInstance<StunResult.Refused>().single()
         assertEquals(dead, refused.server)
-        assertTrue(refused.why is DatagramRefusal.NoRoute)
+        assertTrue(refused.why is DatagramRefusal.PeerRefusal.Unreachable)
         assertEquals(
             server,
             c.results

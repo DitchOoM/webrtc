@@ -11,6 +11,7 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
+import com.ditchoom.io.datagram.LinkInfo
 import com.ditchoom.io.datagram.LinkWaits
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
@@ -91,6 +92,7 @@ internal class ImpairedLink(
     /** Datagrams the host handed to this link. */
     val sent: Int get() = taken
 
+    override val info: LinkInfo get() = inner.info
     override val capability: LinkCapability get() = inner.capability
     override val waits: LinkWaits get() = inner.waits
     override val pathEpoch: PathEpoch get() = inner.pathEpoch
@@ -101,7 +103,7 @@ internal class ImpairedLink(
         for (i in 0 until records.count) {
             val length = records.length(i)
             if (length > inner.mtu) {
-                records.settle(i, RecordOutcome.Refused(DatagramRefusal.TooLarge.Over(inner.mtu.bytes)))
+                records.settle(i, RecordOutcome.Refused(DatagramRefusal.PeerRefusal.TooLarge.Over(inner.mtu.bytes)))
                 continue
             }
             val to = records.target(i)

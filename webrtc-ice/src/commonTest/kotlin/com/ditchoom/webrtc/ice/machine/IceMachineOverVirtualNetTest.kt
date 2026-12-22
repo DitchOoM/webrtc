@@ -6,10 +6,12 @@ import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramSlots
+import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
@@ -78,25 +80,22 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
         }
 
         override fun onDatagram(
-            from: PeerKey,
-            on: PeerKey,
-            payload: com.ditchoom.buffer.ReadBuffer,
-            mark: com.ditchoom.io.datagram.Ecn,
+            d: Arrived,
             now: Nanos,
         ) {
-            arrivals += Triple(from, ice.arrivedOn, ice.arrivedFrom)
+            arrivals += Triple(d.from, ice.arrivedOn, ice.arrivedFrom)
         }
 
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.PeerRefusal,
             now: Nanos,
         ) = Unit
 
         override fun onLinkLost(
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.LinkRefusal,
             now: Nanos,
         ) = Unit
 
@@ -242,10 +241,9 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
         )
         assertEquals(2, w.alice.upper.epochs.size, "the layer above saw the route move exactly once")
         assertEquals(
-            w.alice.machine.routeMoves,
+            (1..w.alice.machine.routeMoves).fold(PathEpoch.First) { epoch, _ -> epoch.next() },
             w.alice.upper.epochs
-                .last()
-                .changes,
+                .last(),
         )
     }
 
@@ -275,7 +273,7 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
         w.alice.machine.onPeerRefused(
             pair.remote.address.toPeerKey(),
             pair.local.base.toPeerKey(),
-            DatagramRefusal.PortUnreachable,
+            DatagramRefusal.PeerRefusal.Unreachable.Port,
             w.net.now,
         )
         w.runFor(100)
@@ -292,7 +290,7 @@ class IceMachineOverVirtualNetTest : IceWorlds() {
 
         override fun send(records: SendRecords): SendResult {
             refusedSends++
-            return SendResult.Refused(DatagramRefusal.WouldBlock)
+            return SendResult.Refused(DatagramRefusal.NotNow.WouldBlock)
         }
     }
 

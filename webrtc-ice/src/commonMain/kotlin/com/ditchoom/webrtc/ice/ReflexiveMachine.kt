@@ -5,11 +5,11 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
@@ -114,14 +114,14 @@ internal class ReflexiveMachine internal constructor(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val on = d.on
+        val payload = d.payload
         if (questions.any { it.server == from && it.local == on } && consumed(from, on, payload, now)) return
-        upper.onDatagram(from, on, payload, mark, now)
+        upper.onDatagram(d, now)
     }
 
     private fun consumed(
@@ -160,12 +160,12 @@ internal class ReflexiveMachine internal constructor(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         // A refusal is a hint, and the question goes on being asked until its retransmissions run out. But a request that is too large is
         // too large every time.
-        if (why is DatagramRefusal.TooLarge) {
+        if (why is DatagramRefusal.PeerRefusal.TooLarge) {
             val asked = questions.filter { it.local == on && it.server == peer }
             for (q in asked) {
                 q.tx.abandon()
@@ -178,7 +178,7 @@ internal class ReflexiveMachine internal constructor(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         for (q in questions.filter { it.local == on }) {

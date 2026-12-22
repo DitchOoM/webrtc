@@ -1653,14 +1653,9 @@ public class SctpAssociation(
         }
         joined.resetForRead()
         joined.setLimit(total)
-        val ppid = PayloadProtocolId(all.first().packet.slice().let { p ->
-            try {
-                p.position(PPID_OFFSET)
-                p.readUnsignedInt()
-            } finally {
-                p.freeIfNeeded()
-            }
-        })
+        val ppidView = first.packet.slice()
+        val ppid = com.ditchoom.webrtc.sctp.PayloadProtocolId(ppidView.u32(PPID_OFFSET))
+        ppidView.freeIfNeeded()
         val options =
             SctpSendOptions(
                 first.streamId,

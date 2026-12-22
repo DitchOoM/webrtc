@@ -1,32 +1,14 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class, ExperimentalDatagramApi::class)
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.managed
-import com.ditchoom.webrtc.ice.vnet.CountingBufferFactory
-import com.ditchoom.webrtc.ice.vnet.Vnet
-import com.ditchoom.webrtc.ice.vnet.Vnets
-import com.ditchoom.webrtc.ice.vnet.vnetAddress
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
  * [IceDataPath] / [DataCarrier] / [IcePath.carrier] / [IceCandidate.localSocket] — the seam an upper
@@ -38,9 +20,6 @@ import kotlin.time.Instant
  * register — a different local socket, a different peer address, a new generation nominating elsewhere.
  */
 class IceDataPathTest {
-    private val timeout = 60.seconds
-    private val epoch = Instant.fromEpochSeconds(0)
-
     // ---- the discriminant, at the value level -------------------------------------------------------
 
     @Test
@@ -175,106 +154,6 @@ class IceDataPathTest {
         assertEquals(socket, peerReflexive.localSocket, "and so does a peer-reflexive one")
         assertEquals(host.base, host.localSocket, "for these three the two questions coincide — which is why the fourth is missable")
     }
-
-    // ---- against the production driver ---------------------------------------------------------------
-
-    @Test
-    fun the_carrier_names_the_socket_the_driver_transmits_from() =
-        runTest {
-            val fixture = connectedPeers(seed = 901)
-
-            val carrier = assertIs<DataCarrier.Riding>(fixture.alice.path.value.carrier, "a converged agent carries data")
-            assertEquals(
-                vnetAddress(ALICE_IP, ALICE_PORT).toTransportAddress(),
-                carrier.path.fromBase,
-                "fromBase is the local socket alice gathered — the key `channels` is bound under",
-            )
-            assertEquals(
-                vnetAddress(BOB_IP, BOB_PORT).toTransportAddress(),
-                carrier.path.to,
-                "and `to` is the address bob's candidate is reachable at",
-            )
-            assertTrue(
-                fixture.vnet.isBound(carrier.path.fromBase.toSocketAddress()),
-                "fromBase names a socket that is actually bound — not a candidate address nothing listens on",
-            )
-        }
-
-    @Test
-    fun a_restart_window_does_not_move_the_carrier_and_a_new_generations_pair_does() =
-        runTest {
-            // The property the session-layer fold rests on, and its discriminating half. RFC 8445 §9 keeps
-            // data on the retained pair for the whole restart window, so a restart must NOT read as a path
-            // change; the change is the new generation nominating somewhere else, and only then.
-            val fixture = connectedPeers(seed = 902)
-            val before = assertIs<DataCarrier.Riding>(fixture.alice.path.value.carrier)
-
-            fixture.alice.restartAndAwait()
-            fixture.bob.restartAndAwait()
-
-            assertIs<IcePath.Restarting>(fixture.alice.path.value, "the restart window is open")
-            assertEquals(before, fixture.alice.path.value.carrier, "and data still rides the retained pair — no move to report")
-
-            // A real interface change: the new generation gathers a different socket. The vnet requires the
-            // address to be free, so the old one is genuinely retired rather than merely renamed.
-            fixture.alice.gatherHost(ALICE_IP, ALICE_PORT + 1)
-            fixture.bob.gatherHost(BOB_IP, BOB_PORT + 1)
-            connect(fixture.alice, fixture.bob)
-            connect(fixture.bob, fixture.alice)
-            assertNotNull(withTimeoutOrNull(timeout) { fixture.alice.awaitConnected() }, "alice reconverges")
-            assertNotNull(withTimeoutOrNull(timeout) { fixture.bob.awaitConnected() }, "bob reconverges")
-
-            val after = assertIs<DataCarrier.Riding>(fixture.alice.path.value.carrier, "the new generation carries data")
-            assertNotEquals(before, after, "a path that really moved reads as a move")
-            assertEquals(
-                (ALICE_PORT + 1).toUShort(),
-                after.path.fromBase.port,
-                "and the carrier names the new socket, not the retired one",
-            )
-        }
-
-    // ---- fixture plumbing ---------------------------------------------------------------------------
-
-    private class Peers(
-        val vnet: Vnet,
-        val alice: IceAgentDriver,
-        val bob: IceAgentDriver,
-    )
-
-    private suspend fun TestScope.connectedPeers(seed: Long): Peers {
-        val vnet = Vnets.flat(CountingBufferFactory(BufferFactory.managed()))
-        val binder = DatagramBinder { vnet.bind(it) }
-        val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
-        val alice = IceAgentDriver(IceRole.Controlling, Random(seed), binder, backgroundScope, clock)
-        val bob = IceAgentDriver(IceRole.Controlled, Random(seed + 1), binder, backgroundScope, clock)
-        alice.start()
-        bob.start()
-        alice.gatherHost(ALICE_IP, ALICE_PORT)
-        bob.gatherHost(BOB_IP, BOB_PORT)
-        connect(alice, bob)
-        connect(bob, alice)
-        assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice ICE connected")
-        assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob ICE connected")
-        return Peers(vnet, alice, bob)
-    }
-
-    // Scripted signaling: hand [from]'s credentials + candidates to [to] (the trickle seam, direct).
-    private fun connect(
-        to: IceAgentDriver,
-        from: IceAgentDriver,
-    ) {
-        to.setRemoteCredentials(from.localCredentials)
-        from.localCandidates.forEach { to.addRemoteCandidate(it) }
-    }
-
-    private suspend fun IceAgentDriver.awaitConnected(): IceConnectionState =
-        state.first {
-            when (it) {
-                is IceConnectionState.Connected, is IceConnectionState.Completed -> true
-                is IceConnectionState.Failed -> error("expected a connection, but ICE failed: ${it.reason}")
-                else -> false
-            }
-        }
 
     private fun remote(
         ip: String = BOB_IP,

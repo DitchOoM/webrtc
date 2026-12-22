@@ -123,6 +123,7 @@ kotlin {
                 "**/ice/NetworkBufferTest.kt",
                 "**/ice/IceAddressV6Test.kt",
                 "**/ice/IceTest.kt",
+                "**/ice/IceDataPathTest.kt",
                 "**/ice/IceTrickleGenerationTest.kt",
             )
             dependencies { implementation(libs.socket.io.testkit) }

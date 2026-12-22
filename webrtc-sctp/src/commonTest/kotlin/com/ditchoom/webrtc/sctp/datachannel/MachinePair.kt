@@ -87,7 +87,16 @@ internal class MachinePair(
         random: Random,
     ): DataChannelMachine =
         host(
-            DataChannelMachine(local, peer, { shape }, role, config, random, TransportErrorDetection.CrcOnly) { signal.trySend(Unit) },
+            DataChannelMachine(
+                local,
+                peer,
+                { shape },
+                role,
+                config,
+                random,
+                TransportErrorDetection.CrcOnly,
+                { null },
+            ) { signal.trySend(Unit) },
             local,
         )
 

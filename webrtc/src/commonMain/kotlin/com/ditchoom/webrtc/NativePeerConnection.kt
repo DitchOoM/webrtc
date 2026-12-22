@@ -38,7 +38,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import com.ditchoom.webrtc.sdp.DescriptionEndpoint
@@ -80,7 +79,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -291,18 +289,14 @@ public class NativePeerConnection(
             }
         }
 
-    private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
-    private val owed = MutableStateFlow(Owed.Nothing)
+    private val _negotiationNeeded = MutableStateFlow<NegotiationNeed>(NegotiationNeed.NotNeeded)
+    override val negotiationNeeded: StateFlow<NegotiationNeed> get() = _negotiationNeeded
 
-    /** An offer can only be made in stable, so that is when it is asked for, if nothing has settled it by then. */
-    override val renegotiationNeeded: Flow<Unit>
-        get() =
-            renegotiationChannel.receiveAsFlow().filter {
-                signalingState.first { it == SignalingState.Stable || it == SignalingState.Closed } == SignalingState.Stable &&
-                    owed.value == Owed.Restart
-            }
+    /** Whether a data channel was asked for; [negotiationNeeded] says so for as long as there is no session. */
+    private enum class Wanted { Nothing, DataChannel }
 
-    private enum class Owed { Nothing, Restart }
+    /** Under [negotiationLock]. */
+    private var wanted = Wanted.Nothing
 
     // Buffered from the start, so that nothing said during the first negotiation is missed; bounded, because the peer can cause them.
     private val diagnosticChannel = Channel<SessionDiagnostic>(DIAGNOSTIC_BUFFER, BufferOverflow.DROP_OLDEST)
@@ -383,8 +377,8 @@ public class NativePeerConnection(
             channelsUp.complete(ChannelsUp.Open(channels))
         }
 
-        override fun onNoChannels() {
-            if (voice == Voice.Heard) noChannels()
+        override fun onNoChannels(end: ConnectionEnd) {
+            if (voice == Voice.Heard) noChannels(end)
         }
 
         override fun onRefused() {
@@ -412,27 +406,30 @@ public class NativePeerConnection(
     /** Completed when the association of a session that was refused is closed, or the session is over. */
     private val refused = CompletableDeferred<Unit>()
 
-    private val finished = CompletableDeferred<Unit>()
+    private val finished = CompletableDeferred<ConnectionEnd>()
+
+    /** What every call says when there is no session any more. */
+    private fun closed() = PeerConnectionClosedException(if (finished.isCompleted) finished.getCompleted() else ConnectionEnd.Closed)
 
     /** Nothing more happens in this connection: whoever waits for something from it is told. */
     private fun over(last: PeerConnectionState) {
-        finished.complete(Unit)
+        finished.complete(last.end())
         refused.complete(Unit)
-        noChannels()
+        noChannels(last.end())
         localTrickle.close()
-        renegotiationChannel.close()
+        _negotiationNeeded.value = NegotiationNeed.NotNeeded
         _connectionState.value = last
         _signalingState.value = SignalingState.Closed
         _negotiation.value = Negotiation.Closed
     }
 
     /** Whoever waits for a data channel is told that none comes. */
-    private fun noChannels() {
+    private fun noChannels(end: ConnectionEnd) {
         channelsUp.complete(ChannelsUp.Never)
-        waitingChannels.end()
+        waitingChannels.end(PeerConnectionClosedException(end))
     }
 
-    /** Runs [action] on the loop and waits for its answer. @throws JsepStateException ([JsepError.SessionClosed]) when the loop has ended. */
+    /** Runs [action] on the loop and waits for its answer. @throws PeerConnectionClosedException when the loop has ended. */
     private suspend fun <T> Wire.onLoop(action: SessionMachine.(DatagramHost, Nanos) -> T): T {
         val done = CompletableDeferred<T>()
         loop.post(
@@ -446,7 +443,7 @@ public class NativePeerConnection(
                 }
 
                 override fun ended() {
-                    done.completeExceptionally(JsepStateException(JsepError.SessionClosed))
+                    done.completeExceptionally(closed())
                 }
             },
         )
@@ -649,12 +646,12 @@ public class NativePeerConnection(
     /**
      * One step of the negotiation. It is not left half done: a caller that is cancelled is cancelled before it or after it.
      *
-     * @throws JsepStateException ([JsepError.SessionClosed]) when the connection is closed, by whoever.
+     * @throws PeerConnectionClosedException when the connection is over, by whoever.
      */
     private suspend fun <T> negotiate(step: suspend () -> T): T =
         negotiationLock.withLock {
             if (finished.isCompleted) jsep.handle(JsepEvent.Close, JSEP_TIME)
-            if (jsep.signalingState == SignalingState.Closed) throw JsepStateException(JsepError.SessionClosed)
+            if (jsep.signalingState == SignalingState.Closed) throw closed()
             if (refusal == Refusal.Begun && !refused.isCompleted) throw JsepStateException(JsepError.AssociationEnding)
             withContext(NonCancellable) { step() }
         }
@@ -666,7 +663,11 @@ public class NativePeerConnection(
     private suspend fun describe(step: suspend () -> Unit) {
         val outcome =
             negotiate {
-                step()
+                try {
+                    step()
+                } finally {
+                    seeWhatIsNeeded()
+                }
                 refusal
             }
         when (outcome) {
@@ -846,7 +847,6 @@ public class NativePeerConnection(
         }
         answeredWith(event.type, DescriptionEndpoint.Local)
         applyJsep(event)
-        askWhenOwed()
     }
 
     private fun complements(
@@ -923,7 +923,6 @@ public class NativePeerConnection(
         settle(announced, peer, heldCandidates(), role)
         answeredWith(event.type, DescriptionEndpoint.Remote)
         applyJsep(event)
-        askWhenOwed()
     }
 
     /**
@@ -978,7 +977,6 @@ public class NativePeerConnection(
         if (agreed == Agreed.Nothing) _connectionState.value = PeerConnectionState.New
         applyJsep(JsepEvent.SetLocalDescription.Rollback)
         _negotiation.update { if (it == Negotiation.Closed) it else Negotiation.Stable(it.settled) }
-        askWhenOwed()
     }
 
     /**
@@ -1066,7 +1064,7 @@ public class NativePeerConnection(
 
     override suspend fun addIceCandidate(candidate: IceTrickle): Unit =
         negotiationLock.withLock {
-            if (finished.isCompleted) throw JsepStateException(JsepError.SessionClosed)
+            if (finished.isCompleted) throw closed()
             when (candidate) {
                 is IceTrickle.Candidate -> hear(TrickledCandidate(candidate.section, parsed(candidate.line, candidate.generation)))
                 // The agent gives up at its own time and not before, because the peer's checks can show an address that no candidate named
@@ -1259,11 +1257,18 @@ public class NativePeerConnection(
         }
 
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> {
-        if (finished.isCompleted) throw JsepStateException(JsepError.SessionClosed)
-        if (!channelsUp.isCompleted) return waitingChannels.add(config)
+        if (!channelsUp.isCompleted) {
+            return negotiationLock.withLock {
+                val channel = waitingChannels.add(config)
+                wanted = Wanted.DataChannel
+                seeWhatIsNeeded()
+                channel
+            }
+        }
+        if (finished.isCompleted) throw closed()
         return when (val up = channelsUp.await()) {
             is ChannelsUp.Open -> up.machine.open(config)
-            ChannelsUp.Never -> throw SctpClosedException(null)
+            ChannelsUp.Never -> throw PeerConnectionClosedException(connectionState.value.end())
         }
     }
 
@@ -1328,13 +1333,24 @@ public class NativePeerConnection(
     private fun requestIceRestart() {
         val now = listOfNotNull(announced?.generation, (agreed as? Agreed.Session)?.generation)
         unwanted = now.map { it.credentials.ufrag }.toSet()
-        askWhenOwed()
+        seeWhatIsNeeded()
     }
 
-    private fun askWhenOwed() {
+    private fun seeWhatIsNeeded() {
         val current = announced?.generation?.credentials?.ufrag
-        owed.value = if (current != null && current in unwanted) Owed.Restart else Owed.Nothing
-        if (owed.value == Owed.Restart) renegotiationChannel.trySend(Unit)
+        val reasons =
+            buildSet {
+                if (jsep.signalingState != SignalingState.Stable) return@buildSet
+                if (wanted == Wanted.DataChannel && agreed == Agreed.Nothing) add(NegotiationNeed.Reason.DataChannel)
+                if (current != null && current in unwanted) add(NegotiationNeed.Reason.IceRestart)
+            }
+        _negotiationNeeded.update {
+            when {
+                reasons.isEmpty() || finished.isCompleted -> NegotiationNeed.NotNeeded
+                it is NegotiationNeed.Needed && it.reasons == reasons -> it
+                else -> NegotiationNeed.Needed(reasons)
+            }
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ descriptions

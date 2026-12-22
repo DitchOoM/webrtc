@@ -11,6 +11,7 @@ import com.ditchoom.buffer.readText
 import com.ditchoom.webrtc.sctp.datachannel.ChannelStream
 import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.NativePeerConnection
+import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.ice.CandidatePair
@@ -1045,7 +1046,7 @@ private suspend fun phaseIceRestart(
     // The signal is half the API: a session cannot renegotiate on its own (it does not own the signaling
     // channel), so a restart that recorded its intent but never asked for a round would strand the session
     // on a path that has just stopped working — silently, which is the failure worth pinning.
-    if (withTimeoutOrNull(RENEGOTIATION_WAIT) { pc.renegotiationNeeded.first() } == null) {
+    if (withTimeoutOrNull(RENEGOTIATION_WAIT) { pc.negotiationNeeded.first { it is NegotiationNeed.Needed } } == null) {
         return Verdict(false, "$trigger never signaled that a renegotiation round is owed within $RENEGOTIATION_WAIT")
     }
     signaling.reoffer()

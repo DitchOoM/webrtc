@@ -131,7 +131,7 @@ public sealed interface SessionDiagnostic {
 
     /**
      * The peer's offer met our own, which had no answer yet (glare), and ours was rolled back in favour of it, as a browser does. What our
-     * offer wanted is still to be had: [RtcPeerConnection.renegotiationNeeded] says when.
+     * offer wanted is still to be had: [RtcPeerConnection.negotiationNeeded] says when.
      */
     public data object LocalOfferRolledBack : SessionDiagnostic
 

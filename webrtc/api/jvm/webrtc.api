@@ -1,3 +1,21 @@
+public abstract interface class com/ditchoom/webrtc/ConnectionEnd {
+}
+
+public final class com/ditchoom/webrtc/ConnectionEnd$Closed : com/ditchoom/webrtc/ConnectionEnd {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ConnectionEnd$Closed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ConnectionEnd$Failed : com/ditchoom/webrtc/ConnectionEnd {
+	public fun <init> (Lcom/ditchoom/webrtc/PeerConnectionFailureReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/Description {
 	public static final field Companion Lcom/ditchoom/webrtc/Description$Companion;
 	public abstract fun getSdp ()Ljava/lang/String;
@@ -178,8 +196,8 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 	public fun getIncomingDataChannels ()Lcom/ditchoom/webrtc/EventQueue;
 	public fun getLocalIceCandidates ()Lcom/ditchoom/webrtc/EventQueue;
 	public fun getNegotiation ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getNegotiationNeeded ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getPeerMessageLimit ()Lkotlinx/coroutines/flow/StateFlow;
-	public fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
 	public fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -276,6 +294,36 @@ public final class com/ditchoom/webrtc/Negotiation$Stable : com/ditchoom/webrtc/
 	public fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/NegotiationNeed {
+}
+
+public final class com/ditchoom/webrtc/NegotiationNeed$Needed : com/ditchoom/webrtc/NegotiationNeed {
+	public fun <init> (Ljava/util/Set;)V
+	public final fun getReasons ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/NegotiationNeed$NotNeeded : com/ditchoom/webrtc/NegotiationNeed {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/NegotiationNeed$NotNeeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/NegotiationNeed$Reason : java/lang/Enum {
+	public static final field DataChannel Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
+	public static final field IceRestart Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
+	public static final field Platform Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
+	public static fun values ()[Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
+}
+
+public final class com/ditchoom/webrtc/PeerConnectionClosedException : java/lang/IllegalStateException {
+	public fun <init> (Lcom/ditchoom/webrtc/ConnectionEnd;)V
+	public final fun getEnd ()Lcom/ditchoom/webrtc/ConnectionEnd;
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionConfig {
@@ -481,7 +529,7 @@ public abstract interface class com/ditchoom/webrtc/RtcPeerConnection {
 	public abstract fun getIncomingDataChannels ()Lcom/ditchoom/webrtc/EventQueue;
 	public abstract fun getLocalIceCandidates ()Lcom/ditchoom/webrtc/EventQueue;
 	public abstract fun getNegotiation ()Lkotlinx/coroutines/flow/StateFlow;
-	public abstract fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
+	public abstract fun getNegotiationNeeded ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

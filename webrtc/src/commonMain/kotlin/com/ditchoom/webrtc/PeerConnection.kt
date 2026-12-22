@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.Mid
 import com.ditchoom.webrtc.sdp.SignalingState
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -335,17 +334,8 @@ public interface RtcPeerConnection {
     /** Data channels the peer opened (W3C `ondatachannel`). */
     public val incomingDataChannels: EventQueue<Connection<DataChannelPayload>>
 
-    /**
-     * Fires when the session needs the app to run a new offer/answer round (W3C `negotiationneeded`).
-     *
-     * A session cannot renegotiate on its own — it does not own the signaling channel — so anything that
-     * makes renegotiation necessary has to be *told* to the app or it simply never happens. Today that is
-     * [restartIce] and an [IceRestartPolicy.OnNetworkChange] detecting the selected pair's interface going
-     * away; without this the automatic policy would record an intent into a field nobody reads.
-     *
-     * Conflated: what matters is that a round is owed, not how many times it became owed.
-     */
-    public val renegotiationNeeded: Flow<Unit>
+    /** Whether the application has to run an offer/answer round, and why (W3C `negotiationneeded`). */
+    public val negotiationNeeded: StateFlow<NegotiationNeed>
 
     /**
      * Non-fatal observations the session would otherwise drop on the floor (webrtc#106) — see
@@ -376,8 +366,8 @@ public interface RtcPeerConnection {
      *
      * [setLocalDescription] without an argument does both in one step. This one is for an application that has to see the text first.
      *
-     * Like every call that needs a live session, throws [IllegalStateException] on a closed one (W3C `InvalidStateError`); the native
-     * stack's is a [JsepStateException] that names [SessionClosed][com.ditchoom.webrtc.sdp.JsepError.SessionClosed].
+     * Like every call that needs a live session, throws [PeerConnectionClosedException] when it is over (W3C `InvalidStateError`), which is
+     * an [IllegalStateException].
      */
     public suspend fun createOffer(): Description.Offer
 

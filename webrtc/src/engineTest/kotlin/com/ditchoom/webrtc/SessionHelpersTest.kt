@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.NetworkMonitor
-import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +21,6 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** What a session runs beside its loop ends with it, and what the application's own code throws there does not reach its scope. */
@@ -153,7 +151,7 @@ class SessionHelpersTest {
                         { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
                         { pc.createDataChannel() },
                     )
-                for (call in calls) assertIs<JsepError.SessionClosed>(assertFailsWith<JsepStateException> { call() }.error)
+                for (call in calls) assertEquals(ConnectionEnd.Closed, assertFailsWith<PeerConnectionClosedException> { call() }.end)
                 pc.restartIce() // the W3C lets it be called, and it does nothing
                 assertEquals(SignalingState.Closed, pc.signalingState.value)
                 assertEquals(PeerConnectionState.Closed, pc.connectionState.value)

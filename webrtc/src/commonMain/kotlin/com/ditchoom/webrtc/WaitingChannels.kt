@@ -21,12 +21,13 @@ import kotlinx.coroutines.flow.flow
  * [end] that it never will be, also one that is on its way between the two.
  */
 internal class WaitingChannels {
-    private val waiting = Channel<WaitingChannel>(Channel.UNLIMITED, onUndeliveredElement = { it.fail(SctpClosedException(null)) })
+    private var cause: PeerConnectionClosedException = PeerConnectionClosedException(ConnectionEnd.Closed)
+    private val waiting = Channel<WaitingChannel>(Channel.UNLIMITED, onUndeliveredElement = { it.fail(SctpClosedException(null, cause)) })
 
-    /** What comes back stands for the channel and becomes it when the peer is verified. @throws SctpClosedException after [end]. */
+    /** What comes back stands for the channel and becomes it when the peer is verified. @throws PeerConnectionClosedException after [end]. */
     fun add(config: DataChannelConfig): Connection<DataChannelPayload> {
         val channel = WaitingChannel(config)
-        if (waiting.trySend(channel).isFailure) throw SctpClosedException(null)
+        if (waiting.trySend(channel).isFailure) throw cause
         return channel
     }
 
@@ -35,7 +36,11 @@ internal class WaitingChannels {
         for (channel in waiting) channel.bind(machine)
     }
 
-    fun end() = waiting.cancel()
+    /** [cause] is written before the queue is closed, so whoever finds it closed finds the cause as well. */
+    fun end(cause: PeerConnectionClosedException) {
+        this.cause = cause
+        waiting.cancel()
+    }
 }
 
 /** A data channel asked for before the peer was verified: it becomes the real one when [bind] succeeds. */
@@ -53,7 +58,7 @@ private class WaitingChannel(
             try {
                 real.await()
             } catch (over: SctpClosedException) {
-                throw SendFailedException(MessageFate.NotSent, over.reason)
+                throw SendFailedException(MessageFate.NotSent, over.reason, over.cause)
             }
         channel.send(message)
     }

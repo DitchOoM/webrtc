@@ -187,6 +187,7 @@ private class BrowserPeerConnection(
     private val _negotiation = MutableStateFlow<Negotiation>(Negotiation.Stable(Negotiation.Settled.Nothing))
     override val negotiation: StateFlow<Negotiation> get() = _negotiation
 
+    /** After every step. The browser's event has no end of its own: the need is over as soon as an exchange is under way. */
     private fun readNegotiation() {
         _negotiation.value =
             negotiationOf(
@@ -196,6 +197,7 @@ private class BrowserPeerConnection(
                 pendingLocal = textOf(pc.pendingLocalDescription),
                 pendingRemote = textOf(pc.pendingRemoteDescription),
             )
+        if (_negotiation.value !is Negotiation.Stable) _negotiationNeeded.value = NegotiationNeed.NotNeeded
     }
 
     private fun textOf(description: dynamic): BrowserText =
@@ -213,11 +215,11 @@ private class BrowserPeerConnection(
     private val dataChannelChannel = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
     override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(dataChannelChannel.receiveAsFlow())
 
-    private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
-    override val renegotiationNeeded: Flow<Unit> get() = renegotiationChannel.receiveAsFlow()
+    private val _negotiationNeeded = MutableStateFlow<NegotiationNeed>(NegotiationNeed.NotNeeded)
+    override val negotiationNeeded: StateFlow<NegotiationNeed> get() = _negotiationNeeded
 
     init {
-        pc.onnegotiationneeded = { _: dynamic -> renegotiationChannel.trySend(Unit) }
+        pc.onnegotiationneeded = { _: dynamic -> _negotiationNeeded.value = NegotiationNeed.Needed(setOf(NegotiationNeed.Reason.Platform)) }
         pc.onicecandidate = { event: dynamic ->
             val candidate = event.candidate
             // The null one after the last end only says that the ends have been said.
@@ -293,6 +295,7 @@ private class BrowserPeerConnection(
         pc.close()
         candidateChannel.close()
         dataChannelChannel.close()
+        _negotiationNeeded.value = NegotiationNeed.NotNeeded
         _connectionState.value = PeerConnectionState.Closed
         _signalingState.value = SignalingState.Closed
         _negotiation.value = Negotiation.Closed

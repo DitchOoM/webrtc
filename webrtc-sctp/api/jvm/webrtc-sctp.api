@@ -2346,8 +2346,8 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConnection : 
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelMachine : com/ditchoom/io/datagram/DatagramMachine, com/ditchoom/webrtc/sctp/datachannel/StreamMux {
-	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun acceptUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
@@ -2568,7 +2568,8 @@ public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Receiver {
 }
 
 public class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
 }
 
@@ -2581,7 +2582,8 @@ public final class com/ditchoom/webrtc/sctp/datachannel/SctpRole : java/lang/Enu
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/SendFailedException : com/ditchoom/webrtc/sctp/datachannel/SctpClosedException {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getFate ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageFate;
 }
 

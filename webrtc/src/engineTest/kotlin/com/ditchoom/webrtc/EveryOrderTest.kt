@@ -197,10 +197,10 @@ class EveryOrderTest {
                         if (call == SignallingCall.CreateAnswer) peer.pc.createAnswer().sdp
                     }
                     SignallingOutcome.InvalidState -> {
-                        val error = assertFailsWith<JsepStateException>("$call in ${peer.state}") { peer.pc.make(call) }.error
                         if (peer.state == SignalingState.Closed) {
-                            assertEquals(JsepError.SessionClosed, error)
+                            assertFailsWith<PeerConnectionClosedException>("$call") { peer.pc.make(call) }
                         } else {
+                            val error = assertFailsWith<JsepStateException>("$call in ${peer.state}") { peer.pc.make(call) }.error
                             assertEquals(peer.state, assertIs<JsepError.InvalidTransition>(error).from)
                         }
                     }

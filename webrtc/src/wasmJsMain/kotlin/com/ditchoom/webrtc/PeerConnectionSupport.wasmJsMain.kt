@@ -80,6 +80,7 @@ private class WasmBrowserPeerConnection(
     private val _negotiation = MutableStateFlow<Negotiation>(Negotiation.Stable(Negotiation.Settled.Nothing))
     override val negotiation: StateFlow<Negotiation> get() = _negotiation
 
+    /** After every step. The browser's event has no end of its own: the need is over as soon as an exchange is under way. */
     private fun readNegotiation() {
         _negotiation.value =
             negotiationOf(
@@ -89,6 +90,7 @@ private class WasmBrowserPeerConnection(
                 pendingLocal = textOf("pendingLocalDescription"),
                 pendingRemote = textOf("pendingRemoteDescription"),
             )
+        if (_negotiation.value !is Negotiation.Stable) _negotiationNeeded.value = NegotiationNeed.NotNeeded
     }
 
     private fun textOf(getter: String): BrowserText {
@@ -104,14 +106,14 @@ private class WasmBrowserPeerConnection(
     private val dataChannelChannel = Channel<Connection<DataChannelPayload>>(Channel.UNLIMITED)
     override val incomingDataChannels: EventQueue<Connection<DataChannelPayload>> = SingleReader(dataChannelChannel.receiveAsFlow())
 
-    private val renegotiationChannel = Channel<Unit>(Channel.CONFLATED)
-    override val renegotiationNeeded: Flow<Unit> get() = renegotiationChannel.receiveAsFlow()
+    private val _negotiationNeeded = MutableStateFlow<NegotiationNeed>(NegotiationNeed.NotNeeded)
+    override val negotiationNeeded: StateFlow<NegotiationNeed> get() = _negotiationNeeded
 
     init {
         jsOnIceCandidate(pc) { line, mid, index, ufrag ->
             candidateChannel.trySend(iceTrickleOf(line.toString(), mid.toString(), index, ufrag.toString()))
         }
-        jsOnNegotiationNeeded(pc) { renegotiationChannel.trySend(Unit) }
+        jsOnNegotiationNeeded(pc) { _negotiationNeeded.value = NegotiationNeed.Needed(setOf(NegotiationNeed.Reason.Platform)) }
         jsOnDataChannel(pc) { dc -> dataChannelChannel.trySend(WasmBrowserDataChannel(dc)) }
         jsOnConnectionStateChange(pc) { s -> _connectionState.value = mapConnectionState(s.toString()) }
         jsOnSignalingStateChange(pc) { s ->
@@ -182,6 +184,7 @@ private class WasmBrowserPeerConnection(
         jsCloseRtcPeerConnection(pc)
         candidateChannel.close()
         dataChannelChannel.close()
+        _negotiationNeeded.value = NegotiationNeed.NotNeeded
         _connectionState.value = PeerConnectionState.Closed
         _signalingState.value = SignalingState.Closed
         _negotiation.value = Negotiation.Closed

@@ -301,7 +301,7 @@ class PeerConnectionRestartTest {
             monitor.emit(listOf(iface("cellular", "10.0.0.9")))
 
             assertNotNull(
-                withTimeoutOrNull(timeout) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(timeout) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "losing the selected pair's interface asks the app for a new offer/answer round",
             )
             renegotiate(f.alice, f.bob)
@@ -336,7 +336,7 @@ class PeerConnectionRestartTest {
             enumerator.next = listOf(iface("cellular", "10.0.0.9"))
 
             assertNotNull(
-                withTimeoutOrNull(timeout) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(timeout) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "the polling monitor noticed the flip on its own clock and asked for a round",
             )
             renegotiate(f.alice, f.bob)
@@ -375,7 +375,7 @@ class PeerConnectionRestartTest {
 
             assertEquals("before", echo(channel, "before"))
             assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(QUIET) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "a monitor that never reports a change must not manufacture one",
             )
             assertEquals(
@@ -478,7 +478,7 @@ class PeerConnectionRestartTest {
             enumerator.fail("scripted enumeration failure")
 
             assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(QUIET) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "an unreadable interface table is not evidence that the path's interface went away",
             )
             assertTrue(enumerator.reads > 1, "…and it stayed quiet by reading the failure, not by never probing")
@@ -521,7 +521,7 @@ class PeerConnectionRestartTest {
             monitor.emit(listOf(iface("wifi", ALICE_IP), iface("vpn", "10.0.0.77")))
 
             assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(QUIET) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "an interface set that still carries the selected pair is not a reason to renegotiate",
             )
             assertEquals(pairBefore, knownPair(f.alice.connectionState.value), "the healthy session is untouched")
@@ -964,7 +964,7 @@ class PeerConnectionRestartTest {
             monitor.emit(listOf(iface("wifi", ALICE_IP), iface("cellular", "10.0.0.9")))
 
             assertNotNull(
-                withTimeoutOrNull(timeout) { f.alice.renegotiationNeeded.first() },
+                withTimeoutOrNull(timeout) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
                 "an interface change on a consent-dead session asks the app for the round that recovers it",
             )
             renegotiate(f.alice, f.bob)

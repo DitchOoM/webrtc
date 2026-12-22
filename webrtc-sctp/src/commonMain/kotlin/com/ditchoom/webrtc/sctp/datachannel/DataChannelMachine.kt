@@ -89,11 +89,13 @@ public class DataChannelMachine internal constructor(
     config: SctpConfig,
     random: Random,
     errorDetection: TransportErrorDetection,
+    private val whyEnded: () -> Throwable?,
     private val wake: () -> Unit,
 ) : DatagramMachine,
     StreamMux<DataChannelPayload> {
     /**
      * @param path what the route in use now is made of; read on the loop, at the first flush and whenever the outlet's epoch moved.
+     * @param whyEnded what the layer below knows of the end of these channels: the cause of the exceptions that tell of it.
      * @param wake called, on any thread, when a command waits for the next flush.
      */
     public constructor(
@@ -103,8 +105,16 @@ public class DataChannelMachine internal constructor(
         role: SctpRole,
         config: SctpConfig = SctpConfig(),
         errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
+        whyEnded: () -> Throwable? = { null },
         wake: () -> Unit = {},
-    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, wake)
+    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, whyEnded, wake)
+
+    private fun over(reason: SctpFailureReason?) = SctpClosedException(reason, whyEnded())
+
+    private fun sendFailed(
+        fate: MessageFate,
+        reason: SctpFailureReason?,
+    ) = SendFailedException(fate, reason, whyEnded())
 
     // The association is sans-io and owns no transport, so what the transport guarantees has to be handed
     // to it (ARCHITECTURE §5.1). This is the only place both are in scope, which is why the wiring lives
@@ -304,7 +314,7 @@ public class DataChannelMachine internal constructor(
     // down (either the `closed` flag is already set, or the inbox was closed under us mid-send) — so a
     // caller never suspends forever on a command that will not be processed.
     private fun post(command: Command) {
-        if (!offer(command)) throw SctpClosedException(endReason)
+        if (!offer(command)) throw over(endReason)
     }
 
     /** Whether the drive loop will see [command]. The reason of the end is written before the inbox is closed, so after a false it is there. */
@@ -489,7 +499,7 @@ public class DataChannelMachine internal constructor(
                 } catch (
                     @Suppress("TooGenericExceptionCaught") threw: Throwable,
                 ) {
-                    command.deferred.completeExceptionally(SendFailedException(MessageFate.NotAcknowledged, null))
+                    command.deferred.completeExceptionally(sendFailed(MessageFate.NotAcknowledged, null))
                     throw threw
                 }
                 // Fast path: while the send buffer is shallow the caller is released immediately, so a
@@ -1209,7 +1219,7 @@ public class DataChannelMachine internal constructor(
     private fun tearDown(reason: SctpFailureReason?) {
         if (closed) return
         life = Life.Over(reason)
-        val cause = SctpClosedException(reason)
+        val cause = over(reason)
         for (connection in channels.values) connection.closeLocal()
         channels.clear()
         // Data that never reached a channel — its stream was never OPENed, so no application has a
@@ -1254,20 +1264,20 @@ public class DataChannelMachine internal constructor(
         // the inbox would leave them suspended forever on an association that will never drain again,
         // which is the same leak the review caught on the command path (directive: no unbounded suspension).
         while (awaitingDrain.isNotEmpty()) {
-            awaitingDrain.removeFirst().deferred.completeExceptionally(SendFailedException(MessageFate.NotAcknowledged, reason))
+            awaitingDrain.removeFirst().deferred.completeExceptionally(sendFailed(MessageFate.NotAcknowledged, reason))
         }
     }
 
     /** What a message is told that was never given to the association. */
-    internal fun notSent(): SendFailedException = SendFailedException(MessageFate.NotSent, endReason)
+    internal fun notSent(): SendFailedException = sendFailed(MessageFate.NotSent, endReason)
 
     private fun failCommand(
         command: Command,
         reason: SctpFailureReason?,
     ) {
         when (command) {
-            is OpenCommand -> command.deferred.completeExceptionally(SctpClosedException(reason))
-            is SendCommand -> command.deferred.completeExceptionally(SendFailedException(MessageFate.NotSent, reason))
+            is OpenCommand -> command.deferred.completeExceptionally(over(reason))
+            is SendCommand -> command.deferred.completeExceptionally(sendFailed(MessageFate.NotSent, reason))
             // A credit that never reaches the association is not a lost resource: `association.close()`
             // drops every outstanding charge whole, so the window it would have reopened no longer exists.
             is CloseChannelCommand,
@@ -1553,7 +1563,8 @@ private fun InboundDelivery.creditTo(stack: DataChannelMachine) {
  */
 public open class SctpClosedException(
     public val reason: SctpFailureReason?,
-) : Exception("SCTP data-channel stack closed${reason?.let { ": $it" } ?: ""}")
+    cause: Throwable? = null,
+) : Exception("SCTP data-channel stack closed${reason?.let { ": $it" } ?: ""}", cause)
 
 /** What is known of a message whose [send][DataChannelConnection.send] did not succeed. */
 public enum class MessageFate {
@@ -1568,7 +1579,8 @@ public enum class MessageFate {
 public class SendFailedException(
     public val fate: MessageFate,
     reason: SctpFailureReason?,
-) : SctpClosedException(reason)
+    cause: Throwable? = null,
+) : SctpClosedException(reason, cause)
 
 /**
  * One open data channel as a buffer-flow [Connection]<[ReadBuffer]> (RFC 8831). [send] posts one

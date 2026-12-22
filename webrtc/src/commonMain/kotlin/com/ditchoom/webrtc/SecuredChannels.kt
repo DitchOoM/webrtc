@@ -211,13 +211,17 @@ internal class SecuredSlot(
         reason: DtlsFailureReason,
         now: Nanos,
     ) {
-        if (stage is Stage.Failed) return
-        free(now)
-        stage = Stage.Failed(reason)
+        val before = stage
+        if (before is Stage.Failed) return
+        stage = Stage.Failed(reason) // first: the channels tell their users why
+        free(before, now)
     }
 
-    private fun free(now: Nanos) {
-        when (val s = stage) {
+    private fun free(
+        s: Stage,
+        now: Nanos,
+    ) {
+        when (s) {
             Stage.Waiting -> certificate.close()
             Stage.GivenBack -> Unit
             is Stage.Running -> {
@@ -242,7 +246,7 @@ internal class SecuredSlot(
     }
 
     /** Gives every layer's memory and the keys back. Call once, after the host stopped calling. */
-    fun release(now: Nanos) = free(now)
+    fun release(now: Nanos) = free(stage, now)
 
     override fun onDatagram(
         from: PeerKey,

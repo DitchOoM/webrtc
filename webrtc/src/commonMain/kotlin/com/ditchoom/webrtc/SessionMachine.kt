@@ -62,8 +62,8 @@ internal interface SessionEvents {
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: DataChannelMachine)
 
-    /** The session has failed for good, and what waits for data channels waits in vain. Not told after [onChannels]. */
-    fun onNoChannels()
+    /** The session is over, and what waits for data channels waits in vain: [end] says why. Not told after [onChannels]. */
+    fun onNoChannels(end: ConnectionEnd)
 
     /** What [SessionMachine.refuse] began is done. */
     fun onRefused()
@@ -159,6 +159,17 @@ internal class SessionMachine(
 
     val gathering: IceGatherer get() = gatherer
 
+    /** Why the data channels are over, asked by them while they end. */
+    private fun end(): ConnectionEnd {
+        val ended = verdict
+        val stage = slot.stage
+        return when {
+            ended is Verdict.Final -> ended.state.end()
+            stage is SecuredSlot.Stage.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(stage.reason))
+            else -> ConnectionEnd.Closed
+        }
+    }
+
     private fun openChannels(role: DtlsRole): DataChannelMachine {
         val channels =
             DataChannelMachine(
@@ -174,6 +185,7 @@ internal class SessionMachine(
                 config = config.sctpConfig,
                 // Every packet has passed the record layer's authentication, which is what RFC 9653 section 6 asks of a lower layer.
                 errorDetection = TransportErrorDetection.Provided(ErrorDetectionMethodId.ZeroChecksum),
+                whyEnded = { PeerConnectionClosedException(end()) },
                 wake = network::wake,
             )
         channels.setPeerMessageLimit(peerLimit)
@@ -266,7 +278,7 @@ internal class SessionMachine(
     private fun conclude(state: PeerConnectionState) {
         if (verdict == Verdict.None) {
             verdict = Verdict.Final(state)
-            if (association == Association.NotUp) events.onNoChannels()
+            if (association == Association.NotUp) events.onNoChannels(state.end())
         }
         derive()
     }

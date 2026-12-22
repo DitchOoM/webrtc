@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -117,6 +118,8 @@ class RefusedRenegotiationTest {
         backgroundScope.launch { runCatching { theirs.send(DataChannelPayload.Text("after")) } }
         val failure = assertFailsWith<SendFailedException>("$demand at $refuser") { channel.send(DataChannelPayload.Text("after")) }
         assertEquals(MessageFate.NotSent, failure.fate)
+        val end = ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(demand.reason))
+        assertEquals(end, assertIs<PeerConnectionClosedException>(failure.cause).end, "$demand at $refuser: and it says why")
         assertFailsWith<SctpClosedException> { refusing.createDataChannel(DataChannelConfig(label = "another")) }
         testScheduler.runCurrent()
         assertTrue(ended.isCompleted, "$demand at $refuser: its channel is over")

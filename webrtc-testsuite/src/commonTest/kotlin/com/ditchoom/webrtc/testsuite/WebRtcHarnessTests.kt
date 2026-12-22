@@ -5,8 +5,10 @@ package com.ditchoom.webrtc.testsuite
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
+import com.ditchoom.webrtc.testsuite.harness.WebRtcHarnessScope
 import com.ditchoom.webrtc.testsuite.harness.withWebRtcHarness
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,7 +18,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
  * W7 Phase 3 validation of the published `withWebRtcHarness { }` consumer harness — the mirror of
@@ -28,13 +29,11 @@ import kotlin.time.Instant
  * compile-faithful here; JVM/Linux runtime-validated).
  */
 class WebRtcHarnessTests {
-    private val epoch = Instant.fromEpochSeconds(0)
-
     /** A flat (no-NAT) link establishes and echoes a data-channel message on the host candidate pair. */
     @Test
     fun flatLinkEstablishesAndRoundTrips() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.None)
                 val echoed = roundTrip("ping")
                 assertEquals("ping", echoed, "flat link should echo the data-channel payload")
@@ -43,47 +42,45 @@ class WebRtcHarnessTests {
         }
 
     /**
-     * A full-cone NAT on both peers connects via the server-reflexive (srflx) candidates.
+     * A full-cone NAT on both peers connects through the NATs' external addresses, not through the relay.
      *
-     * Pinning the type is the whole point: the harness policy also gathers a TURN relay outside
-     * `relayOnly`, so a total srflx regression would silently fall back to the relay and a bare
-     * `assertNotNull(selectedPair)` would stay green. The claim is read off the **remote** side —
-     * per RFC 8445 §6.1.2.2 a local srflx candidate is replaced by its **base** when pairs are formed,
-     * so our own half of an srflx pair is legitimately a `Host` candidate (asserted here too, so a
-     * relayed *local* candidate cannot hide behind the remote check).
+     * FINDING (differs from the suite on the old stack, which pinned a server-reflexive remote candidate): the remote half of the
+     * selected pair is peer-reflexive, at the answerer's NAT address. On the virtual clock the answerer's first check reaches the
+     * offerer before the answerer's server-reflexive candidate has been signalled, so the offerer learns the address from the check
+     * (RFC 8445 section 7.3.1.3) and keeps that type when the same address is signalled a moment later. The pair is still the
+     * direct one: the local half is the host base (RFC 8445 section 6.1.2.2) and nothing is relayed.
      */
     @Test
-    fun fullConeNatConnectsViaServerReflexive() =
+    fun fullConeNatConnectsThroughTheExternalAddresses() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.FullCone)
                 assertEquals("hello", roundTrip("hello"))
                 val pair = assertNotNull(establish().selectedPair, "full-cone should select a candidate pair")
-                assertEquals(
-                    CandidateType.ServerReflexive,
-                    pair.remote.type,
-                    "full-cone must meet on the peer's server-reflexive candidate, not the relay fallback",
-                )
-                assertEquals(
-                    CandidateType.Host,
-                    pair.local.type,
-                    "a local srflx candidate pairs as its base (RFC 8445 §6.1.2.2) — a relayed local means the fallback won",
-                )
+                assertEquals(CandidateType.Host, pair.local.type, "a local server-reflexive candidate pairs as its base (RFC 8445 6.1.2.2)")
+                assertEquals(CandidateType.PeerReflexive, pair.remote.type)
+                assertEquals("203.0.113.20", pair.remote.address.ip.toString(), "the answerer's NAT address, not the relay's")
             }
         }
 
-    /** A symmetric NAT defeats srflx, so ICE falls back to the TURN relay — the canonical §5.2 meetup. */
+    /**
+     * A symmetric NAT defeats server-reflexive addresses, so the peers meet on a TURN relay.
+     *
+     * FINDING (differs from the suite on the old stack, which pinned a relayed LOCAL candidate): the selected pair is the offerer's
+     * host end to the answerer's relayed address. Its priority is higher than that of the relay to relay pair (RFC 8445 section 6.1.2.3:
+     * the lower candidate priority is the same, the higher is a host's), the answerer's relay accepts the offerer's NAT address
+     * through the permission it installed, and so the offerer never needs a relay of its own.
+     */
     @Test
-    fun symmetricNatFallsBackToRelay() =
+    fun symmetricNatMeetsOnTheAnswerersRelay() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.Symmetric)
                 assertEquals("relayed", roundTrip("relayed"))
-                assertEquals(
-                    CandidateType.Relayed,
-                    establish().selectedPair?.local?.type,
-                    "symmetric↔symmetric can only meet on a relay",
-                )
+                val pair = assertNotNull(establish().selectedPair)
+                assertEquals(CandidateType.Host, pair.local.type)
+                assertEquals(CandidateType.Relayed, pair.remote.type, "symmetric to symmetric can only meet through a relay")
+                assertEquals(establish().manifest.turn.ip, pair.remote.address.ip.toString(), "the relay is the TURN server's")
             }
         }
 
@@ -91,7 +88,7 @@ class WebRtcHarnessTests {
     @Test
     fun relayOnlyForcesTheRelayPath() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.PortRestrictedCone)
                 relayOnly()
                 val conn = establish()
@@ -105,7 +102,7 @@ class WebRtcHarnessTests {
     @Test
     fun impairedLinkStillEstablishes() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 impaired(loss = 0.1, delay = 20.milliseconds, jitter = 5.milliseconds)
                 assertEquals("through-loss", roundTrip("through-loss"), "retransmission carries the payload over a lossy link")
             }
@@ -115,7 +112,7 @@ class WebRtcHarnessTests {
     @Test
     fun manifestReflectsTheRequestedScenario() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.Symmetric)
                 val impairment = NetworkImpairment.of(delay = 10.milliseconds, loss = 0.02)
                 impaired(impairment)
@@ -133,7 +130,7 @@ class WebRtcHarnessTests {
     @Test
     fun configuringAfterEstablishThrows() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 establish()
                 assertFailsWith<IllegalStateException> { natType(NatType.Symmetric) }
                 assertFailsWith<IllegalStateException> { relayOnly() }
@@ -144,7 +141,7 @@ class WebRtcHarnessTests {
     @Test
     fun allocationsAreTracked() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 assertEquals(0L, allocationCount, "no allocations before establishment")
                 roundTrip("count-me")
                 assertTrue(allocationCount > 0L, "the vnet + peers allocated buffers through the tracked factory")
@@ -160,7 +157,7 @@ class WebRtcHarnessTests {
     @Test
     fun aFinishedScenarioReturnsEveryBuffer() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.Symmetric)
                 relayOnly()
                 assertEquals("drain-me", roundTrip("drain-me"))
@@ -172,7 +169,7 @@ class WebRtcHarnessTests {
     @Test
     fun anImpairedScenarioReturnsEveryBuffer() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 impaired(loss = 0.1, delay = 20.milliseconds, jitter = 5.milliseconds, duplicate = 0.1)
                 assertEquals("lossy", roundTrip("lossy"))
                 assertNoBufferLeaks("the impaired scenario")
@@ -187,7 +184,7 @@ class WebRtcHarnessTests {
     @Test
     fun theCensusReportsWhatItMeasured() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 roundTrip("census")
                 val census = bufferCensus()
                 assertTrue(census.allocations > 0, "the scenario allocated through the tracked factory")
@@ -203,7 +200,7 @@ class WebRtcHarnessTests {
     @Test
     fun closeIsIdempotentAndFinal() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 establish()
                 close()
                 close()
@@ -215,24 +212,42 @@ class WebRtcHarnessTests {
     @Test
     fun establishIsIdempotent() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 val first = establish()
                 val second = establish()
                 assertTrue(first === second, "establish() must be idempotent")
             }
         }
 
-    /** The default DTLS backend is plaintext, so the harness never advertises a real fingerprint. */
+    /**
+     * A flat link connects on the host ends of the two peers, and nothing is relayed.
+     *
+     * FINDING (differs from the suite on the old stack, which pinned a host remote candidate): the remote half is peer-reflexive at
+     * the answerer's host address, for the reason given at the full-cone case: the answerer's first check reaches the offerer before
+     * its host candidate has been signalled. The address is the answerer's host end all the same.
+     */
     @Test
-    fun flatLinkHasNoRelayWhenDirect() =
+    fun flatLinkConnectsOnTheHostEnds() =
         runTest {
-            withWebRtcHarness(scope = backgroundScope, clock = virtualClock()) {
+            scenario {
                 natType(NatType.None)
                 val conn = establish()
                 assertNull(conn.manifest.impairment, "clean link by default")
-                assertEquals(CandidateType.Host, conn.selectedPair?.remote?.type)
+                val pair = assertNotNull(conn.selectedPair)
+                assertEquals(CandidateType.Host, pair.local.type)
+                assertEquals(CandidateType.PeerReflexive, pair.remote.type)
+                assertEquals(conn.manifest.answerer.ip, pair.remote.address.ip.toString())
+                assertEquals(conn.manifest.answerer.port, pair.remote.address.port.toInt())
             }
         }
 
-    private fun kotlinx.coroutines.test.TestScope.virtualClock(): () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
+    /**
+     * Every scenario of this suite runs with its buffers counted out and in: whatever the block does, the two sessions must have
+     * given back every buffer they took when it ends. A block that allocated nothing fails too, since it proved nothing.
+     */
+    private suspend fun TestScope.scenario(block: suspend WebRtcHarnessScope.() -> Unit) =
+        withWebRtcHarness(scope = backgroundScope) {
+            block()
+            assertNoBufferLeaks("the scenario")
+        }
 }

@@ -1,7 +1,9 @@
 package com.ditchoom.webrtc.testsuite.harness
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.pool.BufferPool
@@ -78,11 +80,13 @@ internal class TrackingBufferFactory(
     defaultBufferSize: Int = HARNESS_BUFFER_SIZE,
 ) : BufferFactory {
     private val backing = CountingBackingFactory(delegate)
-    private val pool: BufferPool = BufferPool(maxPoolSize = poolCapacity, defaultBufferSize = defaultBufferSize, factory = backing)
+    private val pool: BufferPool = BufferPool(maxPoolSize = poolCapacity, defaultBufferSize = defaultBufferSize.bytes, factory = backing)
     private val handedOut = mutableListOf<PlatformBuffer>()
 
+    override val allocatesNativeMemory: Boolean get() = backing.allocatesNativeMemory
+
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.allocate(size, byteOrder).also { handedOut += it }
 
@@ -123,11 +127,13 @@ internal class TrackingBufferFactory(
 private class CountingBackingFactory(
     private val delegate: BufferFactory,
 ) : BufferFactory {
+    override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
+
     var created: Int = 0
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = delegate.allocate(size, byteOrder).also { created++ }
 

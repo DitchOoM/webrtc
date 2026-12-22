@@ -975,8 +975,7 @@ public class NativePeerConnection(
     private suspend fun signal(
         gathered: GatheredCandidate,
         published: PublishedFoundations,
-    ) =
-        guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published) }
+    ) = guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published) }
 
     private suspend fun publish(
         gathered: GatheredCandidate,

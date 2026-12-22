@@ -6,6 +6,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.buffer.writeUByte
@@ -46,7 +47,7 @@ public class RawAttribute internal constructor(
     /**
      * Give back **every** buffer reference this attribute took — both the [value] view and, when this
      * attribute owns it, [paddedValue] itself. Idempotent-by-construction: called once, from
-     * [StunMessageBuilder.encode] for a built attribute and from [StunMessage.release] for a decoded one.
+     * [StunMessageBuilder.add] for a built attribute and from [StunMessage.release] for a decoded one.
      *
      * ## Why [value] is released in both cases, and why it used to be released in neither
      *
@@ -221,22 +222,34 @@ public class RawAttribute internal constructor(
             xorWith: TransactionId?,
             factory: BufferFactory = BufferFactory.Default,
         ): ReadBuffer {
-            val ip = address.ip
-            val buf = factory.allocate((ADDR_HEADER_BYTES + ipSize(ip)).bytes, ByteOrder.BIG_ENDIAN)
-            buf.writeByte(0) // reserved
-            buf.writeUByte(ip.family)
-            val portMask = if (xorWith != null) PORT_XOR else 0
-            buf.writeUShort((address.port.toInt() xor portMask).toUShort())
-            when (ip) {
-                is IpAddress.V4 -> buf.writeUInt(ip.bits xor if (xorWith != null) Stun.MAGIC_COOKIE else 0u)
-                is IpAddress.V6 -> {
-                    val (khi, klo) = ipv6XorKey(xorWith)
-                    buf.writeULong(ip.hi xor khi)
-                    buf.writeULong(ip.lo xor klo)
-                }
-            }
+            val buf = factory.allocate(addressBytes(address).bytes, ByteOrder.BIG_ENDIAN)
+            writeAddress(buf, address, xorWith)
             buf.resetForRead()
             return buf
+        }
+
+        /** The size of an address attribute's value: a multiple of 4 for both families. */
+        internal fun addressBytes(address: TransportAddress): Int = ADDR_HEADER_BYTES + ipSize(address.ip)
+
+        /** Writes an address attribute's value (RFC 8489 section 14.1), obfuscated (section 14.2) with [xorWith] when there is one. */
+        internal fun writeAddress(
+            into: WriteBuffer,
+            address: TransportAddress,
+            xorWith: TransactionId?,
+        ) {
+            val ip = address.ip
+            into.writeByte(0) // reserved
+            into.writeUByte(ip.family)
+            val portMask = if (xorWith != null) PORT_XOR else 0
+            into.writeUShort((address.port.toInt() xor portMask).toUShort())
+            when (ip) {
+                is IpAddress.V4 -> into.writeUInt(ip.bits xor if (xorWith != null) Stun.MAGIC_COOKIE else 0u)
+                is IpAddress.V6 -> {
+                    val (khi, klo) = ipv6XorKey(xorWith)
+                    into.writeULong(ip.hi xor khi)
+                    into.writeULong(ip.lo xor klo)
+                }
+            }
         }
 
         private fun ipSize(ip: IpAddress): Int =

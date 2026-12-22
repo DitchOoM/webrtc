@@ -51,10 +51,8 @@ class IceBufferLifecycleOverVirtualNetTest : IceWorlds() {
     }
 
     /**
-     * The old bound (40 allocations per consent cycle, counted at a factory the net shared with both agents) is kept. RED today, and a
-     * finding: the growth is proportional to the messages and not to time (measured: 10 cycles of 1 s, 10 of 4 s over four times the time,
-     * and 5 of 8 s give 480, 480 and 240 allocations), so there is no per-tick leak; but it is 48 per cycle for the two agents' own
-     * allocations alone, 12 per datagram sent.
+     * Allocations grow with the messages and not with time. A consent cycle of two agents is four datagrams, and each costs four
+     * allocations: the message and the key it is signed with, and the same two where it is checked.
      */
     @Test
     fun allocationsStayBoundedAcrossConsentCyclesWithNoPerTickLeak() {

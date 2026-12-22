@@ -139,7 +139,7 @@ public class StunMessage internal constructor(
         if (src.u16be(miAt + TYPE_FIELD_BYTES) != HMAC_SHA1_BYTES) return false
         val out = factory.allocate(HMAC_SHA1_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha1Mac(key)
-        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + HMAC_SHA1_BYTES, factory) { mac.update(it) }
+        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + HMAC_SHA1_BYTES, out) { mac.update(it) }
         mac.doFinalInto(out)
         out.resetForRead()
         // Both of these are scratch this call created — the computed MAC from [factory], and a view over
@@ -173,7 +173,7 @@ public class StunMessage internal constructor(
         }
         val out = factory.allocate(HMAC_SHA256_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha256Mac(key)
-        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + declaredLen, factory) { mac.update(it) }
+        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + declaredLen, out) { mac.update(it) }
         mac.doFinalInto(out)
         out.resetForRead()
         // Compare only the declared (possibly truncated) prefix of the computed MAC. All three of these
@@ -196,21 +196,20 @@ public class StunMessage internal constructor(
         src: ReadBuffer,
         attrAt: Int,
         attrWireSize: Int,
-        factory: BufferFactory,
+        scratch: PlatformBuffer,
         update: (ReadBuffer) -> Unit,
     ) {
         val patchedLength = (attrAt - (sourceStart + StunHeader.SIZE_BYTES)) + attrWireSize
-        val patched = factory.allocate(LENGTH_FIELD_BYTES.bytes, ByteOrder.BIG_ENDIAN)
-        patched.writeUShort(patchedLength.toUShort())
-        patched.resetForRead()
-        // Each of the three is consumed synchronously by [update] (an HMAC absorb), so each is released
-        // the moment it has been fed. Two are views over the datagram — references against the chunk on a
-        // pooled buffer — and `patched` is a fresh allocation; none of them was released before.
+        // Each of these is absorbed by [update] before it returns. The views over the datagram are references to a pooled buffer's memory,
+        // so each is released at once.
         val messageType = src.sliceOf(sourceStart, sourceStart + TYPE_FIELD_BYTES)
         update(messageType)
         messageType.releaseIfOwnable()
-        update(patched) // rewritten length
-        patched.releaseIfOwnable()
+        // The rewritten length, in [scratch]: it holds nothing yet, and is empty again when this returns.
+        scratch.writeUShort(patchedLength.toUShort())
+        scratch.resetForRead()
+        update(scratch)
+        scratch.resetForWrite()
         val covered = src.sliceOf(sourceStart + TYPE_FIELD_BYTES + LENGTH_FIELD_BYTES, attrAt) // cookie‖txid‖attrs
         update(covered)
         covered.releaseIfOwnable()

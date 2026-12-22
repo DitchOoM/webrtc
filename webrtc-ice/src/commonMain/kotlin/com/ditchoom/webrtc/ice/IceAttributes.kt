@@ -1,13 +1,7 @@
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.getUnsignedInt
 import com.ditchoom.buffer.getUnsignedLong
-import com.ditchoom.buffer.writeUInt
-import com.ditchoom.buffer.writeULong
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunAttributeType
 
@@ -32,52 +26,6 @@ internal object IceAttributes {
 
     private const val U32_BYTES = 4
     private const val U64_BYTES = 8
-
-    // Each builder below allocates the wire value, hands it to `ofRaw` — which COPIES into a padded
-    // attribute buffer — and then holds no reference to it, so it is released on the spot. Without that,
-    // every check on the wire cost two live buffers per attribute instead of one.
-
-    /** PRIORITY carrying a candidate [priority] (its low 32 bits; the value is a 32-bit field). */
-    public fun priority(
-        priority: Long,
-        factory: BufferFactory = BufferFactory.Default,
-    ): RawAttribute {
-        val value = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
-        value.writeUInt(priority.toUInt())
-        value.resetForRead()
-        return RawAttribute.ofRaw(PRIORITY, value).also { value.freeNativeMemory() }
-    }
-
-    /** USE-CANDIDATE (empty value). */
-    public fun useCandidate(factory: BufferFactory = BufferFactory.Default): RawAttribute {
-        val value = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
-        value.resetForRead()
-        value.setLimit(0)
-        return RawAttribute.ofRaw(USE_CANDIDATE, value).also { value.freeNativeMemory() }
-    }
-
-    /** ICE-CONTROLLING with the sender's [tieBreaker]. */
-    public fun controlling(
-        tieBreaker: TieBreaker,
-        factory: BufferFactory = BufferFactory.Default,
-    ): RawAttribute = tieBreakerAttr(ICE_CONTROLLING, tieBreaker, factory)
-
-    /** ICE-CONTROLLED with the sender's [tieBreaker]. */
-    public fun controlled(
-        tieBreaker: TieBreaker,
-        factory: BufferFactory = BufferFactory.Default,
-    ): RawAttribute = tieBreakerAttr(ICE_CONTROLLED, tieBreaker, factory)
-
-    private fun tieBreakerAttr(
-        type: StunAttributeType,
-        tieBreaker: TieBreaker,
-        factory: BufferFactory,
-    ): RawAttribute {
-        val value = factory.allocate(U64_BYTES.bytes, ByteOrder.BIG_ENDIAN)
-        value.writeULong(tieBreaker.value.toULong())
-        value.resetForRead()
-        return RawAttribute.ofRaw(type, value).also { value.freeNativeMemory() }
-    }
 
     /** The PRIORITY value (RFC 8445 §16.1), or null if the attribute is not a u32. */
     public fun RawAttribute.asPriority(): Long? = if (type == PRIORITY && length == U32_BYTES) value.getUnsignedInt(0).toLong() else null

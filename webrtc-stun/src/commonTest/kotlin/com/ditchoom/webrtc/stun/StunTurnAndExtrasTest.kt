@@ -8,6 +8,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -67,7 +68,8 @@ class StunTurnAndExtrasTest {
                 .add(RawAttribute.ofText(StunAttributeType.Software, "peer")) // comprehension-optional (0x8022)
                 .add(RawAttribute.ofText(StunAttributeType.Username, "u")) // comprehension-required, unrecognized
                 .add(RawAttribute.ofText(StunAttributeType(0x0003u), "x")) // comprehension-required, unrecognized
-                .build()
+                .encode()
+                .let { assertIs<StunDecodeResult.Success>(StunMessage.decode(it)).message }
         val unknown = msg.unknownComprehensionRequired(recognized)
         assertEquals(listOf(StunAttributeType.Username, StunAttributeType(0x0003u)), unknown)
     }

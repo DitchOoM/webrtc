@@ -35,7 +35,6 @@ import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IcePassword
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.IceTransport
-import com.ditchoom.webrtc.ice.TieBreaker
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.RawAttribute
@@ -120,11 +119,11 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         val spliced =
             StunMessageBuilder
                 .of(StunClass.Request, StunMethod.Binding, txid)
-                .add(RawAttribute.ofText(StunAttributeType.Username, "bob:alice"))
-                .add(IceAttributes.priority(IceCandidate.computePriority(CandidateType.PeerReflexive, ComponentId.Rtp)))
-                .add(IceAttributes.controlling(TieBreaker(1)))
+                .addText(StunAttributeType.Username, "bob:alice")
+                .addUInt(IceAttributes.PRIORITY, IceCandidate.computePriority(CandidateType.PeerReflexive, ComponentId.Rtp).toUInt())
+                .addULong(IceAttributes.ICE_CONTROLLING, 1uL)
                 .addMessageIntegrity(utf8("s3cret"))
-                .add(IceAttributes.useCandidate())
+                .addFlag(IceAttributes.USE_CANDIDATE)
                 .addFingerprint()
                 .encode()
         val message = (StunMessage.decode(spliced) as StunDecodeResult.Success).message

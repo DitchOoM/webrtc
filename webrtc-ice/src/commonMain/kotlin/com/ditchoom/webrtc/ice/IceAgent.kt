@@ -684,7 +684,7 @@ public class IceAgent internal constructor(
         // authenticate or arrives from somewhere other than the pair's remote address (RFC 8445 §7.2.5.2.1).
         if (message.messageType.stunClass != StunClass.SuccessResponse) return true
         val remote = current.signaledCredentials ?: return true
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) return true
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return true
         if (source != nominated.entry.pair.remote.address) return true
         // This response proves the path, so every check it overtook is moot — including ones still
         // outstanding, whose answers would tell us nothing this one has not already.
@@ -745,7 +745,7 @@ public class IceAgent internal constructor(
         // Then read attributes ONLY from the MI-covered prefix (RFC 8489 §14.5): a MITM who does not know
         // the password can splice attributes (e.g. USE-CANDIDATE) after a valid MI and fix the unkeyed
         // FINGERPRINT — both checks still pass — so trusting the tail would let it hijack nomination/role.
-        if (!withKey(generation.localCredentials.password) { request.verifyMessageIntegrity(it) }) {
+        if (!withKey(generation.localCredentials.password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) {
             answerRetainedGenerationCheck(request, localBase, source, out)
             return
         }
@@ -826,7 +826,7 @@ public class IceAgent internal constructor(
     ): Boolean {
         val proposed = (proposal as? Proposal.Made)?.generation ?: return false
         val password = proposed.localCredentials.password
-        if (!withKey(password) { request.verifyMessageIntegrity(it) }) return false
+        if (!withKey(password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) return false
         val covered = request.attributesCoveredByMessageIntegrity() ?: return true
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return true
         if (username.substringBefore(':') != proposed.localCredentials.ufrag.value) return true
@@ -857,7 +857,7 @@ public class IceAgent internal constructor(
     ) {
         val previous = (retained as? RetainedGeneration.Retained)?.generation ?: return
         val password = previous.localCredentials.password
-        if (!withKey(password) { request.verifyMessageIntegrity(it) }) return
+        if (!withKey(password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) return
         val covered = request.attributesCoveredByMessageIntegrity() ?: return
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return
         if (username.substringBefore(':') != previous.localCredentials.ufrag.value) return
@@ -903,7 +903,7 @@ public class IceAgent internal constructor(
         }
         // Success. Authenticate with the remote's password and require a symmetric transport address.
         val remote = generation.signaledCredentials ?: return
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) {
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) {
             failCheck(entry, out)
             return
         }
@@ -967,22 +967,14 @@ public class IceAgent internal constructor(
         val builder =
             StunMessageBuilder
                 .of(StunClass.Request, StunMethod.Binding, txid, config.bufferFactory)
-                .add(
-                    RawAttribute.ofText(
-                        StunAttributeType.Username,
-                        "${remote.ufrag.value}:${generation.localCredentials.ufrag.value}",
-                        config.bufferFactory,
-                    ),
-                ).add(IceAttributes.priority(prflxPriority, config.bufferFactory))
-                .add(
-                    if (generation.role == IceRole.Controlling) {
-                        IceAttributes.controlling(generation.tieBreaker, config.bufferFactory)
-                    } else {
-                        IceAttributes.controlled(generation.tieBreaker, config.bufferFactory)
-                    },
+                .addText(StunAttributeType.Username, "${remote.ufrag.value}:${generation.localCredentials.ufrag.value}")
+                .addUInt(IceAttributes.PRIORITY, prflxPriority.toUInt()) // a 32-bit field
+                .addULong(
+                    if (generation.role == IceRole.Controlling) IceAttributes.ICE_CONTROLLING else IceAttributes.ICE_CONTROLLED,
+                    generation.tieBreaker.value.toULong(),
                 )
-        if (nominate) builder.add(IceAttributes.useCandidate(config.bufferFactory))
-        return withKey(remote.password) { builder.addMessageIntegrity(it).addFingerprint().encode(config.bufferFactory) }
+        if (nominate) builder.addFlag(IceAttributes.USE_CANDIDATE)
+        return withKey(remote.password) { builder.addMessageIntegrity(it).addFingerprint().encode() }
     }
 
     private fun driveTransaction(
@@ -1232,10 +1224,10 @@ public class IceAgent internal constructor(
         withKey(password) { key ->
             StunMessageBuilder
                 .of(StunClass.SuccessResponse, StunMethod.Binding, transactionId, config.bufferFactory)
-                .add(RawAttribute.ofXorMappedAddress(mapped, transactionId, config.bufferFactory))
+                .addXorAddress(StunAttributeType.XorMappedAddress, mapped, transactionId)
                 .addMessageIntegrity(key)
                 .addFingerprint()
-                .encode(config.bufferFactory)
+                .encode()
         }
 
     private fun roleConflictResponse(transactionId: TransactionId): ReadBuffer =
@@ -1245,7 +1237,7 @@ public class IceAgent internal constructor(
                 .add(RawAttribute.ofErrorCode(StunErrorCode(ROLE_CONFLICT, "Role Conflict"), config.bufferFactory))
                 .addMessageIntegrity(key)
                 .addFingerprint()
-                .encode(config.bufferFactory)
+                .encode()
         }
 
     private fun transmit(

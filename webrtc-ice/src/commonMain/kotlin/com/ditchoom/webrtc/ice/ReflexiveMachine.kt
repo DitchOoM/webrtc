@@ -94,7 +94,7 @@ internal class ReflexiveMachine internal constructor(
         server: PeerKey,
     ) {
         val id = transactionId(random)
-        val request = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, id, factory).addFingerprint().encode(factory)
+        val request = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, id, factory).addFingerprint().encode()
         questions += Question(local, server, id, StunTransaction(id, request, policy))
     }
 

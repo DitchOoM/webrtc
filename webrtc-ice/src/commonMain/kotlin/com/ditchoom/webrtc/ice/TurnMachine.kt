@@ -313,11 +313,11 @@ internal class TurnMachine internal constructor(
         id: TransactionId,
     ): StunMessageBuilder {
         val b = StunMessageBuilder.of(StunClass.Request, method, id, factory)
-        b.add(RawAttribute.ofText(StunAttributeType.Username, username, factory))
+        b.addText(StunAttributeType.Username, username)
         val c = credential
         if (c is Credential.Challenged) {
-            b.add(RawAttribute.ofText(StunAttributeType.Realm, c.realm, factory))
-            b.add(RawAttribute.ofText(StunAttributeType.Nonce, c.nonce, factory))
+            b.addText(StunAttributeType.Realm, c.realm)
+            b.addText(StunAttributeType.Nonce, c.nonce)
         }
         return b
     }
@@ -340,17 +340,17 @@ internal class TurnMachine internal constructor(
                 is Kind.Permit -> {
                     val p = builder(StunMethod.CreatePermission, id)
                     for (host in kind.hosts) {
-                        p.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, host.toTransportAddress(), id, factory))
+                        p.addXorAddress(StunAttributeType.XorPeerAddress, host.toTransportAddress(), id)
                     }
                     p
                 }
                 is Kind.Bind ->
                     builder(StunMethod.ChannelBind, id)
                         .add(RawAttribute.ofChannelNumber(kind.number.toUShort(), factory))
-                        .add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, kind.peer.toTransportAddress(), id, factory))
+                        .addXorAddress(StunAttributeType.XorPeerAddress, kind.peer.toTransportAddress(), id)
             }
         (credential as? Credential.Challenged)?.let { b.addMessageIntegrity(it.key) }
-        requests[id] = Request(kind, attempt, StunTransaction(id, b.encode(factory), policy))
+        requests[id] = Request(kind, attempt, StunTransaction(id, b.encode(), policy))
     }
 
     private fun challengeFrom(m: StunMessage): Credential.Challenged? {

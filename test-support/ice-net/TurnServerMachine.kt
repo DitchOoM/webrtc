@@ -159,7 +159,7 @@ class TurnServerMachine(
             b.add(RawAttribute.ofText(StunAttributeType.Realm, realm, factory))
             b.add(RawAttribute.ofText(StunAttributeType.Nonce, nonce, factory))
         }
-        return b.encode(factory)
+        return b.encode()
     }
 
     private fun bufferOf(bytes: ByteArray): ReadBuffer {
@@ -211,7 +211,7 @@ class TurnServerMachine(
             val b = StunMessageBuilder.of(StunClass.Indication, StunMethod.Data, id, factory)
             b.add(RawAttribute.ofXorAddress(StunAttributeType.XorPeerAddress, peer.toTransportAddress(), id, factory))
             b.add(RawAttribute.ofRaw(StunAttributeType.Data, bufferOf(data)))
-            outs += Out(a.client, serverEnd, b.encode(factory))
+            outs += Out(a.client, serverEnd, b.encode())
             dataIndicationsOut++
         }
     }
@@ -384,7 +384,7 @@ class TurnServerMachine(
             }
         }
         ok.addMessageIntegrity(key)
-        outs += Out(client, serverEnd, ok.encode(factory))
+        outs += Out(client, serverEnd, ok.encode())
     }
 
     private fun drop(a: Alloc) {

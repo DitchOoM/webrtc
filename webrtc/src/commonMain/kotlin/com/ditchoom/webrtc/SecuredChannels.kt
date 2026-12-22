@@ -169,6 +169,7 @@ internal class SecuredSlot(
     fun pathMeasured(time: Duration) {
         roundTrip = PathRoundTrip.Measured(time)
         (stage as? Stage.Running)?.dtls?.pathMeasured(time)
+        channels?.pathAnswered(time)
     }
 
     /** The data channels, once the peer is verified. */

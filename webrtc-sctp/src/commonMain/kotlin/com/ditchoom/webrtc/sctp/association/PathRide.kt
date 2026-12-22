@@ -88,6 +88,21 @@ internal class PathRide private constructor(
     /** Forward progress: the peer acknowledged something new, so the error budget is whole again. */
     fun onProgress() {
         retransmitErrors = 0
+        earlyTry = EarlyTry.Allowed
+    }
+
+    private enum class EarlyTry { Allowed, Made }
+
+    private var earlyTry = EarlyTry.Allowed
+
+    /**
+     * Whether the path has answered after a silence, so that the oldest chunk may go before its timer. Once until the peer acknowledges something:
+     * a path that answers while the peer's SCTP does not must not become a second timer.
+     */
+    fun takeEarlyTry(): Boolean {
+        if (retransmitErrors == 0 || earlyTry == EarlyTry.Made) return false
+        earlyTry = EarlyTry.Made
+        return true
     }
 
     /**

@@ -63,6 +63,13 @@ public sealed interface IceEvent {
     public data object PathHint : IceEvent
 
     /**
+     * This generation has no local end and none is coming: gathering ended with nothing, or every end it had is gone. Without a
+     * nominated pair that is the end of the generation ([IceFailureReason.NoLocalCandidates]): at once, or, while a restart's
+     * outgoing pair still carries data, when the establishment limit has passed. With a nominated pair, consent decides.
+     */
+    public data object NoLocalEnds : IceEvent
+
+    /**
      * Begin an ICE restart (RFC 8445 §9): start a **new generation** with fresh local credentials and
      * tie-breaker, while **retaining** the outgoing one. The driver then re-gathers and re-signals; the
      * peer's new credentials arrive via [SetRemoteCredentials]. Retention is what makes §9's *"during

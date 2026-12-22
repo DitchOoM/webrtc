@@ -116,7 +116,10 @@ public sealed interface SessionDiagnostic {
         public val notice: IceGatheringNotice,
     ) : SessionDiagnostic
 
-    /** The gathering policy threw instead of answering with a plan: this ICE generation has no candidates of ours. */
+    /**
+     * The gathering policy threw instead of answering with a plan. This ICE generation has no candidates of ours, and ends with
+     * [com.ditchoom.webrtc.ice.IceFailureReason.NoLocalCandidates].
+     */
     public class GatheringFailed(
         public val cause: Throwable,
     ) : SessionDiagnostic

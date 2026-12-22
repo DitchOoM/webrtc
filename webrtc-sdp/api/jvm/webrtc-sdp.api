@@ -240,8 +240,8 @@ public final class com/ditchoom/webrtc/sdp/JsepOutput$SignalingStateChanged : co
 }
 
 public final class com/ditchoom/webrtc/sdp/JsepSession {
-	public fun <init> (Lkotlin/random/Random;Lcom/ditchoom/webrtc/sdp/SignalingState;)V
-	public synthetic fun <init> (Lkotlin/random/Random;Lcom/ditchoom/webrtc/sdp/SignalingState;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun createAnswer (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;)Lcom/ditchoom/webrtc/sdp/SessionDescription;
 	public final fun createOffer (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;)Lcom/ditchoom/webrtc/sdp/SessionDescription;
 	public final fun getLocalDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
@@ -639,8 +639,8 @@ public final class com/ditchoom/webrtc/sdp/TlsId {
 }
 
 public final class com/ditchoom/webrtc/sdp/TlsId$Companion {
+	public final fun fresh-uB5pn60 ()Ljava/lang/String;
 	public final fun fromValue-RogrKlM (Ljava/lang/String;)Ljava/lang/String;
-	public final fun random-pVdPgm0 (Lkotlin/random/Random;)Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/sdp/TlsIdAttribute {

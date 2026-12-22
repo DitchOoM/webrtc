@@ -151,8 +151,8 @@ public final class com/ditchoom/webrtc/stun/StunClass : java/lang/Enum {
 }
 
 public final class com/ditchoom/webrtc/stun/StunClientMachine : com/ditchoom/io/datagram/DatagramMachine {
-	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/random/Random;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;)V
-	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lkotlin/random/Random;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;)V
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/webrtc/stun/StunRetransmitPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun bindingRequest (Lcom/ditchoom/io/datagram/PeerKey;)Lcom/ditchoom/webrtc/stun/TransactionId;
 	public final fun getResults ()Ljava/util/List;
 	public final fun getSentAt ()Ljava/util/List;
@@ -585,7 +585,7 @@ public final class com/ditchoom/webrtc/stun/TransactionId {
 }
 
 public final class com/ditchoom/webrtc/stun/TransactionId$Companion {
-	public final fun random (Lkotlin/random/Random;)Lcom/ditchoom/webrtc/stun/TransactionId;
+	public final fun fresh ()Lcom/ditchoom/webrtc/stun/TransactionId;
 }
 
 public final class com/ditchoom/webrtc/stun/TransactionIdCodec : com/ditchoom/buffer/codec/BoundedCodec, com/ditchoom/buffer/codec/FrameDetector {

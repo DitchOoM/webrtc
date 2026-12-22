@@ -227,7 +227,11 @@ internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
             }
         is PeerConnectionFailureReason.Sctp ->
             when (why) {
-                SctpFailureReason.RetransmissionLimitReached, SctpFailureReason.HandshakeTimeout -> WebRtcErrorKind.Network(this)
+                SctpFailureReason.RetransmissionLimitReached, SctpFailureReason.HandshakeTimeout, SctpFailureReason.ShutdownTimeout ->
+                    WebRtcErrorKind
+                        .Network(
+                            this,
+                        )
                 SctpFailureReason.AbortReceived,
                 SctpFailureReason.PeerRestarted,
                 is SctpFailureReason.ProtocolViolation,

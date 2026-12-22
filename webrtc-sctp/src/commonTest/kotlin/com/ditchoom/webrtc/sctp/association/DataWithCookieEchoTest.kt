@@ -93,6 +93,31 @@ class DataWithCookieEchoTest {
         assertEquals(null, a.nextDeadline(now)?.takeIf { it <= now }, "acknowledged, and nothing is due")
     }
 
+    /** What went with the lost echo was its one send. The next message is not held up by it. */
+    @Test
+    fun aMessageThatMayGoOnceDoesNotGoWithTheRepeatedEcho() {
+        toCookieEchoed()
+        val once = SctpSendOptions(StreamId(0), PayloadProtocolId.WebRtcBinary, reliability = Reliability.MaxRetransmits(0))
+        a.handle(SctpEvent.SendMessage(once, payload(40, 1)), now)
+        a.say(50, 2)
+        assertEquals(listOf("CookieEcho", "Data", "Data"), names(a.timer().single()))
+        now = checkNotNull(a.nextDeadline(now))
+        val again = a.timer().single()
+        assertEquals(listOf("CookieEcho", "Data"), names(again))
+        val underway = ArrayDeque(b.take(again).map { a to it })
+        while (arrived.isEmpty()) {
+            while (underway.isNotEmpty()) {
+                val (to, packet) = underway.removeFirst()
+                underway += to.take(packet).map { (if (to === a) b else a) to it }
+            }
+            if (arrived.isNotEmpty()) break
+            now =
+                checkNotNull(listOfNotNull(a.nextDeadline(now), b.nextDeadline(now)).minOrNull(), { "nothing is due, and nothing arrived" })
+            underway += a.timer().map { b to it } + b.timer().map { a to it }
+        }
+        assertEquals(listOf(payload(50, 2).bytes()), arrived)
+    }
+
     @Test
     fun aLostCookieAckDeliversNothingTwice() {
         toCookieEchoed()

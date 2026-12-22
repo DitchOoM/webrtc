@@ -52,6 +52,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
   the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
+- **A message with `maxRetransmits = 0` is sent once.** After a loss it went a second time, and a higher bound was passed by one as well. The repeats
+  that the handshake and a close make on their own count among them, and none is made of a message whose lifetime is over.
+- **A shutdown ends, whatever the peer goes on sending.** After five times `rtoMax` it is given up with an ABORT and `SctpFailureReason.ShutdownTimeout`
+  (RFC 9260 section 9.2).
 - **The first message arrives one round trip sooner.** What was sent on a channel before the connection is up, and the channel's own beginning, go in
   the packet of the SCTP handshake that has room for them (RFC 9260 section 5.1). It needs nothing from the peer.
 - **A connection's certificate is made from `peerConnection()` on**, beside what the application does before it asks for the first description.

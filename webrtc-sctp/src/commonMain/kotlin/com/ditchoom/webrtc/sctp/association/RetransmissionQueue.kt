@@ -310,7 +310,19 @@ internal class RetransmissionQueue(
     /** Goes out once more while it still counts as in flight: an answer does not say which of the two it is for (Karn's algorithm). */
     fun markSentAgain(data: OutstandingData) {
         data.rttOrigin = RttOrigin.Ambiguous
+        data.retransmitCount += 1
     }
+
+    /** Whether the application's bounds let [data] go out once more (RFC 3758 section 3.5). */
+    fun mayGoAgain(
+        data: OutstandingData,
+        now: Instant,
+    ): Boolean =
+        when (val r = data.reliability) {
+            Reliability.Reliable -> true
+            is Reliability.MaxRetransmits -> data.retransmitCount < r.maxRetransmits
+            is Reliability.MaxLifetime -> now - data.enqueuedAt <= r.maxLifetime
+        }
 
     /**
      * Chunks currently marked for retransmit, in TSN send order — the caller ([SctpAssociation.trySend])
@@ -454,7 +466,8 @@ internal class RetransmissionQueue(
             val expired =
                 when (val r = data.reliability) {
                     Reliability.Reliable -> false
-                    is Reliability.MaxRetransmits -> data.retransmitCount > r.maxRetransmits
+                    // Only what is lost needs another send. What is on its way for the last time may still arrive.
+                    is Reliability.MaxRetransmits -> data.txState == TxState.NeedsRetransmit && data.retransmitCount >= r.maxRetransmits
                     is Reliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
                 }
             if (expired) {

@@ -47,7 +47,7 @@ class SctpWrapperTransparencyTest {
             com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
                 .Open(
                     com.ditchoom.webrtc.sctp.dcep.ChannelType
-                        .of(true, com.ditchoom.webrtc.sctp.dcep.Reliability.Reliable),
+                        .of(true, com.ditchoom.webrtc.sctp.dcep.ChannelTypeReliability.Reliable),
                     0u,
                     0u,
                     "label",

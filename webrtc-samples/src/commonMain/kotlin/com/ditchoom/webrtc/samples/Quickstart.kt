@@ -22,7 +22,7 @@ import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -105,7 +105,7 @@ suspend fun channels(pc: PeerConnection): DataChannel {
     val positions =
         pc.createDataChannel("positions") {
             delivery = DeliveryOrder.Unordered
-            reliability = SctpReliability.MaxRetransmits(0)
+            reliability = Reliability.MaxRetransmits(0)
         }
     return positions
 }

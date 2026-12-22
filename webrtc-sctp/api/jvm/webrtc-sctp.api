@@ -190,6 +190,32 @@ public final class com/ditchoom/webrtc/sctp/association/ReceiveOverrunWindows$Co
 	public final fun getDefault-x1-hbnY ()I
 }
 
+public abstract interface class com/ditchoom/webrtc/sctp/association/Reliability {
+}
+
+public final class com/ditchoom/webrtc/sctp/association/Reliability$MaxLifetime : com/ditchoom/webrtc/sctp/association/Reliability {
+	public synthetic fun <init> (JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxLifetime-UwyO8pc ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/association/Reliability$MaxRetransmits : com/ditchoom/webrtc/sctp/association/Reliability {
+	public fun <init> (I)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxRetransmits ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sctp/association/Reliability$Reliable : com/ditchoom/webrtc/sctp/association/Reliability {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/association/Reliability$Reliable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sctp/association/SctpConfig {
 	public synthetic fun <init> (JJJIIIIIJSSIIILcom/ditchoom/buffer/BufferFactory;ILcom/ditchoom/webrtc/sctp/association/ReceiveMessageLimit;Lcom/ditchoom/webrtc/sctp/association/StreamGrowthPolicy;Lcom/ditchoom/webrtc/sctp/ZeroChecksumPolicy;Lcom/ditchoom/webrtc/sctp/association/PathMtuPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getBufferFactory ()Lcom/ditchoom/buffer/BufferFactory;
@@ -277,32 +303,6 @@ public final class com/ditchoom/webrtc/sctp/association/SctpFailureReason$Protoc
 
 public final class com/ditchoom/webrtc/sctp/association/SctpFailureReason$RetransmissionLimitReached : com/ditchoom/webrtc/sctp/association/SctpFailureReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason$RetransmissionLimitReached;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sctp/association/SctpReliability {
-}
-
-public final class com/ditchoom/webrtc/sctp/association/SctpReliability$MaxLifetime : com/ditchoom/webrtc/sctp/association/SctpReliability {
-	public synthetic fun <init> (JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getMaxLifetime-UwyO8pc ()J
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sctp/association/SctpReliability$MaxRetransmits : com/ditchoom/webrtc/sctp/association/SctpReliability {
-	public fun <init> (I)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getMaxRetransmits ()I
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sctp/association/SctpReliability$Reliable : com/ditchoom/webrtc/sctp/association/SctpReliability {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sctp/association/SctpReliability$Reliable;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -427,14 +427,14 @@ public final class com/ditchoom/webrtc/sctp/datachannel/ChannelIdentity$Negotiat
 }
 
 public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig {
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/SctpReliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sctp/DeliveryOrder;Lcom/ditchoom/webrtc/sctp/association/Reliability;SLcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDelivery ()Lcom/ditchoom/webrtc/sctp/DeliveryOrder;
 	public final fun getIdentity ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;
 	public final fun getLabel ()Ljava/lang/String;
 	public final fun getPriority-Mh2AYeg ()S
 	public final fun getProtocol ()Ljava/lang/String;
-	public final fun getReliability ()Lcom/ditchoom/webrtc/sctp/association/SctpReliability;
+	public final fun getReliability ()Lcom/ditchoom/webrtc/sctp/association/Reliability;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -444,12 +444,12 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConfig$Builde
 	public final fun getIdentity ()Lcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;
 	public final fun getPriority-Mh2AYeg ()S
 	public final fun getProtocol ()Ljava/lang/String;
-	public final fun getReliability ()Lcom/ditchoom/webrtc/sctp/association/SctpReliability;
+	public final fun getReliability ()Lcom/ditchoom/webrtc/sctp/association/Reliability;
 	public final fun setDelivery (Lcom/ditchoom/webrtc/sctp/DeliveryOrder;)V
 	public final fun setIdentity (Lcom/ditchoom/webrtc/sctp/datachannel/ChannelIdentity;)V
 	public final fun setPriority-xj2QHRw (S)V
 	public final fun setProtocol (Ljava/lang/String;)V
-	public final fun setReliability (Lcom/ditchoom/webrtc/sctp/association/SctpReliability;)V
+	public final fun setReliability (Lcom/ditchoom/webrtc/sctp/association/Reliability;)V
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal {

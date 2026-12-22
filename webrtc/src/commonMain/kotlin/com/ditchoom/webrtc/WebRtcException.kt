@@ -31,7 +31,10 @@ public class WebRtcException internal constructor(
     cause: Throwable? = null,
 ) : Exception(kind.toString(), cause)
 
-/** Whose matter a [WebRtcException] is. */
+/**
+ * Whose matter a [WebRtcException] is. This is the coarse axis, and this library's own: the socket library has one for all its protocols, and the place
+ * where the two meet is a property beside [WebRtcException.kind], so that no `when` over these cases changes.
+ */
 public sealed interface WebRtcErrorKind {
     /** The application asked for what cannot be had now, or gave what cannot be used. */
     public sealed interface UsedWrongly : WebRtcErrorKind {

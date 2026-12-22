@@ -499,7 +499,7 @@ public interface PeerConnection {
  * val chat = pc.createDataChannel("chat")
  * val positions = pc.createDataChannel("positions") {
  *     delivery = DeliveryOrder.Unordered
- *     reliability = SctpReliability.MaxRetransmits(0)
+ *     reliability = Reliability.MaxRetransmits(0)
  * }
  * ```
  */

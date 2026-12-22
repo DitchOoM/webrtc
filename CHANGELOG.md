@@ -80,6 +80,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `PeerConnectionState.Failed(Ice(…))`, then `restartIce()` | `PeerConnectionState.Lost(Ice(…))`, then `restartIce()` |
 | `JsepStateException`, `SdpFormatException`, `SctpClosedException`, `MessageRefusedException`, … | `WebRtcException` and its `kind` |
 | `pc.signalingState` | `pc.negotiation.value.state` |
+| `SctpReliability` | `Reliability` |
 | `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |
 
 ### Changed — negotiation: a description owns what it begins (breaking)

@@ -12,7 +12,7 @@ import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.StreamId
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.datachannel.ChannelIdentity
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -140,9 +140,9 @@ private class WasmChannel(
                 delivery = if (jsOrdered(dc)) DeliveryOrder.Ordered else DeliveryOrder.Unordered,
                 reliability =
                     when {
-                        retransmits >= 0 -> SctpReliability.MaxRetransmits(retransmits)
-                        lifetime >= 0 -> SctpReliability.MaxLifetime(lifetime.milliseconds)
-                        else -> SctpReliability.Reliable
+                        retransmits >= 0 -> Reliability.MaxRetransmits(retransmits)
+                        lifetime >= 0 -> Reliability.MaxLifetime(lifetime.milliseconds)
+                        else -> Reliability.Reliable
                     },
                 identity = if (jsNegotiated(dc)) ChannelIdentity.Negotiated(StreamId(id)) else ChannelIdentity.InBand,
             )
@@ -207,9 +207,9 @@ private fun initJson(config: DataChannelConfig): String =
     buildString {
         append("{\"ordered\":").append(config.delivery == DeliveryOrder.Ordered)
         when (val r = config.reliability) {
-            SctpReliability.Reliable -> Unit
-            is SctpReliability.MaxRetransmits -> append(",\"maxRetransmits\":").append(r.maxRetransmits)
-            is SctpReliability.MaxLifetime -> append(",\"maxPacketLifeTime\":").append(r.maxLifetime.inWholeMilliseconds.toInt())
+            Reliability.Reliable -> Unit
+            is Reliability.MaxRetransmits -> append(",\"maxRetransmits\":").append(r.maxRetransmits)
+            is Reliability.MaxLifetime -> append(",\"maxPacketLifeTime\":").append(r.maxLifetime.inWholeMilliseconds.toInt())
         }
         if (config.protocol.isNotEmpty()) append(",\"protocol\":\"").append(jsonEscape(config.protocol)).append("\"")
         when (val identity = config.identity) {

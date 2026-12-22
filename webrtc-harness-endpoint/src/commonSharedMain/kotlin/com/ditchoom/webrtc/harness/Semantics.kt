@@ -17,7 +17,7 @@ import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.sctp.DeliveryOrder
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -689,8 +689,8 @@ private suspend fun phasePartialReliable(
     pc: NativePeerConnection,
     ctl: ControlChannel,
 ): Verdict {
-    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = SctpReliability.MaxRetransmits(0)))
-    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = SctpReliability.MaxLifetime(PR_LIFETIME)))
+    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = Reliability.MaxRetransmits(0)))
+    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = Reliability.MaxLifetime(PR_LIFETIME)))
 
     for (i in 0 until PR_BURST) rexmit.send(textBuffer("s3r#$i"))
     for (i in 0 until PR_BURST) timed.send(textBuffer("s3t#$i"))
@@ -745,7 +745,7 @@ private suspend fun phaseMultiplex(
         listOf(
             pc.createDataChannel(DataChannelConfig(label = "s4/a")) to "s4a",
             pc.createDataChannel(DataChannelConfig(label = "s4/b", delivery = DeliveryOrder.Unordered)) to "s4b",
-            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = SctpReliability.MaxRetransmits(3))) to "s4c",
+            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = Reliability.MaxRetransmits(3))) to "s4c",
         )
 
     // Collectors first, then the sends: an unordered channel can deliver its echo before a later send

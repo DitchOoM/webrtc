@@ -10,7 +10,7 @@ import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.IceServerCredentials
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.StreamId
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.datachannel.ChannelIdentity
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
@@ -137,9 +137,9 @@ internal class JsPeer(
         val init = obj()
         init.ordered = config.delivery == DeliveryOrder.Ordered
         when (val r = config.reliability) {
-            SctpReliability.Reliable -> Unit
-            is SctpReliability.MaxRetransmits -> init.maxRetransmits = r.maxRetransmits
-            is SctpReliability.MaxLifetime -> init.maxPacketLifeTime = r.maxLifetime.inWholeMilliseconds.toInt()
+            Reliability.Reliable -> Unit
+            is Reliability.MaxRetransmits -> init.maxRetransmits = r.maxRetransmits
+            is Reliability.MaxLifetime -> init.maxPacketLifeTime = r.maxLifetime.inWholeMilliseconds.toInt()
         }
         if (config.protocol.isNotEmpty()) init.protocol = config.protocol
         when (val identity = config.identity) {
@@ -211,9 +211,9 @@ private class JsChannel(
                 delivery = if (dc.ordered.unsafeCast<Boolean>()) DeliveryOrder.Ordered else DeliveryOrder.Unordered,
                 reliability =
                     when {
-                        retransmits != null -> SctpReliability.MaxRetransmits(retransmits)
-                        lifetime != null -> SctpReliability.MaxLifetime(lifetime.milliseconds)
-                        else -> SctpReliability.Reliable
+                        retransmits != null -> Reliability.MaxRetransmits(retransmits)
+                        lifetime != null -> Reliability.MaxLifetime(lifetime.milliseconds)
+                        else -> Reliability.Reliable
                     },
                 identity = if (dc.negotiated.unsafeCast<Boolean>()) ChannelIdentity.Negotiated(StreamId(id)) else ChannelIdentity.InBand,
             )

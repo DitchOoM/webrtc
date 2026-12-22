@@ -36,6 +36,7 @@ import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.OutgoingStreamCapacity
 import com.ditchoom.webrtc.sctp.association.PathIdentity
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
@@ -45,7 +46,6 @@ import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
-import com.ditchoom.webrtc.sctp.association.SctpReliability
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import com.ditchoom.webrtc.sctp.association.SendOrigin
 import com.ditchoom.webrtc.sctp.association.StreamAddOutcome
@@ -54,9 +54,9 @@ import com.ditchoom.webrtc.sctp.association.StreamGrowthPolicy
 import com.ditchoom.webrtc.sctp.association.StreamResetOutcome
 import com.ditchoom.webrtc.sctp.association.StreamResetScope
 import com.ditchoom.webrtc.sctp.dcep.ChannelType
+import com.ditchoom.webrtc.sctp.dcep.ChannelTypeReliability
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
-import com.ditchoom.webrtc.sctp.dcep.Reliability
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -703,7 +703,7 @@ public class DataChannelMachine internal constructor(
             streamId,
             PayloadProtocolId.WebRtcDcep,
             delivery = DeliveryOrder.Ordered,
-            reliability = SctpReliability.Reliable,
+            reliability = Reliability.Reliable,
             payload = open.encode(bufferFactory),
         )
         command.listener.onOpened(connection)
@@ -979,7 +979,7 @@ public class DataChannelMachine internal constructor(
                     message.streamId,
                     PayloadProtocolId.WebRtcDcep,
                     delivery = DeliveryOrder.Ordered,
-                    reliability = SctpReliability.Reliable,
+                    reliability = Reliability.Reliable,
                     payload = DataChannelMessage.Ack.encode(bufferFactory),
                 )
             }
@@ -1242,7 +1242,7 @@ public class DataChannelMachine internal constructor(
         streamId: StreamId,
         ppid: PayloadProtocolId,
         delivery: DeliveryOrder,
-        reliability: SctpReliability,
+        reliability: Reliability,
         payload: ReadBuffer,
     ) {
         // RFC 8832's OPEN and ACK are this stack's own traffic on the application's stream, so they are
@@ -1341,17 +1341,17 @@ public class DataChannelMachine internal constructor(
             ordered = config.delivery == DeliveryOrder.Ordered,
             reliability =
                 when (config.reliability) {
-                    SctpReliability.Reliable -> Reliability.Reliable
-                    is SctpReliability.MaxRetransmits -> Reliability.PartialReliableRetransmit
-                    is SctpReliability.MaxLifetime -> Reliability.PartialReliableTimed
+                    Reliability.Reliable -> ChannelTypeReliability.Reliable
+                    is Reliability.MaxRetransmits -> ChannelTypeReliability.PartialReliableRetransmit
+                    is Reliability.MaxLifetime -> ChannelTypeReliability.PartialReliableTimed
                 },
         )
 
-    private fun reliabilityParameterOf(reliability: SctpReliability): UInt =
+    private fun reliabilityParameterOf(reliability: Reliability): UInt =
         when (reliability) {
-            SctpReliability.Reliable -> 0u
-            is SctpReliability.MaxRetransmits -> reliability.maxRetransmits.toUInt()
-            is SctpReliability.MaxLifetime -> reliability.maxLifetime.inWholeMilliseconds.toUInt()
+            Reliability.Reliable -> 0u
+            is Reliability.MaxRetransmits -> reliability.maxRetransmits.toUInt()
+            is Reliability.MaxLifetime -> reliability.maxLifetime.inWholeMilliseconds.toUInt()
         }
 
     private fun configOf(open: DataChannelMessage.Open): DataChannelConfig =
@@ -1361,11 +1361,11 @@ public class DataChannelMachine internal constructor(
             delivery = if (open.channelType.ordered) DeliveryOrder.Ordered else DeliveryOrder.Unordered,
             reliability =
                 when (open.channelType.reliability) {
-                    Reliability.Reliable -> SctpReliability.Reliable
-                    Reliability.PartialReliableRetransmit -> SctpReliability.MaxRetransmits(open.reliabilityParameter.toInt())
-                    Reliability.PartialReliableTimed ->
-                        SctpReliability.MaxLifetime(open.reliabilityParameter.toLong().milliseconds)
-                    is Reliability.Unknown -> SctpReliability.Reliable
+                    ChannelTypeReliability.Reliable -> Reliability.Reliable
+                    ChannelTypeReliability.PartialReliableRetransmit -> Reliability.MaxRetransmits(open.reliabilityParameter.toInt())
+                    ChannelTypeReliability.PartialReliableTimed ->
+                        Reliability.MaxLifetime(open.reliabilityParameter.toLong().milliseconds)
+                    is ChannelTypeReliability.Unknown -> Reliability.Reliable
                 },
             priority = open.priority,
         )

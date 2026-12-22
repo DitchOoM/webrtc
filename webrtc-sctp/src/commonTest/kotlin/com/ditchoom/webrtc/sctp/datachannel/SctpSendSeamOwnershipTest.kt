@@ -8,9 +8,9 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.LeakTrackingFactory
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.association.SctpReliability
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -144,7 +144,7 @@ class SctpSendSeamOwnershipTest {
 
             val reliable = p.client.open(DataChannelConfig(label = "reliable"))
             val unreliable =
-                p.client.open(DataChannelConfig(label = "unreliable", reliability = SctpReliability.MaxRetransmits(0)))
+                p.client.open(DataChannelConfig(label = "unreliable", reliability = Reliability.MaxRetransmits(0)))
             val delivered = ArrayList<String>()
             collectInto(p.server.accept(), delivered)
             collectInto(p.server.accept(), delivered)

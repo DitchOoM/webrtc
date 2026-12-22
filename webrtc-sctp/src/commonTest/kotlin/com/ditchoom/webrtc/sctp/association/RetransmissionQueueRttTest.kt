@@ -40,7 +40,7 @@ class RetransmissionQueueRttTest {
     private fun chunk(
         tsn: Tsn,
         enqueuedAt: Instant,
-        reliability: SctpReliability = SctpReliability.Reliable,
+        reliability: Reliability = Reliability.Reliable,
     ) = OutstandingData(
         tsn = tsn,
         streamId = StreamId(0),
@@ -113,7 +113,7 @@ class RetransmissionQueueRttTest {
     fun lifetime_abandonment_still_counts_from_enqueue() {
         val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
         val budget = 500.milliseconds
-        val data = chunk(Tsn(1u), enqueuedAt = t0, reliability = SctpReliability.MaxLifetime(budget))
+        val data = chunk(Tsn(1u), enqueuedAt = t0, reliability = Reliability.MaxLifetime(budget))
 
         // Transmitted late — after the lifetime budget already expired while it sat queued.
         queue.onSent(data, t0 + queueDelay, epoch)

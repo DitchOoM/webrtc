@@ -14,9 +14,9 @@ import kotlin.time.ExperimentalTime
  * the illegal "both set" (RFC 8831 forbids setting both) — makes that combination unrepresentable
  * (DESIGN_PRINCIPLES §4).
  */
-public sealed interface SctpReliability {
+public sealed interface Reliability {
     /** Every fragment is retransmitted until acknowledged (a `DATA_CHANNEL_RELIABLE` channel). */
-    public data object Reliable : SctpReliability
+    public data object Reliable : Reliability
 
     /**
      * The message is abandoned once any of its fragments has been retransmitted [maxRetransmits] times
@@ -24,7 +24,7 @@ public sealed interface SctpReliability {
      */
     public class MaxRetransmits(
         public val maxRetransmits: Int,
-    ) : SctpReliability {
+    ) : Reliability {
         override fun equals(other: Any?): Boolean = other is MaxRetransmits && other.maxRetransmits == maxRetransmits
 
         override fun hashCode(): Int = maxRetransmits.hashCode()
@@ -38,7 +38,7 @@ public sealed interface SctpReliability {
      */
     public class MaxLifetime(
         public val maxLifetime: Duration,
-    ) : SctpReliability {
+    ) : Reliability {
         override fun equals(other: Any?): Boolean = other is MaxLifetime && other.maxLifetime == maxLifetime
 
         override fun hashCode(): Int = maxLifetime.hashCode()
@@ -79,7 +79,7 @@ public data class SctpSendOptions(
     public val streamId: com.ditchoom.webrtc.sctp.StreamId,
     public val payloadProtocolId: com.ditchoom.webrtc.sctp.PayloadProtocolId,
     public val delivery: com.ditchoom.webrtc.sctp.DeliveryOrder = com.ditchoom.webrtc.sctp.DeliveryOrder.Ordered,
-    public val reliability: SctpReliability = SctpReliability.Reliable,
+    public val reliability: Reliability = Reliability.Reliable,
     /**
      * Defaults to [SendOrigin.Application], so a caller driving this module directly gets its sends counted
      * — which is what a caller who has not heard of this parameter means. Only the DCEP path opts out, and

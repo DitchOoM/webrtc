@@ -7,8 +7,8 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.association.SctpReliability
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -97,7 +97,7 @@ class DataChannelStackTest {
             val server = pair.server(config, Random(7))
 
             // Reliable channel: every message must arrive despite 30% loss (the retransmit path end-to-end).
-            val channel = client.open(DataChannelConfig(label = "reliable", reliability = SctpReliability.Reliable))
+            val channel = client.open(DataChannelConfig(label = "reliable", reliability = Reliability.Reliable))
             val incoming = server.accept()
 
             val n = 15

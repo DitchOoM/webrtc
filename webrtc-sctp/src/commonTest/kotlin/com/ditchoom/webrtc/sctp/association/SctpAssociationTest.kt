@@ -186,7 +186,7 @@ class SctpAssociationTest {
                         STREAM0,
                         PayloadProtocolId.WebRtcBinary,
                         delivery = DeliveryOrder.Unordered,
-                        reliability = SctpReliability.MaxRetransmits(0),
+                        reliability = Reliability.MaxRetransmits(0),
                     ),
                     payload(30, seed = i),
                 ),

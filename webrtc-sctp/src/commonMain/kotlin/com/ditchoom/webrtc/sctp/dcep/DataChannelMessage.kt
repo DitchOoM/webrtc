@@ -35,7 +35,7 @@ public sealed interface DataChannelMessage {
 
     /**
      * DATA_CHANNEL_OPEN (message type 0x03, RFC 8832 §5.1) — opens a channel, carrying its reliability
-     * ([channelType]), scheduling [priority], the reliability parameter (see [Reliability]), and the
+     * ([channelType]), scheduling [priority], the reliability parameter (see [ChannelTypeReliability]), and the
      * UTF-8 [label] / sub-[protocol].
      */
     @InternalSctpApi

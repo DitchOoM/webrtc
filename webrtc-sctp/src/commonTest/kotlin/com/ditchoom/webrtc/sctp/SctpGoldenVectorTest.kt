@@ -1,9 +1,9 @@
 package com.ditchoom.webrtc.sctp
 
 import com.ditchoom.webrtc.sctp.dcep.ChannelType
+import com.ditchoom.webrtc.sctp.dcep.ChannelTypeReliability
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
-import com.ditchoom.webrtc.sctp.dcep.Reliability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -74,7 +74,7 @@ class SctpGoldenVectorTest {
         val open = assertIs<DataChannelMessage.Open>(dcep)
         assertEquals("chat", open.label)
         assertTrue(open.channelType.ordered)
-        assertEquals(Reliability.Reliable, open.channelType.reliability)
+        assertEquals(ChannelTypeReliability.Reliable, open.channelType.reliability)
         assertReencodes(dcepDataHex, packet)
     }
 
@@ -86,7 +86,7 @@ class SctpGoldenVectorTest {
             )
         assertEquals("chat", open.label)
         assertEquals("", open.protocol)
-        assertEquals(ChannelType.of(true, Reliability.Reliable).raw, open.channelType.raw)
+        assertEquals(ChannelType.of(true, ChannelTypeReliability.Reliable).raw, open.channelType.raw)
         assertEquals(bufferOfHex(dcepOpenHex).toIntList(), open.encode().toIntList())
     }
 

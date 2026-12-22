@@ -3,7 +3,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.StreamId
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 
 /**
  * The role this endpoint plays in the SCTP association and the DCEP stream-id split (RFC 8832 §6): the
@@ -67,7 +67,7 @@ public class DataChannelConfig
         public val label: String = "",
         public val protocol: String = "",
         public val delivery: DeliveryOrder = DeliveryOrder.Ordered,
-        public val reliability: SctpReliability = SctpReliability.Reliable,
+        public val reliability: Reliability = Reliability.Reliable,
         /** DCEP scheduling priority (RFC 8832 §5.1) — opaque to this subset; carried through verbatim. */
         public val priority: UShort = 0u,
         /**
@@ -98,7 +98,7 @@ public class DataChannelConfig
                 private val default = DataChannelConfig()
                 public var protocol: String = default.protocol
                 public var delivery: DeliveryOrder = default.delivery
-                public var reliability: SctpReliability = default.reliability
+                public var reliability: Reliability = default.reliability
                 public var priority: UShort = default.priority
                 public var identity: ChannelIdentity = default.identity
 

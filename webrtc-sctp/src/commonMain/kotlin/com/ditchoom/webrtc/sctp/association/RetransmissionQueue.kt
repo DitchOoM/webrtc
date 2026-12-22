@@ -114,10 +114,10 @@ internal class OutstandingData(
      * driver when this chunk leaves the queue; nothing here frees it (see [wirePacket]).
      */
     val packet: PlatformBuffer,
-    val reliability: SctpReliability,
+    val reliability: Reliability,
     /**
      * When the application handed this fragment over — **not** when it reached the wire. It is the right
-     * origin for [SctpReliability.MaxLifetime] (W3C `maxPacketLifeTime` is measured from `send()`, so a
+     * origin for [Reliability.MaxLifetime] (W3C `maxPacketLifeTime` is measured from `send()`, so a
      * message that spent its whole budget queued behind cwnd is correctly abandoned) and the **wrong**
      * origin for an RTT sample, which is what [rttOrigin] exists to keep separate.
      */
@@ -445,9 +445,9 @@ internal class RetransmissionQueue(
             if (data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) continue
             val expired =
                 when (val r = data.reliability) {
-                    SctpReliability.Reliable -> false
-                    is SctpReliability.MaxRetransmits -> data.retransmitCount > r.maxRetransmits
-                    is SctpReliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
+                    Reliability.Reliable -> false
+                    is Reliability.MaxRetransmits -> data.retransmitCount > r.maxRetransmits
+                    is Reliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
                 }
             if (expired) {
                 if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes

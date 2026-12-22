@@ -115,7 +115,7 @@ Channels are ordered and reliable unless you say otherwise:
 val positions =
     pc.createDataChannel("positions") {
         delivery = DeliveryOrder.Unordered
-        reliability = SctpReliability.MaxRetransmits(0)
+        reliability = Reliability.MaxRetransmits(0)
     }
 ```
 

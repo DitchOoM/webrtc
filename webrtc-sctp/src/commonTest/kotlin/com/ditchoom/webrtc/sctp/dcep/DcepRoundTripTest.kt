@@ -19,7 +19,7 @@ class DcepRoundTripTest {
     fun openRoundTripsWithLabelAndProtocol() {
         val open =
             DataChannelMessage.Open(
-                channelType = ChannelType.of(ordered = true, reliability = Reliability.Reliable),
+                channelType = ChannelType.of(ordered = true, reliability = ChannelTypeReliability.Reliable),
                 priority = 256u,
                 reliabilityParameter = 0u,
                 label = "chat",
@@ -34,19 +34,19 @@ class DcepRoundTripTest {
         assertEquals("myproto", d.protocol)
         assertEquals(256u.toUShort(), d.priority)
         assertTrue(d.channelType.ordered)
-        assertEquals(Reliability.Reliable, d.channelType.reliability)
+        assertEquals(ChannelTypeReliability.Reliable, d.channelType.reliability)
         assertEquals(original, d.encode().toIntList())
     }
 
     @Test
     fun openWithUnorderedPartialReliableTimedRoundTrips() {
-        val ct = ChannelType.of(ordered = false, reliability = Reliability.PartialReliableTimed)
+        val ct = ChannelType.of(ordered = false, reliability = ChannelTypeReliability.PartialReliableTimed)
         val open = DataChannelMessage.Open(ct, priority = 0u, reliabilityParameter = 3000u, label = "", protocol = "")
         val enc = open.encode()
         enc.position(0)
         val d = assertIs<DataChannelMessage.Open>(assertIs<DataChannelDecodeResult.Success>(decode(enc)).message)
         assertTrue(!d.channelType.ordered)
-        assertEquals(Reliability.PartialReliableTimed, d.channelType.reliability)
+        assertEquals(ChannelTypeReliability.PartialReliableTimed, d.channelType.reliability)
         assertEquals(3000u, d.reliabilityParameter)
         assertEquals("", d.label)
         assertEquals("", d.protocol)
@@ -59,7 +59,7 @@ class DcepRoundTripTest {
         // Length field must match the bytes writeString emits, or the receiver mis-slices.
         val open =
             DataChannelMessage.Open(
-                channelType = ChannelType.of(true, Reliability.Reliable),
+                channelType = ChannelType.of(true, ChannelTypeReliability.Reliable),
                 priority = 0u,
                 reliabilityParameter = 0u,
                 label = "chat-😀", // "chat-😀"
@@ -85,14 +85,14 @@ class DcepRoundTripTest {
         for (raw in 0..0xFF) {
             val ct = ChannelType(raw.toUByte())
             // of(ordered, reliability) must reproduce the raw byte for the four known encodings; for an
-            // unknown low value it reproduces via Reliability.Unknown(lowBits).
+            // unknown low value it reproduces via ChannelTypeReliability.Unknown(lowBits).
             val rebuilt = ChannelType.of(ct.ordered, ct.reliability)
             assertEquals(ct.raw, rebuilt.raw, "channel type 0x${raw.toString(16)} did not round-trip through its projection")
         }
-        assertEquals(Reliability.Reliable, ChannelType(0x00u).reliability)
-        assertEquals(Reliability.PartialReliableRetransmit, ChannelType(0x01u).reliability)
-        assertEquals(Reliability.PartialReliableTimed, ChannelType(0x82u).reliability)
-        assertIs<Reliability.Unknown>(ChannelType(0x7Fu).reliability)
+        assertEquals(ChannelTypeReliability.Reliable, ChannelType(0x00u).reliability)
+        assertEquals(ChannelTypeReliability.PartialReliableRetransmit, ChannelType(0x01u).reliability)
+        assertEquals(ChannelTypeReliability.PartialReliableTimed, ChannelType(0x82u).reliability)
+        assertIs<ChannelTypeReliability.Unknown>(ChannelType(0x7Fu).reliability)
     }
 
     @Test

@@ -117,10 +117,8 @@ internal class EcdheKeyExchange private constructor(
 /**
  * The one suspend→blocking bridge: buffer-crypto exposes the raw ECDH secret only through the `suspend`
  * [deriveTlsPremasterSecret][KeyAgreementBlockingOps] (there is no `*Blocking` raw variant), but the
- * sans-io [com.ditchoom.webrtc.dtls.DtlsEngine] is synchronous by contract. On the four targets that
- * actually run the engine (JVM/Android/Apple/Linux) this `runBlocking`s the call, which completes
- * synchronously underneath; on JS/WASM — where browsers delegate to `RTCPeerConnection` and the engine
- * is never driven — it fails fast with a typed [DtlsFailureReason.BackendUnavailable].
+ * sans-io [com.ditchoom.webrtc.dtls.DtlsEngine] is synchronous by contract. On JVM, Android, Apple and Linux this `runBlocking`s the
+ * call, which completes synchronously underneath; on Node it returns without suspending, so its value is taken directly.
  */
 internal expect fun rawEcdhPremaster(
     ops: KeyAgreementBlockingOps,

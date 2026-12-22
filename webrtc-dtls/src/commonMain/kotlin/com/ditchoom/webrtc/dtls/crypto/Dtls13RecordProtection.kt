@@ -12,6 +12,7 @@ import com.ditchoom.buffer.crypto.AesEcbKey
 import com.ditchoom.buffer.crypto.AesGcmKey
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
+import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesEcb
 import com.ditchoom.buffer.crypto.aesGcm
 import com.ditchoom.buffer.freeIfNeeded
@@ -54,7 +55,6 @@ internal class Dtls13RecordProtection private constructor(
     // Highest full sequence number successfully opened, for wire-seq reconstruction (RFC 9147 §4.2.2).
     private var highestOpenedSeq = -1L
     private val replay = ReplayWindow()
-    private val openedInto = OpenedInto(factory)
 
     /** A decrypted record: the real [contentType] (handshake/app/alert/ack) and its [content]. */
     class Opened(
@@ -140,7 +140,11 @@ internal class Dtls13RecordProtection private constructor(
         val ctTag = sliceOf(datagram, ciphertextStart, endExclusive)
         val inner =
             try {
-                openedInto.orNothing { aead.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), it) } ?: return null
+                try {
+                    aead.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+                } catch (_: VerificationFailed) {
+                    return null
+                }
             } finally {
                 // Released on BOTH paths, including the dropped-record one — a peer that can make the tag
                 // fail could otherwise leak a chunk per forged datagram, which is a remote-triggered leak

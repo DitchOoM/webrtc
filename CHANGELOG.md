@@ -45,6 +45,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **The peer is told this host's addresses as they are, unless you say otherwise** (`HostNames.ResolvedOnly`). `ownStack { hostNames =
   HostNames.Published }` tells names instead, as a browser does. Names the peer tells are looked up either way; no multicast socket is opened before
   one arrives, and one that is not found costs a diagnostic and no time.
+- **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there.
+- **A handshake gets through where many datagrams are lost**: its timer follows the measured round trip, and records that arrive before their keys
+  wait for them.
+- **At most 100 candidates of a peer are kept**; the others are reported with `CandidateDiscardReason.TooMany`.
 - **Names are found in milliseconds on a host with many interfaces**, where it took seconds.
 - **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.HostAddressesWithheld`, and the
   setting that changes it.

@@ -66,16 +66,8 @@ public sealed interface DtlsFailureReason {
     public data object DowngradeDetected : DtlsFailureReason
 
     /**
-     * *(engine)* This platform cannot run the handshake. Only **js/wasmJs** ever report it, and only for
-     * one primitive: the key schedule needs a *blocking* raw-ECDH premaster, and `buffer-crypto`'s key
-     * agreement there is WebCrypto, which is suspend-only. Every non-browser target has the pure-Kotlin
-     * engine in `commonMain`, so none of them can produce this.
-     *
-     * In a browser it is unreachable by construction — `webRtc()` delegates to
-     * `RTCPeerConnection` and the engine is never driven. Under **Node** it is reachable, and it is the
-     * concrete reason a Node session cannot establish: there is no `RTCPeerConnection` to delegate to,
-     * so the native path runs and stops here. (Node's own `crypto.createECDH()` is synchronous, so this
-     * is closable upstream rather than a platform limit.)
+     * *(engine)* This runtime cannot run the handshake: it has no blocking key agreement for any group we could offer. Every target of the
+     * engine has one, Node included; a browser has not, and has its own `RTCPeerConnection`.
      */
     public data object BackendUnavailable : DtlsFailureReason
 

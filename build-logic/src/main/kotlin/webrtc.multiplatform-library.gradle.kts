@@ -214,7 +214,8 @@ kotlin {
     js {
         outputModuleName.set(jsModuleName)
         browser()
-        nodejs()
+        // Sweeps of thousands of handshakes take seconds; mocha's own limit is two of them for each test.
+        nodejs { testTask { useMocha { timeout = "60s" } } }
     }
     wasmJs {
         browser()

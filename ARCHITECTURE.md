@@ -215,10 +215,9 @@ than incidental — worth stating plainly, because "it compiles" is not the same
 - **jvm, android, linux ×2, macOS ×2, iOS ×3, tvOS ×3, watchOS ×2** — real UDP and a real handshake.
   The full thing.
 - **Browsers (js, wasmJs)** — the delegation path of §1.1. Nothing of ours runs on the wire there.
-- **Node (js)** — no `RTCPeerConnection` to delegate to, and the native path cannot handshake: DTLS
-  needs a *blocking* raw-ECDH premaster, and `buffer-crypto`'s js key agreement is WebCrypto, which is
-  async only. It fails with a typed `DtlsFailureReason.BackendUnavailable` rather than hanging. Node's
-  own `crypto.createECDH()` **is** synchronous, so this is closable upstream, not a wall.
+- **Node (js, wasmJs)** — the DTLS and SCTP engines run there, handshake included, since buffer 7.0.0-alpha12 has blocking ECDSA, AES-GCM
+  and key agreement on Node; their whole test suites pass. `webRtc()` still answers `Unavailable`: nothing binds a session to Node's
+  sockets yet.
 - **watchOS, on a real watch** — not a target at all, and the one place the "publishes but cannot
   establish" shape survives in weaker form. The five tvOS/watchOS targets used to sit here, blocked on
   `socket-udp` publishing no artifact for them; **socket 4.1.6 published all six**, so they establish

@@ -10,6 +10,7 @@ import com.ditchoom.buffer.crypto.Aead
 import com.ditchoom.buffer.crypto.AesGcmKey
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
+import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesGcm
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.secure
@@ -67,7 +68,6 @@ internal class Dtls12RecordProtection private constructor(
     }
 
     private val replay = ReplayWindow()
-    private val openedInto = OpenedInto(factory)
 
     /**
      * Decrypts a wire [fragment]; returns the plaintext, or null if the fragment is too short or the tag
@@ -90,7 +90,12 @@ internal class Dtls12RecordProtection private constructor(
         val plaintextLen = ctTag.remaining() - TAG_BYTES
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintextLen)
         return try {
-            val plaintext = openedInto.orNothing { ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), it) } ?: return null
+            val plaintext =
+                try {
+                    ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+                } catch (_: VerificationFailed) {
+                    return null
+                }
             // Only an authenticated record may move the window (RFC 6347 section 4.1.2.6); a replay is dropped like a bad tag.
             if (replay.accept(sequenceNumber)) {
                 plaintext

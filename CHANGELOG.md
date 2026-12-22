@@ -11,12 +11,23 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`createOffer` and `createAnswer` only write text.** Addresses are opened and candidates gathered when the description is passed to
   `setLocalDescription`. A description that is not used needs no undoing. The answerer gathers when its answer is applied.
 - **A rollback takes back exactly what the pending offer began**, local or remote, with or without an ICE restart, through either
-  `set*Description`. A restart that was rolled back is still owed, and `renegotiationNeeded` says so.
+  `set*Description`. A restart that was rolled back is still owed, and `negotiationNeeded` says so.
 - **`setRemoteDescription(offer)` in `have-local-offer`** rolls the local offer back first, as a browser does
   (`SessionDiagnostic.LocalOfferRolledBack`), so perfect negotiation works with the same code on every target.
 - **A provisional answer** connects the session. After one, a rollback is refused, as in a browser.
-- `setLocalDescription` refuses text this session did not write (`JsepError.NotOurDescription`), `createOffer` and `createAnswer` refuse
-  the states a browser refuses, and every call on a closed connection says `JsepError.SessionClosed`.
+- `setLocalDescription` takes the last text written, unchanged (`JsepError.NotOurDescription`), and `createOffer` and `createAnswer`
+  refuse the states a browser refuses.
+- **`setLocalDescription()` without an argument** writes the offer or the answer the state asks for, applies it and returns it.
+- **An answer must fit the offer**: `a=setup` is active or passive, and it has new ICE credentials exactly when the offer restarts ICE.
+  Otherwise it is refused and the offer stands. A changed ufrag or password is a restart; it needs not be both.
+- **A lost answer is mended by an offer from either side.** The DTLS role may change until a handshake has completed.
+- **A renegotiation that asks for another DTLS association** closes the one there is, within `gracefulShutdownTimeout`, and then the state
+  says `Failed`. Sends fail, and `receive()` and `incomingDataChannels` complete.
+- **`EndOfCandidates`** is told when a generation has all its candidates.
+- **At most 32 candidates** wait for a description; what is dropped is a `SessionDiagnostic.RemoteCandidateDiscarded`.
+- **A send says what became of the message**: `SendFailedException.fate` is `NotSent` or `NotAcknowledged`, also in the middle of a
+  shutdown.
+- `close()` closes the connection also when its caller has been cancelled.
 - **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
   description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`).
 - What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.
@@ -25,6 +36,14 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | Before | Now |
 |---|---|
 | `PeerConnectionConfig(sctpConfig = c)`, `config.copy(…)` | `PeerConnectionConfig.Default.withSctp(c)`, `config.with…(…)` |
+| `pc.setLocalDescription(SdpType.Offer, pc.createOffer())` | `pc.setLocalDescription()`, or `pc.setLocalDescription(pc.createOffer())` |
+| `pc.setRemoteDescription(SdpType.Answer, sdp)` | `pc.setRemoteDescription(Description.Answer(sdp))` |
+| `pc.setLocalDescription(SdpType.Rollback, "")` | `pc.rollback()` |
+| `pc.addIceCandidate(line)` | `pc.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(mid), generation))` |
+| `pc.localIceCandidates: Flow<String>` | `EventQueue<IceTrickle>`: `collect { }`, or `consumeAsFlow()` for the operators |
+| `pc.incomingDataChannels`, `pc.diagnostics` as a `Flow` | an `EventQueue`; a second reader at a time is refused |
+| `pc.renegotiationNeeded: Flow<Unit>` | `pc.negotiationNeeded: StateFlow<NegotiationNeed>` |
+| `JsepStateException` or `SctpClosedException` for a closed connection | `PeerConnectionClosedException`, with how it `end`ed |
 | `connection.id` (`-1` without a stream) | `connection.stream`: `ChannelStream.Open(id)` or `ChannelStream.None` |
 | one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
 

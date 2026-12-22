@@ -4,7 +4,6 @@ import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.send
-import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -57,12 +56,8 @@ class ReadmeQuickstartTest {
 
                 val chat = offerer.createDataChannel(DataChannelConfig(label = "chat"))
 
-                val offer = offerer.createOffer()
-                offerer.setLocalDescription(SdpType.Offer, offer)
-                answerer.setRemoteDescription(SdpType.Offer, offer)
-                val answer = answerer.createAnswer()
-                answerer.setLocalDescription(SdpType.Answer, answer)
-                offerer.setRemoteDescription(SdpType.Answer, answer)
+                answerer.setRemoteDescription(offerer.setLocalDescription())
+                offerer.setRemoteDescription(answerer.setLocalDescription())
 
                 awaitConnected(offerer, "offerer")
                 awaitConnected(answerer, "answerer")

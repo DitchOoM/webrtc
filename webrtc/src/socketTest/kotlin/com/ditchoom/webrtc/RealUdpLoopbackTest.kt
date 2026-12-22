@@ -67,10 +67,10 @@ class RealUdpLoopbackTest {
             scope.launch { answerer.localIceCandidates.collect { offerer.addIceCandidate(it) } }
 
             val channel = offerer.createDataChannel(DataChannelConfig(label = "loopback"))
-            val offer = offerer.createOffer()
+            val offer = offerer.createOffer().sdp
             offerer.setLocalDescription(SdpType.Offer, offer)
             answerer.setRemoteDescription(SdpType.Offer, offer)
-            val answer = answerer.createAnswer()
+            val answer = answerer.createAnswer().sdp
             answerer.setLocalDescription(SdpType.Answer, answer)
             offerer.setRemoteDescription(SdpType.Answer, answer)
 
@@ -96,7 +96,7 @@ class RealUdpLoopbackTest {
             val holder = UdpIceNetwork(factory).enter()
             val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0)))
             val pc = session(scope, held.local)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
 
             val missing = pc.diagnostics.filterIsInstance<SessionDiagnostic.CandidateUnavailable>().first()
             val notice = assertIs<IceGatheringNotice.AddressUnusable>(missing.notice)

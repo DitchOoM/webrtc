@@ -38,7 +38,7 @@ class CloseAlwaysEndsTest {
                         pc.close()
                     }
                 }
-            val offer = pc.createOffer()
+            val offer = pc.createOffer().sdp
             val busy = launch(start = CoroutineStart.UNDISPATCHED) { pc.setLocalDescription(SdpType.Offer, offer) }
             assertTrue(busy.isActive, "it waits for its loop, and holds the negotiation meanwhile")
             user.cancel()
@@ -59,7 +59,7 @@ class CloseAlwaysEndsTest {
                     hostAt(ALICE, 4000),
                     PureKotlinDtls(DtlsConfig(bufferFactory = memory)),
                 )
-            pc.createOffer()
+            pc.createOffer().sdp
             val channel = pc.createDataChannel(DataChannelConfig(label = "waits"))
             val sent = async { assertFailsWith<SendFailedException> { channel.send(DataChannelPayload.Text("waits")) } }
             val offered = async { pc.incomingDataChannels.toList() }

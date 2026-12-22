@@ -1,3 +1,41 @@
+public abstract interface class com/ditchoom/webrtc/Description {
+	public static final field Companion Lcom/ditchoom/webrtc/Description$Companion;
+	public abstract fun getSdp ()Ljava/lang/String;
+	public abstract fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
+}
+
+public final class com/ditchoom/webrtc/Description$Answer : com/ditchoom/webrtc/Description {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getSdp ()Ljava/lang/String;
+	public fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
+	public fun hashCode ()I
+	public final fun provisional ()Lcom/ditchoom/webrtc/Description$ProvisionalAnswer;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Description$Companion {
+	public final fun of (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Ljava/lang/String;)Lcom/ditchoom/webrtc/Description;
+}
+
+public final class com/ditchoom/webrtc/Description$Offer : com/ditchoom/webrtc/Description {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getSdp ()Ljava/lang/String;
+	public fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Description$ProvisionalAnswer : com/ditchoom/webrtc/Description {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getSdp ()Ljava/lang/String;
+	public fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface annotation class com/ditchoom/webrtc/ExternalRtcPeerConnectionImplementation : java/lang/annotation/Annotation {
 }
 
@@ -90,8 +128,10 @@ public final class com/ditchoom/webrtc/NativePeerConnection : com/ditchoom/webrt
 	public fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
 	public fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun setLocalDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun setRemoteDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun setLocalDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun setLocalDescription (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun setRemoteDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/NativePeerConnectionFactoryKt {
@@ -305,8 +345,10 @@ public abstract interface class com/ditchoom/webrtc/RtcPeerConnection {
 	public abstract fun getRenegotiationNeeded ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getSignalingState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun setLocalDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun setRemoteDescription (Lcom/ditchoom/webrtc/sdp/SdpType;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescription (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setRemoteDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/RtcPeerConnection$DefaultImpls {

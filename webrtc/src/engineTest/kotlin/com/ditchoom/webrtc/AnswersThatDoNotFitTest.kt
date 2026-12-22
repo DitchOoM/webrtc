@@ -24,7 +24,7 @@ class AnswersThatDoNotFitTest {
             for (setup in listOf(SetupRole.ActPass, SetupRole.HoldConn)) {
                 val p = TwoPeers(backgroundScope, testNet())
                 p.alice.offerTo(p.bob)
-                val answer = p.bob.createAnswer()
+                val answer = p.bob.createAnswer().sdp
                 p.bob.setLocalDescription(SdpType.Answer, answer)
                 val open = answer.replace("a=setup:active", "a=setup:${setup.token}")
                 val error = assertFailsWith<SdpFormatException> { p.alice.setRemoteDescription(SdpType.Answer, open) }
@@ -43,10 +43,10 @@ class AnswersThatDoNotFitTest {
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
-            val old = credentialsOf(p.bob.createOffer())
+            val old = credentialsOf(p.bob.createOffer().sdp)
             p.alice.restartIce()
             p.alice.offerTo(p.bob)
-            val answer = p.bob.createAnswer()
+            val answer = p.bob.createAnswer().sdp
             p.bob.setLocalDescription(SdpType.Answer, answer)
             val stale = answer.withCredentials(old)
             val error = assertFailsWith<SdpFormatException> { p.alice.setRemoteDescription(SdpType.Answer, stale) }
@@ -65,7 +65,7 @@ class AnswersThatDoNotFitTest {
             val channel = p.connect()
             val before = p.alice.connectionState.value
             p.alice.offerTo(p.bob)
-            val answer = p.bob.createAnswer()
+            val answer = p.bob.createAnswer().sdp
             p.bob.setLocalDescription(SdpType.Answer, answer)
             val (ufrag, password) = credentialsOf(answer)
             for (changed in listOf("wxyz" to password, ufrag to OTHER_PASSWORD, "wxyz" to OTHER_PASSWORD)) {
@@ -86,14 +86,14 @@ class AnswersThatDoNotFitTest {
             for (which in 0..1) {
                 val p = TwoPeers(backgroundScope, testNet())
                 p.connect()
-                val his = ufragOf(p.bob.createOffer())
-                val offer = p.alice.createOffer()
+                val his = ufragOf(p.bob.createOffer().sdp)
+                val offer = p.alice.createOffer().sdp
                 val (ufrag, password) = credentialsOf(offer)
                 p.bob.setRemoteDescription(
                     SdpType.Offer,
                     offer.withCredentials(if (which == 0) "wxyz" to password else ufrag to OTHER_PASSWORD),
                 )
-                assertNotEquals(his, ufragOf(p.bob.createAnswer()))
+                assertNotEquals(his, ufragOf(p.bob.createAnswer().sdp))
                 p.alice.close()
                 p.bob.close()
             }
@@ -109,7 +109,7 @@ class AnswersThatDoNotFitTest {
             backgroundScope.launch { p.alice.signalingState.collect { signalling += it } }
             backgroundScope.launch { p.alice.connectionState.collect { connection += it } }
             testScheduler.runCurrent()
-            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer())
+            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
             p.alice.restartIce()
             p.alice.offerTo(p.bob)
@@ -127,10 +127,10 @@ class AnswersThatDoNotFitTest {
             val net = testNet()
             val limited = Limited(net)
             val alice = NativePeerConnection(backgroundScope, limited, GenerationalGathering(ALICE, 4000))
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer())
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             testScheduler.runCurrent()
             alice.restartIce()
-            val second = alice.createOffer()
+            val second = alice.createOffer().sdp
             assertFailsWith<NoNetwork> { alice.setLocalDescription(SdpType.Offer, second) }
             assertEquals(SignalingState.Stable, alice.signalingState.value)
             assertEquals(PeerConnectionState.New, alice.connectionState.value)

@@ -65,10 +65,10 @@ class PeerConnectionRoundTripTest {
             val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
 
             // Scripted offer/answer over the app's signaling seam.
-            val offer = alice.createOffer()
+            val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer()
+            val answer = bob.createAnswer().sdp
             bob.setLocalDescription(SdpType.Answer, answer)
             alice.setRemoteDescription(SdpType.Answer, answer)
 
@@ -166,10 +166,10 @@ class PeerConnectionRoundTripTest {
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
 
-        val offer = alice.createOffer()
+        val offer = alice.createOffer().sdp
         alice.setLocalDescription(SdpType.Offer, offer)
         bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer()
+        val answer = bob.createAnswer().sdp
         bob.setLocalDescription(SdpType.Answer, answer)
         alice.setRemoteDescription(SdpType.Answer, answer)
 

@@ -60,14 +60,14 @@ class PeerConnectionTrickleGenerationTest {
             // this is a signaling channel that delivers candidates faster than descriptions, nothing more.
             f.aliceToBob.close()
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             assertTrue(f.aliceToBob.awaitHeld(), "alice re-gathered on the new generation")
 
             // The overtake: bob sees the candidates BEFORE the offer that names their generation.
             f.aliceToBob.release()
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, answer)
 
@@ -91,13 +91,13 @@ class PeerConnectionTrickleGenerationTest {
 
             f.aliceToBob.close()
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             assertTrue(f.aliceToBob.awaitHeld(), "alice re-gathered on the new generation")
 
             f.aliceToBob.release()
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, answer)
 
@@ -124,19 +124,19 @@ class PeerConnectionTrickleGenerationTest {
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"), "the channel works before the restart")
 
-            val before = f.alice.createOffer()
+            val before = f.alice.createOffer().sdp
             val tlsIdBefore = assertNotNull(tlsIdOf(before), "every description we emit carries a=tls-id")
             val fingerprintBefore = assertNotNull(fingerprintOf(before), "…and a fingerprint")
 
             f.aliceToBob.close()
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             assertTrue(f.aliceToBob.awaitHeld(), "alice re-gathered on the new generation")
 
             f.aliceToBob.release()
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, answer)
 
@@ -144,7 +144,7 @@ class PeerConnectionTrickleGenerationTest {
             assertIs<IceCandidate.Host>(pair.remote, "the overtaking candidate was still routed to its own generation")
 
             // The ICE generation moved; the DTLS association did not, and says so in both attributes.
-            val after = f.alice.createOffer()
+            val after = f.alice.createOffer().sdp
             assertNotEquals(ufragOf(before), ufragOf(after), "the restart really did replace the ICE credentials…")
             assertEquals(tlsIdBefore, tlsIdOf(after), "…while re-offering the same tls-id (RFC 8842 §5.5)")
             assertEquals(fingerprintBefore, fingerprintOf(after), "…and the same fingerprint")
@@ -238,10 +238,10 @@ class PeerConnectionTrickleGenerationTest {
             }
         }
 
-        val offer = alice.createOffer()
+        val offer = alice.createOffer().sdp
         alice.setLocalDescription(SdpType.Offer, offer)
         bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer()
+        val answer = bob.createAnswer().sdp
         bob.setLocalDescription(SdpType.Answer, answer)
         alice.setRemoteDescription(SdpType.Answer, answer)
 

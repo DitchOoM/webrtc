@@ -19,7 +19,7 @@ class RoleChangeTest {
         to: NativePeerConnection,
     ) {
         from.offerTo(to)
-        val lost = to.createAnswer()
+        val lost = to.createAnswer().sdp
         assertTrue("a=setup:active" in lost)
         to.setLocalDescription(SdpType.Answer, lost)
     }

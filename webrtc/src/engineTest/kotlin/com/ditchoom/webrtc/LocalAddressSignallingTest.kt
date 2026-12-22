@@ -45,7 +45,7 @@ class LocalAddressSignallingTest {
             backgroundScope.launch { pc.localIceCandidates.collect { lines += it } }
             // The first request is lost, so the second one goes out through the translation.
             net.net.dropRule = VirtualDatagramNet.DropRule { _, to, index -> index == 0 && to == stun.toPeerKey() }
-            pc.setLocalDescription(com.ditchoom.webrtc.sdp.SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(com.ditchoom.webrtc.sdp.SdpType.Offer, pc.createOffer().sdp)
             delay(1)
             net.net.rebind(local.toPeerKey(), outside.toPeerKey())
             delay(5_000)

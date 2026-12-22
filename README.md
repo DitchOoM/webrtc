@@ -57,11 +57,9 @@ Then run the ordinary offer/answer dance and ship the results over **your** sign
 val pc = peerConnection(scope, iceServers = listOf(IceServer("stun:stun.example.org")))
 val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
 
-val offer = pc.createOffer()
-pc.setLocalDescription(SdpType.Offer, offer)
-signaling.send(offer)                                  // your transport, your protocol
+signaling.send(pc.setLocalDescription())               // your transport, your protocol
 
-pc.setRemoteDescription(SdpType.Answer, signaling.awaitAnswer())
+pc.setRemoteDescription(signaling.awaitAnswer())       // Description.Answer(sdp)
 
 // Trickle both ways (RFC 8838)
 scope.launch { pc.localIceCandidates.collect { signaling.send(it) } }

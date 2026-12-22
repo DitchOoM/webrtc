@@ -75,10 +75,10 @@ class MainThreadSessionTest {
         scope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
         scope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
         val chat = alice.createDataChannel(DataChannelConfig(label = "main"))
-        val offer = alice.createOffer()
+        val offer = alice.createOffer().sdp
         alice.setLocalDescription(SdpType.Offer, offer)
         bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer()
+        val answer = bob.createAnswer().sdp
         bob.setLocalDescription(SdpType.Answer, answer)
         alice.setRemoteDescription(SdpType.Answer, answer)
         val settled = alice.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }

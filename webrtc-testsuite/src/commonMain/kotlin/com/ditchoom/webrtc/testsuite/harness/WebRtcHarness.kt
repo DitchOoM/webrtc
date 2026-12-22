@@ -29,7 +29,6 @@ import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -240,12 +239,8 @@ public class WebRtcHarnessScope internal constructor(
             }
         }
 
-        val offer = offerer.createOffer()
-        offerer.setLocalDescription(SdpType.Offer, offer)
-        answerer.setRemoteDescription(SdpType.Offer, offer)
-        val answer = answerer.createAnswer()
-        answerer.setLocalDescription(SdpType.Answer, answer)
-        offerer.setRemoteDescription(SdpType.Answer, answer)
+        answerer.setRemoteDescription(offerer.setLocalDescription())
+        offerer.setRemoteDescription(answerer.setLocalDescription())
 
         val selectedPair =
             withTimeout(establishTimeout) {

@@ -102,10 +102,10 @@ class NatTraversalTest {
         val b = NativePeerConnection(scope.backgroundScope, bob, bobGathering)
         scope.backgroundScope.launch { a.localIceCandidates.collect { b.addIceCandidate(it) } }
         scope.backgroundScope.launch { b.localIceCandidates.collect { a.addIceCandidate(it) } }
-        val offer = a.createOffer()
+        val offer = a.createOffer().sdp
         a.setLocalDescription(SdpType.Offer, offer)
         b.setRemoteDescription(SdpType.Offer, offer)
-        val answer = b.createAnswer()
+        val answer = b.createAnswer().sdp
         b.setLocalDescription(SdpType.Answer, answer)
         a.setRemoteDescription(SdpType.Answer, answer)
         val state =

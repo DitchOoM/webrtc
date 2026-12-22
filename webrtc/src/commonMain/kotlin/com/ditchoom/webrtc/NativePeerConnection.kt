@@ -43,6 +43,7 @@ import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import com.ditchoom.webrtc.sdp.DescriptionEndpoint
 import com.ditchoom.webrtc.sdp.Fingerprint
+import com.ditchoom.webrtc.sdp.JsepCheck
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.JsepEvent
 import com.ditchoom.webrtc.sdp.JsepOutput
@@ -642,30 +643,56 @@ public class NativePeerConnection(
     private fun refusedIn(type: SdpType): Nothing =
         throw JsepStateException(JsepError.InvalidTransition(jsep.signalingState, DescriptionEndpoint.Local, type))
 
-    override suspend fun createOffer(): String =
-        negotiate {
-            when (proposal) {
-                Proposal.None, is Proposal.OurOffer -> Unit
-                is Proposal.TheirOffer, is Proposal.Provisional -> refusedIn(SdpType.Offer)
-            }
-            // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
-            jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
-        }
+    /** The last texts written, which are the ones that can be applied (W3C `[[LastCreatedOffer]]` and `[[LastCreatedAnswer]]`). */
+    private sealed interface Written {
+        data object Nothing : Written
 
-    override suspend fun createAnswer(): String =
-        negotiate {
-            val text =
-                when (val p = proposal) {
-                    is Proposal.TheirOffer -> localParams(answered(p.peer), setupFor(p.peer))
-                    is Proposal.Provisional -> {
-                        val session = agreed as? Agreed.Session
-                        if (p.by == DescriptionEndpoint.Remote || session == null) refusedIn(SdpType.Answer)
-                        localParams(session.generation, session.role.asSetup())
-                    }
-                    Proposal.None, is Proposal.OurOffer -> refusedIn(SdpType.Answer)
+        class Text(
+            val sdp: String,
+        ) : Written
+    }
+
+    private var lastOffer: Written = Written.Nothing
+    private var lastAnswer: Written = Written.Nothing
+
+    override suspend fun createOffer(): Description.Offer = negotiate { writeOffer() }
+
+    override suspend fun createAnswer(): Description.Answer = negotiate { writeAnswer() }
+
+    private fun writeOffer(): Description.Offer {
+        checkState(DescriptionEndpoint.Local, SdpType.Offer)
+        // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
+        val sdp = jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
+        lastOffer = Written.Text(sdp)
+        return Description.Offer(sdp)
+    }
+
+    private fun writeAnswer(): Description.Answer {
+        checkState(DescriptionEndpoint.Local, SdpType.Answer)
+        val params =
+            when (val p = proposal) {
+                is Proposal.TheirOffer -> localParams(answered(p.peer), setupFor(p.peer))
+                is Proposal.Provisional -> {
+                    val session = agreed as? Agreed.Session ?: refusedIn(SdpType.Answer)
+                    localParams(session.generation, session.role.asSetup())
                 }
-            jsep.createAnswer(text).toText()
+                Proposal.None, is Proposal.OurOffer -> refusedIn(SdpType.Answer)
+            }
+        val sdp = jsep.createAnswer(params).toText()
+        lastAnswer = Written.Text(sdp)
+        return Description.Answer(sdp)
+    }
+
+    /** @throws JsepStateException when a description of this [type] cannot be applied now, whatever is in it. */
+    private fun checkState(
+        endpoint: DescriptionEndpoint,
+        type: SdpType,
+    ) {
+        when (val verdict = jsep.check(endpoint, type)) {
+            JsepCheck.Legal -> Unit
+            is JsepCheck.Refused -> throw JsepStateException(verdict.error)
         }
+    }
 
     /**
      * The `a=setup` that complements the offer's (RFC 8842 section 5.3): passive to an active peer, active to any other. An association
@@ -688,29 +715,37 @@ public class NativePeerConnection(
 
     override suspend fun restartIce(): Unit = negotiationLock.withLock { requestIceRestart() }
 
-    override suspend fun setLocalDescription(
-        type: SdpType,
-        sdp: String,
-    ): Unit =
+    override suspend fun setLocalDescription(): Description {
+        lateinit var written: Description
         describe {
-            when (val applied = AppliedSdpType.of(type)) {
-                null -> rollBack(JsepEvent.SetLocalDescription.Rollback)
-                else -> {
-                    val description = parseOrThrow(sdp)
-                    val event = JsepEvent.SetLocalDescription.Apply(applied, description)
-                    val credentials = description.iceCredentials(Spokesman.EachSection)
-                    when (applied) {
-                        AppliedSdpType.Offer -> applyOurOffer(credentials, event)
-                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer ->
-                            applyOurAnswer(
-                                credentials,
-                                description.transportSetup(Spokesman.EachSection),
-                                event,
-                            )
-                    }
+            written =
+                when (jsep.signalingState) {
+                    // In the last of these it is refused, as in a browser: only the peer's word is missing there.
+                    SignalingState.Stable, SignalingState.HaveLocalOffer, SignalingState.HaveRemotePrAnswer -> writeOffer()
+                    SignalingState.HaveRemoteOffer, SignalingState.HaveLocalPrAnswer, SignalingState.Closed -> writeAnswer()
                 }
-            }
+            applyOurs(written)
         }
+        return written
+    }
+
+    override suspend fun setLocalDescription(description: Description): Unit = describe { applyOurs(description) }
+
+    override suspend fun rollback(): Unit = describe { rollBack() }
+
+    private suspend fun applyOurs(description: Description) {
+        checkState(DescriptionEndpoint.Local, description.type.sdpType)
+        val last = if (description is Description.Offer) lastOffer else lastAnswer
+        if (last !is Written.Text || last.sdp != description.sdp) throw JsepStateException(JsepError.NotOurDescription)
+        val parsed = parseOrThrow(description.sdp)
+        val event = JsepEvent.SetLocalDescription.Apply(description.type, parsed)
+        val credentials = parsed.iceCredentials(Spokesman.EachSection)
+        when (description) {
+            is Description.Offer -> applyOurOffer(credentials, event)
+            is Description.Answer, is Description.ProvisionalAnswer ->
+                applyOurAnswer(credentials, parsed.transportSetup(Spokesman.EachSection), event)
+        }
+    }
 
     private suspend fun applyOurOffer(
         credentials: IceCredentials?,
@@ -733,7 +768,7 @@ public class NativePeerConnection(
             } catch (
                 @Suppress("TooGenericExceptionCaught") threw: Throwable,
             ) {
-                if (pending != null) withdrawn(JsepEvent.SetLocalDescription.Rollback)
+                if (pending != null) withdrawn()
                 throw threw
             }
         proposal = Proposal.OurOffer(announced)
@@ -799,28 +834,21 @@ public class NativePeerConnection(
         proposal = if (type == AppliedSdpType.PrAnswer) Proposal.Provisional(by) else Proposal.None
     }
 
-    override suspend fun setRemoteDescription(
-        type: SdpType,
-        sdp: String,
-    ): Unit =
+    override suspend fun setRemoteDescription(description: Description): Unit =
         describe {
-            when (val applied = AppliedSdpType.of(type)) {
-                null -> rollBack(JsepEvent.SetRemoteDescription.Rollback)
-                else -> {
-                    val description = parseOrThrow(sdp)
-                    val peer = PeerTerms.of(description, spokesman(applied))
-                    val event = JsepEvent.SetRemoteDescription.Apply(applied, description)
-                    when (applied) {
-                        AppliedSdpType.Offer -> applyTheirOffer(peer, event)
-                        AppliedSdpType.PrAnswer, AppliedSdpType.Answer -> applyTheirAnswer(peer, event)
-                    }
-                }
+            checkState(DescriptionEndpoint.Remote, description.type.sdpType)
+            val parsed = parseOrThrow(description.sdp)
+            val peer = PeerTerms.of(parsed, spokesman(description))
+            val event = JsepEvent.SetRemoteDescription.Apply(description.type, parsed)
+            when (description) {
+                is Description.Offer -> applyTheirOffer(peer, event)
+                is Description.Answer, is Description.ProvisionalAnswer -> applyTheirAnswer(peer, event)
             }
         }
 
     /** Before the first answer every section of a bundle still speaks for itself. */
-    private fun spokesman(type: AppliedSdpType): Spokesman =
-        if (type == AppliedSdpType.Offer && agreed == Agreed.Nothing) Spokesman.EachSection else Spokesman.TaggedSection
+    private fun spokesman(description: Description): Spokesman =
+        if (description is Description.Offer && agreed == Agreed.Nothing) Spokesman.EachSection else Spokesman.TaggedSection
 
     /** Keeps the peer's offer until our answer is applied. An offer of ours that has no answer yet gives way to it, as in a browser. */
     private suspend fun applyTheirOffer(
@@ -901,20 +929,17 @@ public class NativePeerConnection(
         }
     }
 
-    private suspend fun rollBack(event: JsepEvent) {
-        when (val p = proposal) {
-            is Proposal.OurOffer -> undo(p.announced)
-            is Proposal.TheirOffer -> Unit
-            Proposal.None, is Proposal.Provisional -> return applyJsep(event)
-        }
-        withdrawn(event)
+    private suspend fun rollBack() {
+        checkState(DescriptionEndpoint.Local, SdpType.Rollback)
+        (proposal as? Proposal.OurOffer)?.let { undo(it.announced) }
+        withdrawn()
     }
 
-    /** What the pending offer began is undone, and [event] says so. */
-    private fun withdrawn(event: JsepEvent) {
+    /** What the pending offer began is undone, and the state says so. */
+    private fun withdrawn() {
         proposal = Proposal.None
         if (agreed == Agreed.Nothing) _connectionState.value = PeerConnectionState.New
-        applyJsep(event)
+        applyJsep(JsepEvent.SetLocalDescription.Rollback)
         askWhenOwed()
     }
 
@@ -1264,7 +1289,14 @@ public class NativePeerConnection(
         for (output in jsep.handle(event, JSEP_TIME)) {
             when (output) {
                 is JsepOutput.Rejected -> throw JsepStateException(output.error)
-                is JsepOutput.SignalingStateChanged -> _signalingState.value = output.to
+                is JsepOutput.SignalingStateChanged -> {
+                    _signalingState.value = output.to
+                    // The answer has ended the exchange. A rollback keeps the texts, as the W3C does, but the generation in them may be gone.
+                    if (output.to == SignalingState.Stable && event !is JsepEvent.SetLocalDescription.Rollback) {
+                        lastOffer = Written.Nothing
+                        lastAnswer = Written.Nothing
+                    }
+                }
                 JsepOutput.LocalOfferRolledBack -> report(SessionDiagnostic.LocalOfferRolledBack)
                 is JsepOutput.DescriptionApplied -> Unit
             }

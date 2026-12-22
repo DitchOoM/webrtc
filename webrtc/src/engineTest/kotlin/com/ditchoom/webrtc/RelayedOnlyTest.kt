@@ -85,10 +85,10 @@ class RelayedOnlyTest {
                 }
             }
             backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
-            val offer = alice.createOffer()
+            val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer()
+            val answer = bob.createAnswer().sdp
             bob.setLocalDescription(SdpType.Answer, answer)
             alice.setRemoteDescription(SdpType.Answer, answer)
             withTimeout(60_000) { alice.connectionState.first { it is PeerConnectionState.Connected } }
@@ -119,7 +119,7 @@ class RelayedOnlyTest {
             val scene = scene()
             val net = scene.net
             val alice = NativePeerConnection(backgroundScope, net, relayedOnly())
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer())
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             alice.localIceCandidates.first()
             val relayEnd = net.everOpened.single { it.ip == local.ip }
 
@@ -141,7 +141,7 @@ class RelayedOnlyTest {
             val alice = NativePeerConnection(backgroundScope, scene.net, relayedOnly(withTurn = false))
             val lines = ArrayList<String>()
             backgroundScope.launch { alice.localIceCandidates.collect { lines += it } }
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer())
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Failed } }
             assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)
             assertTrue(lines.isEmpty(), "no candidate: $lines")

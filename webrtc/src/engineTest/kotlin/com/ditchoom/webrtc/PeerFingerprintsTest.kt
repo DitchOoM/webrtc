@@ -19,7 +19,7 @@ class PeerFingerprintsTest {
     /** Bob sees alice's offer as [seen] rewrites it; the rewrite gets the text and alice's own fingerprint. */
     private suspend fun TestScope.answered(seen: (String, String) -> String): TwoPeers {
         val p = TwoPeers(backgroundScope, testNet())
-        val offer = p.alice.createOffer()
+        val offer = p.alice.createOffer().sdp
         p.alice.setLocalDescription(SdpType.Offer, offer)
         p.bob.setRemoteDescription(SdpType.Offer, seen(offer, valueOf(offer, "a=fingerprint:")))
         p.bob.answerTo(p.alice)
@@ -111,7 +111,7 @@ class PeerFingerprintsTest {
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.offerTo(p.bob)
-            val answer = p.bob.createAnswer()
+            val answer = p.bob.createAnswer().sdp
             p.bob.setLocalDescription(SdpType.Answer, answer)
             val transport = answer.lines().filter { l -> listOf("a=ice-", "a=fingerprint", "a=setup", "a=tls-id").any { l.startsWith(it) } }
             val seen =
@@ -133,7 +133,7 @@ class PeerFingerprintsTest {
     fun credentialsAreReadFromOnePlace() =
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
-            val offer = p.alice.createOffer()
+            val offer = p.alice.createOffer().sdp
             val password = "a=ice-pwd:" + valueOf(offer, "a=ice-pwd:")
             val split = offer.replace("$password\r\n", "").replace("m=application", "$password\r\nm=application")
             val error = assertFailsWith<SdpFormatException> { p.bob.setRemoteDescription(SdpType.Offer, split) }
@@ -147,10 +147,10 @@ class PeerFingerprintsTest {
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
-            val offer = p.alice.createOffer()
+            val offer = p.alice.createOffer().sdp
             p.alice.setLocalDescription(SdpType.Offer, offer)
             p.bob.setRemoteDescription(SdpType.Offer, lines(OWN, other)(offer, valueOf(offer, "a=fingerprint:")))
-            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer())
+            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp)
             assertEquals(dtls(DtlsFailureReason.NewAssociationRequested), TwoPeers.failed(p.bob))
         }
 

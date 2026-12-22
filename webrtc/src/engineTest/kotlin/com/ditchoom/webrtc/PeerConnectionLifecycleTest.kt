@@ -52,7 +52,7 @@ class PeerConnectionLifecycleTest {
                     gathering = hostAt("10.0.0.9", 4000),
                 )
             val channel = pc.createDataChannel(DataChannelConfig(label = "early"))
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer()) // starts ICE; never connected (no peer)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp) // starts ICE; never connected (no peer)
             pc.close()
 
             // Liveness: connectionState reaches Closed (does not hang at Connecting) — DEF-4.
@@ -70,7 +70,7 @@ class PeerConnectionLifecycleTest {
     fun malformed_sdp_is_a_typed_SdpFormatException() =
         runTest {
             val pc = peer(backgroundScope)
-            val e = assertFailsWith<SdpFormatException> { pc.setLocalDescription(SdpType.Offer, "this is not sdp") }
+            val e = assertFailsWith<SdpFormatException> { pc.setRemoteDescription(SdpType.Offer, "this is not sdp") }
             assertIs<com.ditchoom.webrtc.sdp.SdpRejectReason>(e.reason) // typed discriminant, not a string
             pc.close()
         }
@@ -79,7 +79,7 @@ class PeerConnectionLifecycleTest {
     fun illegal_transition_is_a_typed_JsepStateException() =
         runTest {
             val pc = peer(backgroundScope)
-            val offer = pc.createOffer() // valid, parseable SDP; signaling stays Stable (pure generator)
+            val offer = pc.createOffer().sdp // valid, parseable SDP; signaling stays Stable (pure generator)
             // Applying an Answer from Stable is not a legal edge (RFC 8829 §3.5.1) → typed reject.
             val e = assertFailsWith<JsepStateException> { pc.setLocalDescription(SdpType.Answer, offer) }
             assertNotNull(e.error)

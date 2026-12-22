@@ -19,10 +19,10 @@ class RollbackTest {
     fun aFirstOfferRolledBackEndsWhatItBeganAndTheSessionIsNewAgain() =
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
-            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer())
+            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
             assertEquals(listOf(4000), p.endsOf(ALICE))
-            p.alice.setLocalDescription(SdpType.Rollback, "")
+            p.alice.rollback()
             assertEquals(emptyList(), p.endsOf(ALICE))
             assertEquals(PeerConnectionState.New, p.alice.connectionState.value)
             assertEquals(SignalingState.Stable, p.alice.signalingState.value)
@@ -42,8 +42,8 @@ class RollbackTest {
             p.alice.restartIce()
             p.alice.offerTo(p.bob)
             testScheduler.runCurrent()
-            p.bob.setRemoteDescription(SdpType.Rollback, "")
-            p.alice.setLocalDescription(SdpType.Rollback, "")
+            p.bob.rollback()
+            p.alice.rollback()
             testScheduler.runCurrent()
             assertEquals(before, p.bob.connectionState.value)
             assertEquals(listOf(5000), p.endsOf(BOB))
@@ -79,8 +79,8 @@ class RollbackTest {
             testScheduler.runCurrent()
             assertIs<PeerConnectionState.Restarting>(p.alice.connectionState.value)
 
-            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer())
-            p.alice.setLocalDescription(SdpType.Rollback, "")
+            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
+            p.alice.rollback()
             late.complete(Unit)
             TwoPeers.connected(p.alice)
             assertEquals("after", TwoPeers.echo(channel, "after"))
@@ -96,10 +96,10 @@ class RollbackTest {
             net.takeDown(addressOf(BOB, 5000))
             val why = TwoPeers.failed(p.alice)
             p.alice.restartIce()
-            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer())
+            p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
             assertEquals(PeerConnectionState.Connecting, p.alice.connectionState.value)
-            p.alice.setLocalDescription(SdpType.Rollback, "")
+            p.alice.rollback()
             assertEquals(PeerConnectionState.Failed(why), p.alice.connectionState.value)
             delay(1)
             p.negotiate()
@@ -112,8 +112,8 @@ class RollbackTest {
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.offerTo(p.bob)
-            p.alice.setRemoteDescription(SdpType.Rollback, "")
-            p.bob.setLocalDescription(SdpType.Rollback, "")
+            p.alice.rollback()
+            p.bob.rollback()
             assertEquals(SignalingState.Stable, p.alice.signalingState.value)
             assertEquals(SignalingState.Stable, p.bob.signalingState.value)
             testScheduler.runCurrent()
@@ -126,10 +126,10 @@ class RollbackTest {
     fun noCandidateOfARolledBackOfferIsToldAfterwards() =
         runTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             testScheduler.runCurrent() // gathered, and nobody has read it yet
-            pc.setLocalDescription(SdpType.Rollback, "")
-            val offer = pc.createOffer()
+            pc.rollback()
+            val offer = pc.createOffer().sdp
             pc.setLocalDescription(SdpType.Offer, offer)
             val told = ArrayList<String>()
             backgroundScope.launchCollect(pc, told)
@@ -144,9 +144,9 @@ class RollbackTest {
         runTest {
             val p = TwoPeers(backgroundScope, testNet())
             val first = p.alice.offerTo(p.bob)
-            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer()) // lost on the way
+            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp) // lost on the way
             testScheduler.runCurrent()
-            p.alice.setLocalDescription(SdpType.Rollback, "")
+            p.alice.rollback()
             val second = p.alice.offerTo(p.bob)
             for (same in listOf("a=fingerprint:", "a=tls-id:")) assertEquals(valueOf(first, same), valueOf(second, same))
             assertNotEquals(ufragOf(first), ufragOf(second))

@@ -39,7 +39,7 @@ class SessionHelpersTest {
         }
     }
 
-    private suspend fun NativePeerConnection.start() = setLocalDescription(SdpType.Offer, createOffer())
+    private suspend fun NativePeerConnection.start() = setLocalDescription(SdpType.Offer, createOffer().sdp)
 
     @Test
     fun aMonitorThatIsStillWatchingEndsWithClose() =
@@ -138,18 +138,18 @@ class SessionHelpersTest {
             closed.close()
             // Its scope ended it, nobody called close().
             val ended = NativePeerConnection(CoroutineScope(coroutineContext + scope), testNet(), hostAt(ALICE, 4000))
-            val offer = ended.createOffer()
+            val offer = ended.createOffer().sdp
             ended.setLocalDescription(SdpType.Offer, offer)
             scope.cancel()
             testScheduler.runCurrent()
             for (pc in listOf(closed, ended)) {
                 val calls =
                     listOf<suspend () -> Unit>(
-                        { pc.createOffer() },
-                        { pc.createAnswer() },
+                        { pc.createOffer().sdp },
+                        { pc.createAnswer().sdp },
                         { pc.setLocalDescription(SdpType.Offer, offer) },
                         { pc.setRemoteDescription(SdpType.Offer, offer) },
-                        { pc.setLocalDescription(SdpType.Rollback, "") },
+                        { pc.rollback() },
                         { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
                         { pc.createDataChannel() },
                     )

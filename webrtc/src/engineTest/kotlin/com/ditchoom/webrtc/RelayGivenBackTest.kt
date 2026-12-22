@@ -46,7 +46,7 @@ class RelayGivenBackTest {
         )
     }
 
-    private suspend fun NativePeerConnection.offer() = setLocalDescription(SdpType.Offer, createOffer())
+    private suspend fun NativePeerConnection.offer() = setLocalDescription(SdpType.Offer, createOffer().sdp)
 
     private fun VirtualIceNetwork.endsOfAlice() = openEnds.filter { it.ip == local.ip }
 
@@ -96,10 +96,10 @@ class RelayGivenBackTest {
             val alice = session(backgroundScope, net, 4000, 4001)
             backgroundScope.launch { alice.localIceCandidates.collect { bob.addIceCandidate(it) } }
             backgroundScope.launch { bob.localIceCandidates.collect { alice.addIceCandidate(it) } }
-            val offer = alice.createOffer()
+            val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer()
+            val answer = bob.createAnswer().sdp
             bob.setLocalDescription(SdpType.Answer, answer)
             alice.setRemoteDescription(SdpType.Answer, answer)
             delay(1_000)
@@ -109,7 +109,7 @@ class RelayGivenBackTest {
             alice.restartIce()
             alice.offer()
             delay(100)
-            alice.setLocalDescription(SdpType.Rollback, "")
+            alice.rollback()
             delay(2_000)
             assertEquals(2, server.granted)
             assertEquals(1, server.live, "the first generation's relay stays, the abandoned one's is given back")

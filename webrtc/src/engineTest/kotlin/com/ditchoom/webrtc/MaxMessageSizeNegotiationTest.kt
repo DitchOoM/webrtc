@@ -77,7 +77,7 @@ class MaxMessageSizeNegotiationTest {
     fun an_unconfigured_offer_advertises_the_default_ceiling() =
         runTest {
             val pc = peer(backgroundScope)
-            assertEquals(MaxMessageSizeAttribute.Bytes(262_144), advertisedIn(pc.createOffer()))
+            assertEquals(MaxMessageSizeAttribute.Bytes(262_144), advertisedIn(pc.createOffer().sdp))
             pc.close()
         }
 
@@ -87,7 +87,7 @@ class MaxMessageSizeNegotiationTest {
             val pc = peer(backgroundScope, SctpConfig(receiveMessageLimit = ReceiveMessageLimit.Bytes(16_384)))
             assertEquals(
                 MaxMessageSizeAttribute.Bytes(16_384),
-                advertisedIn(pc.createOffer()),
+                advertisedIn(pc.createOffer().sdp),
                 "what we advertise is what the association will accept",
             )
             pc.close()
@@ -100,7 +100,7 @@ class MaxMessageSizeNegotiationTest {
     fun an_unbounded_receive_ceiling_advertises_the_wire_s_zero() =
         runTest {
             val pc = peer(backgroundScope, SctpConfig(receiveMessageLimit = ReceiveMessageLimit.Unbounded))
-            assertEquals(MaxMessageSizeAttribute.Unlimited, advertisedIn(pc.createOffer()))
+            assertEquals(MaxMessageSizeAttribute.Unlimited, advertisedIn(pc.createOffer().sdp))
             pc.close()
         }
 
@@ -116,7 +116,7 @@ class MaxMessageSizeNegotiationTest {
     fun a_peer_that_states_a_ceiling_is_read_as_advertised() =
         runTest {
             val pc = peer(backgroundScope)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "131072"))
             assertEquals(PeerMessageLimit.Advertised(131_072), pc.peerMessageLimit.value)
             pc.close()
@@ -126,7 +126,7 @@ class MaxMessageSizeNegotiationTest {
     fun a_peer_that_states_nothing_is_read_as_the_rfc_8831_assumed_default() =
         runTest {
             val pc = peer(backgroundScope)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = null))
             assertEquals(PeerMessageLimit.AssumedDefault, pc.peerMessageLimit.value)
             pc.close()
@@ -136,7 +136,7 @@ class MaxMessageSizeNegotiationTest {
     fun a_peer_that_states_zero_is_read_as_unlimited() =
         runTest {
             val pc = peer(backgroundScope)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "0"))
             assertEquals(PeerMessageLimit.Unlimited, pc.peerMessageLimit.value)
             pc.close()
@@ -153,7 +153,7 @@ class MaxMessageSizeNegotiationTest {
     fun a_peer_whose_ceiling_is_unreadable_is_treated_as_silence_not_as_no_limit() =
         runTest {
             val pc = peer(backgroundScope)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "99999999999999999999"))
             assertEquals(PeerMessageLimit.AssumedDefault, pc.peerMessageLimit.value)
             pc.close()
@@ -168,7 +168,7 @@ class MaxMessageSizeNegotiationTest {
     fun the_peer_limit_comes_from_the_data_channel_section_not_the_first_one() =
         runTest {
             val pc = peer(backgroundScope)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, audioFirstAnswer())
             assertEquals(
                 PeerMessageLimit.Advertised(262_144),

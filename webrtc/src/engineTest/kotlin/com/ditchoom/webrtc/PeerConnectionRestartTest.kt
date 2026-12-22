@@ -82,7 +82,7 @@ class PeerConnectionRestartTest {
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"), "the channel works before the restart")
             val pairBefore = knownPair(f.alice.connectionState.value)
-            val credentialsBefore = ufragOf(f.alice.createOffer())
+            val credentialsBefore = ufragOf(f.alice.createOffer().sdp)
 
             f.alice.restartIce()
             renegotiate(f.alice, f.bob)
@@ -97,7 +97,7 @@ class PeerConnectionRestartTest {
                 )
             val pairAfter = knownPair(connected)
             assertNotEquals(pairBefore, pairAfter, "the restart nominated a different pair")
-            assertNotEquals(credentialsBefore, ufragOf(f.alice.createOffer()), "…on fresh ICE credentials (RFC 8445 §9)")
+            assertNotEquals(credentialsBefore, ufragOf(f.alice.createOffer().sdp), "…on fresh ICE credentials (RFC 8445 §9)")
 
             // …and it is the pair we SIGNALED, not one rediscovered afterwards. Until trickled candidates
             // carried their generation (RFC 8838 §3.1) this converged on a peer-reflexive remote candidate:
@@ -189,7 +189,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(channel, "before"))
 
             f.alice.restartIce()
-            f.alice.setLocalDescription(SdpType.Offer, f.alice.createOffer()) // deliberately NOT signaled to bob yet
+            f.alice.setLocalDescription(SdpType.Offer, f.alice.createOffer().sdp) // deliberately NOT signaled to bob yet
             val restarting =
                 assertNotNull(
                     withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Restarting } },
@@ -209,14 +209,14 @@ class PeerConnectionRestartTest {
             val pairBefore = knownPair(f.alice.connectionState.value)
 
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             assertNotNull(withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Restarting } })
 
             // The app abandons the round (a glare resolution, or the user cancelled). Without the ICE half of
             // rollback the agent would be left advertising credentials no peer has ever seen — reachable by
             // nobody, and not obviously broken until the next check times out.
-            f.alice.setLocalDescription(SdpType.Rollback, "")
+            f.alice.rollback()
 
             val restored =
                 assertNotNull(
@@ -265,12 +265,12 @@ class PeerConnectionRestartTest {
             val pairBefore = knownPair(f.alice.connectionState.value)
 
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
             f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
 
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, answer)
 
@@ -422,7 +422,7 @@ class PeerConnectionRestartTest {
             // A tag names the SENDER's own a=ice-ufrag, which is the receiver's remote ufrag — so this is
             // bob's. Captured before the restart replaces it (an ICE restart mints fresh credentials on
             // both sides, RFC 8445 §9), so the line below names a generation alice is about to abandon.
-            val supersededUfrag = Ufrag(ufragOf(f.bob.createOffer()))
+            val supersededUfrag = Ufrag(ufragOf(f.bob.createOffer().sdp))
 
             f.alice.restartIce()
             renegotiate(f.alice, f.bob)
@@ -539,7 +539,7 @@ class PeerConnectionRestartTest {
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"))
             val alicePairBefore = knownPair(f.alice.connectionState.value)
-            val aliceUfragBefore = ufragOf(f.alice.createOffer())
+            val aliceUfragBefore = ufragOf(f.alice.createOffer().sdp)
 
             f.bob.restartIce()
             renegotiate(f.bob, f.alice)
@@ -552,7 +552,7 @@ class PeerConnectionRestartTest {
                     "alice detected the peer's restart, restarted her own side and reconverged",
                 )
             assertNotEquals(alicePairBefore, knownPair(connected))
-            assertNotEquals(aliceUfragBefore, ufragOf(f.alice.createOffer()), "…on fresh local credentials (RFC 8445 §9)")
+            assertNotEquals(aliceUfragBefore, ufragOf(f.alice.createOffer().sdp), "…on fresh local credentials (RFC 8445 §9)")
             assertEquals(streamId, channel.stream, "the data channel kept its stream id across the peer's restart")
             assertEquals("after", echo(channel, "after"), "and the association survived on both sides")
         }
@@ -568,10 +568,10 @@ class PeerConnectionRestartTest {
             val f = connectedPeers()
 
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.alice.setRemoteDescription(SdpType.Answer, answer.replace("a=setup:active", "a=setup:passive"))
 
             val failed =
@@ -600,7 +600,7 @@ class PeerConnectionRestartTest {
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
-            val before = f.alice.createOffer()
+            val before = f.alice.createOffer().sdp
             val tlsIdBefore = assertNotNull(tlsIdOf(before), "every description we emit carries a=tls-id")
 
             f.alice.restartIce()
@@ -612,7 +612,7 @@ class PeerConnectionRestartTest {
                 "alice reconverged on a new pair",
             )
 
-            val after = f.alice.createOffer()
+            val after = f.alice.createOffer().sdp
             assertNotEquals(ufragOf(before), ufragOf(after), "the restart really did replace the ICE credentials…")
             assertEquals(tlsIdBefore, tlsIdOf(after), "…and deliberately did NOT replace the tls-id")
             assertEquals(streamId, channel.stream, "so the association was kept, stream ids and all")
@@ -628,10 +628,10 @@ class PeerConnectionRestartTest {
             // grounded in what the peer SAID rather than in a heuristic, and it is a different typed reason.
             val f = connectedPeers()
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, withTlsId(answer, OTHER_TLS_ID))
 
@@ -658,10 +658,10 @@ class PeerConnectionRestartTest {
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "tlsid/unchanged"))
             assertEquals("before", echo(channel, "before"))
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             val declared = assertNotNull(tlsIdOf(answer), "bob's answer carries his tls-id")
             f.alice.setRemoteDescription(SdpType.Answer, withTlsId(answer, declared)) // …re-stated verbatim
@@ -685,7 +685,7 @@ class PeerConnectionRestartTest {
             val streamId = channel.stream
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
-            assertNull(tlsIdOf(withoutTlsId(f.alice.createOffer())), "the fixture really is stripping the attribute")
+            assertNull(tlsIdOf(withoutTlsId(f.alice.createOffer().sdp)), "the fixture really is stripping the attribute")
 
             f.alice.restartIce()
             renegotiate(f.alice, f.bob, ::withoutTlsId)
@@ -714,10 +714,10 @@ class PeerConnectionRestartTest {
             val pairBefore = knownPair(f.alice.connectionState.value)
 
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.bob.setLocalDescription(SdpType.Answer, answer)
             f.alice.setRemoteDescription(SdpType.Answer, withTlsId(answer, "tooshort"))
 
@@ -744,7 +744,7 @@ class PeerConnectionRestartTest {
 
             // Two offers, same ICE credentials (so this is not a restart), different tls-id — and bob has
             // not answered yet, so he has resolved no role and holds no association.
-            val offer = alice.createOffer()
+            val offer = alice.createOffer().sdp
             bob.setRemoteDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, withTlsId(offer, OTHER_TLS_ID))
             assertNull(
@@ -754,9 +754,9 @@ class PeerConnectionRestartTest {
 
             // Answering resolves bob's role and commits the association. NOW a third value is a request to
             // replace it, and is refused — against the value adopted above, not the one first seen.
-            bob.setLocalDescription(SdpType.Answer, bob.createAnswer())
+            bob.setLocalDescription(SdpType.Answer, bob.createAnswer().sdp)
             bob.setRemoteDescription(SdpType.Offer, withTlsId(offer, THIRD_TLS_ID))
-            bob.setLocalDescription(SdpType.Answer, bob.createAnswer())
+            bob.setLocalDescription(SdpType.Answer, bob.createAnswer().sdp)
             val failed =
                 assertNotNull(
                     withTimeoutOrNull(timeout) { bob.connectionState.first { it is PeerConnectionState.Failed } },
@@ -877,10 +877,10 @@ class PeerConnectionRestartTest {
             // *why* the session failed would walk it straight back to Connected and undo the refusal.
             val f = connectedPeers()
             f.alice.restartIce()
-            val offer = f.alice.createOffer()
+            val offer = f.alice.createOffer().sdp
             f.alice.setLocalDescription(SdpType.Offer, offer)
             f.bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = f.bob.createAnswer()
+            val answer = f.bob.createAnswer().sdp
             f.alice.setRemoteDescription(SdpType.Answer, answer.replace("a=setup:active", "a=setup:passive"))
             val refused = assertNotNull(withTimeoutOrNull(timeout) { f.alice.connectionState.first { it is PeerConnectionState.Failed } })
 
@@ -888,7 +888,7 @@ class PeerConnectionRestartTest {
             // the next offer must not lie about it — but the session does not come back.
             f.alice.restartIce()
             val credentialsBefore = ufragOf(offer)
-            val restartOffer = f.alice.createOffer()
+            val restartOffer = f.alice.createOffer().sdp
             assertNotEquals(credentialsBefore, ufragOf(restartOffer), "the restart itself is honoured")
 
             assertNull(
@@ -1104,12 +1104,8 @@ class PeerConnectionRestartTest {
         answerer: NativePeerConnection,
         signal: (String) -> String = { it },
     ) {
-        val offer = signal(offerer.createOffer())
-        offerer.setLocalDescription(SdpType.Offer, offer)
-        answerer.setRemoteDescription(SdpType.Offer, offer)
-        val answer = signal(answerer.createAnswer())
-        answerer.setLocalDescription(SdpType.Answer, answer)
-        offerer.setRemoteDescription(SdpType.Answer, answer)
+        answerer.setRemoteDescription(SdpType.Offer, signal(offerer.setLocalDescription().sdp))
+        offerer.setRemoteDescription(SdpType.Answer, signal(answerer.setLocalDescription().sdp))
     }
 
     /** The `a=tls-id` a description carries (RFC 8842 §5.3), or null if it carries none. */

@@ -8,8 +8,8 @@ import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
- * Where a record is decrypted into. The AEAD takes its output from a factory, and when the tag does not match it throws without giving
- * that buffer back, which nobody else has seen: a peer could cost one buffer per forged record. This one remembers it.
+ * Where a record is decrypted into. It owns the buffer the AEAD writes to until the record has been opened. Releasing a buffer twice
+ * releases it once, so it does not matter whether the AEAD has given it back already.
  */
 internal class OpenedInto(
     private val factory: BufferFactory,

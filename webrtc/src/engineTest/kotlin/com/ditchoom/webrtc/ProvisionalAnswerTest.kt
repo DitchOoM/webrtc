@@ -14,7 +14,7 @@ class ProvisionalAnswerTest {
     private suspend fun TestScope.answeredProvisionally(): Pair<TwoPeers, String> {
         val p = TwoPeers(backgroundScope, testNet())
         p.alice.offerTo(p.bob)
-        val answer = p.bob.createAnswer()
+        val answer = p.bob.createAnswer().sdp
         p.bob.setLocalDescription(SdpType.PrAnswer, answer)
         p.alice.setRemoteDescription(SdpType.PrAnswer, answer)
         return p to answer

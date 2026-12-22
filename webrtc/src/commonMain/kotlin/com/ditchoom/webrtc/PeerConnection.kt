@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.sctp.datachannel.Connection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sdp.Mid
-import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -370,34 +369,54 @@ public interface RtcPeerConnection {
      * Writes an SDP offer (RFC 9429 §4.1.8) and changes nothing: no address is opened and nothing is gathered until it is passed to
      * [setLocalDescription]. One that is not used needs no undoing. In stable and have-local-offer only.
      *
+     * [setLocalDescription] without an argument does both in one step. This one is for an application that has to see the text first.
+     *
      * Like every call that needs a live session, throws [IllegalStateException] on a closed one (W3C `InvalidStateError`); the native
      * stack's is a [JsepStateException] that names [SessionClosed][com.ditchoom.webrtc.sdp.JsepError.SessionClosed].
      */
-    public suspend fun createOffer(): String
+    public suspend fun createOffer(): Description.Offer
 
     /** Writes an SDP answer to the applied remote offer and changes nothing, as [createOffer]. In have-remote-offer and have-local-pranswer only. */
-    public suspend fun createAnswer(): String
+    public suspend fun createAnswer(): Description.Answer
 
     /**
-     * Apply a local description: one that [createOffer] or [createAnswer] wrote, whose session or ICE generation begins here, or a
-     * rollback, which takes back exactly what the pending offer began, whichever side made it. Throws [IllegalStateException] on an illegal
-     * offer/answer transition (W3C `InvalidStateError`) and [IllegalArgumentException] on malformed SDP —
-     * signaling-API misuse, distinct from a transport [WebRtcException].
+     * Writes the description this state asks for and applies it, in one step that nothing comes between: an answer when the peer's offer
+     * waits for one, else an offer. What it returns goes to the peer.
+     *
+     * ```
+     * pc.setRemoteDescription(offer)
+     * signaling.send(pc.setLocalDescription())
+     * ```
+     *
+     * Throws [IllegalStateException] when there is nothing to offer or to answer: on a closed connection, and while the peer's final answer
+     * is missing.
      */
-    public suspend fun setLocalDescription(
-        type: SdpType,
-        sdp: String,
-    )
+    public suspend fun setLocalDescription(): Description
+
+    /**
+     * Applies what the last [createOffer] or [createAnswer] wrote; the session or the ICE generation in it begins here. The text must not
+     * have been changed (RFC 9429 §5.4).
+     *
+     * Throws [IllegalStateException] on an illegal offer/answer transition and for any other text (W3C `InvalidStateError` and
+     * `InvalidModificationError`): signaling-API misuse, distinct from a transport [WebRtcException].
+     */
+    public suspend fun setLocalDescription(description: Description)
 
     /**
      * Apply a remote description. An offer is kept until the answer to it is applied; an answer, a provisional one too, starts the
      * session. An offer that meets our own unanswered one rolls ours back first (W3C "perfect negotiation": the impolite side simply does
-     * not apply it), which [diagnostics] reports. A rollback is the same as through [setLocalDescription].
+     * not apply it), which [diagnostics] reports.
+     *
+     * Throws [IllegalStateException] on an illegal offer/answer transition and [IllegalArgumentException] for a text that is not SDP or does
+     * not answer our offer. Then nothing has changed.
      */
-    public suspend fun setRemoteDescription(
-        type: SdpType,
-        sdp: String,
-    )
+    public suspend fun setRemoteDescription(description: Description)
+
+    /**
+     * Takes back exactly what the pending offer began, whichever side made it, and returns to stable (W3C: a description of type
+     * `rollback`). In have-local-offer and have-remote-offer only: after a provisional answer the session has begun.
+     */
+    public suspend fun rollback()
 
     /**
      * Add a trickled remote `candidate:` line (RFC 8838) belonging to the ICE generation named by

@@ -96,7 +96,7 @@ internal class TwoPeers(
 
 /** Makes an offer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): String {
-    val offer = createOffer()
+    val offer = createOffer().sdp
     setLocalDescription(SdpType.Offer, offer)
     to.setRemoteDescription(SdpType.Offer, offer)
     return offer
@@ -104,7 +104,7 @@ internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): Str
 
 /** Makes an answer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.answerTo(to: NativePeerConnection): String {
-    val answer = createAnswer()
+    val answer = createAnswer().sdp
     setLocalDescription(SdpType.Answer, answer)
     to.setRemoteDescription(SdpType.Answer, answer)
     return answer

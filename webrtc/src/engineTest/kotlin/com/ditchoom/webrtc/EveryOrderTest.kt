@@ -134,7 +134,7 @@ class EveryOrderTest {
             when (step.act) {
                 Act.WantRestart -> me.pc.restartIce()
                 Act.Offer -> {
-                    val offer = me.pc.createOffer()
+                    val offer = me.pc.createOffer().sdp
                     me.pc.setLocalDescription(SdpType.Offer, offer)
                     me.offer = offer
                     me.now(SignallingCall.SetLocalOffer)
@@ -157,7 +157,7 @@ class EveryOrderTest {
                     if (final) me.offer = null
                 }
                 Act.Rollback -> {
-                    me.pc.setLocalDescription(SdpType.Rollback, "")
+                    me.pc.rollback()
                     me.offer = null
                     me.now(SignallingCall.SetLocalRollback)
                 }
@@ -173,7 +173,7 @@ class EveryOrderTest {
             type: SdpType,
             call: SignallingCall,
         ) {
-            val sdp = pc.createAnswer()
+            val sdp = pc.createAnswer().sdp
             pc.setLocalDescription(type, sdp)
             answer = Answer(checkNotNull(taken), type, sdp)
             settled = true
@@ -192,8 +192,8 @@ class EveryOrderTest {
             for (call in SignallingCall.entries) {
                 when (BrowserSignallingRules.outcome(peer.state, call)) {
                     is SignallingOutcome.Accepted -> {
-                        if (call == SignallingCall.CreateOffer) peer.pc.createOffer()
-                        if (call == SignallingCall.CreateAnswer) peer.pc.createAnswer()
+                        if (call == SignallingCall.CreateOffer) peer.pc.createOffer().sdp
+                        if (call == SignallingCall.CreateAnswer) peer.pc.createAnswer().sdp
                     }
                     SignallingOutcome.InvalidState -> {
                         val error = assertFailsWith<JsepStateException>("$call in ${peer.state}") { peer.pc.make(call) }.error
@@ -212,16 +212,16 @@ class EveryOrderTest {
 
         private suspend fun NativePeerConnection.make(call: SignallingCall) {
             when (call) {
-                SignallingCall.CreateOffer -> createOffer()
-                SignallingCall.CreateAnswer -> createAnswer()
+                SignallingCall.CreateOffer -> createOffer().sdp
+                SignallingCall.CreateAnswer -> createAnswer().sdp
                 SignallingCall.SetLocalOffer -> setLocalDescription(SdpType.Offer, SOME_TEXT)
                 SignallingCall.SetLocalPrAnswer -> setLocalDescription(SdpType.PrAnswer, SOME_TEXT)
                 SignallingCall.SetLocalAnswer -> setLocalDescription(SdpType.Answer, SOME_TEXT)
-                SignallingCall.SetLocalRollback -> setLocalDescription(SdpType.Rollback, "")
+                SignallingCall.SetLocalRollback -> rollback()
                 SignallingCall.SetRemoteOffer -> setRemoteDescription(SdpType.Offer, SOME_TEXT)
                 SignallingCall.SetRemotePrAnswer -> setRemoteDescription(SdpType.PrAnswer, SOME_TEXT)
                 SignallingCall.SetRemoteAnswer -> setRemoteDescription(SdpType.Answer, SOME_TEXT)
-                SignallingCall.SetRemoteRollback -> setRemoteDescription(SdpType.Rollback, "")
+                SignallingCall.SetRemoteRollback -> rollback()
             }
         }
 

@@ -9,6 +9,7 @@ import com.ditchoom.webrtc.IceRestartPolicy
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.MdnsAdvertisePolicy
+import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionState
@@ -32,7 +33,6 @@ import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.DataChannelSection
 import com.ditchoom.webrtc.sdp.SdpParseResult
-import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SessionDescription
 import com.ditchoom.webrtc.sdp.dataChannelSection
 import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
@@ -383,9 +383,8 @@ private suspend fun runOfferer(
     val reflector = Reflector(bg)
     // The peer's `a=max-message-size` (RFC 8841 §6), read off its answer — s1 clamps its payload to it.
     val remoteMaxMessageSize = CompletableDeferred<PeerMessageLimit>()
-    val offer = pc.createOffer()
+    val offer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
-    pc.setLocalDescription(SdpType.Offer, offer)
 
     // One PUT socket, single-consumer: the offer first (round 0), then trickled candidates in order.
     val outbox = Channel<OutboundRecord>(Channel.UNLIMITED)
@@ -460,7 +459,7 @@ private suspend fun runOfferer(
                         INITIAL_ROUND -> initialAnswerCredentials.complete(credentialsOf(a.first()))
                         RESTART_ROUND -> restartAnswerCredentials.complete(credentialsOf(a.first()))
                     }
-                    pc.setRemoteDescription(SdpType.Answer, a.first())
+                    pc.setRemoteDescription(Description.Answer(a.first()))
                     // s8's restart round renames the peer's generation, so anything trickled in the window
                     // before this answer landed belongs to the new one — see [TrickleBuffer].
                     reattribute(pc, trickle.drain())
@@ -480,10 +479,9 @@ private suspend fun runOfferer(
                     // The role this peer has never played in the harness: answerer. JSEP allows it from
                     // `stable`, and a restart is a renegotiation of the existing session — so this is the
                     // same three calls the answerer makes, in the direction we have never made them.
-                    pc.setRemoteDescription(SdpType.Offer, o.first())
-                    val reanswer = pc.createAnswer()
+                    pc.setRemoteDescription(Description.Offer(o.first()))
+                    val reanswer = pc.setLocalDescription().sdp
                     forensics.recordSdp(Origin.Local, Sdp(reanswer))
-                    pc.setLocalDescription(SdpType.Answer, reanswer)
                     ourReanswerCredentials.complete(credentialsOf(reanswer))
                     outbox.trySend(OutboundRecord(Slot.PeerAnswer, RecordId(peerRounds), reanswer))
                     println("[harness] answered the peer's restart offer (round $peerRounds) — the peer restarted ICE")
@@ -523,9 +521,8 @@ private suspend fun runOfferer(
                 withTimeoutOrNull(CARRIER_SWITCH_WAIT) { carrierSwitched.await() } != null
 
             override suspend fun reoffer() {
-                val restartOffer = pc.createOffer()
+                val restartOffer = pc.setLocalDescription().sdp
                 forensics.recordSdp(Origin.Local, Sdp(restartOffer))
-                pc.setLocalDescription(SdpType.Offer, restartOffer)
                 outbox.trySend(OutboundRecord(Slot.Offer, RecordId(RESTART_ROUND), restartOffer))
             }
 
@@ -693,7 +690,7 @@ private suspend fun runAnswerer(
                 val a = sigIn.poll(Slot.PeerAnswer, RecordId(peerRounds))
                 if (a.isNotEmpty()) {
                     forensics.recordSdp(Origin.Remote, Sdp(a.first()))
-                    pc.setRemoteDescription(SdpType.Answer, a.first())
+                    pc.setRemoteDescription(Description.Answer(a.first()))
                     println("[harness] answerer: the peer answered our restart offer (round $peerRounds)")
                     // This answer names the peer's new generation, so its candidates read before it landed
                     // were attributed to the one it superseded — see [TrickleBuffer].
@@ -793,10 +790,9 @@ private suspend fun answerRound(
     offer: String,
 ) {
     forensics.recordSdp(Origin.Remote, Sdp(offer))
-    pc.setRemoteDescription(SdpType.Offer, offer)
-    val answer = pc.createAnswer()
+    pc.setRemoteDescription(Description.Offer(offer))
+    val answer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(answer))
-    pc.setLocalDescription(SdpType.Answer, answer)
     if (round != INITIAL_ROUND) println("[harness] answerer: re-answered round $round — the peer restarted ICE")
     outbox.trySend(OutboundRecord(Slot.Answer, RecordId(round), answer))
 }
@@ -816,9 +812,8 @@ private suspend fun originateRestart(
     round: Int,
 ) {
     pc.restartIce()
-    val offer = pc.createOffer()
+    val offer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
-    pc.setLocalDescription(SdpType.Offer, offer)
     outbox.trySend(OutboundRecord(Slot.PeerOffer, RecordId(round), offer))
     // The token every reflector family prints and `run-interop.sh` greps on the foreign-restart lanes: this
     // peer's OWN report that it restarted, the half of the proof only the restarting side can give.

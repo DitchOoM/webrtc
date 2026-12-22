@@ -138,10 +138,10 @@ class PeerConnectionMdnsPrivacyTest {
     ) {
         /** Run the offer/answer round — which is what starts gathering, and so what produces a candidate line. */
         suspend fun negotiate() {
-            val offer = alice.createOffer()
+            val offer = alice.createOffer().sdp
             alice.setLocalDescription(SdpType.Offer, offer)
             bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer()
+            val answer = bob.createAnswer().sdp
             bob.setLocalDescription(SdpType.Answer, answer)
             alice.setRemoteDescription(SdpType.Answer, answer)
         }

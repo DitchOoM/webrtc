@@ -34,7 +34,7 @@ class GatheringNothingTest {
         runTest {
             val app = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val pc = NativePeerConnection(app, testNet(), IceGatheringPolicy { error("no such interface") })
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
             assertIs<SessionDiagnostic.GatheringFailed>(pc.diagnostics.first())
@@ -48,7 +48,7 @@ class GatheringNothingTest {
             val net = testNet()
             net.refuses = { true }
             val pc = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", 4000))
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
         }
@@ -57,7 +57,7 @@ class GatheringNothingTest {
     fun anEmptyPlanFailsTheSession() =
         runTest {
             val pc = NativePeerConnection(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
         }
 
@@ -67,7 +67,7 @@ class GatheringNothingTest {
             val net = testNet()
             val two = IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.1", 4000), addressOf("10.0.0.1", 4001))) }
             val pc = NativePeerConnection(backgroundScope, net, two)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer())
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.localIceCandidates.first()
             net.takeDown(addressOf("10.0.0.1", 4000))
             testScheduler.runCurrent()
@@ -91,10 +91,10 @@ class GatheringNothingTest {
         offerer: NativePeerConnection,
         answerer: NativePeerConnection,
     ) {
-        val offer = offerer.createOffer()
+        val offer = offerer.createOffer().sdp
         offerer.setLocalDescription(SdpType.Offer, offer)
         answerer.setRemoteDescription(SdpType.Offer, offer)
-        val answer = answerer.createAnswer()
+        val answer = answerer.createAnswer().sdp
         answerer.setLocalDescription(SdpType.Answer, answer)
         offerer.setRemoteDescription(SdpType.Answer, answer)
     }

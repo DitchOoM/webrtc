@@ -96,23 +96,37 @@ private class WasmBrowserPeerConnection(
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> =
         WasmBrowserDataChannel(jsCreateDataChannel(pc, config.label.toJsString(), dataChannelInitJson(config).toJsString()))
 
-    override suspend fun createOffer(): String = jsCreateOffer(pc).await<JsString>().toString()
+    override suspend fun createOffer(): Description.Offer = Description.Offer(jsCreateOffer(pc).await<JsString>().toString())
 
-    override suspend fun createAnswer(): String = jsCreateAnswer(pc).await<JsString>().toString()
+    override suspend fun createAnswer(): Description.Answer = Description.Answer(jsCreateAnswer(pc).await<JsString>().toString())
 
-    override suspend fun setLocalDescription(
-        type: SdpType,
-        sdp: String,
-    ) {
-        // Rollback carries no SDP (mirrors the js actual); the bridge omits it when type == "rollback".
-        jsSetLocalDescription(pc, type.token.toJsString(), sdp.toJsString()).await<JsAny?>()
+    override suspend fun setLocalDescription(): Description {
+        jsSetLocalDescriptionByState(pc).await<JsAny?>()
+        val sdp = jsLocalDescriptionSdp(pc).toString()
+        return if (jsLocalDescriptionType(pc).toString() == SdpType.Offer.token) Description.Offer(sdp) else Description.Answer(sdp)
     }
 
-    override suspend fun setRemoteDescription(
-        type: SdpType,
-        sdp: String,
-    ) {
-        jsSetRemoteDescription(pc, type.token.toJsString(), sdp.toJsString()).await<JsAny?>()
+    override suspend fun setLocalDescription(description: Description) {
+        jsSetLocalDescription(
+            pc,
+            description.type.sdpType.token
+                .toJsString(),
+            description.sdp.toJsString(),
+        ).await<JsAny?>()
+    }
+
+    override suspend fun setRemoteDescription(description: Description) {
+        jsSetRemoteDescription(
+            pc,
+            description.type.sdpType.token
+                .toJsString(),
+            description.sdp.toJsString(),
+        ).await<JsAny?>()
+    }
+
+    override suspend fun rollback() {
+        // The bridge leaves the text out for this type.
+        jsSetLocalDescription(pc, SdpType.Rollback.token.toJsString(), "".toJsString()).await<JsAny?>()
     }
 
     override suspend fun addIceCandidate(
@@ -354,6 +368,15 @@ private external fun jsCreateOffer(pc: JsRtcPeerConnection): Promise<JsString>
 
 @JsFun("(pc) => pc.createAnswer().then((a) => a.sdp)")
 private external fun jsCreateAnswer(pc: JsRtcPeerConnection): Promise<JsString>
+
+@JsFun("(pc) => pc.setLocalDescription()")
+private external fun jsSetLocalDescriptionByState(pc: JsRtcPeerConnection): Promise<JsAny?>
+
+@JsFun("(pc) => pc.localDescription.type")
+private external fun jsLocalDescriptionType(pc: JsRtcPeerConnection): JsString
+
+@JsFun("(pc) => pc.localDescription.sdp")
+private external fun jsLocalDescriptionSdp(pc: JsRtcPeerConnection): JsString
 
 @JsFun("(pc, type, sdp) => pc.setLocalDescription(type === 'rollback' ? { type } : { type, sdp })")
 private external fun jsSetLocalDescription(

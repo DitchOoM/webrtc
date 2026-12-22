@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -108,6 +109,57 @@ class DtlsRecordSeamOwnershipTest {
         wire.assertPoolDrained("the $version wire")
     }
 
+    @Test
+    fun dtls13_records_that_do_not_decrypt_are_dropped_with_every_chunk() = undecryptableRecordsDrain(enableDtls13 = true)
+
+    @Test
+    fun dtls12_records_that_do_not_decrypt_are_dropped_with_every_chunk() = undecryptableRecordsDrain(enableDtls13 = false)
+
+    /** Datagrams of several records each, for every epoch and content type there are keys for, to both ends; the session goes on after them. */
+    private fun undecryptableRecordsDrain(enableDtls13: Boolean) {
+        if (!engineCryptoAvailable()) return
+        val version = if (enableDtls13) "DTLS 1.3" else "DTLS 1.2"
+        val clientRecords = LeakTrackingFactory()
+        val serverRecords = LeakTrackingFactory()
+        val wire = LeakTrackingFactory()
+        val client = DtlsEngine(config(clientRecords, enableDtls13))
+        val server = DtlsEngine(config(serverRecords, enableDtls13))
+        val net = Wire(wire)
+        try {
+            val (c, s) = net.handshake(client, server)
+            assertIs<DtlsState.Established>(c, version)
+            assertIs<DtlsState.Established>(s, version)
+            for ((engine, records) in listOf(client to clientRecords, server to serverRecords)) {
+                val allocated = records.allocations
+                val held = records.outstandingChunks
+                val headers =
+                    if (enableDtls13) {
+                        listOf("2e", "2f").map { it + "0000" }
+                    } else {
+                        listOf("15", "16", "17").map { it + "fefd" + "0001" + "0000000000ff" }
+                    }
+                repeat(3) {
+                    val datagram = headers.joinToString("") { h -> (h + "0040" + "5a".repeat(64)).repeat(4) }
+                    val step = net.arrives(at = engine, hex = datagram)
+                    assertIs<DtlsState.Established>(step.state, version)
+                    assertEquals(0, step.applicationData.size, version)
+                }
+                assertTrue(records.allocations - allocated >= 3 * 4, "$version: the records were tried")
+                assertEquals(held, records.outstandingChunks, "$version: and cost nothing")
+            }
+            assertEquals("deadbeef", net.exchange(from = client, to = server, hex = "deadbeef"))
+            assertEquals("0123", net.exchange(from = server, to = client, hex = "0123"))
+        } finally {
+            client.close()
+            server.close()
+        }
+        for (records in listOf(clientRecords, serverRecords)) {
+            records.assertNoLeaks(version)
+            records.assertPoolDrained(version)
+        }
+        wire.assertPoolDrained("the $version wire")
+    }
+
     private fun config(
         factory: LeakTrackingFactory,
         enableDtls13: Boolean,
@@ -150,6 +202,19 @@ class DtlsRecordSeamOwnershipTest {
                 }
             }
             return cState to sState
+        }
+
+        /** One datagram that nobody here has sealed. */
+        fun arrives(
+            at: DtlsEngine,
+            hex: String,
+        ): DtlsStep {
+            val datagram = bytes(hex)
+            return try {
+                at.onDatagram(datagram, now)
+            } finally {
+                datagram.freeIfNeeded()
+            }
         }
 
         /** Seals [hex] at [from], delivers every record to [to], and returns what [to] decrypted. */

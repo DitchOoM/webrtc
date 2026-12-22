@@ -83,6 +83,21 @@ public sealed interface JsepOutput {
     ) : JsepOutput
 }
 
+/** What [JsepSession.check] says. */
+public sealed interface JsepCheck {
+    public data object Legal : JsepCheck
+
+    public class Refused(
+        public val error: JsepError,
+    ) : JsepCheck {
+        override fun equals(other: Any?): Boolean = other is Refused && other.error == error
+
+        override fun hashCode(): Int = error.hashCode()
+
+        override fun toString(): String = "Refused(error=$error)"
+    }
+}
+
 /** Why a JSEP event was rejected — a sealed, exhaustive vocabulary (DESIGN_PRINCIPLES §6). */
 public sealed interface JsepError {
     /** The (endpoint, type) is not a legal edge out of [from] in the offer/answer table (RFC 8829 §3.5.1). */
@@ -167,6 +182,19 @@ public class JsepSession internal constructor(
             JsepEvent.Close -> close()
         }
 
+    /** Whether a description of this [type] can be applied now, from its type alone, before anybody looks into it (RFC 9429 §5.5 and §5.6). */
+    public fun check(
+        endpoint: DescriptionEndpoint,
+        type: SdpType,
+    ): JsepCheck {
+        val from = signalingState
+        return when {
+            from is SignalingState.Closed -> JsepCheck.Refused(JsepError.SessionClosed)
+            transitionTo(from, endpoint, type) == null -> JsepCheck.Refused(JsepError.InvalidTransition(from, endpoint, type))
+            else -> JsepCheck.Legal
+        }
+    }
+
     private fun applyDescription(
         endpoint: DescriptionEndpoint,
         type: AppliedSdpType,
@@ -210,12 +238,9 @@ public class JsepSession internal constructor(
         type: SdpType,
         accepted: (SignalingState) -> List<JsepOutput>,
     ): List<JsepOutput> {
-        val from = signalingState
-        if (from is SignalingState.Closed) return listOf(JsepOutput.Rejected(JsepError.SessionClosed))
-        val to =
-            transitionTo(from, endpoint, type)
-                ?: return listOf(JsepOutput.Rejected(JsepError.InvalidTransition(from, endpoint, type)))
-        return accepted(to)
+        val refused = check(endpoint, type) as? JsepCheck.Refused
+        if (refused != null) return listOf(JsepOutput.Rejected(refused.error))
+        return accepted(checkNotNull(transitionTo(signalingState, endpoint, type)))
     }
 
     /** Publish an accepted event: move to [to], re-baseline on stable, and emit what actually changed. */

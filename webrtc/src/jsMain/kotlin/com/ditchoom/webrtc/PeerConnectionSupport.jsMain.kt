@@ -87,13 +87,16 @@ private fun newRtcPeerConnection(iceServers: List<IceServer>): dynamic {
     return js("new RTCPeerConnection(config)")
 }
 
-private fun sessionDescription(
-    type: SdpType,
-    sdp: String,
-): dynamic {
+private fun sessionDescription(description: Description): dynamic {
     val d: dynamic = js("({})")
-    d.type = type.token
-    if (type != SdpType.Rollback) d.sdp = sdp
+    d.type = description.type.sdpType.token
+    d.sdp = description.sdp
+    return d
+}
+
+private fun rollbackDescription(): dynamic {
+    val d: dynamic = js("({})")
+    d.type = SdpType.Rollback.token
     return d
 }
 
@@ -194,34 +197,43 @@ private class BrowserPeerConnection(
     override suspend fun createDataChannel(config: DataChannelConfig): Connection<DataChannelPayload> =
         BrowserDataChannel(pc.createDataChannel(config.label, dataChannelInit(config)))
 
-    override suspend fun createOffer(): String =
-        pc
-            .createOffer()
-            .unsafeCast<Promise<dynamic>>()
-            .await()
-            .sdp
-            .unsafeCast<String>()
+    override suspend fun createOffer(): Description.Offer =
+        Description.Offer(
+            pc
+                .createOffer()
+                .unsafeCast<Promise<dynamic>>()
+                .await()
+                .sdp
+                .unsafeCast<String>(),
+        )
 
-    override suspend fun createAnswer(): String =
-        pc
-            .createAnswer()
-            .unsafeCast<Promise<dynamic>>()
-            .await()
-            .sdp
-            .unsafeCast<String>()
+    override suspend fun createAnswer(): Description.Answer =
+        Description.Answer(
+            pc
+                .createAnswer()
+                .unsafeCast<Promise<dynamic>>()
+                .await()
+                .sdp
+                .unsafeCast<String>(),
+        )
 
-    override suspend fun setLocalDescription(
-        type: SdpType,
-        sdp: String,
-    ) {
-        pc.setLocalDescription(sessionDescription(type, sdp)).unsafeCast<Promise<dynamic>>().await()
+    override suspend fun setLocalDescription(): Description {
+        pc.setLocalDescription().unsafeCast<Promise<dynamic>>().await()
+        val applied = pc.localDescription
+        val sdp = applied.sdp.unsafeCast<String>()
+        return if (applied.type.unsafeCast<String>() == SdpType.Offer.token) Description.Offer(sdp) else Description.Answer(sdp)
     }
 
-    override suspend fun setRemoteDescription(
-        type: SdpType,
-        sdp: String,
-    ) {
-        pc.setRemoteDescription(sessionDescription(type, sdp)).unsafeCast<Promise<dynamic>>().await()
+    override suspend fun setLocalDescription(description: Description) {
+        pc.setLocalDescription(sessionDescription(description)).unsafeCast<Promise<dynamic>>().await()
+    }
+
+    override suspend fun setRemoteDescription(description: Description) {
+        pc.setRemoteDescription(sessionDescription(description)).unsafeCast<Promise<dynamic>>().await()
+    }
+
+    override suspend fun rollback() {
+        pc.setLocalDescription(rollbackDescription()).unsafeCast<Promise<dynamic>>().await()
     }
 
     override suspend fun addIceCandidate(

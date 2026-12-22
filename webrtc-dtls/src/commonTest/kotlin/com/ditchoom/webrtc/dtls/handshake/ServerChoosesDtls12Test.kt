@@ -166,6 +166,29 @@ class ServerChoosesDtls12Test {
         }
     }
 
+    /** RFC 7627 sections 5.2 and 5.3. The other derivation is not in the code, so there is nothing to go on with. */
+    @Test
+    fun aPeerWithoutTheExtendedMasterSecretIsRefusedInBothRoles() {
+        if (!engineCryptoAvailable()) return
+        for (dtls13 in listOf(true, false)) {
+            val client = client(dtls13)
+            client.start(DtlsRole.Client, now)
+            val server = ScriptedPeer12(DtlsRole.Server, identity)
+            val rest = listOf(server.serverHello(extendedMasterSecret = false), server.certificate(), server.serverKeyExchange())
+            for (record in rest) assertEquals(emptyList(), client.onDatagram(record, now).records)
+            assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
+            client.close()
+
+            for (named in listOf(false, true)) {
+                val answering = client(dtls13)
+                answering.start(DtlsRole.Server, now)
+                val hello = ScriptedPeer12(DtlsRole.Client, identity).clientHello(extendedMasterSecret = named)
+                assertEquals(named, answering.onDatagram(hello, now).records.isNotEmpty())
+                answering.close()
+            }
+        }
+    }
+
     /** Clear text is anybody's. What the same request says again gets nothing, and different ones are paid for. */
     @Test
     fun aFloodOfRequestsGetsAHandfulOfHellos() {

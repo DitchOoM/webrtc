@@ -149,9 +149,8 @@ internal class Settled12(
 /** What the two hellos settled. [peerRandom] is this value's own copy. */
 internal class Hellos(
     val peerRandom: ReadBuffer,
-    val masterSecret: MasterSecretKind,
 ) {
-    fun fork(factory: BufferFactory) = Hellos(copyOf(peerRandom, factory), masterSecret)
+    fun fork(factory: BufferFactory) = Hellos(copyOf(peerRandom, factory))
 
     fun release() = peerRandom.freeIfNeeded()
 }
@@ -170,9 +169,6 @@ internal class ServerExchange(
         hellos.release()
     }
 }
-
-/** How the master secret is derived: with the RFC 7627 session hash when both hellos carry the extension. */
-internal enum class MasterSecretKind { Extended, Classic }
 
 /** The master secret and the record keys derived from it (epoch 1). */
 internal class SessionKeys(

@@ -383,7 +383,7 @@ internal class ScriptedPeer12(
     }
 
     fun derive() {
-        master = schedule.masterSecret(ecdhe.premasterSecret(peerPoint), clientRandom, serverRandom, transcript.currentSha256())
+        master = schedule.masterSecret(ecdhe.premasterSecret(peerPoint), transcript.currentSha256())
         protection = protectionFrom(master)
     }
 
@@ -417,7 +417,10 @@ internal class ScriptedPeer12(
         serverRandom = bytes(*IntArray(24) { it }, 0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
     }
 
-    fun serverHello(vararg more: Extension): ReadBuffer =
+    fun serverHello(
+        vararg more: Extension,
+        extendedMasterSecret: Boolean = true,
+    ): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
             body {
@@ -426,7 +429,7 @@ internal class ScriptedPeer12(
                     serverRandom,
                     bytes(),
                     CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256,
-                    listOf(emsExtension) + more,
+                    (if (extendedMasterSecret) listOf(emsExtension) else emptyList()) + more,
                 ).bodyInto(it)
             },
         )

@@ -830,14 +830,15 @@ internal class Dtls12Handshake(
             }
             if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unusable()
             if (sh.extensions.any { it.type !in offered }) return unusable() // RFC 5246 section 7.4.1.4
-            at.take(said, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory), masterSecretKind(sh.extensions))))
+            if (!sh.extensions.nameExtendedMasterSecret()) return unusable()
+            at.take(said, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory))))
         } finally {
             sh.releaseViews()
         }
     }
 
-    private fun masterSecretKind(peerExtensions: List<Extension>): MasterSecretKind =
-        if (peerExtensions.any { it.type == ExtensionType.ExtendedMasterSecret }) MasterSecretKind.Extended else MasterSecretKind.Classic
+    /** RFC 7627 sections 5.2 and 5.3: without it the master secret is not bound to this handshake, and there is none. */
+    private fun List<Extension>.nameExtendedMasterSecret(): Boolean = any { it.type == ExtensionType.ExtendedMasterSecret }
 
     /** The signature over the key exchange is what proves the server's certificate in DTLS 1.2 (RFC 8422 §5.4). */
     private fun onServerKeyExchange(
@@ -952,8 +953,9 @@ internal class Dtls12Handshake(
         val ch = ClientHello.parse(said.message.body) ?: return misfit()
         return try {
             if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unusable()
+            if (!ch.extensions.nameExtendedMasterSecret()) return unusable()
             if (!trials.takeOperations(2)) return Reaction.OutOfWork // a pair, sign
-            val hellos = Hellos(copyOf(ch.random, factory), masterSecretKind(ch.extensions))
+            val hellos = Hellos(copyOf(ch.random, factory))
             val conversation = at.conversation.fork().also { it.heard(said.message) }
             val flight = serverHelloFlight(conversation, ch, hellos, out, now)
             Reaction.Taken(
@@ -1022,8 +1024,7 @@ internal class Dtls12Handshake(
         now: Instant,
     ): Flight12 {
         val flight = mutableListOf<FlightItem12>()
-        val extensions = mutableListOf<Extension>()
-        if (hellos.masterSecret == MasterSecretKind.Extended) extensions += Extension(ExtensionType.ExtendedMasterSecret, empty())
+        val extensions = mutableListOf(Extension(ExtensionType.ExtendedMasterSecret, empty()))
         // Echo an empty renegotiation_info when the client indicated RFC 5746 support (initial handshake:
         // renegotiated_connection is zero-length). Required by OpenSSL; browsers/BoringSSL send it too.
         val securesRenegotiation =
@@ -1101,18 +1102,14 @@ internal class Dtls12Handshake(
     ): SessionKeys {
         val clientRandom = clientRandom(hellos)
         val serverRandom = serverRandom(hellos)
-        val sessionHash =
-            when (hellos.masterSecret) {
-                MasterSecretKind.Extended -> conversation.transcript.currentSha256()
-                MasterSecretKind.Classic -> null
-            }
+        val sessionHash = conversation.transcript.currentSha256()
         val master =
             try {
-                keySchedule.masterSecret(premaster, clientRandom, serverRandom, sessionHash)
+                keySchedule.masterSecret(premaster, sessionHash)
             } finally {
                 premaster.freeNativeMemory()
                 // The session hash is a one-shot input to the extended-master-secret PRF (RFC 7627).
-                sessionHash?.freeIfNeeded()
+                sessionHash.freeIfNeeded()
             }
         val keyBlock = keySchedule.keyBlock(master, serverRandom, clientRandom, Dtls12RecordProtection.KEY_BLOCK_BYTES)
         // `fromKeyBlock` copies out of the block, so it is spent as soon as it has been split.

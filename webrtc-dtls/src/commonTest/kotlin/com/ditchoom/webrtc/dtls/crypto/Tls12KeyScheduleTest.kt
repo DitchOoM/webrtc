@@ -38,7 +38,7 @@ class Tls12KeyScheduleTest {
         val pms = hex("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
         val cr = hex("01".repeat(32))
         val sr = hex("02".repeat(32))
-        val ms = schedule.masterSecret(pms, cr, sr, sessionHash = null)
+        val ms = schedule.masterSecret(pms, sessionHash = hex("03".repeat(32)))
         assertEquals(48, ms.remaining())
         // AES-128-GCM key block: 2×16 keys + 2×4 IVs = 40 bytes.
         val kb = schedule.keyBlock(ms, sr, cr, 40)

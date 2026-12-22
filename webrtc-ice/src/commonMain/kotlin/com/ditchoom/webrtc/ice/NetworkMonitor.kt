@@ -1,0 +1,102 @@
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlin.jvm.JvmInline
+
+/** A network interface's identity, never a bare `String`. */
+@JvmInline
+public value class NetworkId(
+    public val value: String,
+)
+
+/** An address of a local interface; its port says nothing. */
+public data class LocalInterface(
+    public val networkId: NetworkId,
+    public val address: TransportAddress,
+)
+
+/**
+ * Which addresses this host has, and when that changes. A change is a **hint**: it brings a consent check forward and may lead the
+ * application to restart ICE. It never closes an end or ends a connection; only an unanswered consent check does (RFC 7675).
+ */
+public interface NetworkMonitor {
+    /** The interfaces there are now. */
+    public fun interfaces(): List<LocalInterface>
+
+    /** Emits the new set whenever it changes. */
+    public val changes: Flow<List<LocalInterface>>
+
+    /** Emits when a reading failed. [changes] says nothing then: a failed reading is not an empty one. */
+    public val probeFailures: Flow<InterfaceEnumerationFailure> get() = emptyFlow()
+}
+
+/**
+ * Whether the pair that carries data stands on one of [interfaces]. True without a pair and while a restart is in flight: neither
+ * has a live path to lose. Compares addresses without their ports, and by the local socket ([localSocket]), which for a relay is
+ * the end that faces its server.
+ */
+public fun IcePath.ridesOneOf(interfaces: List<LocalInterface>): Boolean =
+    when (this) {
+        IcePath.Unnominated, is IcePath.Restarting -> true
+        is IcePath.Nominated -> interfaces.any { it.address.ip == pair.local.localSocket.ip }
+    }
+
+/**
+ * One reading of the OS interface table — **sealed**, because "I could not read it" is a distinct
+ * outcome from "I read it and it is empty", and collapsing the two is not a cosmetic mistake here: an
+ * empty interface set is precisely the input [ridesOneOf] reads as *"the interface
+ * carrying our selected pair is gone"*, so a failed probe reported as an empty list would restart ICE on
+ * a perfectly healthy session, every time the platform signalled.
+ */
+public sealed interface InterfaceSnapshot {
+    /** The OS interface table, as read. May legitimately be empty (a host with every interface down). */
+    public data class Enumerated(
+        public val interfaces: List<LocalInterface>,
+    ) : InterfaceSnapshot
+
+    /** The table could not be read — see the exhaustive [reason]. Never an empty [Enumerated]. */
+    public data class Unavailable(
+        public val reason: InterfaceEnumerationFailure,
+    ) : InterfaceSnapshot
+}
+
+/**
+ * Why an interface enumeration produced nothing — a typed reason, exhaustively matchable. The
+ * discriminant is the type; the strings inside are diagnostics only (standing directive 3).
+ */
+public sealed interface InterfaceEnumerationFailure {
+    /**
+     * This platform exposes **no** interface table at all, and never will: a browser page cannot see the
+     * machine's NICs, by design. Distinct from [EnumerationFailed], which is a transient failure of an API
+     * that does exist — a caller can meaningfully retry that one, and can only give up on this one.
+     */
+    public data object NoPlatformApi : InterfaceEnumerationFailure
+
+    /**
+     * The platform has an enumeration API and this call failed (a `getifaddrs` errno, a JVM
+     * `SocketException`). [diagnostic] is prose for a log, never a discriminant — branch on the type.
+     */
+    public data class EnumerationFailed(
+        public val diagnostic: String,
+    ) : InterfaceEnumerationFailure
+}
+
+/**
+ * Read the OS interface table **once**, synchronously — the *enumeration* half of a production
+ * [NetworkMonitor].
+ *
+ * This is deliberately **not** delegated to `com.ditchoom:network-monitor`, and the reason is structural
+ * rather than a preference: socket's `NetworkMonitor` answers *"is the network up, and what link am I
+ * on"* — one sealed `NetworkState` on the link -> route -> internet ladder, carrying a `NetworkId` of
+ * `Link(kind, handle)` / `KindOnly` / `Unidentified`, whose per-link discriminator is documented as a
+ * numeric OS handle, "never an interface-name string". It carries **no addresses at all**. But [ridesOneOf] compares the selected pair's
+ * local **IP** against the interface set, so ICE needs an address list socket structurally cannot
+ * provide. Socket supplies the *trigger* ([InterfaceChangeTrigger.Signalled]); this supplies the
+ * addresses. The two halves are why this file exists alongside the dependency rather than instead of it.
+ */
+public fun interface InterfaceEnumerator {
+    /** Read the interface table now. Must not throw: a failure is an [InterfaceSnapshot.Unavailable]. */
+    public fun enumerate(): InterfaceSnapshot
+}

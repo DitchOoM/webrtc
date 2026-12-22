@@ -3,9 +3,14 @@ package com.ditchoom.datagramsim
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.LinkClosed
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.RecordOutcome
+import com.ditchoom.io.datagram.SendRecords
+import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
@@ -14,6 +19,7 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.driveDatagrams
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +35,7 @@ import kotlin.time.Duration.Companion.nanoseconds
  * waits by suspending on it, so a session's whole life runs in virtual time.
  */
 class VirtualIceNetwork(
-    factory: BufferFactory,
+    private val factory: BufferFactory,
     latencyNanos: Long = 0,
     private val clockNanos: () -> Long,
 ) : IceNetwork {
@@ -70,9 +76,20 @@ class VirtualIceNetwork(
         for (loop in loops) loop.wake()
     }
 
-    override fun enter(): LoopNetwork = Loop().also { loops += it }
+    override fun enter(): LoopNetwork = Loop(NoHost).also { loops += it }
 
-    private inner class Loop : LoopNetwork {
+    /** This network as a host with the address [ip] sees it: only such a host can join a group. */
+    fun hostAt(ip: IpAddress): IceNetwork =
+        object : IceNetwork {
+            override fun enter(): LoopNetwork = Loop(ip).also { loops += it }
+        }
+
+    /** Decides which hosts cannot join a group. */
+    var refusesGroups: (IpAddress) -> Boolean = { false }
+
+    private inner class Loop(
+        private val ip: IpAddress,
+    ) : LoopNetwork {
         private val news = Channel<Unit>(Channel.CONFLATED)
 
         override fun now(): Nanos {
@@ -91,6 +108,19 @@ class VirtualIceNetwork(
             open[local] = link
             everOpened += local
             return EndOpened.Opened(local, link)
+        }
+
+        override fun openGroup(
+            group: IpAddress,
+            port: UShort,
+        ): EndOpened {
+            if (ip == NoHost || refusesGroups(ip) || ip.family != group.family) return EndOpened.Refused(DatagramRefusal.Unsupported)
+            val opened = open(TransportAddress(ip, port))
+            if (opened !is EndOpened.Opened) return opened
+            val at = TransportAddress(group, port).toPeerKey()
+            val members = groups.getOrPut(at) { LinkedHashSet() }
+            members += opened.local.toPeerKey()
+            return EndOpened.Opened(opened.local, GroupLink(at, opened.local.toPeerKey(), opened.link))
         }
 
         override suspend fun park(until: DatagramWake) {
@@ -121,6 +151,45 @@ class VirtualIceNetwork(
         override fun close() {
             loops -= this
         }
+    }
+
+    private val groups = HashMap<PeerKey, MutableSet<PeerKey>>()
+
+    /** Sends a datagram for [group] to every other member, as a network segment does; everything else as it is. */
+    private inner class GroupLink(
+        private val group: PeerKey,
+        private val local: PeerKey,
+        private val inner: DatagramLink,
+    ) : DatagramLink by inner {
+        private val copies = DatagramOutbox(inner, factory, 64, 1500)
+
+        override fun send(records: SendRecords): SendResult {
+            for (i in 0 until records.count) {
+                val to = records.target(i)
+                val memory = records.memory
+                memory.setLimit(memory.capacity)
+                memory.position(records.offset(i))
+                memory.setLimit(records.offset(i) + records.length(i))
+                val targets = if (to == group) groups.getValue(group).filter { it != local } else listOf(to)
+                for (target in targets) {
+                    memory.position(records.offset(i))
+                    copies.put(target, local, memory)
+                }
+                memory.setLimit(memory.capacity)
+                records.settle(i, RecordOutcome.Sent)
+            }
+            if (copies.count > 0) copies.consume((inner.send(copies) as SendResult.Took).count)
+            return SendResult.Took(records.count)
+        }
+
+        override fun close(): LinkClosed {
+            groups.getValue(group) -= local
+            return inner.close()
+        }
+    }
+
+    private companion object {
+        val NoHost: IpAddress = IpAddress.V4(0u)
     }
 
     private inner class OpenLink(

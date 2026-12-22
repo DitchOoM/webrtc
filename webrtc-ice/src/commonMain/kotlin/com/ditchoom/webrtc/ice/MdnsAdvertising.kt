@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.jvm.JvmInline
 import kotlin.random.Random
 
@@ -126,3 +127,48 @@ public sealed interface MdnsDeclineReason {
     /** The responder holds no socket for this address's family (e.g. a v4-only lane asked to name a v6). */
     public data object UnsupportedFamily : MdnsDeclineReason
 }
+
+/**
+ * The mDNS resolution seam (RFC 8838 privacy candidates). A browser peer advertises an `<uuid>.local` host candidate to hide its private
+ * IP; before we can send checks to it we must resolve it to an address. Injected — a deterministic stub
+ * in tests, a real multicast resolver in production — never a hardwired `224.0.0.251` socket in a core.
+ */
+public fun interface MdnsResolver {
+    /** Resolve an `<uuid>.local` name to a [MdnsResolution]. */
+    public suspend fun resolve(hostname: String): MdnsResolution
+}
+
+/**
+ * The outcome of an mDNS resolution — a sealed result, never a nullable address, so "resolved" always
+ * carries the address it found and a future state (e.g. "resolving") is a new case, not an overloaded
+ * `null`. A caller `when`s over it exhaustively.
+ */
+public sealed interface MdnsResolution {
+    /** The `.local` name resolved to [address]. */
+    public data class Resolved(
+        public val address: IpAddress,
+    ) : MdnsResolution
+
+    /** The name could not be resolved (no responder, or not a resolvable `.local` name). */
+    public data object Unresolved : MdnsResolution
+}
+
+/**
+ * Resolve a parsed [CandidateParse.MdnsHost] to a concrete host [IceCandidate] via this resolver, or null
+ * if the `<uuid>.local` name has no responder ([MdnsResolution.Unresolved]) — an unresolvable privacy
+ * candidate is simply dropped, never checked. mDNS resolves a **name to an address** (RFC 6762); the
+ * candidate's own [port][CandidateParse.MdnsHost.port] and browser-supplied foundation/priority ride the
+ * line unobfuscated, so the resolved IP is combined with them.
+ */
+public suspend fun MdnsResolver.resolveHostCandidate(mdns: CandidateParse.MdnsHost): IceCandidate? =
+    when (val resolution = resolve(mdns.hostname)) {
+        is MdnsResolution.Resolved ->
+            IceCandidate.Host(
+                address = TransportAddress(resolution.address, mdns.port.toUShort()),
+                component = mdns.component,
+                transport = IceTransport.Udp,
+                foundation = mdns.foundation,
+                priority = mdns.priority,
+            )
+        MdnsResolution.Unresolved -> null
+    }

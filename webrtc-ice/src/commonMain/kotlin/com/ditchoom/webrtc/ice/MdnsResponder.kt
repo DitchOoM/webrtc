@@ -1,16 +1,9 @@
-@file:OptIn(ExperimentalDatagramApi::class)
-
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.AddressedDatagramChannel
-import com.ditchoom.buffer.flow.AddressedDatagramSink
-import com.ditchoom.buffer.flow.Datagram
-import com.ditchoom.buffer.flow.DatagramReadResult
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
 import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.TransportAddress
 
 /** The mDNS UDP port (RFC 6762 §5) — the single source of the number for both halves of the protocol. */
 public const val MDNS_UDP_PORT: Int = 5353
@@ -21,7 +14,7 @@ private const val TYPE_ANY: Int = 255
 /**
  * The **mDNS responder** (RFC 6762 §6) for the `<uuid>.local` names this session advertises — sans-io, pure,
  * `commonMain`, so it is exercised deterministically on every target under `runTest` while the multicast
- * socket that carries its bytes is a platform actual ([MulticastMdnsEndpoint]). Bytes and a source address
+ * socket that carries its bytes is a platform actual ([LoopNetwork.openGroup]). Bytes and a source address
  * in, an exhaustive [MdnsResponse] out; the caller does the sending.
  *
  * It is **deliberately not a general-purpose responder**. It answers A / AAAA questions for the names we
@@ -139,7 +132,7 @@ public class MdnsResponder(
      */
     public fun respond(
         payload: ReadBuffer,
-        from: SocketAddress,
+        from: TransportAddress,
     ): MdnsResponse {
         val query =
             when (val decoded = MdnsMessage.decodeQuery(payload)) {
@@ -171,7 +164,7 @@ public class MdnsResponder(
         // answers — an empty question list was rejected above. The elvis is a total function, not a guess.
         if (answers.isEmpty()) return MdnsResponse.Silent(refusal ?: MdnsSilenceReason.NoQuestions)
 
-        val legacy = from.port != MDNS_UDP_PORT
+        val legacy = from.port.toInt() != MDNS_UDP_PORT
         val shape = if (legacy) MdnsMessage.ResponseShape.Legacy(query) else MdnsMessage.ResponseShape.Shared
         val destination = if (legacy) MdnsDestination.Unicast(from) else MdnsDestination.Multicast
         return MdnsResponse.Answer(
@@ -206,7 +199,7 @@ public sealed interface MdnsResponse {
 public sealed interface MdnsDestination {
     /** Straight back to a one-shot legacy querier's ephemeral port. */
     public data class Unicast(
-        public val to: SocketAddress,
+        public val to: TransportAddress,
     ) : MdnsDestination
 
     /** The link-local mDNS group, where every resolver on the link can cache it. */
@@ -239,80 +232,6 @@ public sealed interface MdnsSilenceReason {
     public data class UnsupportedType(
         public val qType: Int,
     ) : MdnsSilenceReason
-}
-
-/**
- * Answer one received [datagram] on [channel] — the composable unit of the responder's I/O, so a driver
- * that owns a *shared* socket (queries in, its own resolutions' responses in) can dispatch to it without
- * giving up its own receive loop. [group] is where a [MdnsDestination.Multicast] response is sent.
- *
- * Returns what was decided, including the silences, so the caller can observe a refusal rather than infer
- * one from the absence of a packet.
- *
- * **The returned [MdnsResponse.Answer] still owns its payload.** This sends it and stops there, because a
- * send does not consume the buffer and the caller asked to see what was decided — releasing it here would
- * hand back a view of memory the allocator has taken. So the caller releases it once it has finished
- * observing; [MdnsEndpoint] does exactly that, immediately after its `onResponse`. A [MdnsResponse.Silent]
- * owns nothing: the responder allocates only when it has something to say.
- */
-public suspend fun MdnsResponder.serveOne(
-    channel: AddressedDatagramSink,
-    datagram: Datagram,
-    group: SocketAddress,
-): MdnsResponse {
-    val response = respond(datagram.payload, datagram.peer)
-    when (response) {
-        is MdnsResponse.Silent -> Unit
-        is MdnsResponse.Answer ->
-            channel.send(
-                response.payload,
-                to =
-                    when (val destination = response.destination) {
-                        is MdnsDestination.Unicast -> destination.to
-                        MdnsDestination.Multicast -> group
-                    },
-            )
-    }
-    return response
-}
-
-/**
- * Serve mDNS queries arriving on [channel] until it closes — the whole responder driver, in `commonMain`
- * over the buffer-flow seam, so the identical loop runs over a real multicast socket in production and over
- * the in-memory vnet under `runTest` on every target. [group] is the multicast destination for a shared
- * response; [onResponse] observes every decision, answers and silences alike.
- *
- * **This loop is the last reader of both buffers**, which is what makes it a driver rather than a helper:
- * the received datagram it consumes, and the answer [serveOne] handed back for observation. An
- * [onResponse] that wants to keep an answer's bytes past its own return has to copy them.
- */
-public suspend fun MdnsResponder.serve(
-    channel: AddressedDatagramChannel,
-    group: SocketAddress,
-    onResponse: (MdnsResponse) -> Unit = {},
-) {
-    while (true) {
-        val datagram =
-            when (val result = channel.receiveOrClosed()) {
-                is DatagramReadResult.Received -> result.datagram
-                is DatagramReadResult.Closed -> return
-            }
-        try {
-            val response = serveOne(channel, datagram, group)
-            onResponse(response)
-            // After the observer, not before: [serveOne] hands the answer's payload back so a caller can
-            // look at what it just sent, and this loop is that caller. Nothing refers to it once
-            // [onResponse] returns — an observer that wants to keep the bytes has to copy them.
-            // [MdnsEndpoint]'s own dispatch loop carries the identical pair; this is the standalone driver.
-            if (response is MdnsResponse.Answer) response.payload.releaseAfterSend()
-        } finally {
-            // This loop consumes the received datagram rather than transferring it — `respond` reads it
-            // and builds any answer from its own factory — so it owes the release (see `releaseReceived`).
-            // The ANSWER's payload is a different buffer with a different owner: `serveOne` documents that
-            // the caller releases it after observing, which [MdnsEndpoint.dispatch] does.
-            datagram.payload.releaseReceived()
-        }
-    }
 }
 
 /**

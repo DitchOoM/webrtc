@@ -7,6 +7,7 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -36,6 +37,15 @@ public interface LoopNetwork {
 
     /** Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. */
     public fun open(at: TransportAddress): EndOpened
+
+    /**
+     * Opens an end on [port] that receives what is sent to [group] as well as what is sent to it, and shares the port with other
+     * programs of this host. What this end sends to the group itself it does not hear.
+     */
+    public fun openGroup(
+        group: IpAddress,
+        port: UShort,
+    ): EndOpened
 
     /** Returns when an end opened here has news, when [wake] was called, or when [until] has come. May return early. */
     public suspend fun park(until: DatagramWake)

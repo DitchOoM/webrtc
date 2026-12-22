@@ -234,8 +234,6 @@ kotlin {
                 "SocketReads",
                 "SocketSends",
                 "WireBufferRequirement",
-                "MdnsEndpoint",
-                "MdnsResponder",
                 "SystemNetworkMonitor",
                 "TurnAllocation",
             )

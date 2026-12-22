@@ -22,64 +22,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One reading of the OS interface table — **sealed**, because "I could not read it" is a distinct
- * outcome from "I read it and it is empty", and collapsing the two is not a cosmetic mistake here: an
- * empty interface set is precisely the input [IceAgentDriver.pathRidesOneOf] reads as *"the interface
- * carrying our selected pair is gone"*, so a failed probe reported as an empty list would restart ICE on
- * a perfectly healthy session, every time the platform signalled.
- */
-public sealed interface InterfaceSnapshot {
-    /** The OS interface table, as read. May legitimately be empty (a host with every interface down). */
-    public data class Enumerated(
-        public val interfaces: List<LocalInterface>,
-    ) : InterfaceSnapshot
-
-    /** The table could not be read — see the exhaustive [reason]. Never an empty [Enumerated]. */
-    public data class Unavailable(
-        public val reason: InterfaceEnumerationFailure,
-    ) : InterfaceSnapshot
-}
-
-/**
- * Why an interface enumeration produced nothing — a typed reason, exhaustively matchable. The
- * discriminant is the type; the strings inside are diagnostics only (standing directive 3).
- */
-public sealed interface InterfaceEnumerationFailure {
-    /**
-     * This platform exposes **no** interface table at all, and never will: a browser page cannot see the
-     * machine's NICs, by design. Distinct from [EnumerationFailed], which is a transient failure of an API
-     * that does exist — a caller can meaningfully retry that one, and can only give up on this one.
-     */
-    public data object NoPlatformApi : InterfaceEnumerationFailure
-
-    /**
-     * The platform has an enumeration API and this call failed (a `getifaddrs` errno, a JVM
-     * `SocketException`). [diagnostic] is prose for a log, never a discriminant — branch on the type.
-     */
-    public data class EnumerationFailed(
-        public val diagnostic: String,
-    ) : InterfaceEnumerationFailure
-}
-
-/**
- * Read the OS interface table **once**, synchronously — the *enumeration* half of a production
- * [NetworkMonitor].
- *
- * This is deliberately **not** delegated to `com.ditchoom:network-monitor`, and the reason is structural
- * rather than a preference: socket's `NetworkMonitor` answers *"is the network up, and what link am I
- * on"* — one sealed `NetworkState` on the link -> route -> internet ladder, carrying a `NetworkId` of
- * `Link(kind, handle)` / `KindOnly` / `Unidentified`, whose per-link discriminator is documented as a
- * numeric OS handle, "never an interface-name string". It carries **no addresses at all**. But [IceAgentDriver.pathRidesOneOf] compares the selected pair's
- * local **IP** against the interface set, so ICE needs an address list socket structurally cannot
- * provide. Socket supplies the *trigger* ([InterfaceChangeTrigger.Signalled]); this supplies the
- * addresses. The two halves are why this file exists alongside the dependency rather than instead of it.
- */
-public fun interface InterfaceEnumerator {
-    /** Read the interface table now. Must not throw: a failure is an [InterfaceSnapshot.Unavailable]. */
-    public fun enumerate(): InterfaceSnapshot
-}
-
-/**
  * This platform's [InterfaceEnumerator] (`expect`/`actual`).
  *
  *  - **jvm / android** — `java.net.NetworkInterface`, up interfaces only.

@@ -3,18 +3,19 @@ package com.ditchoom.webrtc.sctp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 import kotlinx.benchmark.Benchmark
 import kotlinx.benchmark.Scope
 import kotlinx.benchmark.Setup
 import kotlinx.benchmark.State
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
  * SCTP codec throughput benchmarks (ARCHITECTURE §7 / PERFORMANCE.md) over an INIT packet — the hot receive
@@ -169,7 +170,7 @@ class SctpBenchmark {
     }
 
     private fun bufferOfSize(n: Int): PlatformBuffer {
-        val buf = BufferFactory.managed().allocate(n, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until n) buf.writeByte((i and 0xFF).toByte())
         buf.resetForRead()
         return buf
@@ -182,7 +183,7 @@ class SctpBenchmark {
 
     private fun bufferOfHex(hex: String): PlatformBuffer {
         val n = hex.length / 2
-        val buf = BufferFactory.managed().allocate(n, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until n) buf.writeByte(hex.substring(i * 2, i * 2 + 2).toInt(16).toByte())
         buf.resetForRead()
         return buf

@@ -20,6 +20,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 
 /**
@@ -37,6 +39,12 @@ public interface IceNetwork {
 /** One loop's side of an [IceNetwork]. The loop calls every member, except [wake]. */
 @InternalIceApi
 public interface LoopNetwork {
+    /**
+     * Where the loop runs, on top of its scope's context. A network whose calls must not be made on just any thread names its own
+     * dispatcher here: an application's scope is often its main thread's, where Android makes every use of a socket an exception.
+     */
+    public val context: CoroutineContext get() = EmptyCoroutineContext
+
     /** The network's clock: the only one a session has. */
     public fun now(): Nanos
 
@@ -154,7 +162,7 @@ public fun driveDatagrams(
     val driven = build(loop)
     val host = DatagramHost(driven.machine, factory)
     // Atomic: a scope cancelled before the first turn still ends the machine and gives its memory back.
-    loop.job = scope.launch(start = CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
+    loop.job = scope.launch(network.context, CoroutineStart.ATOMIC) { loop.run(host, driven.ending) }
     return loop
 }
 

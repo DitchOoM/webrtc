@@ -32,6 +32,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.TimeMark
@@ -40,8 +41,8 @@ import kotlin.time.TimeSource
 /**
  * The operating system's UDP sockets as an [IceNetwork], on the system's monotonic clock. One network serves any number of sessions.
  *
- * A session's loop runs on the application's dispatcher and never blocks it: while it has nothing to do it waits on a thread of the
- * platform's I/O pool, so each open session holds one such thread.
+ * A session's loop runs on the platform's I/O pool and never on the application's dispatcher: its sockets, its cryptography and its
+ * waiting are all there, so the scope may be the main thread's. Each open session holds one thread of that pool.
  *
  * Datagrams may be cut on their way: the sockets do not set the don't-fragment bit.
  *
@@ -77,6 +78,8 @@ private class UdpLoop(
     private val origin: TimeMark,
 ) : LoopNetwork {
     private val gate = WakeGate(poller)
+
+    override val context: CoroutineContext get() = blocking
 
     override fun now(): Nanos = origin.asNanos()
 

@@ -39,8 +39,8 @@ import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import com.ditchoom.webrtc.sctp.dcep.ChannelType
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
-import com.ditchoom.webrtc.sctp.dcep.Reliability
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
+import com.ditchoom.webrtc.sctp.dcep.Reliability
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -225,7 +225,12 @@ class WholeStackOverVirtualNetTest {
     private fun World.openChannel() {
         assertTrue(run(120_000) { alice.connected && bob.connected }, describe())
         alice.sctp.associate()
-        assertTrue(run(120_000) { alice.sctp.state == SctpAssociationState.Established && bob.sctp.state == SctpAssociationState.Established }, describe())
+        assertTrue(
+            run(120_000) {
+                alice.sctp.state == SctpAssociationState.Established && bob.sctp.state == SctpAssociationState.Established
+            },
+            describe(),
+        )
         alice.sctp.send(
             SctpSendOptions(stream, PayloadProtocolId.WebRtcDcep),
             DataChannelMessage.Open(ChannelType.of(true, Reliability.Reliable), 0u, 0u, "chat", "").encode(factory),

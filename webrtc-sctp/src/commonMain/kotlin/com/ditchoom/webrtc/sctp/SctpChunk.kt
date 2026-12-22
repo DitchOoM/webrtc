@@ -32,6 +32,9 @@ public value class DataChunkFlags(
     /** True when both `B` and `E` are set — the chunk carries a complete, unfragmented user message. */
     public val unfragmented: Boolean get() = beginning && ending
 
+    /** The same, asking for a SACK without delay (RFC 7053). */
+    internal fun askingForSack(): DataChunkFlags = DataChunkFlags((raw.toInt() or I_BIT).toUByte())
+
     @InternalSctpApi
     public companion object {
         private const val E_BIT = 0x01

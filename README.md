@@ -193,6 +193,11 @@ default you can do without: a browser's name is then not found, `diagnostics` sa
 These blocks are compiled, and the programs they come from run, on every build: [`webrtc-samples`](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples).
 There is also a server for many clients, a file transfer with progress, and the W3C's perfect negotiation.
 
+### Android: build with R8
+
+The first connection of a process loads most of the code it needs. With R8 (`isMinifyEnabled = true`) it took a quarter to a third less time on the
+phones we measured. The library needs no keep rules of yours.
+
 ### A server with many clients
 
 One `WebRtc` for the process shares its settings and one limit between all connections: together they start one connectivity

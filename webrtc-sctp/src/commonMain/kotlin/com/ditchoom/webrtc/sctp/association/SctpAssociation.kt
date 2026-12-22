@@ -1277,7 +1277,13 @@ public class SctpAssociation internal constructor(
         // above. Checked once here rather than per chunk so a packet bundling several DATA chunks does not
         // re-evaluate it for each of them.
         maybeCompleteDeferredReset(out)
-        if (sackOwed) maybeSack(now, out)
+        if (sackOwed) {
+            if (_state == SctpAssociationState.ShutdownSent) {
+                repeatShutdown(now, out)
+            } else {
+                maybeSack(now, out)
+            }
+        }
     }
 
     private fun onData(
@@ -1598,10 +1604,11 @@ public class SctpAssociation internal constructor(
             // this interval's probe. cwnd still binds — a probe is DATA and RFC 4960 §7.2 governs it.
             val probing = !windowAdmits && rq.outstandingBytes == 0 && deadlines.zeroWindowProbe is Deadline.Unarmed
             if (!cwndOk || !(windowAdmits || probing)) break
+            val packet = packetOf(next)
             pendingSend.removeFirst()
             dequeuePending(next)
             rq.onSent(next, now, ride.epoch)
-            out += SctpOutput.Transmit.Retained(next.wirePacket())
+            out += packet
             if (probing) {
                 // No SACK has arrived *since probing began*, so the first expiry is charged (RFC 8540
                 // §3.20 excuses only a sender that keeps hearing from its peer). `onSack` promotes it.
@@ -1614,6 +1621,31 @@ public class SctpAssociation internal constructor(
         }
 
         if (rq.outstandingBytes > 0 && deadlines.t3 is Deadline.Unarmed) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
+    }
+
+    /**
+     * The packet [data] goes out in. It takes a SACK along that is owed and has room (RFC 9260 section 6.2), and the last one before a SHUTDOWN
+     * asks for its own, for which the shutdown waits (RFC 7053 section 4). Then it is a packet for this one time; the one that is kept has
+     * neither.
+     */
+    private fun packetOf(data: OutstandingData): SctpOutput.Transmit {
+        val sack = owedSack(room = fragmentCeiling - padded(data.bytes))
+        val last = _state == SctpAssociationState.ShutdownPending && pendingSend.size == 1
+        if (sack.isEmpty() && !last) return SctpOutput.Transmit.Retained(data.wirePacket())
+        val packet =
+            withData(listOf(data)) { chunks -> encodePacket(sack + if (last) chunks.map(::askingForSack) else chunks, peerVerificationTag) }
+        if (sack.isNotEmpty()) sackSent()
+        return SctpOutput.Transmit.Owned(packet)
+    }
+
+    private fun askingForSack(data: SctpChunk.Data): SctpChunk.Data = data.copy(flags = data.flags.askingForSack())
+
+    /** The SACK that waits for its delay, if there is one and it is no larger than [room]. */
+    private fun owedSack(room: Int): List<SctpChunk> {
+        if (deadlines.sack is Deadline.Unarmed) return emptyList()
+        val reassembly = tcb.liveOrElse { return emptyList() }.reassembly
+        val sack = reassembly.buildSack(advertisedWindow(reassembly))
+        return if (padded(CHUNK_HEADER_BYTES + sack.valueSize) <= room) listOf(sack) else emptyList()
     }
 
     /**
@@ -2377,6 +2409,10 @@ public class SctpAssociation internal constructor(
     private fun emitSack(out: MutableList<SctpOutput>) {
         val reassembly = tcb.liveOrElse { return }.reassembly
         emitPacket(listOf(reassembly.buildSack(advertisedWindow(reassembly))), peerVerificationTag, out)
+        sackSent()
+    }
+
+    private fun sackSent() {
         packetsSinceSack = 0
         deadlines = deadlines.copy(sack = Deadline.Unarmed)
     }
@@ -2401,6 +2437,21 @@ public class SctpAssociation internal constructor(
         if (_state != SctpAssociationState.Established) return
         transition(SctpAssociationState.ShutdownPending, out)
         maybeCompleteShutdown(now, out)
+        askForTheLastSack(out)
+    }
+
+    /**
+     * The shutdown waits until everything is acknowledged, and the peer may sit on the last SACK for 200 ms or more. A duplicate it has to
+     * acknowledge at once (RFC 9260 section 6.2), so the last chunk goes out once more; if it had been lost, this is it. When more waits to be sent,
+     * the last of that asks instead ([packetOf]).
+     */
+    private fun askForTheLastSack(out: MutableList<SctpOutput>) {
+        if (_state != SctpAssociationState.ShutdownPending || pendingSend.isNotEmpty()) return
+        val rq = tcb.liveOrElse { return }.retransmission
+        val last = rq.inFlight().lastOrNull() ?: return
+        val packet = withData(listOf(last)) { chunks -> encodePacket(chunks.map(::askingForSack), peerVerificationTag) }
+        rq.markSentAgain(last)
+        out += SctpOutput.Transmit.Owned(packet)
     }
 
     private fun maybeCompleteShutdown(
@@ -2430,6 +2481,18 @@ public class SctpAssociation internal constructor(
     ) {
         emitPacket(listOf(SctpChunk.ShutdownAck), peerVerificationTag, out)
         transition(SctpAssociationState.ShutdownAckSent, out)
+        armShutdown(now)
+    }
+
+    /** The peer still had data on the way, and waits for its acknowledgement before it answers our SHUTDOWN: it gets both at once (RFC 9260 section 9.2). */
+    private fun repeatShutdown(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val reassembly = tcb.liveOrElse { return }.reassembly
+        val sack = reassembly.buildSack(advertisedWindow(reassembly))
+        emitPacket(listOf(sack, SctpChunk.Shutdown(reassembly.cumulativeTsn)), peerVerificationTag, out)
+        sackSent()
         armShutdown(now)
     }
 

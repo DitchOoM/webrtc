@@ -56,6 +56,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A connection's certificate is made from `peerConnection()` on**, beside what the application does before it asks for the first description.
 - **The first check of a quick peer is answered at once.** One that arrived in the same turn in which our own address was opened got no answer, and
   the connection took half a second longer.
+- **`close()` takes two round trips after a message, and one when nothing is on the way.** It waited for the peer's delayed acknowledgement, 200 ms or
+  more, each time. An acknowledgement that is owed now goes with outgoing data (RFC 9260 section 6.2), and a close asks for the last one at once.
+- **A check the system does not let out is sent again after the check interval**, once, and not only after half a second. Two peers on one Android
+  device met it on many first connections.
 - **A lost COOKIE ACK holds nothing up**: data or an acknowledgement from the peer says the same.
 - **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
   sooner and need one relay instead of two.

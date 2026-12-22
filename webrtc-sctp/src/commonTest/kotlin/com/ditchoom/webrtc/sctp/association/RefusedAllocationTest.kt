@@ -213,14 +213,45 @@ class RefusedAllocationTest {
     }
 
     @Test
-    fun whicheverAllocationFailsNothingIsLostAndNothingIsHalf() {
+    fun withoutAFailureEverythingArrives() {
         val all = run(refusesAt = 0)
         assertEquals(0, all.refused)
         assertEquals(9, all.a.accepted.size)
         assertEquals(5, all.b.accepted.size)
         all.check(0)
         assertTrue(all.factory.asked > 50, "${all.factory.asked}")
-        for (n in 1..all.factory.asked) {
+    }
+
+    // Together these are every allocation there is. Each is a session of its own, and a test runner in JavaScript gives a test two seconds.
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_1() = everyOne(from = 1)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_2() = everyOne(from = 2)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_3() = everyOne(from = 3)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_4() = everyOne(from = 4)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_5() = everyOne(from = 5)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_6() = everyOne(from = 6)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_7() = everyOne(from = 7)
+
+    @Test
+    fun anAllocationFailsAndNothingIsLostOrHalf_8() = everyOne(from = 8)
+
+    /** Every [PARTS]th allocation, beginning with number [from]. */
+    private fun everyOne(from: Int) {
+        val last = run(refusesAt = 0).factory.asked
+        for (n in from..last step PARTS) {
             val s = run(n)
             assertEquals(1, s.refused, "allocation $n")
             s.check(n)
@@ -240,4 +271,8 @@ class RefusedAllocationTest {
 
     /** Short enough to read: the letter and how many there are; anything else in it shows. */
     private fun names(messages: List<String>): List<String> = messages.map { m -> m.toSet().joinToString("") + m.length }
+
+    private companion object {
+        const val PARTS = 8
+    }
 }

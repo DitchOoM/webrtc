@@ -886,6 +886,8 @@ private class Forensics {
 
     fun recordCandidate(origin: Origin, line: CandidateLine) {
         candidates += RecordedCandidate(origin, line)
+        // The turn-quota lane asserts on this line, next to the one about a relay that was refused.
+        if (origin == Origin.Local && " typ relay " in line.text) println("[harness] relay ${connectionAddressOf(line.text)}: gathered")
     }
 
     fun dump(role: Role) {

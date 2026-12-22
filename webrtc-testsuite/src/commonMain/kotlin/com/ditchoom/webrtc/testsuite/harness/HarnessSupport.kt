@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.testsuite.harness
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SignatureScheme
 import com.ditchoom.buffer.crypto.SignatureSupport
+import com.ditchoom.buffer.crypto.signatures
 
 /**
  * Whether this platform can run a [withWebRtcHarness] scenario. The scenario runs the real session engine, which needs blocking

@@ -11,14 +11,29 @@ public class TurnServer(
     public val password: String,
 )
 
+/** Which of its addresses a session lets the peer learn. */
+public sealed interface CandidateOffer {
+    /** Host, server-reflexive and relayed candidates. */
+    public data object All : CandidateOffer
+
+    /**
+     * Relayed candidates only (the W3C's `iceTransportPolicy` "relay"): the peer never learns an address of this host. No end is
+     * opened that could speak to the peer, no server-reflexive address is asked for, and a relayed candidate is signalled without the
+     * local address behind it. Without a TURN server there is nothing to offer.
+     */
+    public data object RelayedOnly : CandidateOffer
+}
+
 /**
  * What to gather for one ICE generation: an end on each of [hosts] (port 0 lets the system choose), a server-reflexive address for
- * each from the first of [stunServers] of its family, and a relay for each from every one of [turnServers] of its family.
+ * each from the first of [stunServers] of its family, and a relay for each from every one of [turnServers] of its family. [offer]
+ * says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
  */
 public class GatherPlan(
     public val hosts: List<TransportAddress>,
     public val stunServers: List<TransportAddress> = emptyList(),
     public val turnServers: List<TurnServer> = emptyList(),
+    public val offer: CandidateOffer = CandidateOffer.All,
 )
 
 /**

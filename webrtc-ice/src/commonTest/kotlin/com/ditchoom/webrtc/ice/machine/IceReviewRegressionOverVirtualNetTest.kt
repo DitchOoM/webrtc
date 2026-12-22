@@ -4,10 +4,11 @@ package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
+import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.allocate
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
@@ -65,8 +66,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
     private fun utf8(text: String): ReadBuffer {
-        val buffer = BufferFactory.Default.allocate(text.encodeToByteArray().size, ByteOrder.BIG_ENDIAN)
-        buffer.writeText(text, Charset.UTF8)
+        val buffer = BufferFactory.Default.allocate(text.encodeToByteArray().size.bytes, ByteOrder.BIG_ENDIAN)
+        buffer.writeText(text, Utf8.Lenient)
         buffer.resetForRead()
         return buffer
     }
@@ -93,7 +94,7 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
     fun aUseCandidateSplicedAfterMessageIntegrityIsNotTrusted() {
         // A man in the middle (RFC 8489 section 14.5): a legitimately keyed check with USE-CANDIDATE appended after MESSAGE-INTEGRITY and a
         // recomputed, unkeyed FINGERPRINT. Both verify, but the agent reads only the part MI covers, so the splice must be invisible.
-        val txid = TransactionId.random(Random(1))
+        val txid = TransactionId.fresh()
         val spliced =
             StunMessageBuilder
                 .of(StunClass.Request, StunMethod.Binding, txid)
@@ -166,8 +167,8 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
             if (message.messageType.stunClass != StunClass.Request || message.messageType.method != StunMethod.Binding) return
             if (message.firstOrNull(IceAttributes.USE_CANDIDATE) != null) return // never confirm nomination
             val mapped = from.toTransportAddress()
-            val keyBuffer = BufferFactory.Default.allocate(password.length, ByteOrder.BIG_ENDIAN)
-            keyBuffer.writeText(password, Charset.UTF8)
+            val keyBuffer = BufferFactory.Default.allocate(password.length.bytes, ByteOrder.BIG_ENDIAN)
+            keyBuffer.writeText(password, Utf8.Lenient)
             keyBuffer.resetForRead()
             answers +=
                 Answer(

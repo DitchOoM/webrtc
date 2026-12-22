@@ -8,6 +8,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -18,8 +19,10 @@ import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -49,6 +52,34 @@ class CloseAlwaysEndsTest {
             assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             assertEquals(SignalingState.Closed, pc.negotiation.value.state)
             assertTrue(net.openEnds.isEmpty())
+        }
+
+    /** What a caller does after the close, it does also when it has been cancelled: another thing to close is the usual one. */
+    @Test
+    fun aCancelledCallerGoesOnAfterTheClose() =
+        runTest {
+            val net = testNet()
+            // Its own dispatcher, as that of real sockets: the caller comes back from another one.
+            val elsewhere =
+                object : IceNetwork by net {
+                    override val setup: CoroutineContext = StandardTestDispatcher(testScheduler)
+                }
+            val pc = NativePeerConnection(backgroundScope, elsewhere, hostAt(ALICE, 4000))
+            pc.createOffer()
+            var closedTheNext = false
+            val user =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        pc.close()
+                        closedTheNext = true
+                    }
+                }
+            user.cancel()
+            user.join()
+            assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
+            assertTrue(closedTheNext)
         }
 
     /** The peer does not answer, so the close takes its whole time. Who began it leaves, and who closes as well waits for the same end. */

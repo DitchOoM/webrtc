@@ -64,7 +64,6 @@ import com.ditchoom.webrtc.sdp.iceUfrag
 import com.ditchoom.webrtc.sdp.setup
 import com.ditchoom.webrtc.sdp.tlsId
 import com.ditchoom.webrtc.stun.TransportAddress
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
@@ -699,25 +698,11 @@ public class NativePeerConnection(
             }
         }
 
-    /** Runs [step] off the caller's thread, and answers what it answers also to a caller that was cancelled meanwhile. */
-    private suspend fun <T> toItsEnd(step: suspend () -> T): T {
-        var outcome: Result<T>? = null
-        try {
-            withContext(network.setup + NonCancellable) {
-                outcome =
-                    try {
-                        Result.success(step())
-                    } catch (
-                        @Suppress("TooGenericExceptionCaught") threw: Throwable,
-                    ) {
-                        Result.failure(threw)
-                    }
-            }
-        } catch (_: CancellationException) {
-            // The caller's, on the way back to its thread: the step has been taken.
-        }
-        return checkNotNull(outcome) { "a step that was begun ends" }.getOrThrow()
-    }
+    /**
+     * Runs [step] off the caller's thread, and answers what it answers also to a caller that was cancelled meanwhile. In this order: a
+     * change of the dispatcher tells a cancelled caller so on the way back, unless it is inside of what cannot be cancelled.
+     */
+    private suspend fun <T> toItsEnd(step: suspend () -> T): T = withContext(NonCancellable) { withContext(network.setup) { step() } }
 
     /**
      * A step that applies a description. When it asks for another association, this returns when the one there was is closed, which takes no
@@ -1394,7 +1379,7 @@ public class NativePeerConnection(
 
     /** It ends the connection also when its caller has been cancelled, and whatever goes wrong in a step of it. */
     override suspend fun close(): Unit =
-        withContext(network.setup + NonCancellable) {
+        toItsEnd {
             closing.complete(Unit)
             negotiationLock.withLock {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)

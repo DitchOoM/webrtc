@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.dtls.DtlsStep
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -72,6 +73,9 @@ internal interface DtlsHandshakeFsm {
         /** It has ended. That says nothing about another handshake with the same peer. */
         data object Over : Standing
     }
+
+    /** The round trip of the path, measured by the layer below and nobody else. */
+    fun pathMeasured(roundTrip: Duration)
 
     /** Free key material held by the handshake. Idempotent. */
     fun close()

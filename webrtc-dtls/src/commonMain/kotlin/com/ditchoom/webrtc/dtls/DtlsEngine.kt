@@ -387,6 +387,30 @@ public class DtlsEngine private constructor(
 
     private var expected: ExpectedPeer = ExpectedPeer.NotKnownYet
 
+    /** What a new handshake begins with. */
+    private var roundTrip: PathRoundTrip = PathRoundTrip.NotMeasured
+
+    private sealed interface PathRoundTrip {
+        data object NotMeasured : PathRoundTrip
+
+        class Measured(
+            val time: Duration,
+        ) : PathRoundTrip
+    }
+
+    /**
+     * The layer below has measured the [roundTrip] of the path, with something the peer has proven. A lost flight is repeated after about twice
+     * that, in place of one second.
+     */
+    public fun pathMeasured(roundTrip: Duration) {
+        this.roundTrip = PathRoundTrip.Measured(roundTrip)
+        when (val current = stage) {
+            is Stage.Answering -> current.answers.pathMeasured(roundTrip)
+            is Stage.Running -> current.fsm.pathMeasured(roundTrip)
+            Stage.Created, is Stage.Ended -> Unit
+        }
+    }
+
     /** Whose certificate is taken from now on, also in a handshake that has begun. One that has completed is the caller's to compare. */
     public fun expect(peer: ExpectedPeer) {
         expected = peer
@@ -397,9 +421,11 @@ public class DtlsEngine private constructor(
         role: DtlsRole,
         trials: Trials = Trials(),
     ): DtlsHandshakeFsm =
-        if (useDtls13 && config.enableDtls13) {
-            Dtls13Handshake(config, role, certificate, trials) { expected }
-        } else {
-            Dtls12Handshake(config, role, certificate, trials) { expected }
-        }
+        (
+            if (useDtls13 && config.enableDtls13) {
+                Dtls13Handshake(config, role, certificate, trials) { expected }
+            } else {
+                Dtls12Handshake(config, role, certificate, trials) { expected }
+            }
+        ).also { fsm -> (roundTrip as? PathRoundTrip.Measured)?.let { fsm.pathMeasured(it.time) } }
 }

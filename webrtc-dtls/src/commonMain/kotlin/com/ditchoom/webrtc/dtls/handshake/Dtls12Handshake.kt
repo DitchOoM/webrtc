@@ -51,6 +51,7 @@ import com.ditchoom.webrtc.dtls.wire.TlsAlert
 import com.ditchoom.webrtc.dtls.wire.copyOf
 import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
 import com.ditchoom.webrtc.dtls.wire.u16
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -340,6 +341,8 @@ internal class Dtls12Handshake(
                 is Dtls12Phase.Established -> DtlsHandshakeFsm.Standing.Proven
                 is Dtls12Phase.Ended -> DtlsHandshakeFsm.Standing.Over
             }
+
+    override fun pathMeasured(roundTrip: Duration) = timer.pathMeasured(roundTrip)
 
     override val hasOpenedKeys: Boolean get() = phase is Dtls12Phase.AwaitFinished || phase is Dtls12Phase.Established
 

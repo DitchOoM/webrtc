@@ -184,6 +184,12 @@ public class IceAgent internal constructor(
                 is Proposal.Made -> p.generation
             }
 
+    /** Of the pair that carries the data. */
+    public val roundTrip: RoundTrip
+        get() =
+            (current.selected ?: (retained as? RetainedGeneration.Retained)?.generation?.selected)?.roundTrip
+                ?: RoundTrip.NotMeasured
+
     /** The connection state (RFC 8445 §6.1.2.6): the current generation's, and [IceConnectionState.New] while a restart is proposed. */
     public val state: IceConnectionState get() = stateNow()
 
@@ -700,7 +706,7 @@ public class IceAgent internal constructor(
         val doubt = consent.doubt
         if (doubt is Doubt.Until && now >= doubt.time && leaveSilentPair(nominated, now, out)) return
         if (now >= consent.nextCheckAt) {
-            sendConsentCheck(nominated, out)
+            sendConsentCheck(nominated, now, out)
             consent.nextCheckAt = now + nextConsentDelay()
         }
     }
@@ -787,6 +793,7 @@ public class IceAgent internal constructor(
      */
     private fun sendConsentCheck(
         nominated: Selection.Nominated,
+        now: Instant,
         out: MutableList<IceOutput>,
     ) {
         val entry = nominated.entry
@@ -797,8 +804,8 @@ public class IceAgent internal constructor(
         // revoked by then — so the set is bounded by how many checks fit in that window. Evicting the
         // oldest keeps it from being an unbounded ledger on a peer that never answers.
         val ceiling = maxOutstandingConsentChecks()
-        while (outstanding.size >= ceiling) outstanding.remove(outstanding.first())
-        outstanding += txid
+        while (outstanding.size >= ceiling) outstanding.remove(outstanding.keys.first())
+        outstanding[txid] = now
         out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, txid, nominate = false, remote))
     }
 
@@ -833,7 +840,7 @@ public class IceAgent internal constructor(
     ): Boolean {
         val nominated = current.selection as? Selection.Nominated ?: return false
         val consent = nominated.consent
-        if (message.transactionId !in consent.outstanding) return false
+        val sentAt = consent.outstanding[message.transactionId] ?: return false
         // It is ours; from here the only question is whether it proves the peer is still there. An error
         // response does not (a 487 is a role statement, not liveness), and neither does one that fails to
         // authenticate or arrives from somewhere other than the pair's remote address (RFC 8445 §7.2.5.2.1).
@@ -843,6 +850,7 @@ public class IceAgent internal constructor(
         if (source != nominated.entry.pair.remote.address) return true
         // This response proves the path, so every check it overtook is moot — including ones still
         // outstanding, whose answers would tell us nothing this one has not already.
+        nominated.entry.roundTrip = RoundTrip.Measured(now - sentAt)
         consent.outstanding.clear()
         consent.lastResponseAt = now
         consent.doubt = Doubt.None
@@ -1050,6 +1058,10 @@ public class IceAgent internal constructor(
         if (source != entry.pair.remote.address) return
         generation.verify(source)
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
+        (entry.state as? CheckState.InProgress)?.check?.let { check ->
+            val wasSentOnce = check.sentAgainAt == check.startedAt && now - check.startedAt < config.checkPolicy.rto
+            if (wasSentOnce) entry.roundTrip = RoundTrip.Measured(now - check.startedAt)
+        }
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
         if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
@@ -1605,6 +1617,8 @@ public class IceAgent internal constructor(
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false
 
+        var roundTrip: RoundTrip = RoundTrip.NotMeasured
+
         /** We have sent a nominating check on it, so the peer may use it whether we got its answer or not. */
         var nominatedByUs: Boolean = false
 
@@ -1772,8 +1786,8 @@ public class IceAgent internal constructor(
             entry: PairEntry,
             count: Int,
         ) {
-            ours[entry.pair.local.base] = ofOurs(entry) + count
-            theirs[entry.pair.remote.address] = ofTheirs(entry) + count
+            ours[entry.pair.local.base] = (ofOurs(entry) + count).coerceAtLeast(0)
+            theirs[entry.pair.remote.address] = (ofTheirs(entry) + count).coerceAtLeast(0) // forgotten meanwhile
         }
     }
 
@@ -1836,8 +1850,8 @@ public class IceAgent internal constructor(
         var lastResponseAt: Instant,
         /** When the next check goes out — paced independently of any still-outstanding one (§4.1). */
         var nextCheckAt: Instant,
-        /** Transaction ids sent but not yet answered; insertion-ordered, bounded by the revocation window. */
-        val outstanding: LinkedHashSet<TransactionId> = LinkedHashSet(),
+        /** Transaction ids sent but not yet answered, and when; insertion-ordered, bounded by the revocation window. */
+        val outstanding: LinkedHashMap<TransactionId, Instant> = LinkedHashMap(),
         /** Whether an answer is due before the clock itself asks for one. */
         var doubt: Doubt = Doubt.None,
         /** The peer has answered on this pair when any other nomination would long have come. */

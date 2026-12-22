@@ -17,6 +17,7 @@ import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
+import kotlin.time.Duration
 
 /**
  * The proof that the peer on the wire holds the certificate its description promised (RFC 8827 section 6.5). Only [compare] makes
@@ -153,6 +154,22 @@ internal class SecuredSlot(
     var stage: Stage = Stage.Waiting
         private set
 
+    private var roundTrip: PathRoundTrip = PathRoundTrip.NotMeasured
+
+    private sealed interface PathRoundTrip {
+        data object NotMeasured : PathRoundTrip
+
+        class Measured(
+            val time: Duration,
+        ) : PathRoundTrip
+    }
+
+    /** The checks have measured the path the handshake runs over. */
+    fun pathMeasured(time: Duration) {
+        roundTrip = PathRoundTrip.Measured(time)
+        (stage as? Stage.Running)?.dtls?.pathMeasured(time)
+    }
+
     /** The data channels, once the peer is verified. */
     val channels: DataChannelMachine?
         get() = ((stage as? Stage.Running)?.gate?.stage as? VerifiedPeerGate.Stage.Proven)?.channels
@@ -178,6 +195,7 @@ internal class SecuredSlot(
         val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
         val engine = DtlsEngine(config, certificate).also { it.expect(ExpectedPeer.OneOf(promised.digests)) }
         dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
+        (roundTrip as? PathRoundTrip.Measured)?.let { dtls.pathMeasured(it.time) }
         return Stage.Running(role, promised, dtls, gate)
     }
 

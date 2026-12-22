@@ -10,8 +10,8 @@ import kotlin.time.Instant
 
 /**
  * When a flight is sent again (RFC 6347 section 4.2.4, RFC 9147 section 5.8.2). It starts at the RFCs' one second, because
- * nothing is known about the path. A flight that is answered after a single transmission measures the round trip, and from
- * then on the timer starts at twice that, between [SHORTEST] and one second. It doubles up to [LONGEST] and no further, so a
+ * nothing is known about the path. The path below may know its round trip ([pathMeasured]), and a flight that is answered after a single
+ * transmission measures it as well; from then on the timer starts at twice that, between [SHORTEST] and one second. It doubles up to [LONGEST] and no further, so a
  * message that keeps getting lost has nine tries or more within the 30 s a handshake may take.
  */
 internal class RetransmitTimer {
@@ -62,9 +62,16 @@ internal class RetransmitTimer {
         deadline = now + interval
     }
 
+    /** The path below has measured its [roundTrip], with checks that verified. The next flight starts from it. */
+    fun pathMeasured(roundTrip: Duration) {
+        initial = startFrom(roundTrip)
+    }
+
+    private fun startFrom(roundTrip: Duration) = (roundTrip * 2).coerceIn(SHORTEST, FIRST)
+
     /** The peer has proven that the flight reached it. Nothing less counts, or anybody's datagram would set the clock. */
     fun answered(now: Instant) {
-        (flight as? Flight.SentOnce)?.let { initial = ((now - it.at) * 2).coerceIn(SHORTEST, FIRST) }
+        (flight as? Flight.SentOnce)?.let { initial = startFrom(now - it.at) }
         flight = Flight.Repeated
         stop()
     }

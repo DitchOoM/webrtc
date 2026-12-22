@@ -151,7 +151,7 @@ internal class SessionMachine(
     }
 
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
-    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER)
+    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation), slot, LOCAL, PEER, slot::pathMeasured)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated

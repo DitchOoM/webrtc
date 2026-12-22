@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The unchanged [DtlsEngine] as a socket `DatagramMachine` with a payload machine above it, on socket's virtual network. */
 class DtlsMachineOverVirtualNetTest {
@@ -149,6 +150,23 @@ class DtlsMachineOverVirtualNetTest {
         val w = world(latencyMillis = 20, impairment = Impairment { i, _, _, _ -> if (i < 4) Fate.Lost else Fate.After(0) })
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         assertTrue(w.net.now.raw >= 1_000 * MS, "a lost flight waits out a retransmission timer: ${w.net.now.raw}")
+    }
+
+    /** With the round trip the checks have measured, a lost flight comes again after twice that and not after a second. */
+    @Test
+    fun aMeasuredPathRepeatsALostFlightSooner() {
+        for (version13 in listOf(true, false)) {
+            val times =
+                listOf(false, true).map { isMeasured ->
+                    val w = world(latencyMillis = 60, version13 = version13)
+                    w.client.link.impairment = Impairment { i, _, _, _ -> if (i == 0) Fate.Lost else Fate.After(0) }
+                    if (isMeasured) for (side in listOf(w.client, w.server)) side.machine.pathMeasured(120.milliseconds)
+                    assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+                    w.net.now.raw / MS
+                }
+            val flights = if (version13) 3 else 4
+            assertEquals(listOf(1_000L + flights * 60, 240L + flights * 60), times, "1.3=$version13")
+        }
     }
 
     @Test

@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.Heard
 import com.ditchoom.webrtc.dtls.wire.Said
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -128,6 +129,10 @@ internal class Answers(
             answers.lastOrNull()?.fsm?.lastRefusal
                 ?: refused.values.firstOrNull()?.let { Refusal.Because(it.why) }
                 ?: Refusal.None
+
+    fun pathMeasured(roundTrip: Duration) {
+        for (answer in answers) answer.fsm.pathMeasured(roundTrip)
+    }
 
     fun onTimeout(now: Instant): DtlsStep =
         answers.lastOrNull()?.fsm?.onTimeout(now) ?: DtlsStep(emptyList(), emptyList(), DtlsState.Handshaking)

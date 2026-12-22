@@ -162,7 +162,8 @@ open class WholeStackScenarios {
                 factory,
                 1200,
             )
-        val ice = IceMachine(IceAgent(iceRole, Random(seed + 200), IceConfig(bufferFactory = factory)), dtls, local, remote)
+        val ice =
+            IceMachine(IceAgent(iceRole, Random(seed + 200), IceConfig(bufferFactory = factory)), dtls, local, remote, dtls::pathMeasured)
         val turn =
             turnEnd?.let {
                 TurnMachine(

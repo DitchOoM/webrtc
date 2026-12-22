@@ -51,6 +51,7 @@ import com.ditchoom.webrtc.dtls.wire.sliceOf
 import com.ditchoom.webrtc.dtls.wire.u16
 import com.ditchoom.webrtc.dtls.wire.u48
 import com.ditchoom.webrtc.dtls.wire.u8
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -1103,6 +1104,8 @@ internal class Dtls13Handshake(
             DtlsRole.Client -> Dtls13RecordProtection.fromTrafficSecrets(schedule, clientSecret, serverSecret, factory)
             DtlsRole.Server -> Dtls13RecordProtection.fromTrafficSecrets(schedule, serverSecret, clientSecret, factory)
         }
+
+    override fun pathMeasured(roundTrip: Duration) = timer.pathMeasured(roundTrip)
 
     override val hasOpenedKeys: Boolean get() = phase is Dtls13Phase.Protected
 

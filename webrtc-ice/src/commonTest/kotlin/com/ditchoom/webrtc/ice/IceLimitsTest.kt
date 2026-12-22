@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -133,6 +134,26 @@ class IceLimitsTest {
         assertTrue(alice.isPeerAddress(peer), "its answer verified")
         alice.close()
         bob.close()
+    }
+
+    /** An answer to a check that was sent twice does not say to which it belongs. */
+    @Test
+    fun the_round_trip_is_measured_by_checks_that_were_sent_once() {
+        for (lost in 0..3) {
+            var sent = 0
+            val two = TwoAgents(latency = 20.milliseconds) { _, _ -> sent++ >= lost }
+            two.signal(listOf(IceCandidate.host(address("10.0.0.1", 4000))), listOf(IceCandidate.host(address("10.0.0.2", 5000))))
+            assertEquals(RoundTrip.NotMeasured, two.alice.roundTrip)
+            assertTrue(two.run(20.seconds) { two.alice.isConnected && two.bob.isConnected })
+            two.run(10.seconds) { false } // consent checks, each sent once
+            for (agent in listOf(
+                two.alice,
+                two.bob,
+            )) {
+                assertEquals(40.milliseconds, assertIs<RoundTrip.Measured>(agent.roundTrip).time, "$lost lost")
+            }
+            two.close()
+        }
     }
 
     /** The peer nominates once: whoever forgets that address has no pair to go on with. */

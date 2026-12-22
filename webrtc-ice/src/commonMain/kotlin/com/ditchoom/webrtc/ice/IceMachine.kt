@@ -25,6 +25,7 @@ import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
@@ -60,7 +61,11 @@ public class IceMachine(
     private val upper: DatagramMachine,
     private val upperLocal: PeerKey,
     private val upperPeer: PeerKey,
+    /** Told the round trip of the pair in use each time a check has measured it, before anything that arrived with it. */
+    private val onRoundTrip: (Duration) -> Unit = {},
 ) : DatagramMachine {
+    private var roundTrip: RoundTrip = RoundTrip.NotMeasured
+
     private val commands = ArrayDeque<IceEvent>()
     private val transmits = ArrayDeque<IceOutput.Transmit>()
     private val notices = ArrayDeque<IceOutput>()
@@ -184,6 +189,11 @@ public class IceMachine(
         outputs: List<IceOutput>,
         now: Nanos,
     ) {
+        val measured = agent.roundTrip
+        if (measured !== roundTrip) {
+            roundTrip = measured
+            if (measured is RoundTrip.Measured) onRoundTrip(measured.time)
+        }
         for (o in outputs) {
             when (o) {
                 is IceOutput.Transmit -> transmits.addLast(o)

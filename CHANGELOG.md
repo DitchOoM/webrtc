@@ -54,7 +54,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   and uses up no message number (RFC 6347 section 4.1.2.7). One that looks right is followed beside the others with its number, within a fixed
   limit, until the peer has proven which it sent. A peer that cannot be talked to (no cipher or version in common) is reported when it says the same again a
   second later, with the same reason as before, and not at its first message.
-- **A handshake gets through where many datagrams are lost**: its timer follows the measured round trip, and records that arrive before their keys
+- **A handshake gets through where many datagrams are lost**: its timer starts from the round trip the ICE checks have measured, and records that arrive before their keys
   wait for them.
 - **At most 100 candidates of a peer are kept**; the others are reported with `CandidateDiscardReason.TooMany`.
 - **Names are found in milliseconds on a host with many interfaces**, where it took seconds.

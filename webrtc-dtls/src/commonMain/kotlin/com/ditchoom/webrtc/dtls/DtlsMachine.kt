@@ -22,6 +22,7 @@ import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -57,6 +58,9 @@ public class DtlsMachine(
 
     /** What to report when the time for the handshake is over ([DtlsEngine.whyUnfinished]). */
     public val whyUnfinished: DtlsFailureReason get() = engine.whyUnfinished
+
+    /** See [DtlsEngine.pathMeasured]. */
+    public fun pathMeasured(roundTrip: Duration): Unit = engine.pathMeasured(roundTrip)
 
     private val toWire = ArrayDeque<ReadBuffer>()
     private val scratch: PlatformBuffer = bufferFactory.allocate(maxDatagramBytes.bytes, ByteOrder.BIG_ENDIAN)

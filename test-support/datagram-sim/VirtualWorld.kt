@@ -2,8 +2,14 @@
 
 package com.ditchoom.datagramsim
 
+import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.HopLimit
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.Via
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -46,3 +52,13 @@ internal fun VirtualDatagramNet.run(
     }
     error("the virtual network did not settle")
 }
+
+/** A datagram handed to a machine without a host. */
+internal fun arrived(
+    from: PeerKey,
+    on: PeerKey,
+    payload: ReadBuffer,
+): Arrived =
+    Arrived().apply {
+        lend(from, on, on, PeerKey.Unknown, Via.Unknown, Ecn.Unknown, HopLimit.Unknown, payload)
+    }

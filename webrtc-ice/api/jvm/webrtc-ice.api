@@ -302,6 +302,26 @@ public abstract interface class com/ditchoom/webrtc/ice/GatheringSink {
 	public abstract fun onRelayRefusal (Lcom/ditchoom/webrtc/ice/TurnPermissionRefusal;)V
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/GroupOpened {
+}
+
+public final class com/ditchoom/webrtc/ice/GroupOpened$Opened : com/ditchoom/webrtc/ice/GroupOpened {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/io/datagram/DatagramLink;Lcom/ditchoom/webrtc/ice/GroupReach;)V
+	public final fun getLink ()Lcom/ditchoom/io/datagram/DatagramLink;
+	public final fun getLocal ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public final fun getReach ()Lcom/ditchoom/webrtc/ice/GroupReach;
+}
+
+public final class com/ditchoom/webrtc/ice/GroupOpened$Refused : com/ditchoom/webrtc/ice/GroupOpened {
+	public fun <init> (Lcom/ditchoom/io/datagram/DatagramRefusal;)V
+	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal;
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/GroupReach {
+	public abstract fun interfaces ()Ljava/util/List;
+	public abstract fun isThisHost (Lcom/ditchoom/webrtc/stun/IpAddress;)Z
+}
+
 public abstract interface class com/ditchoom/webrtc/ice/HostCandidateLookup {
 }
 
@@ -710,10 +730,10 @@ public final class com/ditchoom/webrtc/ice/IceGatherer : com/ditchoom/io/datagra
 	public final fun getRound-3BW834A ()I
 	public final fun holds (Lcom/ditchoom/webrtc/stun/TransportAddress;)Z
 	public final fun isOver ()Z
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun release ()V
 	public final fun restart-cXJvGDg (Lcom/ditchoom/io/datagram/DatagramHost;JLcom/ditchoom/webrtc/ice/IceGeneration;)Lcom/ditchoom/webrtc/ice/IceCredentials;
 	public static synthetic fun restart-cXJvGDg$default (Lcom/ditchoom/webrtc/ice/IceGatherer;Lcom/ditchoom/io/datagram/DatagramHost;JLcom/ditchoom/webrtc/ice/IceGeneration;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceCredentials;
@@ -809,10 +829,10 @@ public final class com/ditchoom/webrtc/ice/IceMachine : com/ditchoom/io/datagram
 	public final fun hintNetworkChanged ()V
 	public final fun noLocalEnds (Lcom/ditchoom/webrtc/ice/CandidateGeneration;)V
 	public static synthetic fun noLocalEnds$default (Lcom/ditchoom/webrtc/ice/IceMachine;Lcom/ditchoom/webrtc/ice/CandidateGeneration;ILjava/lang/Object;)V
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun release ()V
 	public final fun restart-BCEHIn4 (JLcom/ditchoom/webrtc/ice/IceGeneration;)Lcom/ditchoom/webrtc/ice/IceCredentials;
 	public static synthetic fun restart-BCEHIn4$default (Lcom/ditchoom/webrtc/ice/IceMachine;JLcom/ditchoom/webrtc/ice/IceGeneration;ILjava/lang/Object;)Lcom/ditchoom/webrtc/ice/IceCredentials;
@@ -1263,7 +1283,7 @@ public abstract interface class com/ditchoom/webrtc/ice/LoopNetwork {
 	public fun getContext ()Lkotlin/coroutines/CoroutineContext;
 	public abstract fun now-KZdvzcA ()J
 	public abstract fun open (Lcom/ditchoom/webrtc/stun/TransportAddress;Lcom/ditchoom/webrtc/ice/EndFragmentation;)Lcom/ditchoom/webrtc/ice/EndOpened;
-	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/EndOpened;
+	public abstract fun openGroup-i8woANY (Lcom/ditchoom/webrtc/stun/IpAddress;S)Lcom/ditchoom/webrtc/ice/GroupOpened;
 	public abstract fun park-pF5pTh0 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun wake ()V
 }
@@ -1299,6 +1319,11 @@ public final class com/ditchoom/webrtc/ice/MdnsAdvertisement$Declined : com/ditc
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsAdvertiser {
 	public abstract fun advertise (Lcom/ditchoom/webrtc/stun/IpAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun check-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsAdvertiser$DefaultImpls {
+	public static fun check-s_WYxZ0 (Lcom/ditchoom/webrtc/ice/MdnsAdvertiser;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsAdvertisingKt {
@@ -1350,11 +1375,21 @@ public final class com/ditchoom/webrtc/ice/MdnsDestination$Unicast : com/ditchoo
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/MdnsDoubt : java/lang/Enum {
+	public static final field AppleMulticastEntitlement Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static final field NoMulticast Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static final field NoMulticastLockOrNoNeighbour Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public static fun values ()[Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+}
+
 public final class com/ditchoom/webrtc/ice/MdnsEndpoint : com/ditchoom/webrtc/ice/MdnsAdvertiser, com/ditchoom/webrtc/ice/MdnsResolver {
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lcom/ditchoom/webrtc/ice/IceNetwork;Ljava/util/List;Lcom/ditchoom/buffer/BufferFactory;Lkotlin/jvm/functions/Function1;)V
 	public fun advertise (Lcom/ditchoom/webrtc/stun/IpAddress;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun check-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun resolve (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun withdraw-s_WYxZ0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1363,6 +1398,7 @@ public final class com/ditchoom/webrtc/ice/MdnsEndpoint : com/ditchoom/webrtc/ic
 public final class com/ditchoom/webrtc/ice/MdnsEndpointKt {
 	public static final fun getDEFAULT_MDNS_QUERY_TIMEOUT ()J
 	public static final fun getIpFamily (Lcom/ditchoom/webrtc/stun/IpAddress;)Lcom/ditchoom/webrtc/ice/IpFamily;
+	public static final fun getNAME_CHECK_TIME ()J
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsHostName {
@@ -1382,6 +1418,29 @@ public final class com/ditchoom/webrtc/ice/MdnsHostName {
 }
 
 public final class com/ditchoom/webrtc/ice/MdnsHostName$Companion {
+}
+
+public abstract interface class com/ditchoom/webrtc/ice/MdnsNameCheck {
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$Answered : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsNameCheck$Answered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$Doubtful : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsDoubt;)V
+	public final fun getDoubt ()Lcom/ditchoom/webrtc/ice/MdnsDoubt;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/MdnsNameCheck$NotChecked : com/ditchoom/webrtc/ice/MdnsNameCheck {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/MdnsNameCheck$NotChecked;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/MdnsResolution {
@@ -1627,6 +1686,14 @@ public final class com/ditchoom/webrtc/ice/NetworkRefusal$InvalidRequest : com/d
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$NativeAccessClosed : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFlag ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/NetworkRefusal$NoRoute : com/ditchoom/webrtc/ice/NetworkRefusal {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$NoRoute;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1796,6 +1863,7 @@ public final class com/ditchoom/webrtc/ice/SystemNetworkMonitor_javaMainKt {
 }
 
 public final class com/ditchoom/webrtc/ice/SystemResource : java/lang/Enum {
+	public static final field GroupMemberships Lcom/ditchoom/webrtc/ice/SystemResource;
 	public static final field Memory Lcom/ditchoom/webrtc/ice/SystemResource;
 	public static final field ProcessDescriptors Lcom/ditchoom/webrtc/ice/SystemResource;
 	public static final field SendBuffers Lcom/ditchoom/webrtc/ice/SystemResource;

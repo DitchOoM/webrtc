@@ -1,13 +1,12 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.after
@@ -80,23 +79,20 @@ public class IceGatherer(
         var next: DatagramMachine,
     ) : DatagramMachine {
         override fun onDatagram(
-            from: PeerKey,
-            on: PeerKey,
-            payload: ReadBuffer,
-            mark: Ecn,
+            d: Arrived,
             now: Nanos,
-        ) = next.onDatagram(from, on, payload, mark, now)
+        ) = next.onDatagram(d, now)
 
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.PeerRefusal,
             now: Nanos,
         ) = next.onPeerRefused(peer, on, why, now)
 
         override fun onLinkLost(
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.LinkRefusal,
             now: Nanos,
         ) = next.onLinkLost(on, why, now)
 
@@ -462,28 +458,25 @@ public class IceGatherer(
     // ------------------------------------------------------------------------------------------------ turns
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
         // A relay's end is no way to this session but through its server: whoever else writes to it gets nothing and learns nothing.
-        val server = relayServers[on]
-        if (server != null && server != from) return
-        bottom.onDatagram(from, on, payload, mark, now)
+        val server = relayServers[d.on]
+        if (server != null && server != d.from) return
+        bottom.onDatagram(d, now)
     }
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) = bottom.onPeerRefused(peer, on, why, now)
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         val end = on.toTransportAddress()

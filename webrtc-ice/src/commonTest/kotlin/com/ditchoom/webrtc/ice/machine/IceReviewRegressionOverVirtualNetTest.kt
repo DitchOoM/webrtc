@@ -12,12 +12,12 @@ import com.ditchoom.buffer.writeText
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
@@ -202,12 +202,11 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         private val answers = ArrayList<Answer>()
 
         override fun onDatagram(
-            from: PeerKey,
-            on: PeerKey,
-            payload: ReadBuffer,
-            mark: Ecn,
+            d: Arrived,
             now: Nanos,
         ) {
+            val from = d.from
+            val payload = d.payload
             val message = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
             if (message.messageType.stunClass != StunClass.Request || message.messageType.method != StunMethod.Binding) return
             if (message.firstOrNull(IceAttributes.USE_CANDIDATE) != null) return // never confirm nomination
@@ -230,13 +229,13 @@ class IceReviewRegressionOverVirtualNetTest : IceWorlds() {
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.PeerRefusal,
             now: Nanos,
         ) = Unit
 
         override fun onLinkLost(
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.LinkRefusal,
             now: Nanos,
         ) = Unit
 

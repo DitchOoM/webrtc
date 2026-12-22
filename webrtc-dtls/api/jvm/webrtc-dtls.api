@@ -76,10 +76,6 @@ public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMismatc
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMismatch;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMissing : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMissing;
-}
-
 public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeFailure : com/ditchoom/webrtc/dtls/DtlsFailureReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeFailure;
 }
@@ -125,10 +121,10 @@ public final class com/ditchoom/webrtc/dtls/DtlsMachine : com/ditchoom/io/datagr
 	public final fun getLastRefusal ()Lcom/ditchoom/io/datagram/DatagramRefusal;
 	public final fun getLocalFingerprint-ZfS6PIY ()Ljava/lang/String;
 	public final fun getState ()Lcom/ditchoom/webrtc/dtls/DtlsState;
-	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onDatagram-K7UplKY (Lcom/ditchoom/io/datagram/Arrived;J)V
 	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
-	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
-	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal$PeerRefusal;J)V
 	public final fun release ()V
 }
 

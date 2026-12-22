@@ -538,6 +538,13 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MissingVersion : com/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NoUsableFingerprint : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$NoUsableFingerprint;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NotText : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$NotText;
 	public fun equals (Ljava/lang/Object;)Z

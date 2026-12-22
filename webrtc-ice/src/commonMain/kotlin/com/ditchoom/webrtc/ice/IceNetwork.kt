@@ -6,6 +6,7 @@ import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Via
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -59,12 +60,12 @@ public interface LoopNetwork {
 
     /**
      * Opens an end on [port] that receives what is sent to [group] as well as what is sent to it, and shares the port with other
-     * programs of this host. What this end sends to the group itself it does not hear.
+     * programs of this host. It may hear what it sends to the group itself: others on this host are to hear it.
      */
     public fun openGroup(
         group: IpAddress,
         port: UShort,
-    ): EndOpened
+    ): GroupOpened
 
     /** Returns when an end opened here has news, when [wake] was called, or when [until] has come. May return early. */
     public suspend fun park(until: DatagramWake)
@@ -100,6 +101,33 @@ public sealed interface EndOpened {
     public class Refused(
         public val why: DatagramRefusal,
     ) : EndOpened
+}
+
+/** What [LoopNetwork.openGroup] did. */
+@InternalIceApi
+public sealed interface GroupOpened {
+    public class Opened(
+        public val local: TransportAddress,
+        public val link: DatagramLink,
+        public val reach: GroupReach,
+    ) : GroupOpened
+
+    public class Refused(
+        public val why: DatagramRefusal,
+    ) : GroupOpened
+}
+
+/** Where a group's end is a member. The loop calls it. */
+@InternalIceApi
+public interface GroupReach {
+    /**
+     * The interfaces the group is heard on now, after joining it on those that came and leaving those that went. A datagram to the
+     * group names one of them, so reaching all of the group takes one datagram for each.
+     */
+    public fun interfaces(): List<Via>
+
+    /** Whether [address] was one of this host's when [interfaces] was last asked: the end hears what this host sends as well. */
+    public fun isThisHost(address: IpAddress): Boolean
 }
 
 /** The one door into a loop from other threads. */

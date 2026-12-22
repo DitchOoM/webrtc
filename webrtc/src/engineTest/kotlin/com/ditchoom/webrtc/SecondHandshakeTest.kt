@@ -6,9 +6,9 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.arrived
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.datagram.DatagramHost
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
@@ -66,7 +66,7 @@ class SecondHandshakeTest {
             datagrams: List<ByteArray>,
             now: Nanos,
         ) {
-            for (d in datagrams) slot.onDatagram(peer, local, BufferFactory.Default.wrap(d.copyOf()), Ecn.NotEct, now)
+            for (d in datagrams) slot.onDatagram(arrived(peer, local, BufferFactory.Default.wrap(d.copyOf())), now)
         }
     }
 

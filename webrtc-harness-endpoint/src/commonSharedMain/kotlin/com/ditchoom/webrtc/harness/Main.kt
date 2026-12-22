@@ -151,8 +151,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // a rc=0 there proves a browser could resolve OUR `.local` — not merely that it tolerated one.
         val mdnsAnswered = CompletableDeferred<Unit>()
 
-        // One endpoint for both directions, on the lanes of one shared network only. UDP has no multicast groups yet, so those lanes wait
-        // for them: here the endpoint resolves nothing and names nothing, and says so.
+        // One endpoint for both directions. Only the lanes of one shared network hear each other's groups.
         val families =
             cfg.bindings
                 .map { if (it.family == IpFamily.V4) com.ditchoom.webrtc.ice.IpFamily.V4 else com.ditchoom.webrtc.ice.IpFamily.V6 }

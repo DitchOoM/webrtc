@@ -9,11 +9,9 @@ import com.ditchoom.io.datagram.DatagramInbox
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.Ecn
-import com.ditchoom.io.datagram.HopLimit
-import com.ditchoom.io.datagram.KernelArrival
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
+import com.ditchoom.io.datagram.LinkInfo
 import com.ditchoom.io.datagram.LinkWaits
 import com.ditchoom.io.datagram.LoopWake
 import com.ditchoom.io.datagram.PathEpoch
@@ -145,6 +143,7 @@ internal class NatSite(
         private val scratch = DatagramInbox(factory, 1, MTU)
         private val localKey = local.toPeerKey()
 
+        override val info: LinkInfo = LinkInfo.Nothing
         override val capability = LinkCapability(SendBatching.Multi(16), ReceiveBatching.Multi(16))
         override val waits: LinkWaits = LinkWaits.Callbacks(LoopWake())
         override val pathEpoch: PathEpoch get() = PathEpoch.First
@@ -175,7 +174,7 @@ internal class NatSite(
             for (i in 0 until records.count) {
                 val length = records.length(i)
                 if (length > MTU) {
-                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.TooLarge.Over(MTU.bytes)))
+                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.PeerRefusal.TooLarge.Over(MTU.bytes)))
                     continue
                 }
                 val to = records.target(i).toTransportAddress()
@@ -185,7 +184,7 @@ internal class NatSite(
                 }
                 val mapping = mappingFor(to)
                 if (mapping == null) {
-                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.NoRoute.Host))
+                    records.settle(i, RecordOutcome.Refused(DatagramRefusal.PeerRefusal.Unreachable.Host))
                     continue
                 }
                 mapping.permitted += filterKey(to)
@@ -223,7 +222,9 @@ internal class NatSite(
                         into.memory.position(offset)
                         into.memory.write(view)
                         into.memory.position(0)
-                        into.fill(n, offset, length, remote, localKey, Ecn.NotEct, KernelArrival.Absent, HopLimit.Unknown)
+                        into.fill(n, offset, length)
+                        into.from(n, remote.family, remote.port, remote.hi, remote.lo, remote.scope)
+                        into.arrivedOn(n, localKey.family, localKey.port, localKey.hi, localKey.lo, localKey.scope)
                         n++
                     }
                     scratch.release()

@@ -8,14 +8,15 @@ import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
@@ -205,25 +206,24 @@ public class IceMachine(
         if (next == selected) return
         if (selected is Selected.Pair) previous = selected
         selected = next
-        outlet.moves++
+        outlet.moved()
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val payload = d.payload
         if (payload.remaining() == 0) return
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
-            apply(agent.handle(IceEvent.DatagramReceived(on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()))
+            apply(agent.handle(IceEvent.DatagramReceived(d.on.toTransportAddress(), from.toTransportAddress(), payload), now.toInstant()))
             deliverVouched(now)
         } else if (isPeers(from)) {
-            pass(from, on, payload, mark, now)
+            pass(d, now)
         } else {
-            wait(from, on, payload, mark, now)
+            wait(d, now)
         }
     }
 
@@ -232,9 +232,7 @@ public class IceMachine(
         selected.isTo(from) || previous.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
 
     private class Waiting(
-        val from: PeerKey,
-        val on: PeerKey,
-        val mark: Ecn,
+        val datagram: Arrived,
         val since: Nanos,
         val payload: PlatformBuffer,
     )
@@ -245,20 +243,18 @@ public class IceMachine(
     internal val waiting: Int get() = unvouched.size
 
     private fun wait(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val payload = d.payload
         forgetOld(now)
-        if (unvouched.size >= MOST_WAITING || unvouched.count { it.from == from } >= MOST_WAITING_PER_SOURCE) return
+        if (unvouched.size >= MOST_WAITING || unvouched.count { it.datagram.from == d.from } >= MOST_WAITING_PER_SOURCE) return
         val copy = agent.config.bufferFactory.allocate(payload.remaining().bytes)
         val at = payload.position()
         copy.write(payload)
         payload.position(at)
         copy.resetForRead()
-        unvouched.addLast(Waiting(from, on, mark, now, copy))
+        unvouched.addLast(Waiting(Arrived().apply { relay(d, d.from, d.on, copy) }, now, copy))
     }
 
     private fun forgetOld(now: Nanos) {
@@ -273,8 +269,8 @@ public class IceMachine(
         forgetOld(now)
         repeat(unvouched.size) {
             val w = unvouched.removeFirst()
-            if (isPeers(w.from)) {
-                pass(w.from, w.on, w.payload, w.mark, now)
+            if (isPeers(w.datagram.from)) {
+                pass(w.datagram, now)
                 w.payload.freeIfNeeded()
             } else {
                 unvouched.addLast(w)
@@ -282,19 +278,20 @@ public class IceMachine(
         }
     }
 
+    /** What the layer above is given: every datagram between the two names it knows, whichever pair carried it. */
+    private val up = Arrived()
+
     private fun pass(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
         // Also before this side's own nomination completes: the layer above is told which local end and which remote address this
         // one came from ([arrivedOn], [arrivedFrom]) and whether that is the pair carrying data ([arrivedOnSelectedPair]).
-        arrivedOn = on
-        arrivedFrom = from
-        arrivedOnSelectedPair = selected.carries(on, from) || previous.carries(on, from)
-        upper.onDatagram(upperPeer, upperLocal, payload, mark, now)
+        arrivedOn = d.on
+        arrivedFrom = d.from
+        arrivedOnSelectedPair = selected.carries(d.on, d.from) || previous.carries(d.on, d.from)
+        up.relay(d, upperPeer, upperLocal, d.payload)
+        upper.onDatagram(up, now)
         arrivedOn = PeerKey.Unknown
         arrivedFrom = PeerKey.Unknown
     }
@@ -302,7 +299,7 @@ public class IceMachine(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         // A hint, never an end: the checks and the consent clock decide (RFC 7675 section 5.1). It only asks the agent to look
@@ -315,7 +312,7 @@ public class IceMachine(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         // A local end gone is a hint as well: the pairs through it fail by their own checks and consent, and another end may carry.
@@ -389,7 +386,15 @@ public class IceMachine(
     private inner class SelectedPairOutlet : DatagramOutlet {
         private lateinit var below: DatagramOutlet
         private var seenLinkEpoch: PathEpoch = PathEpoch.First
+        private var epoch: PathEpoch = PathEpoch.First
         var moves: Int = 0
+            private set
+
+        /** The path of [upper]'s peer is another one from here on. */
+        fun moved() {
+            moves++
+            epoch = epoch.next()
+        }
 
         fun bind(
             out: DatagramOutlet,
@@ -404,7 +409,7 @@ public class IceMachine(
             val epoch = below.pathEpoch(s.local)
             if (epoch != seenLinkEpoch) {
                 seenLinkEpoch = epoch
-                moves++
+                moved()
             }
         }
 
@@ -414,26 +419,22 @@ public class IceMachine(
 
         override fun cut(
             to: PeerKey,
-            mark: Ecn,
-        ): Put = pair()?.let { below.cut(it.remote, mark) } ?: Put.Full
+            with: SendOptions,
+        ): Put = pair()?.let { below.cut(it.remote, with) } ?: Put.Full
 
         override fun put(
             to: PeerKey,
             from: PeerKey,
             payload: ReadBuffer,
-            mark: Ecn,
-        ): Put = pair()?.let { below.put(it.remote, it.local, payload, mark) } ?: Put.Full
+            with: SendOptions,
+        ): Put = pair()?.let { below.put(it.remote, it.local, payload, with) } ?: Put.Full
 
         override fun maxPayload(
             to: PeerKey,
             from: PeerKey,
         ): PayloadLimit = pair()?.let { below.maxPayload(it.remote, it.local) } ?: PayloadLimit.Unknown
 
-        override fun pathEpoch(from: PeerKey): PathEpoch = PathEpoch.First.advancedBy(moves.toUInt())
-
-        override fun routeChanged(from: PeerKey) {
-            moves++
-        }
+        override fun pathEpoch(from: PeerKey): PathEpoch = epoch
     }
 
     internal companion object {

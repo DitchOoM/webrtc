@@ -263,15 +263,15 @@ catch-all maps every exception to "mDNS is unavailable here" and would swallow t
     it resolves K/N and JVM, never an Android app.
   - The emulator leg and minSdk move in lockstep: above the floor the leg stops proving it, below the
     floor it certifies a configuration no consumer can build.
-- **mDNS silently receives nothing on Android**, and nothing here or in socket acquires a
-  `WifiManager.MulticastLock` — without one the Wi-Fi driver filters inbound multicast not addressed to
+- **mDNS silently receives nothing on Android** until the application holds a
+  `WifiManager.MulticastLock` (documented on `MdnsEndpoint` and `HostNames.Published`; nothing here or in socket acquires one) — without one the Wi-Fi driver filters inbound multicast not addressed to
   the device's own MAC, so queries go out and no response ever arrives. mDNS defaults *on* in
   `nativePeerConnection()`. Belongs in socket beside `bindMulticast` (`socket-udp`'s androidMain manifest
   already declares INTERNET, and `CHANGE_WIFI_MULTICAST_STATE` is `protectionLevel="normal"` — no user
   prompt). Note `socket-udp` does **not** depend on `network-monitor`, so the application `Context` is
   not reachable there either; that PR needs its own androidx.startup capture. An emulator cannot prove
-  this half — it has no Wi-Fi driver. mDNS on tvOS/watchOS is unproven for a different reason: no test
-  anywhere binds real multicast, so the entitlement those platforms require has never been exercised.
+  this half — it has no Wi-Fi driver. mDNS on tvOS/watchOS devices is unproven for a different reason: the
+  group tests run over loopback on hosts and simulators, where the entitlement is not asked for.
 - **Media** (RTP/SRTP), which remains out of scope.
 
 ## Traps

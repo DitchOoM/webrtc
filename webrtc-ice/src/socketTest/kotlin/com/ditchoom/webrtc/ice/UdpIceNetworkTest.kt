@@ -225,7 +225,7 @@ class UdpIceNetworkTest {
         return object : DatagramEngine {
             override fun open(spec: LinkSpec): Opened {
                 val opened = real.open(spec) as? Opened.Link ?: error("loopback opens")
-                return Opened.Link(dress(opened.link), opened.paths, opened.local, opened.granted)
+                return Opened.Link(dress(opened.link), opened.paths, opened.groups, opened.local, opened.granted)
             }
         }
     }
@@ -276,7 +276,8 @@ class UdpIceNetworkTest {
         check {
             val opened = ArrayList<Dressed>()
             val rig = rig(engineOf { link -> Dressed(link, waits = LinkWaits.Completions).also { opened += it } })
-            assertEquals(DatagramRefusal.Unsupported, assertIs<EndOpened.Refused>(rig.loop.open(loopback, EndFragmentation.Allowed)).why)
+            val refused = assertIs<EndOpened.Refused>(rig.loop.open(loopback, EndFragmentation.Allowed))
+            assertEquals(DatagramRefusal.LinkRefusal.Broken.Unsupported, refused.why)
             assertEquals(1, opened.single().closes)
             rig.loop.close()
         }

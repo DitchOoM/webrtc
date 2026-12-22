@@ -7,16 +7,22 @@ import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.LinkClosed
+import com.ditchoom.io.datagram.LinkFacts
+import com.ditchoom.io.datagram.LinkGroupReach
+import com.ditchoom.io.datagram.LinkInfo
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
+import com.ditchoom.io.datagram.Via
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
+import com.ditchoom.webrtc.ice.GroupOpened
+import com.ditchoom.webrtc.ice.GroupReach
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopNetwork
@@ -24,6 +30,7 @@ import com.ditchoom.webrtc.ice.driveDatagrams
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -86,6 +93,12 @@ internal class VirtualIceNetwork(
             override fun enter(): LoopNetwork = Loop(ip).also { loops += it }
         }
 
+    /** Decides which hosts send to a group and reach nobody, themselves included, and are not told. */
+    var swallowsGroups: (IpAddress) -> Boolean = { false }
+
+    /** What a host's group links say the platform wants of the application. */
+    var groupsNeed: LinkGroupReach = LinkGroupReach.Ready
+
     /** Decides which hosts cannot join a group. */
     var refusesGroups: (IpAddress) -> Boolean = { false }
 
@@ -119,14 +132,22 @@ internal class VirtualIceNetwork(
         override fun openGroup(
             group: IpAddress,
             port: UShort,
-        ): EndOpened {
-            if (ip == NoHost || refusesGroups(ip) || ip.family != group.family) return EndOpened.Refused(DatagramRefusal.Unsupported)
-            val opened = open(TransportAddress(ip, port), EndFragmentation.Allowed)
-            if (opened !is EndOpened.Opened) return opened
+        ): GroupOpened {
+            if (ip == NoHost ||
+                refusesGroups(ip) ||
+                ip.family != group.family
+            ) {
+                return GroupOpened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
+            }
+            val opened =
+                when (val end = open(TransportAddress(ip, port), EndFragmentation.Allowed)) {
+                    is EndOpened.Refused -> return GroupOpened.Refused(end.why)
+                    is EndOpened.Opened -> end
+                }
             val at = TransportAddress(group, port).toPeerKey()
             val members = groups.getOrPut(at) { LinkedHashSet() }
             members += opened.local.toPeerKey()
-            return EndOpened.Opened(opened.local, GroupLink(at, opened.local.toPeerKey(), opened.link))
+            return GroupOpened.Opened(opened.local, GroupLink(at, opened.local.toPeerKey(), opened.link), OneInterface(ip))
         }
 
         override suspend fun park(until: DatagramWake) {
@@ -162,11 +183,21 @@ internal class VirtualIceNetwork(
     private val groups = HashMap<PeerKey, MutableSet<PeerKey>>()
 
     /** Sends a datagram for [group] to every other member, as a network segment does; everything else as it is. */
+    private class OneInterface(
+        private val ip: IpAddress,
+    ) : GroupReach {
+        override fun interfaces(): List<Via> = listOf(Via.Unknown)
+
+        override fun isThisHost(address: IpAddress): Boolean = address == ip
+    }
+
     private inner class GroupLink(
         private val group: PeerKey,
         private val local: PeerKey,
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
+        private val ip = local.toTransportAddress().ip
+        override val info: LinkInfo = LinkInfo.Builder().put(LinkFacts.Groups, groupsNeed).build()
         private val copies = DatagramOutbox(inner, factory, 64, 1500)
 
         override fun send(records: SendRecords): SendResult {
@@ -176,7 +207,7 @@ internal class VirtualIceNetwork(
                 memory.setLimit(memory.capacity)
                 memory.position(records.offset(i))
                 memory.setLimit(records.offset(i) + records.length(i))
-                val targets = if (to == group) groups.getValue(group).filter { it != local } else listOf(to)
+                val targets = if (to == group) groups.getValue(group).filterNot { swallowsGroups(ip) } else listOf(to)
                 for (target in targets) {
                     memory.position(records.offset(i))
                     copies.put(target, local, memory)

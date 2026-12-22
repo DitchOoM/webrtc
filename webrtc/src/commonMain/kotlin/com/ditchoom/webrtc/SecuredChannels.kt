@@ -1,11 +1,10 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
@@ -74,20 +73,17 @@ internal class VerifiedPeerGate(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) = when (val s = prove()) {
-        is Stage.Proven -> s.channels.onDatagram(from, on, payload, mark, now)
+        is Stage.Proven -> s.channels.onDatagram(d, now)
         Stage.Unproven, Stage.Refused -> Unit
     }
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) = when (val s = stage) {
         is Stage.Proven -> s.channels.onPeerRefused(peer, on, why, now)
@@ -96,7 +92,7 @@ internal class VerifiedPeerGate(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) = when (val s = stage) {
         is Stage.Proven -> s.channels.onLinkLost(on, why, now)
@@ -220,7 +216,7 @@ internal class SecuredSlot(
             Stage.Waiting -> certificate.close()
             Stage.GivenBack -> Unit
             is Stage.Running -> {
-                s.gate.onLinkLost(local, DatagramRefusal.Closed, now)
+                s.gate.onLinkLost(local, DatagramRefusal.LinkRefusal.Closed, now)
                 s.dtls.release()
                 certificate.close()
             }
@@ -244,19 +240,16 @@ internal class SecuredSlot(
     fun release(now: Nanos) = free(stage, now)
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
-        (stage as? Stage.Running)?.dtls?.onDatagram(from, on, payload, mark, now)
+        (stage as? Stage.Running)?.dtls?.onDatagram(d, now)
     }
 
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         (stage as? Stage.Running)?.dtls?.onPeerRefused(peer, on, why, now)
@@ -264,7 +257,7 @@ internal class SecuredSlot(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         (stage as? Stage.Running)?.dtls?.onLinkLost(on, why, now)
@@ -283,7 +276,7 @@ internal class SecuredSlot(
             is DtlsState.Established ->
                 if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
             // The peer said goodbye: nothing more will come for the channels.
-            DtlsState.Closed -> s.gate.onLinkLost(local, DatagramRefusal.Closed, now)
+            DtlsState.Closed -> s.gate.onLinkLost(local, DatagramRefusal.LinkRefusal.Closed, now)
             is DtlsState.Failed -> fail(state.reason, now)
         }
         return DatagramWake.Idle

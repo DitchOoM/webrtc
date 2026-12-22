@@ -4,9 +4,7 @@ package com.ditchoom.datagramsim
 
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
-import com.ditchoom.io.datagram.Ecn
-import com.ditchoom.io.datagram.HopLimit
-import com.ditchoom.io.datagram.KernelArrival
+import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.ReceiveRecords
 import com.ditchoom.io.datagram.ReceiveResult
@@ -67,18 +65,17 @@ internal class TappedIceNetwork(
         override fun receive(into: ReceiveRecords): ReceiveResult =
             link.receive(
                 object : ReceiveRecords by into {
-                    override fun fill(
+                    override fun from(
                         index: Int,
-                        offset: Int,
-                        length: Int,
-                        peer: PeerKey,
-                        arrivedOn: PeerKey,
-                        mark: Ecn,
-                        arrival: KernelArrival,
-                        hopLimit: HopLimit,
+                        family: PeerFamily,
+                        port: Int,
+                        hi: Long,
+                        lo: Long,
+                        scope: Int,
                     ) {
-                        sources += peer.toTransportAddress()
-                        into.fill(index, offset, length, peer, arrivedOn, mark, arrival, hopLimit)
+                        val sender = if (family == PeerFamily.V4) PeerKey.v4(port, lo) else PeerKey.v6(port, hi, lo, scope)
+                        sources += sender.toTransportAddress()
+                        into.from(index, family, port, hi, lo, scope)
                     }
                 },
             )

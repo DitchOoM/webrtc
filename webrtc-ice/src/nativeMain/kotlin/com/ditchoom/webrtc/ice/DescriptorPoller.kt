@@ -52,7 +52,7 @@ internal actual fun openLinkPoller(): PollerOpened =
                 when (val code = errno) {
                     EMFILE -> DatagramRefusal.Descriptors.Process
                     ENFILE -> DatagramRefusal.Descriptors.System
-                    else -> DatagramRefusal.Os(code)
+                    else -> DatagramRefusal.LinkRefusal.Broken.Os(code)
                 },
             )
         }

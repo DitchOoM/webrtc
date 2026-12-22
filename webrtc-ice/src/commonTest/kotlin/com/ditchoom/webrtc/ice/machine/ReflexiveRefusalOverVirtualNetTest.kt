@@ -7,6 +7,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
@@ -52,7 +53,7 @@ class ReflexiveRefusalOverVirtualNetTest {
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.PeerRefusal,
             now: Nanos,
         ) {
             refusals++
@@ -62,23 +63,20 @@ class ReflexiveRefusalOverVirtualNetTest {
 
     private class Idle : DatagramMachine {
         override fun onDatagram(
-            from: PeerKey,
-            on: PeerKey,
-            payload: com.ditchoom.buffer.ReadBuffer,
-            mark: com.ditchoom.io.datagram.Ecn,
+            d: Arrived,
             now: Nanos,
         ) = Unit
 
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.PeerRefusal,
             now: Nanos,
         ) = Unit
 
         override fun onLinkLost(
             on: PeerKey,
-            why: DatagramRefusal,
+            why: DatagramRefusal.LinkRefusal,
             now: Nanos,
         ) = Unit
 

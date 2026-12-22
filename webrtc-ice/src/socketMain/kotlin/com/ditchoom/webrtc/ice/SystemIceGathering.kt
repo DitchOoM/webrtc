@@ -106,7 +106,7 @@ private fun List<LocalInterface>.gatherable(includeLoopback: Boolean): List<Tran
         .filter { (includeLoopback || !it.isLoopback) && !it.isLinkLocalV6 }
         .map { TransportAddress(it, 0u) }
 
-private val IpAddress.isLoopback: Boolean
+internal val IpAddress.isLoopback: Boolean
     get() =
         when (this) {
             is IpAddress.V4 -> bits shr 24 == 127u

@@ -5,11 +5,11 @@ package com.ditchoom.webrtc.stun
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -98,12 +98,11 @@ public class StunClientMachine internal constructor(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val payload = d.payload
         val message = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
         val l = live[message.transactionId]
         if (l == null || from != l.server) {
@@ -116,7 +115,7 @@ public class StunClientMachine internal constructor(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         for (l in live.values) {
@@ -129,7 +128,7 @@ public class StunClientMachine internal constructor(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         for (l in live.values) {
@@ -189,12 +188,12 @@ public class StunServerMachine(
         private set
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
+        val from = d.from
+        val on = d.on
+        val payload = d.payload
         val m = (StunMessage.decode(payload) as? StunDecodeResult.Success)?.message ?: return
         try {
             if (m.messageType.stunClass != StunClass.Request || m.messageType.method != StunMethod.Binding) return
@@ -214,13 +213,13 @@ public class StunServerMachine(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) = Unit
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) = Unit
 

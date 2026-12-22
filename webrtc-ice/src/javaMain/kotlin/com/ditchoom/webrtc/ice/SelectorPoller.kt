@@ -30,7 +30,7 @@ internal actual fun openLinkPoller(): PollerOpened =
     } catch (
         @Suppress("SwallowedException") e: IOException,
     ) {
-        PollerOpened.Refused(DatagramRefusal.Io)
+        PollerOpened.Refused(DatagramRefusal.LinkRefusal.Broken.Io)
     }
 
 /**

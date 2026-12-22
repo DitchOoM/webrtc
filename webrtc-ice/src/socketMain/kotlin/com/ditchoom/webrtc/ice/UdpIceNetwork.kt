@@ -6,21 +6,22 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.HopLimit
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkWaits
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.transport.InternalSocketApi
-import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.Fragmentation
+import com.ditchoom.udp.GroupLoop
+import com.ditchoom.udp.GroupPort
+import com.ditchoom.udp.GroupStack
 import com.ditchoom.udp.InternalDatagramLoopApi
+import com.ditchoom.udp.LinkBind
 import com.ditchoom.udp.LinkSpec
+import com.ditchoom.udp.LinkSpecBuilder
 import com.ditchoom.udp.Opened
-import com.ditchoom.udp.Peering
-import com.ditchoom.udp.PortShare
-import com.ditchoom.udp.SocketBufferSizes
-import com.ditchoom.udp.UdpBatching
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -53,6 +54,7 @@ public class UdpIceNetwork internal constructor(
     private val poller: () -> PollerOpened,
     private val blocking: CoroutineDispatcher,
     time: TimeSource,
+    private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
 ) : IceNetwork {
     public constructor(bufferFactory: BufferFactory = networkBuffer()) :
         this(udpEngine(bufferFactory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic)
@@ -61,7 +63,7 @@ public class UdpIceNetwork internal constructor(
 
     override fun enter(): LoopNetwork =
         when (val opened = poller()) {
-            is PollerOpened.Opened -> UdpLoop(engine, opened.poller, blocking, origin)
+            is PollerOpened.Opened -> UdpLoop(engine, opened.poller, blocking, origin, enumerator)
             is PollerOpened.Refused -> NoSockets(opened.why, origin)
         }
 }
@@ -76,6 +78,7 @@ private class UdpLoop(
     private val poller: LinkPoller,
     private val blocking: CoroutineDispatcher,
     private val origin: TimeMark,
+    private val enumerator: InterfaceEnumerator,
 ) : LoopNetwork {
     private val gate = WakeGate(poller)
 
@@ -87,47 +90,57 @@ private class UdpLoop(
         at: TransportAddress,
         fragmentation: EndFragmentation,
     ): EndOpened {
+        val cut =
+            when (fragmentation) {
+                EndFragmentation.Allowed -> Fragmentation.Allowed
+                EndFragmentation.Forbidden -> Fragmentation.DontFragment
+            }
+        return when (val opened = hosted(LinkSpecBuilder(LinkBind.At(at.toPeerKey())).fragmentation(cut).build())) {
+            is Opened.Refused -> EndOpened.Refused(opened.refusal)
+            is Opened.Link -> EndOpened.Opened(opened.local.toTransportAddress(), WatchedLink(opened.link))
+        }
+    }
+
+    override fun openGroup(
+        group: IpAddress,
+        port: UShort,
+    ): GroupOpened {
+        val stack = if (group is IpAddress.V4) GroupStack.V4 else GroupStack.V6
+        val bind = LinkBind.Group(stack, port.toInt(), GroupPort.Shared, GroupLoop.HearOwn)
+        return when (val opened = hosted(LinkSpecBuilder(bind).hopLimit(HopLimit.of(FARTHEST)).build())) {
+            is Opened.Refused -> GroupOpened.Refused(opened.refusal)
+            is Opened.Link -> {
+                val link = WatchedLink(opened.link)
+                val reach = JoinedInterfaces(group, opened.groups, enumerator)
+                if (reach.interfaces().isNotEmpty()) {
+                    GroupOpened.Opened(opened.local.toTransportAddress(), link, reach)
+                } else {
+                    link.close()
+                    GroupOpened.Refused(reach.refusal)
+                }
+            }
+        }
+    }
+
+    /** Opens what [spec] says and waits on it, or says why not. */
+    private fun hosted(spec: LinkSpec): Opened {
         val opened =
             try {
-                engine.open(specOf(at, fragmentation))
+                engine.open(spec)
             } catch (
                 // An engine answers with a refusal. What it throws instead is still about this address and not about the session.
                 @Suppress("SwallowedException") e: UnsupportedOperationException,
             ) {
-                return EndOpened.Refused(DatagramRefusal.Address.FamilyUnsupported)
+                return Opened.Refused(DatagramRefusal.Address.FamilyUnsupported)
             } catch (
                 @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
             ) {
-                return EndOpened.Refused(DatagramRefusal.Invalid)
+                return Opened.Refused(DatagramRefusal.LinkRefusal.Broken.Invalid)
             }
-        return when (opened) {
-            is Opened.Refused -> EndOpened.Refused(opened.refusal)
-            is Opened.Link ->
-                if (opened.local.family != PeerFamily.Unknown && watch(opened.link) == Watched.Yes) {
-                    EndOpened.Opened(opened.local.toTransportAddress(), WatchedLink(opened.link))
-                } else {
-                    opened.link.close()
-                    EndOpened.Refused(DatagramRefusal.Unsupported)
-                }
-        }
+        if (opened !is Opened.Link || (opened.local.family != PeerFamily.Unknown && watch(opened.link) == Watched.Yes)) return opened
+        opened.link.close()
+        return Opened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
     }
-
-    private fun specOf(
-        at: TransportAddress,
-        fragmentation: EndFragmentation,
-    ) = LinkSpec(
-        local = at.toPeerKey(),
-        peering = Peering.AnyPeer,
-        binding = NetworkBinding.DefaultRoute,
-        share = PortShare.Alone,
-        buffers = SocketBufferSizes.PlatformDefault,
-        batching = UdpBatching.Newest,
-        fragmentation =
-            when (fragmentation) {
-                EndFragmentation.Allowed -> Fragmentation.Allowed
-                EndFragmentation.Forbidden -> Fragmentation.DontFragment
-            },
-    )
 
     private fun watch(link: DatagramLink): Watched =
         when (val waits = link.waits) {
@@ -138,12 +151,6 @@ private class UdpLoop(
             }
             LinkWaits.Completions -> Watched.NotThisWay
         }
-
-    /** The UDP engine has no group membership yet. */
-    override fun openGroup(
-        group: IpAddress,
-        port: UShort,
-    ): EndOpened = EndOpened.Refused(DatagramRefusal.Unsupported)
 
     override suspend fun park(until: DatagramWake) {
         val wait = until.from(now())
@@ -179,6 +186,11 @@ private class UdpLoop(
             return inner.close()
         }
     }
+
+    private companion object {
+        /** RFC 6762 section 11: a neighbour may ignore what does not have it. */
+        const val FARTHEST = 255
+    }
 }
 
 /** A loop the system gave nothing to wait on sockets with: it opens none and says [why], so its session ends with a reason. */
@@ -198,7 +210,7 @@ private class NoSockets(
     override fun openGroup(
         group: IpAddress,
         port: UShort,
-    ): EndOpened = EndOpened.Refused(why)
+    ): GroupOpened = GroupOpened.Refused(why)
 
     override suspend fun park(until: DatagramWake) {
         val wait = until.from(now())

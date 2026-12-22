@@ -38,8 +38,8 @@ fun peerConnection(
     // `stun:` and `turn:` URLs. What cannot be used (a `turns:` URL, a TURN server with no
     // credential, a name that does not resolve) is reported, never dropped in silence.
     iceServers = iceServers,
-    // Inside a local network without a STUN server, until names work over real sockets: tell the
-    // peer this host's addresses. The default hides them behind `<uuid>.local` names.
+    // Tell the peer this host's addresses as they are. The default, `HostNames.Published`, hides them
+    // behind `<uuid>.local` names as a browser does; both hosts then need multicast to reach each other.
     names = HostNames.ResolvedOnly,
 )
 ```
@@ -139,9 +139,10 @@ where the handshake depends on a native library being present.
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
 - **mDNS candidate privacy** (RFC 8828), both directions: your addresses are told as `<uuid>.local` names and
-  a peer's names are resolved, **by default** in `nativePeerConnection`. Real sockets have no multicast groups
-  yet, so today no address gets a name and none is told: use a STUN or TURN server, or inside a local network
-  `names = HostNames.ResolvedOnly`, which tells your addresses.
+  a peer's names are resolved, **by default** in `nativePeerConnection`. On Android the application must hold a
+  `WifiManager.MulticastLock`, and on iOS, tvOS and watchOS have the multicast networking entitlement: without
+  them names stay unheard. The session asks for its own names once and reports `SessionDiagnostic.HostNameDoubtful`
+  when they look useless; it never tells an address in their place. `names = HostNames.ResolvedOnly` does.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
   address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a

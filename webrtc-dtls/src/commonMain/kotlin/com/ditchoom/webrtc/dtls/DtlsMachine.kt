@@ -10,14 +10,15 @@ import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
@@ -82,17 +83,14 @@ public class DtlsMachine(
     }
 
     override fun onDatagram(
-        from: PeerKey,
-        on: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
+        d: Arrived,
         now: Nanos,
     ) {
-        if (lost || from != peer || on != local) return
+        if (lost || d.from != peer || d.on != local) return
         begin(now)
         if (!started) return // closed before it began
-        take(engine.onDatagram(payload, now.toInstant()))
-        deliver(now)
+        take(engine.onDatagram(d.payload, now.toInstant()))
+        deliver(d, now)
     }
 
     /** Starts the handshake with the host's first call, whichever it is; not after [close]. */
@@ -110,12 +108,21 @@ public class DtlsMachine(
         state = step.state
     }
 
-    private fun deliver(now: Nanos) {
+    /** What [upper] is given of a datagram: its plaintext, with every other fact as it arrived. */
+    private val up = Arrived()
+
+    private fun deliver(
+        below: Arrived,
+        now: Nanos,
+    ) {
         if (plaintext.isEmpty()) return
         val batch = plaintext
         plaintext = ArrayList()
         for (d in batch) {
-            if (state is DtlsState.Established || state is DtlsState.Closed) upper.onDatagram(peer, local, d, Ecn.NotEct, now)
+            if (state is DtlsState.Established || state is DtlsState.Closed) {
+                up.relay(below, peer, local, d)
+                upper.onDatagram(up, now)
+            }
             d.freeIfNeeded()
         }
     }
@@ -127,7 +134,7 @@ public class DtlsMachine(
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.PeerRefusal,
         now: Nanos,
     ) {
         if (peer == this.peer && on == local) {
@@ -138,7 +145,7 @@ public class DtlsMachine(
 
     override fun onLinkLost(
         on: PeerKey,
-        why: DatagramRefusal,
+        why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
         if (on != local || lost) return
@@ -157,7 +164,7 @@ public class DtlsMachine(
         var wake = DatagramWake.Idle
         if (state is DtlsState.Failed && !lost) {
             lost = true
-            upper.onLinkLost(local, DatagramRefusal.Closed, now)
+            upper.onLinkLost(local, DatagramRefusal.LinkRefusal.Closed, now)
         }
         if (state is DtlsState.Established && !lost) {
             inner.bind(out, now)
@@ -187,11 +194,6 @@ public class DtlsMachine(
 
         private fun roomed(): Boolean = toWire.size < MAX_QUEUED_RECORDS
 
-        /** A route move below is one above too: forwarded untouched (the contract's only addition this module needs to compile). */
-        override fun routeChanged(from: PeerKey) {
-            below.routeChanged(from)
-        }
-
         override fun buffer(from: PeerKey): WriteBuffer {
             scratch.resetForWrite()
             if (!roomed()) {
@@ -205,7 +207,7 @@ public class DtlsMachine(
 
         override fun cut(
             to: PeerKey,
-            mark: Ecn,
+            with: SendOptions,
         ): Put {
             val written = scratch.position()
             if (written == 0 || !roomed()) return Put.Full
@@ -220,7 +222,7 @@ public class DtlsMachine(
             to: PeerKey,
             from: PeerKey,
             payload: ReadBuffer,
-            mark: Ecn,
+            with: SendOptions,
         ): Put {
             if (!roomed() || payload.remaining() == 0) return Put.Full
             take(engine.send(payload, now.toInstant()))

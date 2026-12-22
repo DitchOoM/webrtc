@@ -88,6 +88,47 @@ public fun interface MdnsAdvertiser {
      * address would have.
      */
     public suspend fun advertise(address: IpAddress): MdnsAdvertisement
+
+    /**
+     * Finds out whether [name], which [advertise] gave, can be asked for. Takes a while and changes nothing: the name is published
+     * without waiting for this. An advertiser that cannot tell says so.
+     */
+    public suspend fun check(name: MdnsHostName): MdnsNameCheck = MdnsNameCheck.NotChecked
+}
+
+/** What an [MdnsAdvertiser.check] found. */
+public sealed interface MdnsNameCheck {
+    /** The question for the name reached the group and was answered, and nothing says that other hosts would fare worse. */
+    public data object Answered : MdnsNameCheck
+
+    /** Peers will likely not find the address behind the name, for [doubt]. */
+    public class Doubtful(
+        public val doubt: MdnsDoubt,
+    ) : MdnsNameCheck {
+        override fun toString(): String = "Doubtful($doubt)"
+    }
+
+    /** There is no such name, or nothing to check it with. */
+    public data object NotChecked : MdnsNameCheck
+}
+
+/** Why a name that was published may be of no use to a peer. */
+public enum class MdnsDoubt {
+    /** The question did not come back to the host that asked it: the system or its network carries no multicast. */
+    NoMulticast,
+
+    /**
+     * As [NoMulticast], on iOS, tvOS or watchOS, where an application needs the multicast networking entitlement and the user's local
+     * network permission. The system does not say which is missing.
+     */
+    AppleMulticastEntitlement,
+
+    /**
+     * The question came back inside this host, and no other host was heard. That has one of two reasons, and Android does not say which:
+     * the application holds no `WifiManager.MulticastLock`, without which the Wi-Fi driver drops what others send to the group; or it holds
+     * one, and nobody else on this network uses mDNS just now. In the second case the name may well be of use.
+     */
+    NoMulticastLockOrNoNeighbour,
 }
 
 /**

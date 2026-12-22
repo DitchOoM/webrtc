@@ -1,0 +1,159 @@
+@file:OptIn(InternalDatagramLoopApi::class)
+
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.address.InterfaceIndex
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.Via
+import com.ditchoom.udp.GroupChange
+import com.ditchoom.udp.GroupSource
+import com.ditchoom.udp.InternalDatagramLoopApi
+import com.ditchoom.udp.LinkGroups
+import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+
+/** Names over this host's own multicast groups on port 5353, beside whatever answers there already. */
+class MdnsOverRealUdpTest {
+    private val factory = networkBuffer()
+
+    /** The loopback interface alone, so that nothing a test says leaves this host and no network decides what it hears. */
+    private val loopback =
+        InterfaceEnumerator {
+            val all = assertIs<InterfaceSnapshot.Enumerated>(systemInterfaceEnumerator().enumerate()).interfaces
+            val id = all.first { it.address.ip.isLoopback }.networkId
+            InterfaceSnapshot.Enumerated(all.filter { it.networkId == id })
+        }
+
+    private fun CoroutineScope.endpoint(family: IpFamily) =
+        MdnsEndpoint(
+            this,
+            UdpIceNetwork(udpEngine(factory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, loopback),
+            listOf(family),
+            factory,
+            Duration.INFINITE, // a name that is not heard hangs, and only then does the watchdog matter
+        )
+
+    /** [a] names [address], and [b] finds it. */
+    private fun named(
+        family: IpFamily,
+        address: IpAddress,
+        then: suspend (a: MdnsEndpoint, b: MdnsEndpoint, name: MdnsHostName) -> Unit,
+    ) = runBlocking(Dispatchers.Default) {
+        withTimeout(WATCHDOG) {
+            val a = endpoint(family)
+            val b = endpoint(family)
+            then(a, b, assertIs<MdnsAdvertisement.Advertised>(a.advertise(address)).name)
+            a.close()
+            b.close()
+        }
+    }
+
+    @Test
+    fun oneEndpointFindsTheNameAnotherGaveItsAddressOverTheIpv4Group() {
+        val address = IpAddress.V4(0x0A000001u)
+        named(IpFamily.V4, address) { a, b, name ->
+            assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
+            // On Android this host's own answer comes back without a lock as well, and nobody else speaks on its loopback interface.
+            val check = a.check(name)
+            if (check is MdnsNameCheck.Doubtful) assertEquals(MdnsDoubt.NoMulticastLockOrNoNeighbour, check.doubt)
+        }
+    }
+
+    /** Linux has no route for IPv6 multicast on its loopback interface: there the check has to say that the name is of no use. */
+    @Test
+    fun theIpv6GroupCarriesTheNameOrTheCheckSaysThatItDoesNot() {
+        val address = IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL)
+        named(IpFamily.V6, address) { a, b, name ->
+            when (val check = a.check(name)) {
+                is MdnsNameCheck.Doubtful if check.doubt == MdnsDoubt.NoMulticast -> Unit
+                else -> assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value), "$check")
+            }
+        }
+    }
+
+    @Test
+    fun aHostWithoutAnInterfaceOfTheFamilyRefusesTheGroupAndClosesWhatItOpened() =
+        runBlocking {
+            val none = InterfaceEnumerator { InterfaceSnapshot.Enumerated(emptyList()) }
+            val loop = UdpIceNetwork(udpEngine(factory), ::openLinkPoller, blockingThreads, TimeSource.Monotonic, none).enter()
+            val refused = assertIs<GroupOpened.Refused>(loop.openGroup(IpFamily.V4.mdnsGroup, 5353u))
+            assertEquals(DatagramRefusal.Group.NoSuchInterface, refused.why)
+            loop.close()
+        }
+
+    /** What the system would hold, and what it was asked. */
+    private class Membership : LinkGroups {
+        val held = LinkedHashSet<String>()
+        var refuses: (Via) -> Boolean = { false }
+
+        override fun join(
+            group: PeerKey,
+            via: Via,
+            source: GroupSource,
+        ): GroupChange =
+            when {
+                refuses(via) -> GroupChange.Refused(DatagramRefusal.Group.TooMany)
+                held.add(via.toString()) -> GroupChange.Done
+                else -> GroupChange.Refused(DatagramRefusal.Group.AlreadyJoined)
+            }
+
+        override fun leave(
+            group: PeerKey,
+            via: Via,
+            source: GroupSource,
+        ): GroupChange {
+            assertTrue(held.remove(via.toString()), "leaves only what it joined")
+            return GroupChange.Done
+        }
+    }
+
+    private fun via(index: Int) = Via.of(InterfaceIndex(index.toLong()))
+
+    private fun local(
+        index: Int,
+        ip: IpAddress,
+    ) = LocalInterface(NetworkId("$index"), TransportAddress(ip, 0u))
+
+    @Test
+    fun membershipFollowsTheInterfacesAndAReadingThatFailedChangesNothing() {
+        val lan = local(4, IpAddress.V4(0xC0000201u))
+        val alias = local(4, IpAddress.V4(0xC0000202u))
+        val wifi = local(7, IpAddress.V4(0xC6336401u))
+        val lo = local(1, IpAddress.V4(0x7F000001u))
+        val sixOnly = local(9, IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL))
+        var now: InterfaceSnapshot = InterfaceSnapshot.Enumerated(listOf(lo, lan, alias, sixOnly))
+        val system = Membership()
+        val reach = JoinedInterfaces(IpFamily.V4.mdnsGroup, system, { now }) { via(it.value.toInt()) }
+
+        assertEquals(listOf(via(4)), reach.interfaces(), "one membership for each interface, loopback only when alone")
+        now = InterfaceSnapshot.Enumerated(listOf(lo, lan, wifi))
+        assertEquals(listOf(via(4), via(7)), reach.interfaces())
+        now = InterfaceSnapshot.Unavailable(InterfaceEnumerationFailure.EnumerationFailed("none"))
+        assertEquals(listOf(via(4), via(7)), reach.interfaces())
+        now = InterfaceSnapshot.Enumerated(listOf(lo, wifi))
+        assertEquals(listOf(via(7)), reach.interfaces())
+        assertEquals(setOf(via(7).toString()), system.held)
+        now = InterfaceSnapshot.Enumerated(listOf(lo))
+        assertEquals(listOf(via(1)), reach.interfaces())
+        now = InterfaceSnapshot.Enumerated(listOf(lan, wifi))
+        system.refuses = { it == via(4) }
+        assertEquals(listOf(via(7)), reach.interfaces(), "one interface refused leaves the others")
+        assertEquals(DatagramRefusal.Group.TooMany, reach.refusal)
+    }
+
+    private companion object {
+        val WATCHDOG = 30.seconds
+    }
+}

@@ -508,7 +508,55 @@ public class IceGatherer(
                 discardLater(kept.generation)
             }
         }
+        if (freeing == Freeing.NotNow && unused().any()) {
+            freeing = Freeing.Begun
+            sink.later { host, at ->
+                freeing = Freeing.NotNow
+                freeUnused(host, at)
+            }
+        }
         return settleReturning(now)
+    }
+
+    private enum class Freeing { NotNow, Begun }
+
+    private var freeing = Freeing.NotNow
+
+    private class Unused(
+        val hosts: List<TransportAddress>,
+        val relays: List<Relay>,
+        val kept: Set<TransportAddress>,
+    ) {
+        fun any(): Boolean = hosts.isNotEmpty() || relays.isNotEmpty()
+    }
+
+    /** What the agent has no use for any more, once it has settled on a pair. */
+    private fun unused(): Unused {
+        val needed = ice.neededEnds() as? NeededEnds.Only ?: return NOTHING_UNUSED
+        return Unused(
+            hosts = current.hosts.filter { it !in needed.bases },
+            relays = current.relays.filter { relay -> needed.bases.none { relay.gives(it) } },
+            kept = needed.bases,
+        )
+    }
+
+    /**
+     * Closes the ends beside the one that carries the session, and hands their relays back (RFC 8445 section 8.3). A host with many addresses has as
+     * many sockets for each session until then. A restart opens them anew.
+     */
+    private fun freeUnused(
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        val unused = unused()
+        if (!unused.any()) return
+        ice.localEndsFreed(unused.kept)
+        current.hosts.removeAll(unused.hosts)
+        current.asking.removeAll(unused.hosts.toSet())
+        current.relays.removeAll(unused.relays)
+        for (local in unused.hosts) host.remove(local.toPeerKey(), now)
+        for (relay in unused.relays) if (handBack(relay)) returning += relay else close(relay, host, now)
+        relink()
     }
 
     /** Closes the relays that are back at their server, or whose time is up. Answers when the next one's is. */
@@ -611,6 +659,8 @@ public class IceGatherer(
     }
 
     private companion object {
+        val NOTHING_UNUSED = Unused(emptyList(), emptyList(), emptySet())
+
         /** How long an end is kept for a server's last answer: three transmissions of a request (RFC 8489 section 6.2.1). */
         val RETURN_LIMIT: Duration = 2.seconds
     }

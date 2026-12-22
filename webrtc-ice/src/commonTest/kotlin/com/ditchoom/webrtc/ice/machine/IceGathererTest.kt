@@ -271,6 +271,27 @@ class IceGathererTest {
             assertTrue(network.openEnds.none { it.ip == v4(1, 0).ip }, "and closes its ends: ${network.openEnds}")
         }
 
+    /** Not just dropped: a server keeps an allocation for ten minutes, and a user's quota with it (RFC 8656 section 7). */
+    @Test
+    fun aRelayNobodyUsesIsHandedBackWhenThePairHasSettled() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            assertEquals(1, server.live)
+            signal(a, b)
+            delay(2_000)
+            assertEquals(1, server.live)
+            delay(10_000)
+            assertEquals(0, server.live)
+            assertEquals(setOf(v4(1, 4000)), network.openEnds.filter { it.ip == v4(1, 0).ip }.toSet())
+            assertIs<IcePath.Nominated>(a.ice.path)
+        }
+
     @Test
     fun aRestartKeepsTheOutgoingEndsUntilTheNewGenerationNominatesAndThenClosesThemAndTheirRelay() =
         runTest {
@@ -282,7 +303,7 @@ class IceGathererTest {
             b.gather(GatherPlan(listOf(v4(2, 5000))))
             delay(1_000)
             signal(a, b)
-            delay(5_000)
+            delay(2_000) // it has not settled yet, so all it has is still open
             assertIs<IcePath.Nominated>(a.ice.path)
 
             a.restart()

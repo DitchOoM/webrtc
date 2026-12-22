@@ -478,11 +478,11 @@ public final class com/ditchoom/webrtc/PeerConnectionFailureReason$Dtls : com/di
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionFailureReason$HostAddressesWithheld : com/ditchoom/webrtc/PeerConnectionFailureReason$NoPath {
-	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsDeclineReason;Lcom/ditchoom/webrtc/ice/IceFailureReason;)V
+	public fun <init> (Lcom/ditchoom/webrtc/WithheldReason;Lcom/ditchoom/webrtc/ice/IceFailureReason;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getDescription ()Ljava/lang/String;
 	public final fun getIce ()Lcom/ditchoom/webrtc/ice/IceFailureReason;
-	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/MdnsDeclineReason;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/WithheldReason;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -899,6 +899,24 @@ public final class com/ditchoom/webrtc/WebRtcUnavailable$NoBlockingKeyAgreement 
 
 public final class com/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport : com/ditchoom/webrtc/WebRtcUnavailable {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/WithheldReason {
+}
+
+public final class com/ditchoom/webrtc/WithheldReason$NoNames : com/ditchoom/webrtc/WithheldReason {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/MdnsDeclineReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Lcom/ditchoom/webrtc/ice/MdnsDeclineReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/WithheldReason$OnlyNames : com/ditchoom/webrtc/WithheldReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/WithheldReason$OnlyNames;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

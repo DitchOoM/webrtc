@@ -77,6 +77,15 @@ public sealed interface IceEvent {
     public data object PathHint : IceEvent
 
     /**
+     * The local ends of the current generation whose base is not in [kept] are closed, because the agent does not need them any more
+     * ([IceAgent.neededEnds]). Their candidates and pairs are gone.
+     */
+    @InternalIceApi
+    public class LocalEndsFreed(
+        public val kept: Set<TransportAddress>,
+    ) : IceEvent
+
+    /**
      * The generation of ours that [generation] names (untagged: the newest) has no local end and none is coming: gathering ended with
      * nothing, or every end it had is gone. Without a nominated pair that is the end of the generation
      * ([IceFailureReason.NoLocalCandidates]): at once, or, while a restart's outgoing pair still carries data, when the establishment
@@ -297,4 +306,18 @@ internal fun ReadBuffer.releaseAfterSend() {
  */
 internal fun ReadBuffer.releaseReceived() {
     freeIfNeeded()
+}
+
+/** Which local ends of the current generation the agent still has a use for. */
+@InternalIceApi
+public sealed interface NeededEnds {
+    /** It has not settled on a pair, so any of them may turn out to be the way. */
+    @InternalIceApi
+    public data object All : NeededEnds
+
+    /** Those with one of these [bases]. */
+    @InternalIceApi
+    public class Only(
+        public val bases: Set<TransportAddress>,
+    ) : NeededEnds
 }

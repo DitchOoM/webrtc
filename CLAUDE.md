@@ -399,7 +399,7 @@ checked in the adversarial review gate.
    time, entropy and concurrency is a constructor-injected seam with a production default. This is what
    lets the whole stack run under `runTest` virtual time. A genuine production-default construction
    annotates the line `@Suppress("UnseamedEntropy")`.
-3. **Errors are typed, never stringly.** Everything maps into the `SocketException` sealed hierarchy with
+3. **Errors are typed, never stringly.** Everything an application meets is a `WebRtcException` and its sealed `kind`, with
    exhaustive sealed reasons (`IceFailureReason.NoCandidatePairs`, `.ConsentExpired`, …). Strings are
    diagnostics, never discriminants.
 4. **Assert observable state + a watchdog, never wall-clock budgets.**

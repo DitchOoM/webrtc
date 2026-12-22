@@ -36,6 +36,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   texts.
 - **`ReceivedMessage.Binary.bytes` is a `Lent`**, as in the other protocols' libraries: each read looks whether the block is still running, and one
   afterwards throws and never reads another message. `copy()` takes its memory from the connection's `bufferFactory`.
+- **A session gives back the sockets it does not use.** It opens one for each address of its host, and once a pair has carried it for some
+  seconds it keeps that one (RFC 8445 section 8.3); relays are handed back to their server. A restart gathers on every address again.
+- **A session that told its peer only names, and was not found, says so** (`WithheldReason.OnlyNames`).
 - **`receiveOne { }`** reads one message, or says how the channel ended.
 - **The test kit has `webRtcOfOfferer()` and `webRtcOfAnswerer()`**: a `WebRtc` on the scenario's network, so an application's own code runs on it.
 - **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.

@@ -249,6 +249,7 @@ public class IceAgent internal constructor(
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now)
+            is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, out)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
             is IceEvent.Restart -> onRestart(event.generation, out)
             IceEvent.RollbackRestart -> onRollbackRestart(out)
@@ -294,6 +295,32 @@ public class IceAgent internal constructor(
             generation.establishmentDeadline = null
             transition(IceConnectionState.Failed(IceFailureReason.NoLocalCandidates), out)
         }
+    }
+
+    /**
+     * What is left to do with the ends of the current generation (RFC 8445 section 8.3). It has settled when the selected pair has answered a
+     * consent check [SETTLING] after it was selected. Then only that pair's end is needed, and that of every other pair that was ever nominated:
+     * while both agents may still go over to it, it has to answer.
+     */
+    public fun neededEnds(): NeededEnds {
+        val nominated = current.selection as? Selection.Nominated ?: return NeededEnds.All
+        if (!nominated.consent.settled) return NeededEnds.All
+        val mayStillBeUsed = current.checklist.filter { (it.nominatedByPeer || it.nominatedByUs) && it.state != CheckState.Failed }
+        return NeededEnds.Only((mayStillBeUsed + nominated.entry).mapTo(HashSet()) { it.pair.local.base })
+    }
+
+    private fun onLocalEndsFreed(
+        kept: Set<TransportAddress>,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        generation.localCandidates.removeAll { it.base !in kept }
+        for (entry in generation.checklist.toList()) {
+            if (entry.pair.local.base in kept) continue
+            clearTransaction(entry, becomes = CheckState.Failed)
+            generation.checklist.remove(entry)
+        }
+        maybeComplete(out)
     }
 
     /** A hint only moves the next consent check up (see [IceEvent.PathHint]); there is nothing to revoke or fail here. */
@@ -802,6 +829,7 @@ public class IceAgent internal constructor(
         consent.outstanding.clear()
         consent.lastResponseAt = now
         consent.doubt = Doubt.None
+        if (now - consent.since >= SETTLING) consent.settled = true
         return true
     }
 
@@ -1049,6 +1077,7 @@ public class IceAgent internal constructor(
         val remote = generation.signaledCredentials ?: return
         val txid = transactionId(random)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
+        if (nominate) entry.nominatedByUs = true
         val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, now))
         generation.byTransaction[txid] = entry
@@ -1215,7 +1244,7 @@ public class IceAgent internal constructor(
         // The check that nominated this pair was answered, so the consent clock starts here with a real
         // round trip behind it (RFC 7675 §4.1) — which is why [Consent.lastResponseAt] need not be nullable.
         generation.selection =
-            Selection.Nominated(entry, Consent(lastResponseAt = now, nextCheckAt = now + nextConsentDelay()))
+            Selection.Nominated(entry, Consent(since = now, lastResponseAt = now, nextCheckAt = now + nextConsentDelay()))
         generation.establishmentDeadline = null
         // The new generation has converged, so the retained one has no job left: its sockets are the
         // driver's to retire, which it does off this very transition (Restarting → Nominated).
@@ -1511,6 +1540,9 @@ public class IceAgent internal constructor(
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false
 
+        /** We have sent a nominating check on it, so the peer may use it whether we got its answer or not. */
+        var nominatedByUs: Boolean = false
+
         val transaction: StunTransaction? get() = (state as? CheckState.InProgress)?.check?.transaction
         val inFlightPurpose: CheckPurpose? get() = (state as? CheckState.InProgress)?.check?.purpose
     }
@@ -1662,6 +1694,8 @@ public class IceAgent internal constructor(
      * is complete.
      */
     private class Consent(
+        /** When the pair was selected. */
+        val since: Instant,
         /** When the peer last proved it is still there. Never null: [selectPair] starts it at nomination. */
         var lastResponseAt: Instant,
         /** When the next check goes out — paced independently of any still-outstanding one (§4.1). */
@@ -1670,6 +1704,8 @@ public class IceAgent internal constructor(
         val outstanding: LinkedHashSet<TransactionId> = LinkedHashSet(),
         /** Whether an answer is due before the clock itself asks for one. */
         var doubt: Doubt = Doubt.None,
+        /** The peer has answered on this pair when any other nomination would long have come. */
+        var settled: Boolean = false,
     )
 
     private sealed interface Doubt {
@@ -1759,6 +1795,9 @@ public class IceAgent internal constructor(
     )
 
     private companion object {
+        /** How long after its selection a pair must still answer before the others are given up (RFC 8445 section 8.3.1). */
+        val SETTLING: Duration = 3.seconds
+
         const val ROLE_CONFLICT = 487
 
         // RFC 7675 §4.1: "each interval MUST be randomized from between 0.8 and 1.2 times the basic period".

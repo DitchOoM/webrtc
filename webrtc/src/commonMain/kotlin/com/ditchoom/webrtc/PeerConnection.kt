@@ -293,15 +293,15 @@ public sealed interface TrickleGenerationPolicy {
 public annotation class ExternalPeerConnectionImplementation
 
 /**
- * The consumer session API (ARCHITECTURE §3.1) — a **Layer-2 session** (`establish` is signaling-shaped, not
- * host:port-shaped, so WebRTC is only ever a session type, never a `Transport.connect`). It is
- * transport-agnostic by shape.
+ * One connection to one peer (W3C `RTCPeerConnection`), from [WebRtc.peerConnection]: this library's own stack, or the page's in a browser.
  *
- * Descriptions and candidates cross as **SDP text / `candidate:` lines** — the exact currency a browser
- * `RTCPeerConnection` and the SDP wire speak — so the same interface backs both the native stack
- * ([NativePeerConnection]) and the browser delegate, and the app ships them over *its* signaling. Every
- * failure surfaces as [PeerConnectionState.Failed] with a typed [PeerConnectionFailureReason] and, where
- * thrown, as a [WebRtcException].
+ * Descriptions and candidates are texts that the application carries to the peer and back, by whatever it has for that. What happens to the
+ * connection is in [connectionState], and whether it wants an exchange of descriptions in [negotiationNeeded].
+ *
+ * **In a browser** some of this is the browser's to decide: [diagnostics] is empty, [SelectedPath] is [SelectedPath.Opaque], a session that has no
+ * path for a moment is [PeerConnectionState.Connecting] until the browser gives it up, and every failure to find one is
+ * [PeerConnectionFailureReason.BrowserFailed]. A browser has no event for the peer's close: [PeerConnectionState.Closed] by [Side.Peer] is told
+ * when a data channel ends of it, and not at all without one.
  *
  * **Cancellation.** A call that is cancelled while it waits for its turn has done nothing. One that has begun goes to its end and returns its
  * value, as [DataChannel.send] does: a description that was applied is never kept from the caller. In a browser the promise of a call cannot be
@@ -337,7 +337,7 @@ public interface PeerConnection {
     /**
      * The largest data-channel message the peer will accept, as read from the `a=max-message-size`
      * (RFC 8841 §6) of the **data-channel section** of the last remote description applied — never from
-     * whichever section happened to be first (see [SessionDescription.dataChannelSection]).
+     * whichever section happened to be first (see RFC 8843).
      *
      * A `StateFlow` rather than a value because it genuinely has a lifetime: it is
      * [PeerMessageLimit.NotYetNegotiated] until a remote description lands, and a renegotiation may
@@ -431,8 +431,9 @@ public interface PeerConnection {
 
     /**
      * Apply a remote description. An offer is kept until the answer to it is applied; an answer, a provisional one too, starts the
-     * session. An offer that meets our own unanswered one rolls ours back first (W3C "perfect negotiation": the impolite side simply does
-     * not apply it), which [diagnostics] reports.
+     * session. An offer that meets our own unanswered one rolls ours back first, which [diagnostics] reports. **One** side may do so: when both offer at
+     * once and both apply what they hear, both have taken their own offer back and neither gets an answer. So one of the two ignores the other's
+     * offer while its own is out (W3C "perfect negotiation"). The library's samples have that as a class, `PerfectNegotiation`.
      *
      * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableDescription] for a text that is not SDP, that no session can come of, that
      *   does not answer our offer, or that this state does not take. Then nothing has changed, and a session that is up goes on.
@@ -481,8 +482,12 @@ public interface PeerConnection {
     public suspend fun restartIce()
 
     /**
-     * Ends the connection and gives everything back: the peer is told, within [OwnStackConfig.gracefulShutdownTimeout]. It does so
-     * also for a caller that has been cancelled, so `finally { close() }` is enough. A second call does nothing.
+     * Ends the connection and gives everything back. It does so also for a caller that has been cancelled, so `finally { close() }` is enough. A
+     * second call does nothing.
+     *
+     * What was sent still arrives and the peer is told, as far as [OwnStackConfig.gracefulShutdownTimeout] allows; this returns the same whether
+     * that was enough or not. Whoever has to know closes the channel first and waits ([DataChannel.close]). A browser drops what has not left
+     * yet, so there the wait is the only way.
      */
     public suspend fun close()
 }

@@ -51,7 +51,7 @@ public interface DataChannel {
      * `withTimeout` a send that ran into the limit was not sent.
      *
      * @throws WebRtcException when the channel or its connection is over, when the peer takes no message of this size, and while the connection
-     *   has failed: when [PeerConnection.restartIce] has brought it back, the channel sends again.
+     *   is [PeerConnectionState.Lost]: when it is back, the channel sends again.
      */
     public suspend fun send(text: CharSequence)
 
@@ -77,7 +77,9 @@ public interface DataChannel {
      * slow one slows it down. A block that throws, or a caller that is cancelled, stops receiving; calling this again goes on with the next
      * message. Two at a time share the messages out.
      *
-     * While the connection has only failed and [PeerConnection.restartIce] can bring it back, this waits.
+     * While the connection is [PeerConnectionState.Lost], this waits.
+     *
+     * In a browser nothing slows the peer down: messages that wait for their block are kept, however many there are.
      */
     public suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd
 

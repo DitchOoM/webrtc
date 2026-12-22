@@ -20,6 +20,7 @@ public sealed interface ReceivedMessage {
         /**
          * What the peer sent, to be read inside the block. Every read looks whether the block is still running: one afterwards throws
          * [LentAfterScope][com.ditchoom.io.LentAfterScope], and never reads another message's bytes. [copy] what is to be kept.
+         * A look costs a few nanoseconds, so a large message is read in one step (`readInto`) rather than byte by byte.
          */
         public val bytes: Lent,
         private val factory: BufferFactory,

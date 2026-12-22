@@ -209,7 +209,7 @@ public sealed interface SessionDiagnostic {
     /**
      * The peer was told [name] in place of [address], and it will likely find nothing behind it, for [doubt]. Without another way, such as a
      * server-reflexive or relayed candidate, there will be no direct connection. The address itself is not told instead: that is the
-     * application's to decide, with [MdnsAdvertisePolicy.Disabled].
+     * application's to decide, with [HostNames.ResolvedOnly].
      */
     public class HostNameDoubtful(
         public val address: TransportAddress,

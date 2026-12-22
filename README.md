@@ -317,11 +317,11 @@ modules, takes an opt-in, and changes without notice.
 | Module | What |
 |---|---|
 | `webrtc` | `WebRtc`, `PeerConnection`, `DataChannel` — the consumer API |
-| `webrtc-sdp` | SDP parse/serialize — no I/O |
-| `webrtc-stun` | STUN/TURN wire codec (RFC 8489/8656) + sans-io client machines |
-| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering, the UDP sockets |
-| `webrtc-dtls` | DTLS 1.2/1.3 + the DTLS-SRTP exporter |
-| `webrtc-sctp` | SCTP (RFC 8831) + DCEP (RFC 8832) |
+| `webrtc-ice` | For an application: `IceServer`, the network monitor, the reasons a path was not found. Inside: ICE (RFC 8445, 8838) and the UDP sockets |
+| `webrtc-sctp` | For an application: how a data channel delivers. Inside: SCTP (RFC 8831) and DCEP (RFC 8832) |
+| `webrtc-dtls` | For an application: why a handshake failed. Inside: DTLS 1.2/1.3 |
+| `webrtc-sdp` | For an application: why a description was refused. Inside: SDP and the offer/answer machine |
+| `webrtc-stun` | For an application: `TransportAddress`. Inside: STUN and TURN (RFC 8489, 8656) |
 | `webrtc-testsuite` | The published harness above |
 
 ## Documentation

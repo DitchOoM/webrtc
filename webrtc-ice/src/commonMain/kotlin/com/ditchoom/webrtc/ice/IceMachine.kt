@@ -20,6 +20,7 @@ import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
 import com.ditchoom.webrtc.stun.toPeerKey
@@ -148,6 +149,14 @@ public class IceMachine(
     /** [generation] of ours has no local end and none is coming ([IceEvent.NoLocalEnds]). */
     public fun noLocalEnds(generation: CandidateGeneration = CandidateGeneration.Untagged) {
         commands.addLast(IceEvent.NoLocalEnds(generation))
+    }
+
+    /** See [IceAgent.neededEnds]. */
+    public fun neededEnds(): NeededEnds = agent.neededEnds()
+
+    /** The ends of the current generation whose base is not in [kept] are closed. */
+    public fun localEndsFreed(kept: Set<TransportAddress>) {
+        commands.addLast(IceEvent.LocalEndsFreed(kept))
     }
 
     /** Whether a command waits for the next flush. */

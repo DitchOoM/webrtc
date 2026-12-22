@@ -301,8 +301,8 @@ class IceMachineOverVirtualNetTest {
                 ->
                 (from == deadLocal && to == deadRemote) || (from == deadRemote && to == deadLocal)
             }
-        w.alice.machine.restart()
-        w.bob.machine.restart()
+        w.alice.machine.restart(w.net.now)
+        w.bob.machine.restart(w.net.now)
         w.runFor(1)
         w.alice.machine.setRemoteCredentials(w.bob.machine.localCredentials)
         w.bob.machine.setRemoteCredentials(w.alice.machine.localCredentials)

@@ -278,6 +278,15 @@ public class TurnMachine(
         if (state is TurnState.Allocated) want = Want.Release
     }
 
+    /** Gives back the memory of every request in flight and of the scratch block. Call once, after the host stopped calling. */
+    public fun free() {
+        for (r in requests.values) r.tx.abandon()
+        requests.clear()
+        for (s in sends) s.freeIfNeeded()
+        sends.clear()
+        scratch.freeNativeMemory()
+    }
+
     // ------------------------------------------------------------------------------------------------ requests
 
     private fun builder(

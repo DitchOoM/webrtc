@@ -1,0 +1,93 @@
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.webrtc.stun.StunErrorCode
+import com.ditchoom.webrtc.stun.TransportAddress
+
+/** A TURN server (RFC 8656) and the long-term credential for it. */
+public class TurnServer(
+    public val address: TransportAddress,
+    public val username: String,
+    public val password: String,
+)
+
+/**
+ * What to gather for one ICE generation: an end on each of [hosts] (port 0 lets the system choose), a server-reflexive address for
+ * each from the first of [stunServers] of its family, and a relay for each from every one of [turnServers] of its family.
+ */
+public class GatherPlan(
+    public val hosts: List<TransportAddress>,
+    public val stunServers: List<TransportAddress> = emptyList(),
+    public val turnServers: List<TurnServer> = emptyList(),
+)
+
+/**
+ * Decides what a session gathers. Asked once per ICE generation: when negotiation starts and again at every ICE restart (RFC 8445
+ * section 9), which exists because the interfaces may have moved. The ends of the outgoing generation stay open until the new one
+ * nominates, so a plan names a fresh port each time, or port 0.
+ */
+public fun interface IceGatheringPolicy {
+    public suspend fun plan(): GatherPlan
+}
+
+/** Why no server-reflexive address was learned on an end. */
+public sealed interface ReflexiveFailure {
+    /** No answer after every retransmission. */
+    public data object NoResponse : ReflexiveFailure
+
+    /** The server answered with [error]. */
+    public class Rejected(
+        public val error: StunErrorCode,
+    ) : ReflexiveFailure
+
+    /** The answer names no mapped address. */
+    public data object MalformedResponse : ReflexiveFailure
+
+    /** The end was lost first. */
+    public data object EndLost : ReflexiveFailure
+}
+
+/** Something gathering did not get. None of them ends anything; each explains a candidate that is missing. */
+public sealed interface IceGatheringNotice {
+    /** A server URL that cannot be used. */
+    public class ServerUrlRejected(
+        public val url: String,
+        public val reason: IceServerUrlRejection,
+    ) : IceGatheringNotice
+
+    /** The server's name did not resolve to an address. */
+    public class ServerUnresolved(
+        public val url: String,
+    ) : IceGatheringNotice
+
+    /** A `turn:` URL without a credential: a relay always needs one. */
+    public class ServerCredentialMissing(
+        public val url: String,
+    ) : IceGatheringNotice
+
+    /** No end could be opened at [address]. */
+    public class AddressUnusable(
+        public val address: TransportAddress,
+        public val why: DatagramRefusal,
+    ) : IceGatheringNotice
+
+    /** The end [local] learned no server-reflexive address from [server]. */
+    public class ReflexiveUnavailable(
+        public val local: TransportAddress,
+        public val server: TransportAddress,
+        public val why: ReflexiveFailure,
+    ) : IceGatheringNotice
+
+    /** The end [local] got no relay from [server], or lost the one it had. */
+    public class RelayUnavailable(
+        public val local: TransportAddress,
+        public val server: TransportAddress,
+        public val why: TurnFailure,
+    ) : IceGatheringNotice
+
+    /** Names were asked for and [address] could not be given one, so its host candidate was left out ([why] says what failed). */
+    public class HostNameUnavailable(
+        public val address: TransportAddress,
+        public val why: MdnsDeclineReason,
+    ) : IceGatheringNotice
+}

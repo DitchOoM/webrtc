@@ -376,8 +376,8 @@ class WholeStackOverVirtualNetTest {
         val deadA = first.local.base.toPeerKey()
         val deadB = first.remote.address.toPeerKey()
         w.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> (from == deadA && to == deadB) || (from == deadB && to == deadA) }
-        w.alice.ice.restart()
-        w.bob.ice.restart()
+        w.alice.ice.restart(w.net.now)
+        w.bob.ice.restart(w.net.now)
         w.run(1) { false }
         w.exchange()
         for (a in w.alice.addresses) w.alice.ice.addLocalCandidate(IceCandidate.host(a))
@@ -437,8 +437,8 @@ class WholeStackOverVirtualNetTest {
         assertTrue(w.bob.received.size < 40, "the cut has to land with data in flight: ${w.describe()}")
 
         w.cutDirect()
-        w.alice.ice.restart()
-        w.bob.ice.restart()
+        w.alice.ice.restart(w.net.now)
+        w.bob.ice.restart(w.net.now)
         w.run(1) { false }
         w.exchange()
         for (a in w.alice.addresses) w.alice.ice.addLocalCandidate(IceCandidate.host(a))
@@ -479,8 +479,8 @@ class WholeStackOverVirtualNetTest {
         w.alice.turn.allocate()
         assertTrue(w.run(120_000) { w.alice.turn.state is TurnState.Allocated }, "turn ${w.alice.turn.state}")
         assertNotEquals(oldRelay, (w.alice.turn.state as TurnState.Allocated).relayed)
-        w.alice.ice.restart()
-        w.bob.ice.restart()
+        w.alice.ice.restart(w.net.now)
+        w.bob.ice.restart(w.net.now)
         w.run(1) { false }
         w.exchange()
         for (a in w.alice.addresses) w.alice.ice.addLocalCandidate(IceCandidate.host(a))

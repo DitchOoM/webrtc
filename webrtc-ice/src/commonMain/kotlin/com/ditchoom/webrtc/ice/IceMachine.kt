@@ -99,13 +99,32 @@ public class IceMachine(
         commands.addLast(IceEvent.SetRemoteCredentials(credentials))
     }
 
-    /** Begins an ICE restart (RFC 8445 section 9); data goes on over the selected pair until the new generation nominates. */
-    public fun restart() {
-        commands.addLast(IceEvent.Restart)
+    /**
+     * Begins an ICE restart (RFC 8445 section 9) and answers the new generation's credentials; data goes on over the selected pair
+     * until the new generation nominates. Unlike the other commands it is applied at once, after those given before it.
+     */
+    public fun restart(now: Nanos): IceCredentials = applyNow(IceEvent.Restart, now)
+
+    /** Abandons the generation a [restart] began and answers the credentials of the one it brings back. */
+    public fun rollbackRestart(now: Nanos): IceCredentials = applyNow(IceEvent.RollbackRestart, now)
+
+    private fun applyNow(
+        event: IceEvent,
+        now: Nanos,
+    ): IceCredentials {
+        val instant = now.toInstant()
+        while (commands.isNotEmpty()) apply(agent.handle(commands.removeFirst(), instant))
+        apply(agent.handle(event, instant))
+        return agent.localCredentials
     }
 
-    public fun rollbackRestart() {
-        commands.addLast(IceEvent.RollbackRestart)
+    /** Whether a command waits for the next flush. */
+    public val hasCommands: Boolean get() = commands.isNotEmpty()
+
+    /** Gives back what checks in flight hold. Call once, after the host stopped calling. */
+    public fun release() {
+        agent.close()
+        while (transmits.isNotEmpty()) transmits.removeFirst().data.freeIfNeeded()
     }
 
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */

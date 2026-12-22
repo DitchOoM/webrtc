@@ -231,14 +231,12 @@ kotlin {
             listOf(
                 "IceAgentDriver",
                 "IceGathering",
-                "IceGatheringPolicy",
                 "SocketReads",
                 "SocketSends",
                 "WireBufferRequirement",
                 "MdnsEndpoint",
                 "MdnsResponder",
                 "SystemNetworkMonitor",
-                "IceDataPath",
                 "TurnAllocation",
             )
         commonMain { kotlin.exclude(notYetPorted.map { "**/$it.kt" }) }
@@ -258,6 +256,7 @@ kotlin {
         commonTest {
             // Only the tests already ported (under machine/) and the shared virtual-network driver.
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            kotlin.srcDir(rootProject.file("test-support/ice-net"))
             kotlin.include("**/machine/**", "*.kt")
             dependencies { implementation(libs.socket.io.testkit) }
         }

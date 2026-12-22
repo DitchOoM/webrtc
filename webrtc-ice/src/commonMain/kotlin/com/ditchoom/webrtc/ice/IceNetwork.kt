@@ -1,0 +1,176 @@
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration
+
+/**
+ * Where a session's local ends come from: the operating system's UDP sockets, or a virtual network on a test's clock. Everything
+ * above this interface is the same on both.
+ */
+public interface IceNetwork {
+    /** What one loop opens its ends through and waits on. */
+    public fun enter(): LoopNetwork
+}
+
+/** One loop's side of an [IceNetwork]. The loop calls every member, except [wake]. */
+public interface LoopNetwork {
+    /** The network's clock: the only one a session has. */
+    public fun now(): Nanos
+
+    /** Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. */
+    public fun open(at: TransportAddress): EndOpened
+
+    /** Returns when an end opened here has news, when [wake] was called, or when [until] has come. May return early. */
+    public suspend fun park(until: DatagramWake)
+
+    /** Ends the current [park], or the next one when none is running. Any thread. */
+    public fun wake()
+
+    /** The loop has ended and its links are closed. */
+    public fun close()
+}
+
+/** What [LoopNetwork.open] did. */
+public sealed interface EndOpened {
+    public class Opened(
+        public val local: TransportAddress,
+        public val link: DatagramLink,
+    ) : EndOpened
+
+    public class Refused(
+        public val why: DatagramRefusal,
+    ) : EndOpened
+}
+
+/** The one door into a loop from other threads. */
+public interface DatagramLoop {
+    /** Runs [command] on the loop before its next turn, or tells it that the loop has ended ([LoopCommand.ended]). */
+    public fun post(command: LoopCommand)
+
+    /** Begins the loop's ending; [join] waits for it. */
+    public fun stop()
+
+    /** Returns when the loop has ended and closed its links. */
+    public suspend fun join()
+}
+
+/** Something to do on the loop's thread, between two turns. */
+public fun interface LoopCommand {
+    public fun run(
+        host: DatagramHost,
+        now: Nanos,
+    )
+
+    /** The loop ended before the command ran, and it never will. */
+    public fun ended() {}
+}
+
+/** How a loop's machine says goodbye. A loop ends the same way whether it was stopped or its scope was cancelled. */
+public interface LoopEnding {
+    /** The longest the goodbye may take. */
+    public val budget: Duration
+
+    /** Begins the goodbye. */
+    public fun begin(now: Nanos)
+
+    /** Whether nothing is left to say. */
+    public fun isOver(): Boolean
+
+    /** The links are closed and the machine is not called again. */
+    public fun release()
+
+    /** Nothing to say. */
+    public object AtOnce : LoopEnding {
+        override val budget: Duration get() = Duration.ZERO
+
+        override fun begin(now: Nanos): Unit = Unit
+
+        override fun isOver(): Boolean = true
+
+        override fun release(): Unit = Unit
+    }
+}
+
+/**
+ * Starts the one coroutine that drives [machine]: run what was posted, turn the host, wait. When [scope] is cancelled or
+ * [DatagramLoop.stop] is called, the loop goes on, bounded by [LoopEnding.budget], until [ending] is over, and then closes its links.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+public fun driveDatagrams(
+    scope: CoroutineScope,
+    network: LoopNetwork,
+    machine: DatagramMachine,
+    factory: BufferFactory,
+    ending: LoopEnding = LoopEnding.AtOnce,
+): DatagramLoop {
+    val driven = DrivenLoop(network, DatagramHost(machine, factory), ending)
+    // Atomic: a scope cancelled before the first turn still ends the machine and gives its memory back.
+    driven.job = scope.launch(start = CoroutineStart.ATOMIC) { driven.run() }
+    return driven
+}
+
+private class DrivenLoop(
+    private val network: LoopNetwork,
+    private val host: DatagramHost,
+    private val ending: LoopEnding,
+) : DatagramLoop {
+    lateinit var job: Job
+    private val commands = Channel<LoopCommand>(Channel.UNLIMITED)
+
+    override fun post(command: LoopCommand) {
+        if (commands.trySend(command).isSuccess) network.wake() else command.ended()
+    }
+
+    override fun stop() = job.cancel()
+
+    override suspend fun join() = job.join()
+
+    suspend fun run() {
+        try {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                network.park(turn())
+            }
+        } finally {
+            withContext(NonCancellable) { finish() }
+        }
+    }
+
+    private fun turn(): DatagramWake {
+        while (true) commands.tryReceive().getOrNull()?.run(host, network.now()) ?: break
+        return host.turn(network.now())
+    }
+
+    private suspend fun finish() {
+        val start = network.now()
+        val until = Nanos(start.raw + ending.budget.inWholeNanoseconds)
+        ending.begin(start)
+        while (true) {
+            val wake = turn()
+            if (ending.isOver() || network.now().raw >= until.raw) break
+            network.park(wake.earlier(DatagramWake.at(until)))
+        }
+        host.close(network.now())
+        ending.release()
+        commands.close()
+        while (true) commands.tryReceive().getOrNull()?.ended() ?: break
+        network.close()
+    }
+}

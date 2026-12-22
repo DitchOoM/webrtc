@@ -422,6 +422,32 @@ class WholeStackOverVirtualNetTest {
         assertTrue(!w.alice.aborted && !w.bob.aborted)
     }
 
+    /**
+     * The relay path is the most loss-sensitive one: every check is double-hopped through the server and the permission is installed
+     * again on each retransmitted check. With the direct path cut, one datagram of the net is lost, number k for each k below, which
+     * puts the loss in the allocation, the permission, a check, its answer and the first data in turn; both sides must still end on a
+     * pair that traverses the relay and carry the data channel.
+     */
+    @Test
+    fun aRelayOnlyPathWithOneDatagramLostStillNominatesARelayedPairAndCarriesTheDataChannel() {
+        if (!canRunDtls()) return
+        for (k in listOf(0, 2, 5, 9, 14, 20, 30, 45)) {
+            val w = World(relay = true)
+            val a = wifiA.toPeerKey()
+            val b = wifiB.toPeerKey()
+            w.net.dropRule = VirtualDatagramNet.DropRule { from, to, index -> index == k || (from == a && to == b) || (from == b && to == a) }
+            w.signalWithRelay()
+            w.openChannel()
+            val pair = w.alice.selected!!
+            assertTrue(pair.local is IceCandidate.Relayed || pair.remote is IceCandidate.Relayed, "datagram $k lost: the pair traverses the relay: $pair")
+            w.send(w.alice, 0 until 10)
+            w.send(w.bob, 1000 until 1005)
+            assertTrue(w.run(240_000) { w.bob.received.size == 10 && w.alice.received.size == 5 }, "datagram $k lost: ${w.describe()}")
+            assertEquals((0 until 10).toList(), w.bob.received)
+            assertTrue(!w.alice.aborted && !w.bob.aborted)
+        }
+    }
+
     @Test
     fun theDirectPairDiesInTheMiddleOfATransferAndIceRestartsOntoTheRelayWithoutLossOrRepeat() {
         if (!canRunDtls()) return

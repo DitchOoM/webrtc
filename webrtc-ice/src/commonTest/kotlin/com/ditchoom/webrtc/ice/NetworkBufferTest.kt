@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.managed
 import com.ditchoom.buffer.nativeMemoryAccess
@@ -22,7 +23,7 @@ class NetworkBufferTest {
      */
     @Test
     fun network_buffer_always_backs_its_buffers_with_native_memory() {
-        val probe = networkBuffer().allocate(1)
+        val probe = networkBuffer().allocate(1.bytes)
         assertNotNull(
             probe.nativeMemoryAccess,
             "networkBuffer() returned a factory with no native address — socket-udp's Linux and Apple " +

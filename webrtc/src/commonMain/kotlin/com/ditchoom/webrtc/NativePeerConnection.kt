@@ -261,9 +261,6 @@ public class NativePeerConnection(
     override val localIceCandidates: Flow<String>
         get() = localCandidateChannel.receiveAsFlow().filter { it.ufrag in announcedUfrags.value }.map { it.line }
 
-    // The opaque foundations a session with names publishes (see [publishedFoundationFor]).
-    private val publishedFoundations = HashMap<Foundation, Foundation>()
-
     private val channelsUp = CompletableDeferred<ChannelsUp>()
 
     override val incomingDataChannels: Flow<Connection<DataChannelPayload>> =
@@ -455,7 +452,10 @@ public class NativePeerConnection(
         nextGeneration = IceGeneration.fresh()
         val wire = Wire(machine, loop, listener)
         announcedUfrags.update { it + generation.credentials.ufrag }
-        wire.helper(::report) { for (candidate in listener.gathered) signal(candidate) }
+        wire.helper(::report) {
+            val published = PublishedFoundations()
+            for (candidate in listener.gathered) signal(candidate, published)
+        }
         wire.helper(::report) { bindPendingChannels() }
         when (val policy = config.iceRestartPolicy) {
             IceRestartPolicy.Manual -> Unit
@@ -972,11 +972,17 @@ public class NativePeerConnection(
         ) : Publication
     }
 
-    private suspend fun signal(gathered: GatheredCandidate) =
-        guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered) }
+    private suspend fun signal(
+        gathered: GatheredCandidate,
+        published: PublishedFoundations,
+    ) =
+        guarded({ report(SessionDiagnostic.NameAdvertisingFailed(gathered.candidate.address, it)) }) { publish(gathered, published) }
 
-    private suspend fun publish(gathered: GatheredCandidate) {
-        when (val publication = publicationOf(gathered)) {
+    private suspend fun publish(
+        gathered: GatheredCandidate,
+        published: PublishedFoundations,
+    ) {
+        when (val publication = publicationOf(gathered, published)) {
             is Publication.Send -> {
                 val line = IceCandidateLine.format(gathered.candidate, localGenerationOf(gathered.ufrag), publication.privacy)
                 localCandidateChannel.trySend(LocalCandidate(gathered.ufrag, line))
@@ -992,7 +998,10 @@ public class NativePeerConnection(
      * How a candidate of ours is written (RFC 8828). Its name is answered for before the line exists, because the peer may ask the
      * moment it reads it.
      */
-    private suspend fun publicationOf(gathered: GatheredCandidate): Publication =
+    private suspend fun publicationOf(
+        gathered: GatheredCandidate,
+        published: PublishedFoundations,
+    ): Publication =
         when (val policy = config.mdnsAdvertising) {
             MdnsAdvertisePolicy.Disabled ->
                 Publication.Send(
@@ -1003,7 +1012,7 @@ public class NativePeerConnection(
                 )
             is MdnsAdvertisePolicy.Advertise -> {
                 val candidate = gathered.candidate
-                val foundation = publishedFoundationFor(candidate.foundation)
+                val foundation = published.forCandidate(candidate.foundation)
                 when (candidate) {
                     is IceCandidate.Host ->
                         when (val advertisement = policy.advertiser.advertise(candidate.address.ip)) {
@@ -1021,7 +1030,7 @@ public class NativePeerConnection(
         }
 
     /**
-     * The opaque token published in place of a candidate's real [foundation], which this stack derives from
+     * The opaque tokens published in place of the candidates' real foundations, which this stack derives from
      * the base IP (`host:192.168.7.31:-:udp`) and would otherwise spell the private address out in field 1
      * of a line whose address field we just took such trouble to hide.
      *
@@ -1032,13 +1041,17 @@ public class NativePeerConnection(
      * the wire (RFC 8445 §5.1.1.3): two candidates share one iff they share a base, type, server and
      * transport — which is exactly what a per-foundation map preserves.
      *
-     * Reached only from the one coroutine that signals candidates, so the map needs no synchronization.
+     * Belongs to the one coroutine that signals a session's candidates, so the map needs no synchronization.
      */
-    private fun publishedFoundationFor(foundation: Foundation): Foundation =
-        publishedFoundations.getOrPut(foundation) {
-            val token = SystemEntropy.shared.nextLong().toULong()
-            Foundation(token.toString(FOUNDATION_RADIX).padStart(FOUNDATION_DIGITS, '0'))
-        }
+    private class PublishedFoundations {
+        private val tokens = HashMap<Foundation, Foundation>()
+
+        fun forCandidate(foundation: Foundation): Foundation =
+            tokens.getOrPut(foundation) {
+                val token = SystemEntropy.shared.nextLong().toULong()
+                Foundation(token.toString(FOUNDATION_RADIX).padStart(FOUNDATION_DIGITS, '0'))
+            }
+    }
 
     /** How this session signals its own candidates: stamped with the generation that gathered them, or bare. */
     private fun localGenerationOf(ufrag: Ufrag): CandidateGeneration =

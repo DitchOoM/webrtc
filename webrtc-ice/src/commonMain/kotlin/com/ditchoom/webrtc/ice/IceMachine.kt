@@ -219,11 +219,15 @@ public class IceMachine(
             outlet.observeLinkEpoch()
             wake = upper.onFlush(outlet, now)
         }
-        while (transmits.isNotEmpty()) {
-            val t = transmits.first()
-            if (out.put(t.to.toPeerKey(), t.fromBase.toPeerKey(), t.data) == Put.Full) break
-            transmits.removeFirst()
-            t.data.freeIfNeeded() // "send it, then release it" (IceOutput.Transmit): put copied it into the host's block
+        // Every datagram is offered, whatever became of the ones before it: ends have room of their own (a full socket, a relay still
+        // waiting for a permission), and checks need no order between them.
+        repeat(transmits.size) {
+            val t = transmits.removeFirst()
+            if (out.put(t.to.toPeerKey(), t.fromBase.toPeerKey(), t.data) == Put.Full) {
+                transmits.addLast(t)
+            } else {
+                t.data.freeIfNeeded() // "send it, then release it" (IceOutput.Transmit): put copied it into the host's block
+            }
         }
         agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
         return wake

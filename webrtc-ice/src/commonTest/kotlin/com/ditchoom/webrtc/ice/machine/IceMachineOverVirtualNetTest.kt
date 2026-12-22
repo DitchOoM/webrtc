@@ -9,8 +9,12 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramSlots
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.SendRecords
+import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -359,5 +363,44 @@ class IceMachineOverVirtualNetTest {
         assertTrue(w.net.takenCount > before, "the hint made the consent check go out at once")
         assertTrue(w.alice.connected && w.bob.connected, "a refusal ends nothing: ${w.alice.machine.state}")
         assertEquals(1, w.alice.upper.epochs.size, "and moved no route")
+    }
+
+    /** A socket whose send buffer never drains: it reads, and answers every send with "not now". */
+    private class NeverWritable(
+        private val inner: DatagramLink,
+    ) : DatagramLink by inner {
+        var refusedSends = 0
+
+        override fun send(records: SendRecords): SendResult {
+            refusedSends++
+            return SendResult.Refused(DatagramRefusal.WouldBlock)
+        }
+    }
+
+    @Test
+    fun anEndWithNoRoomDoesNotHoldBackTheChecksOfTheOtherEnds() {
+        val full = v4(0, 1, 4000)
+        val free = v4(1, 1, 4001)
+        val b1 = v4(0, 2, 5000)
+        val net = VirtualDatagramNet(factory)
+        val upper = PayloadPeer(upperA, upperB)
+        val machine = IceMachine(IceAgent(IceRole.Controlling, Random(1), IceConfig(bufferFactory = factory)), upper, upperA, upperB)
+        val host = DatagramHost(machine, factory, DatagramSlots(count = 1))
+        val stuck = NeverWritable(net.link(full.toPeerKey()))
+        host.add(full.toPeerKey(), stuck)
+        host.add(free.toPeerKey(), net.link(free.toPeerKey()))
+        for (a in listOf(full, free)) machine.addLocalCandidate(IceCandidate.host(a))
+        val bob = peer(net, IceRole.Controlled, 2, listOf(b1), upperB, upperA)
+        machine.setRemoteCredentials(bob.machine.localCredentials)
+        bob.machine.setRemoteCredentials(machine.localCredentials)
+        machine.addRemoteCandidate(IceCandidate.host(b1))
+        // The free end's first checks are lost, so it only connects with a check sent after the full end refused its second one.
+        net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> net.now.raw < 2_000 * MS }
+
+        val connected = net.run(listOf(host, bob.host), limit = Nanos(60_000 * MS)) { machine.path is IcePath.Nominated }
+
+        assertTrue(stuck.refusedSends > 0, "the full end was asked to send, so the test forces what it says")
+        assertTrue(connected, "alice ${machine.state} bob ${bob.machine.state} at ${net.now.raw / MS} ms")
+        assertEquals(free, (machine.path as IcePath.Nominated).pair.local.base, "the free end carries")
     }
 }

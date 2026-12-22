@@ -26,6 +26,7 @@ kotlin {
             // vnet here, where the tested vnet + IceDriver already live. The full ICE+DTLS+SCTP stack is
             // W6's job; this is the ICE⇄SCTP seam check (HANDOFF W5). Drop when W6 owns the composition.
             implementation(project(":webrtc-sctp"))
+            implementation(project(":webrtc-dtls")) // the whole-stack test on the virtual network (machines only)
         }
         // The real-socket resolution smoke test (RealUdpSocketSeamTest) binds two `socket-udp` UdpSockets
         // on loopback and echoes over the SAME buffer-flow DatagramChannel the vnet implements — proving

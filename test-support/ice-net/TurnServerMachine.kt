@@ -151,14 +151,26 @@ internal class TurnServerMachine(
         m: StunMessage,
         code: Int,
         reason: String,
-        withChallenge: Boolean,
     ): ReadBuffer {
         val b = StunMessageBuilder.of(StunClass.ErrorResponse, m.messageType.method, m.transactionId, factory)
         b.add(RawAttribute.ofErrorCode(StunErrorCode(code, reason), factory))
-        if (withChallenge) {
-            b.add(RawAttribute.ofText(StunAttributeType.Realm, realm, factory))
-            b.add(RawAttribute.ofText(StunAttributeType.Nonce, nonce, factory))
-        }
+        b.add(RawAttribute.ofText(StunAttributeType.Realm, realm, factory))
+        b.add(RawAttribute.ofText(StunAttributeType.Nonce, nonce, factory))
+        return b.encode()
+    }
+
+    /** Whether a refusal is signed as RFC 8489 section 9.2.4 wants it. Not every server does. */
+    var signsRefusals = true
+
+    private fun refusal(
+        m: StunMessage,
+        code: Int,
+        reason: String,
+        key: ReadBuffer,
+    ): ReadBuffer {
+        val b = StunMessageBuilder.of(StunClass.ErrorResponse, m.messageType.method, m.transactionId, factory)
+        b.add(RawAttribute.ofErrorCode(StunErrorCode(code, reason), factory))
+        if (signsRefusals) b.addMessageIntegrity(key)
         return b.encode()
     }
 
@@ -285,17 +297,17 @@ internal class TurnServerMachine(
         val user = m.firstOrNull(StunAttributeType.Username)?.asText()
         val password = user?.let { users[it] }
         if (m.firstOrNull(StunAttributeType.MessageIntegrity) == null || password == null) {
-            outs += Out(client, serverEnd, error(m, 401, "Unauthorized", withChallenge = true))
+            outs += Out(client, serverEnd, error(m, 401, "Unauthorized"))
             return
         }
         if (m.firstOrNull(StunAttributeType.Nonce)?.asText() != nonce) {
-            outs += Out(client, serverEnd, error(m, 438, "Stale Nonce", withChallenge = true))
+            outs += Out(client, serverEnd, error(m, 438, "Stale Nonce"))
             return
         }
         val key = longTermCredentialKey(user, realm, password)
         if (!m.verifyMessageIntegrity(key, factory)) {
             if (realmRotations > 0 && m.firstOrNull(StunAttributeType.Realm)?.asText() != realm) staleRealmChallenges++
-            outs += Out(client, serverEnd, error(m, 401, "Unauthorized", withChallenge = true))
+            outs += Out(client, serverEnd, error(m, 401, "Unauthorized"))
             return
         }
         val ok = StunMessageBuilder.of(StunClass.SuccessResponse, method, m.transactionId, factory)
@@ -305,19 +317,19 @@ internal class TurnServerMachine(
                 // A retransmission (the same transaction id) is answered with the same success again (RFC 8489 section 6.3.2); any other
                 // Allocate on a live allocation is a mismatch.
                 if (a != null && a.txid != m.transactionId) {
-                    outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
+                    outs += Out(client, serverEnd, refusal(m, 437, "Allocation Mismatch", key))
                     return
                 }
                 val live =
                     a ?: run {
                         if (quota is AllocationQuota.PerUser && allocs.values.count { it.user == user } >= quota.allocations) {
                             quotaRefusals++
-                            outs += Out(client, serverEnd, error(m, 486, "Allocation Quota Reached", withChallenge = false))
+                            outs += Out(client, serverEnd, refusal(m, 486, "Allocation Quota Reached", key))
                             return
                         }
                         val end = free.removeFirstOrNull()
                         if (end == null) {
-                            outs += Out(client, serverEnd, error(m, 508, "Insufficient Capacity", withChallenge = false))
+                            outs += Out(client, serverEnd, refusal(m, 508, "Insufficient Capacity", key))
                             return
                         }
                         val created = Alloc(m.transactionId, user, client, end, now + lifetime.inWholeNanoseconds)
@@ -339,7 +351,7 @@ internal class TurnServerMachine(
             }
             StunMethod.Refresh -> {
                 if (a == null) {
-                    outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
+                    outs += Out(client, serverEnd, refusal(m, 437, "Allocation Mismatch", key))
                     return
                 }
                 val asked = m.firstOrNull(StunAttributeType.Lifetime)?.asLifetimeSeconds()?.toLong() ?: lifetime.inWholeSeconds
@@ -357,7 +369,7 @@ internal class TurnServerMachine(
             StunMethod.CreatePermission -> {
                 permissionRequests++
                 if (a == null) {
-                    outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
+                    outs += Out(client, serverEnd, refusal(m, 437, "Allocation Mismatch", key))
                     return
                 }
                 for (p in m.attributes.filter { it.type == StunAttributeType.XorPeerAddress }) {
@@ -368,13 +380,13 @@ internal class TurnServerMachine(
             }
             else -> {
                 if (a == null) {
-                    outs += Out(client, serverEnd, error(m, 437, "Allocation Mismatch", withChallenge = false))
+                    outs += Out(client, serverEnd, refusal(m, 437, "Allocation Mismatch", key))
                     return
                 }
                 val number = m.firstOrNull(StunAttributeType.ChannelNumber)?.asChannelNumber()?.toInt()
                 val peer = m.firstOrNull(StunAttributeType.XorPeerAddress)?.asXorMappedAddress(m.transactionId)
                 if (number == null || peer == null || number !in 0x4000..0x4FFF) {
-                    outs += Out(client, serverEnd, error(m, 400, "Bad Request", withChallenge = false))
+                    outs += Out(client, serverEnd, refusal(m, 400, "Bad Request", key))
                     return
                 }
                 a.channels[number] = peer.toPeerKey()

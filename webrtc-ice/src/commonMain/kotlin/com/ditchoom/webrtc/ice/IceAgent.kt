@@ -1018,6 +1018,13 @@ public class IceAgent internal constructor(
         if (onConsentResponse(message, source, now)) return
         val entry = generation.byTransaction[message.transactionId] ?: return
         val txn = entry.transaction ?: return
+        // What does not authenticate counts "as if it had never been received" (RFC 8489 section 9.1.4), and the check goes on: the answer may
+        // still come, or already be behind a damaged one. An answer from another address than was asked is the same: RFC 8445 section
+        // 7.2.5.2.1 has the pair fail, and it does when the check runs out without a better one.
+        val remote = generation.signaledCredentials ?: return
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
+        if (source != entry.pair.remote.address) return
+        val covered = message.attributesCoveredByMessageIntegrity() ?: return
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
         if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
@@ -1027,7 +1034,7 @@ public class IceAgent internal constructor(
         val wasNominating = purpose == CheckPurpose.Nomination
 
         if (message.messageType.stunClass == StunClass.ErrorResponse) {
-            if (message.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode()?.code == ROLE_CONFLICT) {
+            if (covered.firstOrNull { it.type == StunAttributeType.ErrorCode }?.asErrorCode()?.code == ROLE_CONFLICT) {
                 // Switch only if this conflict hasn't already been resolved by the inbound-check path
                 // (else we'd flip back and oscillate); either way, retry the pair under the settled role.
                 if (!generation.roleConflictResolved) {
@@ -1039,16 +1046,6 @@ public class IceAgent internal constructor(
             } else {
                 failCheck(entry, out)
             }
-            return
-        }
-        // Success. Authenticate with the remote's password and require a symmetric transport address.
-        val remote = generation.signaledCredentials ?: return
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) {
-            failCheck(entry, out)
-            return
-        }
-        if (source != entry.pair.remote.address) {
-            failCheck(entry, out)
             return
         }
         entry.state = CheckState.Succeeded
@@ -1126,8 +1123,7 @@ public class IceAgent internal constructor(
             when (output) {
                 is StunTransactionOutput.SendRequest ->
                     out += transmit(entry.pair.local.base, entry.pair.remote.address, output.datagram)
-                // The transaction is over, but the *outcome* is [onInboundResponse]'s to set — it still has
-                // to authenticate the response and check the address is symmetric. Waiting is the honest
+                // The transaction is over, but the *outcome* is [onInboundResponse]'s to set. Waiting is the honest
                 // interim, and deliberately the state the machine makes progress from: an edit that ever
                 // forgot to set the outcome would leave a pair that gets re-checked, not one parked
                 // forever, which is exactly how the old InProgress-with-no-transaction bug behaved.

@@ -58,6 +58,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
@@ -211,6 +212,20 @@ internal class TurnMachine internal constructor(
         val tx: StunTransaction,
     ) {
         var started = false
+        var refusal: Refusal = Refusal.None
+    }
+
+    /**
+     * A refusal the server did not sign, as some servers do not, may be anybody's (RFC 8489 section 9.2.5). It counts when the server's own
+     * answer has not come by [Heard.until].
+     */
+    private sealed interface Refusal {
+        data object None : Refusal
+
+        class Heard(
+            val error: StunErrorCode,
+            val until: Nanos,
+        ) : Refusal
     }
 
     private sealed interface Permission {
@@ -360,6 +375,22 @@ internal class TurnMachine internal constructor(
         return Credential.Challenged(realm, nonce, longTermCredentialKey(username, realm, password))
     }
 
+    /** Whether [m] answers [r]. A challenge is never signed; for everything else [r] waits on when it is not. */
+    private fun counts(
+        m: StunMessage,
+        r: Request,
+        at: Nanos,
+    ): Boolean {
+        if (m.isDamaged()) return false
+        val c = credential
+        if (c !is Credential.Challenged || m.verifyMessageIntegrity(c.key, factory)) return true
+        if (m.messageType.stunClass != StunClass.ErrorResponse) return false
+        val error = m.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode() ?: StunErrorCode(0, "")
+        if (error.code == UNAUTHORIZED || error.code == STALE_NONCE) return true
+        if (r.refusal == Refusal.None) r.refusal = Refusal.Heard(error, Nanos(at.raw + REFUSAL_WAIT.inWholeNanoseconds))
+        return false
+    }
+
     private fun answered(
         r: Request,
         m: StunMessage,
@@ -379,8 +410,6 @@ internal class TurnMachine internal constructor(
             failed(r.kind, error, at)
             return
         }
-        val c = credential
-        if (c is Credential.Challenged && !m.verifyMessageIntegrity(c.key, factory)) return // not from the server we asked
         succeeded(r.kind, m, at)
     }
 
@@ -563,6 +592,7 @@ internal class TurnMachine internal constructor(
                 }
                 StunClass.SuccessResponse, StunClass.ErrorResponse -> {
                     val r = requests[message.transactionId] ?: return
+                    if (!counts(message, r, now)) return
                     val out = r.tx.handle(StunTransactionEvent.ResponseReceived(message), now.toInstant())
                     for (o in out) if (o is StunTransactionOutput.Completed) answered(r, o.response, now)
                     requests.remove(message.transactionId)
@@ -635,6 +665,13 @@ internal class TurnMachine internal constructor(
                 r.started = true
                 collect(r.tx.handle(StunTransactionEvent.Start, instant))
             }
+            val refusal = r.refusal
+            if (refusal is Refusal.Heard && refusal.until.raw <= now.raw) {
+                r.tx.abandon()
+                requests.remove(id)
+                failed(r.kind, refusal.error, now)
+                continue
+            }
             val due = r.tx.nextDeadline()
             if (due != null && due.toNanos().raw <= now.raw) {
                 for (o in r.tx.handle(StunTransactionEvent.TimerExpired, instant)) {
@@ -666,7 +703,10 @@ internal class TurnMachine internal constructor(
             bytes.freeIfNeeded() // put copied it into the host's block
         }
         if (sends.isNotEmpty()) wake = wake.earlier(DatagramWake.at(now))
-        for (r in requests.values) r.tx.nextDeadline()?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        for (r in requests.values) {
+            r.tx.nextDeadline()?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+            (r.refusal as? Refusal.Heard)?.let { wake = wake.earlier(DatagramWake.at(it.until)) }
+        }
         (refreshDue as? Due.At)?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.raw))) }
         (permissionDue as? Due.At)?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.raw))) }
         return wake
@@ -870,6 +910,9 @@ internal class TurnMachine internal constructor(
 
         /** The first challenge is expected; one more covers a nonce that went stale in between. */
         const val MAX_CHALLENGES = 2
+
+        /** In this time the request has been sent twice more, at the default pace. */
+        val REFUSAL_WAIT = 1500.milliseconds
         val DEFAULT_LIFETIME: Duration = 600.seconds
         val RETRY_FALLBACK: Duration = 15.seconds
         const val RETRY_ASK_RTOS = 16L

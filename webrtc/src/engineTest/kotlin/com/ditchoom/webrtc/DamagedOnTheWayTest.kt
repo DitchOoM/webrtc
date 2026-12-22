@@ -1,0 +1,61 @@
+package com.ditchoom.webrtc
+
+import com.ditchoom.datagramsim.DamagedCopies
+import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/** What arrives damaged counts as if it had not arrived: neither a check nor a channel is worse off for it. */
+class DamagedOnTheWayTest {
+    private fun ByteArray.isCheck() = this[0] in 0..3
+
+    /** A DTLS record of an epoch with keys. */
+    private fun ByteArray.isSealed() = this[0] !in 0..3 && !(this[0] in 20..23 && this[3] == 0.toByte() && this[4] == 0.toByte())
+
+    private fun connects(damages: (ByteArray) -> Boolean) =
+        runTest {
+            val net = testNet()
+            val random = Random(7)
+            val ways = ArrayList<DamagedCopies>()
+
+            fun TestScope.on(ip: String): PeerConnection {
+                val way = DamagedCopies(net.hostAt(addressOf(ip, 0).ip), random, copies = 40, damages).also { ways += it }
+                return webRtcOver(
+                    way,
+                    backgroundScope,
+                    { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, 0))) } },
+                ).peerConnection()
+            }
+            val alice = on(ALICE)
+            val bob = on(BOB)
+            backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
+            backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
+            val chat = alice.createDataChannel("chat")
+            bob.setRemoteDescription(alice.setLocalDescription())
+            alice.setRemoteDescription(bob.setLocalDescription())
+            chat.send("hello")
+            val there = bob.incomingDataChannels.receive()
+            assertEquals("hello", there.nextText())
+            assertEquals(0, currentTime, "nothing had to be sent twice")
+            testScheduler.advanceTimeBy(2.minutes)
+            assertIs<PeerConnectionState.Connected>(alice.connectionState.value)
+            there.send("still here")
+            assertEquals("still here", chat.nextText())
+            assertTrue(ways.all { it.handedIn > 100 }, "${ways.map { it.handedIn }}")
+        }
+
+    @Test
+    fun checksGoOnPastDamagedOnes() = connects { it.isCheck() }
+
+    @Test
+    fun channelsGoOnPastDamagedRecords() = connects { it.isSealed() }
+}

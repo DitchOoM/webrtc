@@ -43,7 +43,13 @@ class TurnQuotaOverVirtualNetTest {
     ) = TurnMachine(PayloadPeer(local, serverEnd), local, serverEnd, "alice", "secret", tracked, Random(seed))
 
     @Test
-    fun aSecondAllocationIsRefused486AndTheCodeReachesTheCallerWhileTheFirstStands() {
+    fun aSecondAllocationIsRefused486AndTheCodeReachesTheCallerWhileTheFirstStands() = refusal(signed = true)
+
+    /** An unsigned refusal may be anybody's, so the server is asked twice more for a better answer. Then it counts. */
+    @Test
+    fun aRefusalTheServerDoesNotSignCountsAfterAWhile() = refusal(signed = false)
+
+    private fun refusal(signed: Boolean) {
         val net = VirtualDatagramNet(netFactory, latencyNanos = 5 * MS)
         val server =
             TurnServerMachine(
@@ -52,7 +58,7 @@ class TurnQuotaOverVirtualNetTest {
                 netFactory,
                 mapOf("alice" to "secret"),
                 quota = TurnServerMachine.AllocationQuota.PerUser(1),
-            )
+            ).also { it.signsRefusals = signed }
         val serverHost =
             DatagramHost(server, netFactory).also {
                 it.add(serverEnd, net.link(serverEnd))
@@ -77,7 +83,7 @@ class TurnQuotaOverVirtualNetTest {
 
         val refused = assertIs<TurnFailure.Rejected>((second.state as TurnState.Failed).why)
         assertEquals(486, refused.error.code, "the server's own code reaches the caller")
-        assertEquals(1, server.quotaRefusals, "the server refused exactly one Allocate for quota")
+        assertEquals(if (signed) 1 else 3, server.quotaRefusals, "how often the server was asked before its refusal counted")
         assertEquals(1, server.allocationsMade)
         assertEquals(1, server.live)
         assertTrue(first.state is TurnState.Allocated, "the first allocation is untouched")

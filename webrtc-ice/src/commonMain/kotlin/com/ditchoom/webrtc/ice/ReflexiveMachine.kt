@@ -138,6 +138,8 @@ internal class ReflexiveMachine internal constructor(
             val stunClass = message.messageType.stunClass
             if (stunClass != StunClass.SuccessResponse && stunClass != StunClass.ErrorResponse) return false
             val question = questions.firstOrNull { it.id == message.transactionId && it.server == from && it.local == on } ?: return false
+            // Nothing but this tells a damaged answer from the server's: the question stays open.
+            if (message.isDamaged()) return true
             question.tx.handle(StunTransactionEvent.ResponseReceived(message), now.toInstant())
             questions.remove(question)
             answers +=

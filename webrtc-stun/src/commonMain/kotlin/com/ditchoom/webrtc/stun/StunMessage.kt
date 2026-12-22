@@ -121,6 +121,9 @@ public class StunMessage internal constructor(
         return computed == src.u32be(fpAt + TLV_HEADER_BYTES)
     }
 
+    /** Whether this message has a FINGERPRINT and is not what it was made of. Without one, nothing tells. */
+    public fun isDamaged(): Boolean = fingerprintOffset != null && !verifyFingerprint()
+
     /**
      * Recomputes MESSAGE-INTEGRITY (RFC 8489 §14.5) with [key] and compares it to the value on the
      * wire. Returns false if there is no MESSAGE-INTEGRITY attribute or this message was not decoded.

@@ -113,7 +113,7 @@ class ImpairedLink(
             memory.setLimit(memory.capacity)
             memory.position(offset)
             memory.setLimit(offset + length)
-            val bytes = memory.readByteArray(length)
+            val bytes = memory.readByteArray(length).copyOf() // on js the array is the lent memory itself
             memory.setLimit(memory.capacity)
             memory.setLimit(savedLimit)
             memory.position(savedPosition)

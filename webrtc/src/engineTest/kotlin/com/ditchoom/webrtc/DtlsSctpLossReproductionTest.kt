@@ -3,10 +3,6 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.crypto.CryptoCapabilities
-import com.ditchoom.buffer.crypto.SignatureScheme
-import com.ditchoom.buffer.crypto.SignatureSupport
-import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsRole
@@ -219,7 +215,6 @@ class DtlsSctpLossReproductionTest {
      */
     @Test
     fun a_lossy_dtls_then_sctp_establishment_always_completes() {
-        if (!engineCryptoAvailable()) return // browsers delegate to RTCPeerConnection; the blocking engine isn't here
         for (dtls13 in listOf(true, false)) {
             for (loss in listOf(0.05, 0.10, 0.20)) {
                 val n = 200
@@ -273,5 +268,3 @@ private const val STORM_CAP = 100_000
 private fun DtlsState.tag(): String = this::class.simpleName ?: "?"
 
 private fun SctpAssociationState.tag(): String = this::class.simpleName ?: "?"
-
-private fun engineCryptoAvailable(): Boolean = CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) is SignatureSupport.Blocking

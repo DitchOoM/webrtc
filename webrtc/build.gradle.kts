@@ -29,10 +29,15 @@ kotlin {
         // `socketMain` holds nativePeerConnection(), and compiles where webrtc-ice's `socketMain` does: every target with UDP. js and
         // wasm delegate to RTCPeerConnection. It has no dependency on socket's udp: the sockets are webrtc-ice's.
         val socketMain by creating { dependsOn(commonMain.get()) }
-        // The same session over real sockets, on every platform whose sockets differ. `androidDeviceTest` and not `androidHostTest`: a
-        // unit test runs on the host's JVM.
-        val socketTest by creating { dependsOn(commonTest.get()) }
         for (leaf in listOf("jvmMain", "androidMain", "nativeMain")) named(leaf) { dependsOn(socketMain) }
+
+        // `engineTest`: whole sessions on the virtual network, on every target whose DTLS engine runs. In a browser it never does: it
+        // needs blocking signatures, and the session is the browser's own.
+        val engineTest by creating { dependsOn(commonTest.get()) }
+        named("androidHostTest") { dependsOn(engineTest) }
+        // `socketTest`: a session over real sockets, on every platform whose sockets differ. `androidDeviceTest` and not
+        // `androidHostTest`: a unit test runs on the host's JVM.
+        val socketTest by creating { dependsOn(engineTest) }
         for (leaf in listOf("jvmTest", "androidDeviceTest", "nativeTest")) named(leaf) { dependsOn(socketTest) }
     }
 }

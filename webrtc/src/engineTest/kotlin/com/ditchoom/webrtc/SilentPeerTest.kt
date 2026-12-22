@@ -2,10 +2,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.crypto.CryptoCapabilities
-import com.ditchoom.buffer.crypto.SignatureScheme
-import com.ditchoom.buffer.crypto.SignatureSupport
-import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
@@ -23,7 +19,6 @@ import kotlin.time.Duration.Companion.seconds
 class SilentPeerTest {
     @Test
     fun aHandshakeWithoutAnAnswerFailsAtItsTimeoutAndNotBefore() {
-        if (CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) !is SignatureSupport.Blocking) return
         val local = PeerKey.v4(9, 0xC0000201L)
         val peer = PeerKey.v4(9, 0xC0000202L)
         val factory = BufferFactory.Default

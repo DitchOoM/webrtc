@@ -12,7 +12,7 @@
 # degraded data path against real kernels, but its loss is drawn from kernel entropy and can NEVER be proven
 # flake-free — so it is INFORMATIONAL only: a failure is logged (::warning::) but does NOT fail the run. The
 # HARD gate for loss/impairment behavior is the deterministic, seeded, virtual-time
-# `DtlsSctpLossReproductionTest` (webrtc/src/commonTest/kotlin/com/ditchoom/webrtc/DtlsSctpLossReproductionTest.kt),
+# `DtlsSctpLossReproductionTest` (webrtc/src/engineTest/kotlin/com/ditchoom/webrtc/DtlsSctpLossReproductionTest.kt),
 # which reproduces the DTLS↔SCTP loss stall 100% deterministically and runs in the fast PR lanes.
 #
 # Data-channel SEMANTICS (docs/DC_SEMANTICS_INTEROP_DESIGN.md): every lane additionally runs the
@@ -1123,7 +1123,7 @@ run_mdns_scenario() {
         #
         # What is deliberately NOT asserted, having been measured: a `remote-candidate: type=host` at our IP
         # in the browser's getStats(). It never appears on this topology, and correctly so — lan0 has no NAT,
-        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:40000, the SAME
+        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:20000, the SAME
         # transport address as the host candidate behind the name. libwebrtc prunes the redundant pair, so
         # the resolved host candidate is real but unobservable. `mdns answered` is the load-bearing proof:
         # the browser can only have queried a name it read out of OUR candidate line.

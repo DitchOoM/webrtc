@@ -251,7 +251,7 @@ internal fun TransportAddress.ip(): String = ip.toString()
  * for three of the four candidate types would break the fourth silently:
  *
  * - **[localSocket] — which local interface is this candidate standing on.** The question an interface
- *   liveness check asks ([ridesOneOf], against a `NetworkMonitor`'s enumerated
+ *   liveness check asks ([IceAgent.standsOn], against a `NetworkMonitor`'s enumerated
  *   addresses), and the question anything reasoning about the *local link* asks — its address family, and
  *   through that the RFC 8200 §5 / RFC 1122 minimum MTU the path inherits. For a relayed candidate that
  *   is the socket facing the TURN server, which is the interface the datagrams really leave on.

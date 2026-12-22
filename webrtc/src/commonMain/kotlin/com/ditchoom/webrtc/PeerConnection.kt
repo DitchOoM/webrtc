@@ -31,15 +31,16 @@ public sealed interface IceRestartPolicy {
     public data object Manual : IceRestartPolicy
 
     /**
-     * Asks once each time the path is [lost][PeerConnectionState.Lost]. For an application whose users move but which watches no network: it
-     * takes until consent has expired, half a minute, to be noticed.
+     * Asks when the path is [lost][PeerConnectionState.Lost], and again after a restart that did not help: after 1, 2, 4 seconds and so on up
+     * to 30, until the path has been lost for [WebRtcConfig.lostPathPatience]. For an application whose users move but which watches no network:
+     * it takes until consent has expired, half a minute, to be noticed.
      */
     public data object OnLostPath : IceRestartPolicy
 
     /**
-     * What an application on a phone wants: asks as soon as the address the connection uses is gone from this host, as [monitor] tells it, and
-     * when the path is lost, as [OnLostPath]. Any other change of the network asks for nothing, or every virtual adapter that comes would
-     * disturb a healthy connection.
+     * What an application on a phone wants: asks as soon as the address the connection uses is gone from this host and there is another one,
+     * as [monitor] tells it. Without any address it waits for one. When the path is lost it asks as [OnLostPath] does. Any other change of the
+     * network asks for nothing, or every virtual adapter that comes would disturb a healthy connection.
      *
      * [systemNetworkMonitor][com.ditchoom.webrtc.ice.systemNetworkMonitor] is the monitor of this platform, or says why it has none.
      */

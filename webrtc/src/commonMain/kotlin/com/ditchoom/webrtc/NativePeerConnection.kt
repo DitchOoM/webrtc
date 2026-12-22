@@ -83,7 +83,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -528,10 +527,14 @@ public class NativePeerConnection(
         wire.helper(::report) { bindWaitingChannels() }
         when (val policy = config.iceRestartPolicy) {
             IceRestartPolicy.Manual -> Unit
-            IceRestartPolicy.OnLostPath -> wire.helper(::report) { askWhenLost() }
+            IceRestartPolicy.OnLostPath -> {
+                val restarts = restartPolicy(wire, generation)
+                wire.helper(::report) { restarts.run() }
+            }
             is IceRestartPolicy.OnNetworkChange -> {
-                wire.helper(::report) { askWhenLost() }
-                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor) }
+                val restarts = restartPolicy(wire, generation)
+                wire.helper(::report) { restarts.run() }
+                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor, restarts) }
             }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
@@ -1420,8 +1423,22 @@ public class NativePeerConnection(
         }
     }
 
+    private fun restartPolicy(
+        wire: Wire,
+        generation: IceGeneration,
+    ) = RestartPolicy(
+        states = connectionState,
+        patience = config.lostPathPatience,
+        spread =
+            generation.credentials.ufrag.value
+                .hashCode()
+                .mod(SPREADS) / (SPREADS - 1.0),
+        now = { wire.onLoop { _, now -> now } },
+        ask = { negotiationLock.withLock { requestIceRestart() } },
+    )
+
     /**
-     * Asks for a restart when the pair in use stands on no interface that is left, or when ICE has failed already. Any other change
+     * Asks for a restart when there is an address to go on from and what carries data, or is to, stands on none that is left. Any other change
      * only brings the next consent check forward: a signal from the system is a hint and ends nothing.
      *
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
@@ -1429,6 +1446,7 @@ public class NativePeerConnection(
     private suspend fun watchNetwork(
         wire: Wire,
         monitor: NetworkMonitor,
+        restarts: RestartPolicy,
     ) {
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
@@ -1439,16 +1457,9 @@ public class NativePeerConnection(
                         agent.hintNetworkChanged()
                         wantsRestart(interfaces)
                     }
-                if (wanted) negotiationLock.withLock { requestIceRestart() }
+                if (wanted) restarts.restartWouldHelp()
             }
             coroutineContext.cancelChildren()
-        }
-    }
-
-    /** Once per loss: the same loss is one state. */
-    private suspend fun askWhenLost() {
-        connectionState.filterIsInstance<PeerConnectionState.Lost>().collect { lost ->
-            negotiationLock.withLock { if (connectionState.value == lost) requestIceRestart() }
         }
     }
 
@@ -1528,6 +1539,9 @@ public class NativePeerConnection(
         /** 16 lowercase hex digits, well inside RFC 8839 section 5.1's 1 to 32 characters. */
         const val FOUNDATION_RADIX = 16
         const val FOUNDATION_DIGITS = 16
+
+        /** How many different pauses there are before a policy asks again ([RestartPolicy]). */
+        const val SPREADS = 101
 
         /** The offer/answer rules ignore the time they are called with. */
         val JSEP_TIME: Instant = Instant.fromEpochSeconds(0)

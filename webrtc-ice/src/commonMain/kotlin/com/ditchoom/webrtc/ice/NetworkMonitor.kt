@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -38,22 +39,25 @@ public interface NetworkMonitor {
     public val probeFailures: Flow<InterfaceEnumerationFailure> get() = emptyFlow()
 }
 
-/**
- * Whether the pair that carries data stands on one of [interfaces]. True without a pair and while a restart is in flight: neither
- * has a live path to lose. Compares addresses without their ports, and by the local socket ([localSocket]), which for a relay is
- * the end that faces its server.
- */
+/** Whether a candidate can stand on it: IPv6 link-local addresses mean nothing without their zone, and loopback reaches nobody. */
 @InternalIceApi
-public fun IcePath.ridesOneOf(interfaces: List<LocalInterface>): Boolean =
-    when (this) {
-        IcePath.Unnominated, is IcePath.Restarting -> true
-        is IcePath.Nominated -> interfaces.any { it.address.ip == pair.local.localSocket.ip }
-    }
+public val LocalInterface.isGatherable: Boolean get() = !address.ip.isLoopback && !address.ip.isLinkLocalV6
+
+internal val IpAddress.isLoopback: Boolean
+    get() =
+        when (this) {
+            is IpAddress.V4 -> bits shr 24 == 127u
+            is IpAddress.V6 -> hi == 0uL && lo == 1uL
+        }
+
+/** `fe80::/10` (RFC 4291 section 2.5.6). */
+internal val IpAddress.isLinkLocalV6: Boolean
+    get() = this is IpAddress.V6 && hi shr 54 == 0x3FAuL
 
 /**
  * One reading of the OS interface table — **sealed**, because "I could not read it" is a distinct
  * outcome from "I read it and it is empty", and collapsing the two is not a cosmetic mistake here: an
- * empty interface set is precisely the input [ridesOneOf] reads as *"the interface
+ * empty interface set is precisely the input [IceAgent.standsOn] reads as *"the interface
  * carrying our selected pair is gone"*, so a failed probe reported as an empty list would restart ICE on
  * a perfectly healthy session, every time the platform signalled.
  */
@@ -107,7 +111,7 @@ public sealed interface InterfaceEnumerationFailure {
  * rather than a preference: socket's `NetworkMonitor` answers *"is the network up, and what link am I
  * on"* — one sealed `NetworkState` on the link -> route -> internet ladder, carrying a `NetworkId` of
  * `Link(kind, handle)` / `KindOnly` / `Unidentified`, whose per-link discriminator is documented as a
- * numeric OS handle, "never an interface-name string". It carries **no addresses at all**. But [ridesOneOf] compares the selected pair's
+ * numeric OS handle, "never an interface-name string". It carries **no addresses at all**. But [IceAgent.standsOn] compares the selected pair's
  * local **IP** against the interface set, so ICE needs an address list socket structurally cannot
  * provide. Socket supplies the *trigger* ([InterfaceChangeTrigger.Signalled]); this supplies the
  * addresses. The two halves are why this file exists alongside the dependency rather than instead of it.

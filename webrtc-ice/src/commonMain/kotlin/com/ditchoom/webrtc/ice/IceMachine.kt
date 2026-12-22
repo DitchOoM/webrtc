@@ -184,6 +184,9 @@ public class IceMachine(
         while (unvouched.isNotEmpty()) unvouched.removeFirst().payload.freeIfNeeded()
     }
 
+    /** See [IceAgent.standsOn]. */
+    public fun standsOn(interfaces: List<LocalInterface>): Boolean = agent.standsOn(interfaces)
+
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
     public fun hintNetworkChanged() {
         commands.addLast(IceEvent.PathHint)

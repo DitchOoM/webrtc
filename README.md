@@ -154,6 +154,11 @@ pc.connectionState.collect { state ->
 `ownStack { iceRestart = IceRestartPolicy.OnNetworkChange(monitor) }` calls `restartIce()` for you. On a phone that is the one to have, because it
 does not wait for the loss.
 
+On Android an application that is not in the foreground has no network to speak of: a few seconds after the screen went off or another application came
+to the front, the system refuses its datagrams, and the connection is `Lost` half a minute later. With a foreground service nothing changed in our
+measurements: two phones with Android 16 and 17, 90 seconds with the screen off, also in forced deep Doze, and no pause of more than 0.7 seconds (they
+were on USB, which may keep a phone more awake than its battery does).
+
 What happens without being an error (a STUN server that did not answer, a candidate that could not be used) is in `pc.diagnostics`.
 
 ### Settings

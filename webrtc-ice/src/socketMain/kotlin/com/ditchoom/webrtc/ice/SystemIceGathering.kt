@@ -7,7 +7,6 @@ import com.ditchoom.address.Port
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.udp.UdpSocket
-import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CancellationException
@@ -106,14 +105,3 @@ private fun List<LocalInterface>.gatherable(includeLoopback: Boolean): List<Tran
         .distinct()
         .filter { (includeLoopback || !it.isLoopback) && !it.isLinkLocalV6 }
         .map { TransportAddress(it, 0u) }
-
-internal val IpAddress.isLoopback: Boolean
-    get() =
-        when (this) {
-            is IpAddress.V4 -> bits shr 24 == 127u
-            is IpAddress.V6 -> hi == 0uL && lo == 1uL
-        }
-
-/** `fe80::/10` (RFC 4291 section 2.5.6). */
-internal val IpAddress.isLinkLocalV6: Boolean
-    get() = this is IpAddress.V6 && hi shr 54 == 0x3FAuL

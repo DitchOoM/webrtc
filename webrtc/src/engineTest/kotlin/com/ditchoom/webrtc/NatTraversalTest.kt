@@ -108,7 +108,8 @@ class NatTraversalTest {
         val answer = b.createAnswer()
         b.setLocalDescription(SdpType.Answer, answer)
         a.setRemoteDescription(SdpType.Answer, answer)
-        val state = withTimeout(120_000) { a.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
+        val state =
+            withTimeout(120_000) { a.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
         val connected = assertIs<PeerConnectionState.Connected>(state, "connected: $state")
         withTimeout(120_000) { b.connectionState.first { it is PeerConnectionState.Connected } }
         return assertIs<SelectedPath.Known>(connected.path).pair
@@ -148,6 +149,24 @@ class NatTraversalTest {
         }
 
     @Test
+    fun twoAddressRestrictedConesMeetWithoutARelay() =
+        runTest {
+            val pair = behind(NatProfile.AddressRestrictedCone, NatProfile.AddressRestrictedCone)
+            assertFalse(pair.traversesRelay(), "endpoint-independent mapping, address filtering: the checks open the way: $pair")
+        }
+
+    @Test
+    fun theSameScenarioSelectsTheSamePairEveryTime() {
+        // The replay precondition: nothing in the run is drawn from the clock or the system, so a scenario gives the same pair twice.
+        var first: CandidatePair? = null
+        var second: CandidatePair? = null
+        runTest { first = behind(NatProfile.FullCone, NatProfile.FullCone) }
+        runTest { second = behind(NatProfile.FullCone, NatProfile.FullCone) }
+        assertEquals(first!!.local.address, second!!.local.address)
+        assertEquals(first!!.remote.address, second!!.remote.address)
+    }
+
+    @Test
     fun twoSymmetricNatsConnectOnlyThroughARelay() =
         runTest {
             val pair = behind(NatProfile.Symmetric, NatProfile.Symmetric)
@@ -180,7 +199,14 @@ class NatTraversalTest {
     fun routedIpv6HostsConnectDirectlyWithNoRelay() =
         runTest {
             val net = publicNet(v6Servers = true)
-            val pair = connect(this, net, gather(listOf(v6(0x31, 0x100, 5000)), stun6, turn6), net, gather(listOf(v6(0x32, 0x100, 5000)), stun6, turn6))
+            val pair =
+                connect(
+                    this,
+                    net,
+                    gather(listOf(v6(0x31, 0x100, 5000)), stun6, turn6),
+                    net,
+                    gather(listOf(v6(0x32, 0x100, 5000)), stun6, turn6),
+                )
             assertFalse(pair.traversesRelay(), "routed IPv6 has no NAT: $pair")
             assertIs<IpAddress.V6>(pair.local.address.ip)
         }

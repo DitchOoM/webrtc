@@ -6,13 +6,16 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedIceNetwork
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two whole sessions, with every layer answering what arrives, on a network that duplicates, reorders, loses, and is silent for a while. What they send for a
@@ -22,6 +25,7 @@ import kotlin.test.assertTrue
  * - a check that is answered by a check: here and in webrtc-ice.
  * - both sides repeat their flight: in webrtc-dtls only. Nothing comes twice here.
  * - an acknowledgement that is acknowledged, a chunk that is sent again without end: in webrtc-sctp only.
+ * - a refusal of the system that brings the next datagram: here only.
  * - every report of a missing chunk counts: in no guard of this name, but in FastRetransmitTest of webrtc-sctp.
  */
 class NothingEchoesTest {
@@ -65,6 +69,25 @@ class NothingEchoesTest {
                 alice.close()
                 bob.close()
             }
+        }
+
+    /** What the system refuses says so at once, and that must not bring the next datagram at once. */
+    @Test
+    fun whatTheSystemRefusesIsNotSentAgainAtOnce() =
+        runTest {
+            val net = testNet()
+            val peers = TwoPeers(backgroundScope, net)
+            peers.connect()
+            val passes = HashMap<Pair<TransportAddress, Long>, Int>()
+            net.strands = { from ->
+                passes[from to currentTime] = (passes[from to currentTime] ?: 0) + 1
+                true
+            }
+            testScheduler.advanceTimeBy(20.seconds)
+            // A consent check, and what the layers above had to say at the same time.
+            assertTrue(passes.values.all { it <= 2 }, "$passes")
+            // Half a second at least between two checks (the initial RTO of RFC 8445 section 14.3), and both sides went on trying.
+            assertTrue(passes.size in 10..2 * 2 * 20 + 20, "${passes.size} times something was refused")
         }
 
     private companion object {

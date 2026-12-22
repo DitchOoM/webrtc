@@ -329,6 +329,7 @@ public class NativePeerConnection(
 
         val ended = CompletableDeferred<Remaining>()
         val gathered = Channel<Gathered>(Channel.UNLIMITED)
+        val stranded = Channel<Unit>(Channel.CONFLATED)
 
         /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
         fun silence() {
@@ -349,6 +350,10 @@ public class NativePeerConnection(
 
         override fun onDiagnostic(diagnostic: SessionDiagnostic) {
             if (voice == Voice.Heard) report(diagnostic)
+        }
+
+        override fun onStranded() {
+            stranded.trySend(Unit)
         }
 
         override fun onChannels(channels: ChannelsOnWire) {
@@ -534,6 +539,7 @@ public class NativePeerConnection(
             is IceRestartPolicy.OnNetworkChange -> {
                 val restarts = restartPolicy(wire, generation)
                 wire.helper(::report) { restarts.run() }
+                wire.helper(::report) { for (stranded in listener.stranded) restarts.restartWouldHelp() }
                 wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor, restarts) }
             }
         }

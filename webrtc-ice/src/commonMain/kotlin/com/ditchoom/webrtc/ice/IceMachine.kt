@@ -187,6 +187,24 @@ public class IceMachine(
     /** See [IceAgent.standsOn]. */
     public fun standsOn(interfaces: List<LocalInterface>): Boolean = agent.standsOn(interfaces)
 
+    /** See [IceAgent.restartLacks]. */
+    public fun restartLacks(interfaces: List<LocalInterface>): Boolean = agent.restartLacks(interfaces)
+
+    /** Whether the system knows a way from the pair in use to the peer. */
+    private sealed interface Way {
+        data object Open : Way
+
+        /** It has refused what was sent there since [since], and nothing has come from there. */
+        class Refused(
+            val since: Nanos,
+        ) : Way
+
+        data object Gone : Way
+    }
+
+    /** The system has had no way from the pair in use to the peer for [WAY_GONE] and nothing came from there: a hint that another address may do better. */
+    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
+
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
     public fun hintNetworkChanged() {
         commands.addLast(IceEvent.PathHint)
@@ -242,6 +260,8 @@ public class IceMachine(
         val from = d.from
         val payload = d.payload
         if (payload.remaining() == 0) return
+        val pair = selected as? Selected.Pair
+        if (pair != null && pair.way != Way.Open && pair.carries(d.on, from)) pair.way = Way.Open
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
             applyCommands(now) // an end of ours that was opened in this turn may have its first check already
@@ -353,13 +373,27 @@ public class IceMachine(
     ) {
         // A hint, never an end: the checks and the consent clock decide (RFC 7675 section 5.1). It only asks the agent to look
         // at the selected pair sooner.
-        if (selected.carries(on, peer)) {
+        val pair = selected as? Selected.Pair
+        if (pair != null && pair.carries(on, peer)) {
             commands.addLast(IceEvent.PathHint)
+            if (why == DatagramRefusal.PeerRefusal.Unreachable.Host ||
+                why == DatagramRefusal.PeerRefusal.Unreachable.Interface
+            ) {
+                pair.noWay(now)
+            }
             upper.onPeerRefused(upperPeer, upperLocal, why, now)
         }
         // Data goes before the nomination, so a pair that carries it may have a check on its way as well.
         if (why == DatagramRefusal.PeerRefusal.NotPermitted) {
             commands.addLast(IceEvent.CheckNotPermitted(on.toTransportAddress(), peer.toTransportAddress()))
+        }
+    }
+
+    private fun Selected.Pair.noWay(now: Nanos) {
+        when (val w = way) {
+            Way.Open -> way = Way.Refused(now)
+            is Way.Refused -> if (now.raw - w.since.raw >= WAY_GONE.inWholeNanoseconds) way = Way.Gone
+            Way.Gone -> Unit
         }
     }
 
@@ -426,6 +460,8 @@ public class IceMachine(
             val local: PeerKey,
             val remote: PeerKey,
         ) : Selected {
+            var way: Way = Way.Open
+
             override fun isTo(remote: PeerKey): Boolean = this.remote == remote
 
             override fun carries(
@@ -499,6 +535,9 @@ public class IceMachine(
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds
+
+        /** An address that is being set up, or a neighbour that is asked for, is refused for less. */
+        private val WAY_GONE = 1.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

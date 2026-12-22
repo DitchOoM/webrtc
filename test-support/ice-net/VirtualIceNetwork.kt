@@ -57,6 +57,9 @@ internal class VirtualIceNetwork(
     /** Decides which addresses cannot be opened. */
     var refuses: (TransportAddress) -> Boolean = { false }
 
+    /** Decides from which addresses the system knows no way, though it still has them. */
+    var strands: (TransportAddress) -> Boolean = { false }
+
     /** The ends open now. */
     val openEnds: Set<TransportAddress> get() = open.keys.toSet()
 
@@ -183,6 +186,7 @@ internal class VirtualIceNetwork(
         }
     }
 
+    private val noWay = RecordOutcome.Refused(DatagramRefusal.PeerRefusal.Unreachable.Host)
     private val groups = HashMap<PeerKey, MutableSet<PeerKey>>()
 
     /** Sends a datagram for [group] to every other member, as a network segment does; everything else as it is. */
@@ -234,6 +238,12 @@ internal class VirtualIceNetwork(
         private val local: TransportAddress,
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
+        override fun send(records: SendRecords): SendResult {
+            if (!strands(local)) return inner.send(records)
+            for (i in 0 until records.count) records.settle(i, noWay)
+            return SendResult.Took(records.count)
+        }
+
         override fun close(): LinkClosed {
             open.remove(local)
             return inner.close()

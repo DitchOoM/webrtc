@@ -67,6 +67,9 @@ internal interface SessionEvents : ChannelArrivals {
 
     fun onDiagnostic(diagnostic: SessionDiagnostic)
 
+    /** The system has no way to the peer from the address in use, and the host has another one: a restart may help. */
+    fun onStranded()
+
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: ChannelsOnWire)
 
@@ -268,13 +271,28 @@ internal class SessionMachine(
         derive()
     }
 
+    /** What the monitor told last of what a candidate can stand on; nothing without one. */
+    private var usable: List<LocalInterface> = emptyList()
+
     /**
-     * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them.
+     * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them, or
+     * the system has no way to the peer from the one it stands on. A restart that is under way did not know of those that come during it.
      */
-    fun wantsRestart(interfaces: List<LocalInterface>): Boolean =
-        verdict == Verdict.None &&
-            interfaces.any { it.isGatherable } &&
-            (ice.state is IceConnectionState.Failed || !ice.standsOn(interfaces))
+    fun wantsRestart(interfaces: List<LocalInterface>): Boolean {
+        val before = usable.map { it.address.ip }
+        usable = interfaces.filter { it.isGatherable }
+        val came = usable.filter { it.address.ip !in before }
+        return verdict == Verdict.None &&
+            usable.isNotEmpty() &&
+            (
+                ice.state is IceConnectionState.Failed ||
+                    !ice.standsOn(interfaces) ||
+                    (hasAssociation && ice.restartLacks(came)) ||
+                    isStrandedBesideAnother()
+            )
+    }
+
+    private fun isStrandedBesideAnother() = ice.isStranded && usable.any { !ice.standsOn(listOf(it)) }
 
     /**
      * A description asks for another association than there is. The one there is is closed as [begin] closes it, within the same time, and
@@ -385,7 +403,9 @@ internal class SessionMachine(
         now: Nanos,
     ) {
         events.onDiagnostic(SessionDiagnostic.TransmitFailed(why.asNetworkRefusal()))
+        val wasStranded = ice.isStranded
         gatherer.onPeerRefused(peer, on, why, now)
+        if (!wasStranded && isStrandedBesideAnother()) events.onStranded()
     }
 
     override fun onLinkLost(

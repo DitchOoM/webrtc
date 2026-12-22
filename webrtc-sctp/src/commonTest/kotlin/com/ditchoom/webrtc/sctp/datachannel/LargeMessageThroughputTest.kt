@@ -58,11 +58,9 @@ class LargeMessageThroughputTest {
     @Test
     fun a_192_kib_message_round_trips_and_so_does_the_one_after_it() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
 
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             val channel = client.open(DataChannelConfig(label = "large"))
@@ -101,11 +99,9 @@ class LargeMessageThroughputTest {
     @Test
     fun a_large_message_crossing_in_both_directions_does_not_deadlock() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             server.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
@@ -141,13 +137,11 @@ class LargeMessageThroughputTest {
             val limitBytes = (ceiling as ReceiveMessageLimit.Bytes).value.toInt()
             val config = SctpConfig(receiveMessageLimit = ceiling)
 
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, random = Random(1))
+                pair.client(config, random = Random(1))
             val server =
-                SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, random = Random(2))
-            client.start()
-            server.start()
+                pair.server(config, random = Random(2))
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val channel = client.open(DataChannelConfig(label = "boundary"))

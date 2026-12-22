@@ -59,11 +59,11 @@ private fun validUtf8(): ReadBuffer {
  *
  * Neither can be written through the public API — [DataChannelPayload.Text] holds characters precisely so
  * that an invalid string message is unconstructible — so both go through
- * [SctpDataChannelStack.sendUnencoded], which exists for this and nothing else.
+ * [DataChannelMachine.sendUnencoded], which exists for this and nothing else.
  *
  * Worth stating because it was measured rather than assumed: `readText` throws on all four targets
  * checked (JVM `MalformedInputException`, Apple and wasmJs `CharacterCodingException`, JS a `TypeError`
- * with no Kotlin class name), which is why [SctpDataChannelStack.payloadFor] catches `Throwable` rather
+ * with no Kotlin class name), which is why [DataChannelMachine.payloadFor] catches `Throwable` rather
  * than any named type. A target that instead substituted U+FFFD would deliver the message and leave
  * `discardedInbound` at zero — which is exactly what the first fixture below would catch.
  */
@@ -73,11 +73,9 @@ class MalformedTextMessageTest {
     @Test
     fun a_string_message_with_invalid_utf8_is_discarded_and_never_delivered() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(71))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(72))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(71))
+            val server = pair.server(random = Random(72))
 
             val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
             val incoming = server.acceptBidirectional() as DataChannelConnection
@@ -102,11 +100,9 @@ class MalformedTextMessageTest {
     @Test
     fun the_same_timeline_with_valid_utf8_delivers_a_text_message() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(73))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(74))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(73))
+            val server = pair.server(random = Random(74))
 
             val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
             val incoming = server.acceptBidirectional() as DataChannelConnection

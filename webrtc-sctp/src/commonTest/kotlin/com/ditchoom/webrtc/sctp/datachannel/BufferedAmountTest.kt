@@ -9,7 +9,6 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -36,50 +35,6 @@ private fun payload(size: Int): ReadBuffer {
     buf.resetForRead()
     buf.setLimit(size)
     return buf
-}
-
-/**
- * A transport pair whose client→server direction can be **held** and then let go.
- *
- * Holding rather than dropping, deliberately. A black-holed datagram comes back only through a
- * retransmission timer, which means advancing virtual time — and a gauge asserted after a clock advance is
- * asserting a schedule as much as a value. Held datagrams flow the instant the hold is released, so every
- * assertion here is on observable state at the current instant, with `runCurrent` as the only pump.
- */
-private class HoldingTransportPair {
-    private val aToB = Channel<ReadBuffer>(Channel.UNLIMITED)
-    private val bToA = Channel<ReadBuffer>(Channel.UNLIMITED)
-    private val held = ArrayDeque<ReadBuffer>()
-
-    /** While true, client→server datagrams are parked rather than delivered. Releasing flushes them in order. */
-    var holding: Boolean = false
-        set(value) {
-            field = value
-            if (!value) {
-                while (held.isNotEmpty()) aToB.trySend(held.removeFirst())
-            }
-        }
-
-    val clientTransport: SctpDatagramTransport = Endpoint(aToB, bToA, holdable = true)
-    val serverTransport: SctpDatagramTransport = Endpoint(bToA, aToB, holdable = false)
-
-    private inner class Endpoint(
-        private val sendCh: Channel<ReadBuffer>,
-        private val recvCh: Channel<ReadBuffer>,
-        private val holdable: Boolean,
-    ) : SctpDatagramTransport {
-        override suspend fun send(packet: ReadBuffer) {
-            packet.position(0)
-            val view = packet.slice()
-            if (holdable && holding) held.addLast(view) else sendCh.trySend(view)
-        }
-
-        override suspend fun receive(): ReadBuffer? = recvCh.receiveCatching().getOrNull()
-
-        override fun close() {
-            sendCh.close()
-        }
-    }
 }
 
 /**
@@ -122,11 +77,9 @@ class BufferedAmountTest {
     @Test
     fun dcep_traffic_is_not_counted_as_application_data() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config(), Random(1))
+            val server = pair.server(config(), Random(2))
 
             val channel = client.open(DataChannelConfig(label = "control-only"))
             server.acceptBidirectional()
@@ -147,19 +100,17 @@ class BufferedAmountTest {
     @Test
     fun the_gauge_tracks_the_unsent_queue_and_drains_to_zero() =
         runTest {
-            val gate = HoldingTransportPair()
+            val gate = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(gate.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(3))
+                gate.client(config(), Random(3))
             val server =
-                SctpDataChannelStack(gate.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(4))
-            client.start()
-            server.start()
+                gate.server(config(), Random(4))
 
             val channel = client.open(DataChannelConfig(label = "gauge"))
             server.acceptBidirectional()
             settle()
 
-            gate.holding = true
+            gate.holdClientToServer = true
             // Sends past the high-water mark park their caller, so they are launched rather than awaited.
             repeat(6) { backgroundScope.launch { channel.send(payload(MESSAGE_BYTES)) } }
             settle()
@@ -167,7 +118,7 @@ class BufferedAmountTest {
             val queued = channel.bufferedAmount.value
             assertTrue(queued > BufferedAmount.ZERO, "a stopped wire leaves application bytes queued")
 
-            gate.holding = false
+            gate.holdClientToServer = false
             settle(400)
             assertEquals(BufferedAmount.ZERO, channel.bufferedAmount.value, "and the gauge returns to zero as it drains")
             client.shutdown()
@@ -181,19 +132,17 @@ class BufferedAmountTest {
     @Test
     fun await_buffered_amount_low_resumes_when_the_queue_drains() =
         runTest {
-            val gate = HoldingTransportPair()
+            val gate = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(gate.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(5))
+                gate.client(config(), Random(5))
             val server =
-                SctpDataChannelStack(gate.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(6))
-            client.start()
-            server.start()
+                gate.server(config(), Random(6))
 
             val channel = client.open(DataChannelConfig(label = "await"))
             server.acceptBidirectional()
             settle()
 
-            gate.holding = true
+            gate.holdClientToServer = true
             repeat(6) { backgroundScope.launch { channel.send(payload(MESSAGE_BYTES)) } }
             settle()
             assertTrue(channel.bufferedAmount.value > BufferedAmount.ZERO, "precondition: something is queued")
@@ -206,7 +155,7 @@ class BufferedAmountTest {
             settle()
             assertTrue(!resumed, "a waiter must not resume while the channel still has data queued")
 
-            gate.holding = false
+            gate.holdClientToServer = false
             settle(400)
             assertTrue(resumed, "and resumes once it has drained")
             client.shutdown()
@@ -216,11 +165,9 @@ class BufferedAmountTest {
     @Test
     fun await_returns_immediately_when_already_below_the_threshold() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(7))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(8))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config(), Random(7))
+            val server = pair.server(config(), Random(8))
 
             val channel = client.open(DataChannelConfig(label = "idle"))
             server.acceptBidirectional()
@@ -244,19 +191,17 @@ class BufferedAmountTest {
     @Test
     fun closing_a_channel_releases_a_waiter() =
         runTest {
-            val gate = HoldingTransportPair()
+            val gate = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(gate.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(9))
+                gate.client(config(), Random(9))
             val server =
-                SctpDataChannelStack(gate.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(10))
-            client.start()
-            server.start()
+                gate.server(config(), Random(10))
 
             val channel = client.open(DataChannelConfig(label = "closing"))
             server.acceptBidirectional()
             settle()
 
-            gate.holding = true
+            gate.holdClientToServer = true
             repeat(6) { backgroundScope.launch { channel.send(payload(MESSAGE_BYTES)) } }
             settle()
             assertTrue(channel.bufferedAmount.value > BufferedAmount.ZERO, "precondition: something is queued")

@@ -2307,6 +2307,23 @@ public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelConnection : 
 	public synthetic fun send (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class com/ditchoom/webrtc/sctp/datachannel/DataChannelMachine : com/ditchoom/io/datagram/DatagramMachine, com/ditchoom/webrtc/sctp/datachannel/StreamMux {
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;ILcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;ILcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;Lcom/ditchoom/webrtc/sctp/TransportErrorDetection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun acceptUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun onDatagram-q_9TSQU (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/buffer/ReadBuffer;Lcom/ditchoom/io/datagram/Ecn;J)V
+	public fun onFlush-4knaK1c (Lcom/ditchoom/io/datagram/DatagramOutlet;J)J
+	public fun onLinkLost-Lu0fVzo (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public fun onPeerRefused-XHVPxAM (Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/PeerKey;Lcom/ditchoom/io/datagram/DatagramRefusal;J)V
+	public final fun open (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun openBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun openUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setPeerMessageLimit (Lcom/ditchoom/webrtc/sctp/datachannel/PeerMessageLimit;)V
+	public final fun shutdown ()V
+}
+
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal {
 	public abstract fun getDescription ()Ljava/lang/String;
 }
@@ -2507,21 +2524,6 @@ public abstract interface class com/ditchoom/webrtc/sctp/datachannel/Receiver {
 public final class com/ditchoom/webrtc/sctp/datachannel/SctpClosedException : java/lang/Exception {
 	public fun <init> (Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;)V
 	public final fun getReason ()Lcom/ditchoom/webrtc/sctp/association/SctpFailureReason;
-}
-
-public final class com/ditchoom/webrtc/sctp/datachannel/SctpDataChannelStack : com/ditchoom/webrtc/sctp/datachannel/StreamMux {
-	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/SctpDatagramTransport;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;)V
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/SctpDatagramTransport;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lcom/ditchoom/webrtc/sctp/datachannel/SctpRole;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lkotlin/random/Random;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun acceptBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun acceptUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
-	public final fun open (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun openBidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun openUnidirectional (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun pathChanged (Lcom/ditchoom/webrtc/sctp/association/SctpPathProfile$Assessed;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun setPeerMessageLimit (Lcom/ditchoom/webrtc/sctp/datachannel/PeerMessageLimit;)V
-	public final fun shutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun start ()V
 }
 
 public abstract interface class com/ditchoom/webrtc/sctp/datachannel/SctpDatagramTransport {

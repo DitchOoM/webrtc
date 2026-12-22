@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class, InternalIoApi::class, ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.sctp.datachannel
 
@@ -10,17 +10,34 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.readText
 import com.ditchoom.buffer.writeText
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramMachine
+import com.ditchoom.io.datagram.DatagramOutlet
+import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.Ecn
+import com.ditchoom.io.datagram.PathEpoch
+import com.ditchoom.io.datagram.PeerFamily
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
+import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.DeliveryReceipt
 import com.ditchoom.webrtc.sctp.association.OutgoingStreamCapacity
+import com.ditchoom.webrtc.sctp.association.PathAddressFamily
+import com.ditchoom.webrtc.sctp.association.PathIdentity
+import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import com.ditchoom.webrtc.sctp.association.SctpOutput
+import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.sctp.association.SctpReliability
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
@@ -34,58 +51,56 @@ import com.ditchoom.webrtc.sctp.dcep.ChannelType
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
 import com.ditchoom.webrtc.sctp.dcep.Reliability
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.onTimeout
-import kotlinx.coroutines.selects.select
 import kotlin.random.Random
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * A WebRTC **data-channel multiplexer** (RFC 8831 + DCEP RFC 8832) presented as a buffer-flow
- * [StreamMux]<[ReadBuffer]> — [openBidirectional] gives a [Connection] whose `send` is one data-channel
- * message and whose `receive` is the inbound message flow (DESIGN_PRINCIPLES §7: the consumer contract
- * is the mux, WebRTC is one implementation of it).
+ * A WebRTC **data-channel multiplexer** (RFC 8831 + DCEP RFC 8832) as a socket [DatagramMachine]: every datagram is one SCTP packet
+ * from [peer] to [local], and what the association transmits leaves as datagrams to [peer]. It rides any datagram path, normally
+ * a DTLS machine's decrypted side. [openBidirectional] gives a [Connection] whose `send` is one data-channel message and whose
+ * `receive` is the inbound message flow.
  *
- * It owns a sans-io [SctpAssociation] and drives it over an injected [SctpDatagramTransport] (the
- * DTLS-shaped seam) on an injected [scope] + [clock] — all I/O and timing are seams, so the whole stack
- * runs under `runTest` virtual time (ARCHITECTURE §5.1). Every `association.handle(...)` call is serialized
- * through the single [driveLoop]; consumer `open`/`send`/`close` calls post commands into the same
- * inbox, so the non-thread-safe core is only ever touched from one coroutine.
+ * It owns a sans-io [SctpAssociation], and acts only inside the host's turns: a received datagram, a flush, a link lost. The
+ * clock is the host's, so there is no timer and no coroutine inside. Consumer `open`/`send`/`close` calls post commands to a queue
+ * that the next flush applies, and then call [wake] so the owner of the host runs a turn; suspended callers are resumed from
+ * inside a turn by completing their deferred.
  *
- * Stream ids follow RFC 8832 §6: a [SctpRole.Client] opener uses even ids and sends the INIT; a
- * [SctpRole.Server] uses odd ids. Closing one channel is an **SCTP stream reset** (RFC 6525 RE-CONFIG,
- * RFC 8831 §6.7): [Connection.close] resets the outgoing stream, the peer answers by resetting its own
- * outgoing half, and only once both directions are reset is the stream id recycled for a future open —
- * which is what keeps a long-lived session from walking off the end of the 16-bit stream space.
+ * Stream ids follow RFC 8832 §6: a [SctpRole.Client] opener uses even ids and a [SctpRole.Server] uses odd ids. Closing one channel
+ * is an **SCTP stream reset** (RFC 6525 RE-CONFIG, RFC 8831 §6.7): [Connection.close] resets the outgoing stream, the peer answers
+ * by resetting its own outgoing half, and only once both directions are reset is the stream id recycled for a future open.
+ *
+ * The path (RFC 8261 section 6.1) is read from the outlet each flush: when its epoch changes the association is told its path
+ * moved, and the largest packet is its size limit.
  */
-public class SctpDataChannelStack(
-    private val transport: SctpDatagramTransport,
-    private val scope: CoroutineScope,
-    private val clock: () -> Instant,
+public class DataChannelMachine(
+    private val local: PeerKey,
+    private val peer: PeerKey,
+    private val pathOverhead: PathOverheadBytes,
     private val role: SctpRole,
     config: SctpConfig = SctpConfig(),
     @Suppress("UnseamedEntropy") random: Random = Random.Default,
-) : StreamMux<DataChannelPayload> {
+    errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
+    private val wake: () -> Unit = {},
+) : DatagramMachine,
+    StreamMux<DataChannelPayload> {
     // The association is sans-io and owns no transport, so what the transport guarantees has to be handed
     // to it (ARCHITECTURE §5.1). This is the only place both are in scope, which is why the wiring lives
     // here rather than in SctpConfig: a transport's integrity guarantee is a fact about the transport, not
     // a knob a caller sets beside its RTO bounds.
-    private val association = SctpAssociation(config, random, errorDetection = transport.errorDetection)
+    private val association = SctpAssociation(config, random, errorDetection = errorDetection)
     private val bufferFactory = config.bufferFactory
 
-    private val inbox = Channel<DriveItem>(Channel.UNLIMITED)
+    private val inbox = Channel<Command>(Channel.UNLIMITED)
 
     /**
      * Outgoing work in strict emission order. Carries **releases as well as sends** (see [OutboundItem]):
@@ -93,7 +108,12 @@ public class SctpDataChannelStack(
      * ahead, and this queue — which already exists to keep the wire deterministic — is exactly the
      * ordering that makes that impossible.
      */
-    private val outbound = Channel<OutboundItem>(Channel.UNLIMITED)
+    private val outbound = ArrayDeque<OutboundItem>()
+    private var now: Instant = Instant.fromEpochSeconds(0)
+    private var started = false
+    private var linkGone = false
+    private var seenEpoch: PathEpoch? = null
+    private var pathCount = 0u
     private val accepted = Channel<DataChannelConnection>(Channel.UNLIMITED)
     private val channels = HashMap<StreamId, DataChannelConnection>()
     private val pendingOpens = ArrayDeque<OpenCommand>()
@@ -230,13 +250,6 @@ public class SctpDataChannelStack(
     /** The stream-id ledger, so a fixture can assert its invariants (plan residue R5) — test-visible only. */
     internal val streamIdLedger: StreamIdAllocator get() = streamIds
 
-    /** Launch the driver: the transport reader, and the single serialized association drive loop. */
-    public fun start() {
-        scope.launch { readerLoop() }
-        scope.launch { writerLoop() }
-        scope.launch { driveLoop() }
-    }
-
     // ── StreamMux<DataChannelPayload> ──
 
     override suspend fun openBidirectional(): Connection<DataChannelPayload> = open(DataChannelConfig())
@@ -257,13 +270,10 @@ public class SctpDataChannelStack(
     // Hand a command to the drive loop, failing fast with the typed close exception if the stack has torn
     // down (either the `closed` flag is already set, or the inbox was closed under us mid-send) — so a
     // caller never suspends forever on a command that will not be processed.
-    private suspend fun post(command: Command) {
+    private fun post(command: Command) {
         if (closed) throw SctpClosedException(null)
-        try {
-            inbox.send(DriveItem.Command(command))
-        } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
-            throw SctpClosedException(null)
-        }
+        if (inbox.trySend(command).isFailure) throw SctpClosedException(null)
+        wake()
     }
 
     override suspend fun acceptBidirectional(): Connection<DataChannelPayload> = accepted.receive()
@@ -273,25 +283,6 @@ public class SctpDataChannelStack(
     override suspend fun openUnidirectional(): Sender<DataChannelPayload> = open(DataChannelConfig())
 
     override suspend fun acceptUnidirectional(): Receiver<DataChannelPayload> = accepted.receive()
-
-    /**
-     * Tell the association which path it is riding, or that the path moved (RFC 8261 §6.1 — see
-     * [SctpEvent.PathChanged]). Routed through the drive loop like every other input, so `handle` stays
-     * serialized and a path event can never interleave with a datagram.
-     *
-     * **Fail-quiet on a torn-down stack**, like [shutdown] and unlike [open]: the session layer publishes
-     * this from a path watcher whose cancellation races the teardown it is watching for, so a path event
-     * arriving one dispatch late is the ordinary shape of a closing session rather than a caller error
-     * worth an exception.
-     */
-    public suspend fun pathChanged(profile: SctpPathProfile.Assessed) {
-        if (closed) return
-        try {
-            inbox.send(DriveItem.Command(PathChangedCommand(profile)))
-        } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
-            // already torn down
-        }
-    }
 
     /**
      * Tell this stack what the peer's `a=max-message-size` (RFC 8841 §6) said, so a `send` that would
@@ -310,123 +301,111 @@ public class SctpDataChannelStack(
      */
     public fun setPeerMessageLimit(limit: PeerMessageLimit) {
         if (closed) return
-        inbox.trySend(DriveItem.Command(PeerMessageLimitCommand(limit)))
+        inbox.trySend(PeerMessageLimitCommand(limit))
+        wake()
+    }
+
+    override fun onDatagram(
+        from: PeerKey,
+        on: PeerKey,
+        payload: ReadBuffer,
+        mark: Ecn,
+        now: Nanos,
+    ) {
+        if (closed || from != peer || on != local) return
+        this.now = now.toInstant()
+        apply(association.handle(SctpEvent.DatagramReceived(payload), this.now))
+        afterEvent()
+    }
+
+    override fun onPeerRefused(
+        peer: PeerKey,
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) = Unit // a too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest
+
+    override fun onLinkLost(
+        on: PeerKey,
+        why: DatagramRefusal,
+        now: Nanos,
+    ) {
+        if (on != local) return
+        this.now = now.toInstant()
+        linkGone = true
+        tearDown(null)
+        while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded()
+    }
+
+    override fun onFlush(
+        out: DatagramOutlet,
+        now: Nanos,
+    ): DatagramWake {
+        if (closed) {
+            sendQueued(out)
+            while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded() // no room now, and no later flush to wait for
+            return DatagramWake.Idle
+        }
+        this.now = now.toInstant()
+        val epoch = out.pathEpoch(local)
+        if (seenEpoch != epoch) {
+            seenEpoch = epoch
+            val family = if (peer.family == PeerFamily.V6) PathAddressFamily.Ipv6 else PathAddressFamily.Ipv4
+            apply(
+                association.handle(
+                    SctpEvent.PathChanged(SctpPathProfile.Assessed(PathIdentity(pathCount++), family, pathOverhead)),
+                    this.now,
+                ),
+            )
+        }
+        out.maxPayload(peer, local).fold(
+            known = { apply(association.handle(SctpEvent.PacketLimit(SctpPacketLimit.Bytes(it.toIntOrThrow())), this.now)) },
+            unknown = {},
+        )
+        if (!started) {
+            started = true
+            apply(association.handle(SctpEvent.Associate, this.now))
+        }
+        while (!closed) {
+            val command = inbox.tryReceive().getOrNull() ?: break
+            onCommand(command)
+        }
+        if (!closed) {
+            val due = association.nextDeadline(this.now)
+            if (due != null && due <= this.now) apply(association.handle(SctpEvent.TimerFired, this.now))
+            afterEvent()
+        }
+        sendQueued(out)
+        if (closed) return DatagramWake.Idle
+        var wake = DatagramWake.Idle
+        association.nextDeadline(this.now)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        return wake
+    }
+
+    // Strict emission order: a release is queued behind every send of the same bytes (see [OutboundItem]).
+    private fun sendQueued(out: DatagramOutlet) {
+        while (outbound.isNotEmpty()) {
+            val item = outbound.first()
+            if (item is OutboundItem.Send && out.put(peer, local, item.packet) == Put.Full) break
+            outbound.removeFirst()
+            item.packet.freeIfNeeded() // put copied it into the host's block
+        }
+    }
+
+    private fun afterEvent() {
+        if (closed) return
+        releaseDrainedSenders()
+        republishBufferedAmounts()
     }
 
     /** Begin a graceful association shutdown (RFC 4960 §9.2). No-op once the stack has closed. */
-    public suspend fun shutdown() {
+    public fun shutdown() {
         if (closed) return
-        try {
-            inbox.send(DriveItem.Command(ShutdownCommand))
-        } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
-            // already torn down
-        }
+        inbox.trySend(ShutdownCommand)
+        wake()
     }
 
     // ── the drive loop (the only place association.handle is called) ──
-
-    private suspend fun readerLoop() {
-        // Every send here can race a tearDown that has already closed the inbox — most visibly at the END
-        // of a GRACEFUL shutdown, where the association reaches Closed, the stack tears down, and only then
-        // does the transport under it close and wake this loop for its final TransportClosed. On a closed
-        // inbox that send throws, and an uncaught throw in this launched coroutine takes the whole PROCESS
-        // down on Kotlin/Native (the L2 harness caught exactly that: rc=139 at answerer teardown). A closed
-        // inbox simply means the drive loop that would consume the item is already gone — the same
-        // fail-quiet the other inbox writers (post / shutdown / closeChannel) already implement.
-        var undelivered: ReadBuffer? = null
-        try {
-            while (true) {
-                val packet = transport.receive() ?: break
-                // Held only across the send: if the inbox is closed the send throws, and this loop is
-                // then still the packet's last reader (see [releaseReceived]). Without this, every
-                // datagram racing a teardown was lost outright.
-                undelivered = packet
-                inbox.send(DriveItem.Inbound(packet))
-                undelivered = null
-            }
-            inbox.send(DriveItem.TransportClosed)
-        } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
-            // already torn down
-        } finally {
-            undelivered?.releaseReceived()
-        }
-    }
-
-    // Drain outgoing packets in strict emission order (SCTP tolerates reordering, but a single writer
-    // keeps the wire deterministic and avoids a coroutine per datagram). Being the single writer is also
-    // what makes it the right place to release: whatever this loop is handed, it is the last reader of,
-    // and a Release it reaches is behind every Send of the same bytes by construction.
-    private suspend fun writerLoop() {
-        // Iterating a CLOSED channel still yields what is buffered in it and only then ends, which is what
-        // makes this the single point of release even at teardown: tearDown queues the association's final
-        // reclaims and closes, and they arrive here behind the sends they must not overtake. Draining from
-        // tearDown instead would race — the writer can be inside `transport.send` holding a view of bytes
-        // whose Release is still in the queue.
-        for (item in outbound) {
-            try {
-                // Nothing is worth sending once the stack has torn down; the drain is only about giving
-                // the memory back.
-                if (item is OutboundItem.Send && !closed) transport.send(item.packet)
-            } catch (cancelled: CancellationException) {
-                item.packet.freeIfNeeded()
-                throw cancelled
-            } catch (_: Throwable) {
-                // A failed send is not this loop's to escalate. The transport reports its own closure
-                // through `receive()` returning null, which reaches the drive loop as TransportClosed; an
-                // uncaught throw in a launched coroutine takes the whole PROCESS down on Kotlin/Native
-                // (the trap readerLoop documents), and it would strand every packet still queued behind
-                // this one — turning one lost datagram into a leak of the entire outbound queue.
-            } finally {
-                item.packet.freeIfNeeded()
-            }
-        }
-    }
-
-    private suspend fun driveLoop() {
-        // Associate from BOTH roles, not just the DTLS client. RFC 8831 makes the DTLS client the natural
-        // opener, but the deployed ecosystem does not treat that as exclusive: libwebrtc sends its INIT
-        // whichever DTLS role it holds (proven directly — a Chrome *offerer*, i.e. the DTLS server,
-        // INITs), and werift picks its SCTP role off the ICE role instead, so as a controlled answerer it
-        // never INITs at all. Waiting for the peer to open therefore deadlocks against werift, while
-        // opening unconditionally interoperates with everyone — at the cost of a simultaneous open on
-        // every path where the peer also opens, which the association resolves per RFC 4960 §5.2.1/§5.2.4.
-        // The role still decides stream-id parity (RFC 8832 §6); it no longer decides who initiates.
-        apply(association.handle(SctpEvent.Associate, now()))
-        while (!closed) {
-            val deadline = association.nextDeadline(now())
-            val item =
-                if (deadline == null) {
-                    inbox.receiveCatching().getOrNull() ?: break
-                } else {
-                    val wait = (deadline - now()).coerceAtLeast(Duration.ZERO)
-                    select {
-                        inbox.onReceiveCatching { it.getOrNull() }
-                        onTimeout(wait) { DriveItem.Timer }
-                    } ?: break
-                }
-            when (item) {
-                is DriveItem.Inbound -> {
-                    apply(association.handle(SctpEvent.DatagramReceived(item.packet), now()))
-                    // This loop is the last reader of a received packet (see [releaseReceived]): the
-                    // transport transferred it, and nothing the association kept is a view of it. After
-                    // `apply`, deliberately — `apply` transmits, and an outbound chunk echoed from the
-                    // inbound view (a HEARTBEAT-ACK's info) is still reading it until then.
-                    item.packet.releaseReceived()
-                }
-                is DriveItem.Command -> onCommand(item.command)
-                DriveItem.Timer -> apply(association.handle(SctpEvent.TimerFired, now()))
-                DriveItem.TransportClosed -> tearDown(null)
-            }
-            // A received ABORT (apply → tearDown) or a transport close stops the loop here rather than
-            // continuing to drive `handle` on a dead association.
-            if (closed) break
-            // Every item above can have drained the send buffer — a SACK opening cwnd/rwnd most obviously,
-            // but also a timer firing a retransmit. This is the one serialized place that sees all of them,
-            // so it is the one place parked senders are released and the gauges are republished.
-            releaseDrainedSenders()
-            republishBufferedAmounts()
-        }
-    }
 
     private fun onCommand(command: Command) {
         when (command) {
@@ -454,7 +433,7 @@ public class SctpDataChannelStack(
                     } else {
                         command.options
                     }
-                apply(association.handle(SctpEvent.SendMessage(options, command.payload), now()))
+                apply(association.handle(SctpEvent.SendMessage(options, command.payload), now))
                 // Fast path: while the send buffer is shallow the caller is released immediately, so a
                 // well-behaved sender still pipelines at full rate and never pays for the check. Only once
                 // the association is genuinely behind does the caller park (released in releaseDrainedSenders).
@@ -465,10 +444,9 @@ public class SctpDataChannelStack(
                 }
             }
             is CloseChannelCommand -> onCloseChannel(command.streamId)
-            is PathChangedCommand -> apply(association.handle(SctpEvent.PathChanged(command.profile), now()))
-            is MessageConsumedCommand -> apply(association.handle(SctpEvent.MessageConsumed(command.receipt), now()))
+            is MessageConsumedCommand -> apply(association.handle(SctpEvent.MessageConsumed(command.receipt), now))
             is PeerMessageLimitCommand -> peerMessageLimit = command.limit
-            ShutdownCommand -> apply(association.handle(SctpEvent.Shutdown, now()))
+            ShutdownCommand -> apply(association.handle(SctpEvent.Shutdown, now))
         }
     }
 
@@ -541,7 +519,7 @@ public class SctpDataChannelStack(
     }
 
     private fun resetOutgoing(streams: Set<StreamId>) {
-        apply(association.handle(SctpEvent.ResetStreams(StreamResetScope.Streams(streams)), now()))
+        apply(association.handle(SctpEvent.ResetStreams(StreamResetScope.Streams(streams)), now))
     }
 
     /**
@@ -665,7 +643,7 @@ public class SctpDataChannelStack(
         opensAwaitingCapacity.addLast(command)
         if (!first) return
         val ask = if (policy.increment > grant.shortfall) policy.increment else grant.shortfall
-        apply(association.handle(SctpEvent.RequestMoreOutgoingStreams(ask), now()))
+        apply(association.handle(SctpEvent.RequestMoreOutgoingStreams(ask), now))
     }
 
     // An open that cannot be given a stream id fails its caller with the typed reason. It must complete the
@@ -750,7 +728,7 @@ public class SctpDataChannelStack(
     // writer will never run again, which makes this call the item's last reader. Dropping the failure (the
     // shape the send path had before) would leak the packet on every teardown race.
     private fun enqueue(item: OutboundItem) {
-        if (outbound.trySend(item).isFailure) item.packet.freeIfNeeded()
+        if (linkGone) item.packet.freeIfNeeded() else outbound.addLast(item)
     }
 
     // The peer closed one or more data channels (RFC 8831 §6.7). Close our side, and reset our own
@@ -879,7 +857,8 @@ public class SctpDataChannelStack(
      */
     internal fun creditDelivery(receipt: DeliveryReceipt) {
         if (closed) return
-        inbox.trySend(DriveItem.Command(MessageConsumedCommand(receipt)))
+        inbox.trySend(MessageConsumedCommand(receipt))
+        wake()
     }
 
     private fun onDcep(message: SctpOutput.MessageReceived) {
@@ -1123,13 +1102,10 @@ public class SctpDataChannelStack(
 
     // Post a channel-close so the drive loop drops it from the routing map (called by Connection.close);
     // best-effort — a closed stack has already dropped every channel.
-    internal suspend fun closeChannel(streamId: StreamId) {
+    internal fun closeChannel(streamId: StreamId) {
         if (closed) return
-        try {
-            inbox.send(DriveItem.Command(CloseChannelCommand(streamId)))
-        } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
-            // already torn down
-        }
+        inbox.trySend(CloseChannelCommand(streamId))
+        wake()
     }
 
     // The DCEP OPEN/ACK path. [payload] is the stack's own encoding, not an application buffer, and the
@@ -1148,7 +1124,7 @@ public class SctpDataChannelStack(
         val options =
             SctpSendOptions(streamId, ppid, delivery = delivery, reliability = reliability, origin = SendOrigin.Control)
         try {
-            apply(association.handle(SctpEvent.SendMessage(options, payload), now()))
+            apply(association.handle(SctpEvent.SendMessage(options, payload), now))
         } finally {
             payload.freeIfNeeded()
         }
@@ -1189,8 +1165,8 @@ public class SctpDataChannelStack(
         for (output in association.close()) {
             if (output is SctpOutput.ReclaimRetained) enqueue(OutboundItem.Release(output.packet))
         }
-        outbound.close()
-        transport.close()
+        // What is queued keeps its order and goes out in the flush that ends this turn (an ABORT is among it), unless the link is gone.
+        if (linkGone) while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded()
         inbox.close()
         // Fail every command still queued (and thus every caller suspended on its deferred), and release
         // every packet still queued. Closing the inbox does not free what is sitting in it, and an
@@ -1198,12 +1174,8 @@ public class SctpDataChannelStack(
         // its last reader (see [releaseReceived]). Draining after `inbox.close()` is what makes that safe:
         // the close is what guarantees no producer can enqueue behind us.
         while (true) {
-            val item = inbox.tryReceive().getOrNull() ?: break
-            when (item) {
-                is DriveItem.Command -> failCommand(item.command, cause)
-                is DriveItem.Inbound -> item.packet.releaseReceived()
-                DriveItem.Timer, DriveItem.TransportClosed -> Unit
-            }
+            val command = inbox.tryReceive().getOrNull() ?: break
+            failCommand(command, cause)
         }
         // …and every sender parked by backpressure. These are NOT in the inbox — their command was already
         // processed and their message queued; only the resume is outstanding. A tearDown that drained just
@@ -1225,12 +1197,9 @@ public class SctpDataChannelStack(
             is PeerMessageLimitCommand,
             is MessageConsumedCommand,
             ShutdownCommand,
-            is PathChangedCommand,
             -> Unit
         }
     }
-
-    private fun now(): Instant = clock()
 
     private fun singleZeroByte(): ReadBuffer {
         val buf = bufferFactory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
@@ -1278,20 +1247,6 @@ public class SctpDataChannelStack(
         )
 
     // ── driver plumbing ──
-
-    private sealed interface DriveItem {
-        class Inbound(
-            val packet: ReadBuffer,
-        ) : DriveItem
-
-        class Command(
-            val command: com.ditchoom.webrtc.sctp.datachannel.Command,
-        ) : DriveItem
-
-        data object Timer : DriveItem
-
-        data object TransportClosed : DriveItem
-    }
 
     /**
      * One unit of ordered outgoing work. A release is an item rather than something the drive loop does
@@ -1350,11 +1305,6 @@ internal class SendCommand(
 
 internal class CloseChannelCommand(
     val streamId: StreamId,
-) : Command
-
-/** The lower layer named the path, or moved it — RFC 8261 §6.1; see [SctpDataChannelStack.pathChanged]. */
-internal class PathChangedCommand(
-    val profile: SctpPathProfile.Assessed,
 ) : Command
 
 /** The peer's `a=max-message-size` (RFC 8841 §6), delivered to the drive loop that gates sends on it. */
@@ -1489,7 +1439,7 @@ internal sealed interface InboundDelivery {
  * See [InboundDelivery] for why the two are one call. The payload is released first so that a credit which
  * races a teardown cannot leave the buffer behind.
  */
-internal fun InboundDelivery.discard(stack: SctpDataChannelStack) {
+internal fun InboundDelivery.discard(stack: DataChannelMachine) {
     payload.release()
     creditTo(stack)
 }
@@ -1501,11 +1451,11 @@ internal fun InboundDelivery.discard(stack: SctpDataChannelStack) {
  * A separate name from [discard] rather than a Boolean, because a reader at either call site must not have
  * to check whether the other one also frees.
  */
-internal fun InboundDelivery.consumed(stack: SctpDataChannelStack) {
+internal fun InboundDelivery.consumed(stack: DataChannelMachine) {
     creditTo(stack)
 }
 
-private fun InboundDelivery.creditTo(stack: SctpDataChannelStack) {
+private fun InboundDelivery.creditTo(stack: DataChannelMachine) {
     when (this) {
         is InboundDelivery.Metered -> stack.creditDelivery(receipt)
         is InboundDelivery.Unmetered -> Unit
@@ -1513,7 +1463,7 @@ private fun InboundDelivery.creditTo(stack: SctpDataChannelStack) {
 }
 
 /**
- * Thrown to a caller awaiting [SctpDataChannelStack.open] / a channel `send` / `shutdown` when the stack
+ * Thrown to a caller awaiting [DataChannelMachine.open] / a channel `send` / `shutdown` when the stack
  * has torn down (transport closed, or the association aborted) — so the call fails fast with the typed
  * [reason] instead of suspending forever. [reason] is the association's [SctpFailureReason] when the
  * teardown was an abort, or null for a plain transport close.
@@ -1549,7 +1499,7 @@ public class SctpClosedException(
 public class DataChannelConnection internal constructor(
     internal val streamId: StreamId,
     public val config: DataChannelConfig,
-    private val stack: SctpDataChannelStack,
+    private val stack: DataChannelMachine,
 ) : BufferedDataChannel {
     private val inbound = Channel<InboundDelivery>(Channel.UNLIMITED)
     private var open = true
@@ -1630,3 +1580,9 @@ public class DataChannelConnection internal constructor(
         _bufferedAmount.value = BufferedAmount.ZERO
     }
 }
+
+private val ORIGIN: Instant = Instant.fromEpochSeconds(0)
+
+private fun Nanos.toInstant(): Instant = ORIGIN + raw.nanoseconds
+
+private fun Instant.toNanos(): Nanos = Nanos((this - ORIGIN).inWholeNanoseconds)

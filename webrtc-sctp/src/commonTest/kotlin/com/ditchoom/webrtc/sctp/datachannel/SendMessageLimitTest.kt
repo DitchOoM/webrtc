@@ -49,17 +49,15 @@ class SendMessageLimitTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
     private class Peers(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
     )
 
     private fun TestScope.peers(seed: Long): Peers {
-        val transports = MemoryTransportPair(backgroundScope, seed = seed)
-        val client = SctpDataChannelStack(transports.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(seed))
+        val transports = MachinePair(backgroundScope, seed = seed)
+        val client = transports.client(random = Random(seed))
         val server =
-            SctpDataChannelStack(transports.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(seed + 1))
-        client.start()
-        server.start()
+            transports.server(random = Random(seed + 1))
         return Peers(client, server)
     }
 

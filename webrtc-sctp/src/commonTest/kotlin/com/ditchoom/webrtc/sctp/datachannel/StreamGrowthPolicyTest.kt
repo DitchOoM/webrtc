@@ -47,11 +47,9 @@ class StreamGrowthPolicyTest {
                     inboundStreams = 4u,
                     streamGrowth = StreamGrowthPolicy.AddStreams(StreamCount(4u)),
                 )
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config, Random(1))
+            val server = pair.server(config, Random(2))
 
             client.open(DataChannelConfig(label = "one"))
             client.open(DataChannelConfig(label = "two"))
@@ -91,11 +89,9 @@ class StreamGrowthPolicyTest {
                     // 4 + 65535 does not fit a u16, so the ask is refused before it reaches the wire.
                     streamGrowth = StreamGrowthPolicy.AddStreams(StreamCount.Max),
                 )
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(3))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(4))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config, Random(3))
+            val server = pair.server(config, Random(4))
 
             client.open(DataChannelConfig(label = "one"))
             client.open(DataChannelConfig(label = "two"))

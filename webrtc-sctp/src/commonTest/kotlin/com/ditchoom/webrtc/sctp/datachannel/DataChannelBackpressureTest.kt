@@ -10,7 +10,6 @@ import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -43,49 +42,6 @@ private fun payload(size: Int): ReadBuffer {
     return buf
 }
 
-/**
- * An in-memory transport pair whose client→server direction can be BLACKHOLED mid-association. Blackholing
- * is what makes "the send window is full" reachable deterministically: with no datagrams arriving the server
- * never SACKs, so the client's cwnd/rwnd stop opening, `trySend` stops draining, and everything the
- * application hands to `send()` piles up in the association's pending-send queue — exactly the state
- * backpressure exists to bound. No timing and no wall clock: the gate is a boolean the test flips.
- */
-private class GatedTransportPair {
-    private val aToB = Channel<ReadBuffer>(Channel.UNLIMITED)
-    private val bToA = Channel<ReadBuffer>(Channel.UNLIMITED)
-
-    /** While false, every client→server datagram is dropped (a black hole, not a close — the peer is mute, not gone). */
-    var clientToServerOpen: Boolean = true
-
-    val clientTransport: SctpDatagramTransport = Endpoint(aToB, bToA, gated = true)
-    val serverTransport: SctpDatagramTransport = Endpoint(bToA, aToB, gated = false)
-
-    /**
-     * Close the server→client direction. This — not `clientTransport.close()` — is what tears the CLIENT
-     * down: a transport's `close()` closes the channel it SENDS on, and the client's reader loop blocks on
-     * the channel it RECEIVES from, which is the one the server sends on.
-     */
-    fun cutServerToClient() = serverTransport.close()
-
-    private inner class Endpoint(
-        private val sendCh: Channel<ReadBuffer>,
-        private val recvCh: Channel<ReadBuffer>,
-        private val gated: Boolean,
-    ) : SctpDatagramTransport {
-        override suspend fun send(packet: ReadBuffer) {
-            if (gated && !clientToServerOpen) return
-            packet.position(0)
-            sendCh.trySend(packet.slice())
-        }
-
-        override suspend fun receive(): ReadBuffer? = recvCh.receiveCatching().getOrNull()
-
-        override fun close() {
-            sendCh.close()
-        }
-    }
-}
-
 class DataChannelBackpressureTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
@@ -115,14 +71,12 @@ class DataChannelBackpressureTest {
         )
 
     private fun TestScope.stacks(
-        pair: GatedTransportPair,
+        pair: MachinePair,
         scope: CoroutineScope,
         seed: Int,
-    ): Pair<SctpDataChannelStack, SctpDataChannelStack> {
-        val client = SctpDataChannelStack(pair.clientTransport, scope, clock(), SctpRole.Client, config(), Random(seed))
-        val server = SctpDataChannelStack(pair.serverTransport, scope, clock(), SctpRole.Server, config(), Random(seed + 1))
-        client.start()
-        server.start()
+    ): Pair<DataChannelMachine, DataChannelMachine> {
+        val client = pair.client(config(), Random(seed))
+        val server = pair.server(config(), Random(seed + 1))
         return client to server
     }
 
@@ -138,14 +92,14 @@ class DataChannelBackpressureTest {
     @Test
     fun send_suspends_once_the_send_buffer_is_full_and_resumes_when_it_drains() =
         runTest {
-            val pair = GatedTransportPair()
+            val pair = MachinePair(backgroundScope)
             val (client, _) = stacks(pair, backgroundScope, seed = 1)
 
             val channel = client.open(DataChannelConfig(label = "bulk"))
             settle()
 
             // The peer goes mute: nothing more is acknowledged, so the window never reopens.
-            pair.clientToServerOpen = false
+            pair.blackholeClientToServer = true
 
             var completed = 0
             val sender =
@@ -183,7 +137,7 @@ class DataChannelBackpressureTest {
             // Reopen the path. The client's T3-rtx retransmits, the server SACKs, the queue drains past the
             // low-water mark, and the parked sender is resumed — no nudge from the application required.
             val parkedAt = completed
-            pair.clientToServerOpen = true
+            pair.blackholeClientToServer = false
             settleWithTime()
 
             assertTrue(
@@ -204,12 +158,12 @@ class DataChannelBackpressureTest {
     @Test
     fun sender_parked_on_backpressure_fails_typed_when_the_association_tears_down() =
         runTest {
-            val pair = GatedTransportPair()
+            val pair = MachinePair(backgroundScope)
             val (client, _) = stacks(pair, backgroundScope, seed = 3)
 
             val channel = client.open(DataChannelConfig(label = "bulk"))
             settle()
-            pair.clientToServerOpen = false
+            pair.blackholeClientToServer = true
 
             var thrown: Throwable? = null
             var completed = 0
@@ -230,7 +184,7 @@ class DataChannelBackpressureTest {
             assertTrue(completed < ATTEMPTS, "precondition: not every message was accepted")
 
             // Tear the association down underneath the parked sender.
-            pair.cutServerToClient()
+            pair.closeClientEnd()
             settle()
 
             assertTrue(client.isTornDown, "precondition: the stack observed the transport close")
@@ -249,7 +203,7 @@ class DataChannelBackpressureTest {
     @Test
     fun sends_below_the_high_water_mark_never_suspend() =
         runTest {
-            val pair = GatedTransportPair()
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair, backgroundScope, seed = 5)
 
             val channel = client.open(DataChannelConfig(label = "chat"))

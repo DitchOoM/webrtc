@@ -35,19 +35,17 @@ class NegotiatedChannelTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
     private class Peers(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
     )
 
     private fun TestScope.peers(
         scope: CoroutineScope,
         config: SctpConfig = SctpConfig(),
     ): Peers {
-        val transports = MemoryTransportPair(scope)
-        val client = SctpDataChannelStack(transports.clientTransport, scope, clock(), SctpRole.Client, config, Random(1))
-        val server = SctpDataChannelStack(transports.serverTransport, scope, clock(), SctpRole.Server, config, Random(2))
-        client.start()
-        server.start()
+        val transports = MachinePair(scope)
+        val client = transports.client(config, Random(1))
+        val server = transports.server(config, Random(2))
         return Peers(client, server)
     }
 

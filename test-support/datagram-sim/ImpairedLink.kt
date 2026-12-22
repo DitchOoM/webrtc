@@ -82,6 +82,12 @@ class ImpairedLink(
     private var taken = 0
     private var arrivalOrder = 0
 
+    /** While true nothing held is released: the datagrams wait in order, and go out when this is cleared. */
+    var paused: Boolean = false
+
+    /** Sees a copy of every datagram the host hands to this link, before its fate; tests read the wire with it. */
+    var tap: ((ByteArray) -> Unit)? = null
+
     /** Datagrams the host handed to this link. */
     val sent: Int get() = taken
 
@@ -111,6 +117,7 @@ class ImpairedLink(
             memory.setLimit(memory.capacity)
             memory.setLimit(savedLimit)
             memory.position(savedPosition)
+            tap?.invoke(bytes.copyOf())
             val index = taken++
             when (val fate = impairment.of(index, from, to, length)) {
                 Fate.Lost -> Unit
@@ -136,7 +143,7 @@ class ImpairedLink(
 
     /** Hands every held datagram that is due at [now] to the virtual link, in due order. */
     fun release(now: Nanos) {
-        if (held.isEmpty()) return
+        if (held.isEmpty() || paused) return
         val due = held.filter { it.due <= now.raw }.sortedWith(compareBy({ it.due }, { it.order }))
         if (due.isEmpty()) return
         held.removeAll(due.toSet())
@@ -149,7 +156,13 @@ class ImpairedLink(
     }
 
     /** When the earliest held datagram is due. */
-    fun nextRelease(): DatagramWake = held.minOfOrNull { it.due }?.let { DatagramWake.at(Nanos(it)) } ?: DatagramWake.Idle
+    fun nextRelease(): DatagramWake =
+        if (paused) {
+            DatagramWake.Idle
+        } else {
+            held.minOfOrNull { it.due }?.let { DatagramWake.at(Nanos(it)) }
+                ?: DatagramWake.Idle
+        }
 
     override fun receive(into: ReceiveRecords): ReceiveResult = inner.receive(into)
 

@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
@@ -43,36 +44,6 @@ private data class SentData(
 )
 
 /**
- * A transport decorator that decodes every datagram the stack sends and records its DATA chunks. The
- * assertion here is about the WIRE, not about what the two stacks agree on — our own receiver tolerates
- * a payload arriving ahead of its DCEP OPEN (see pendingInbound), so a peer-to-peer test could never
- * catch this. The bug is only visible to a peer that reads the first message on a new stream as
- * necessarily DCEP.
- */
-private class WireTap(
-    private val delegate: SctpDatagramTransport,
-) : SctpDatagramTransport {
-    val sent = mutableListOf<SentData>()
-
-    override suspend fun send(packet: ReadBuffer) {
-        val view = packet.slice()
-        view.position(0)
-        when (val decoded = SctpPacket.decode(view)) {
-            is SctpDecodeResult.Success ->
-                decoded.packet.chunks.filterIsInstance<SctpChunk.Data>().forEach {
-                    sent += SentData(it.streamId.value, it.payloadProtocolId, it.flags.unordered)
-                }
-            is SctpDecodeResult.Reject -> Unit // not our concern here; the codec suite covers rejects
-        }
-        delegate.send(packet)
-    }
-
-    override suspend fun receive(): ReadBuffer? = delegate.receive()
-
-    override fun close() = delegate.close()
-}
-
-/**
  * RFC 8832 §6: "before the DATA_CHANNEL_ACK message or any other message has been received on a data
  * channel, all other messages containing user data and belonging to this data channel MUST be sent
  * ordered, no matter whether the data channel is ordered or not."
@@ -88,12 +59,11 @@ class DcepOrderedBeforeAckTest {
     @Test
     fun user_data_on_an_unordered_channel_is_sent_ordered_until_the_channel_is_confirmed() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val tap = WireTap(pair.clientTransport)
-            val client = SctpDataChannelStack(tap, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            // A round trip that takes time, so the first message is sent while the DCEP ACK is still on its way back.
+            val pair = MachinePair(backgroundScope, delay = 10.milliseconds)
+            val tap = WireTap(pair)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
 
             val channel = client.open(DataChannelConfig(label = "unordered", delivery = DeliveryOrder.Unordered))
             val streamId = (channel as DataChannelConnection).streamId.value
@@ -131,12 +101,10 @@ class DcepOrderedBeforeAckTest {
     @Test
     fun the_channels_real_unordered_setting_takes_effect_once_the_peer_has_answered() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val tap = WireTap(pair.clientTransport)
-            val client = SctpDataChannelStack(tap, backgroundScope, clock(), SctpRole.Client, random = Random(3))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(4))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val tap = WireTap(pair)
+            val client = pair.client(random = Random(3))
+            val server = pair.server(random = Random(4))
 
             val channel = client.open(DataChannelConfig(label = "unordered", delivery = DeliveryOrder.Unordered))
             val streamId = (channel as DataChannelConnection).streamId.value
@@ -166,12 +134,10 @@ class DcepOrderedBeforeAckTest {
     @Test
     fun an_ordered_channel_is_unaffected() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val tap = WireTap(pair.clientTransport)
-            val client = SctpDataChannelStack(tap, backgroundScope, clock(), SctpRole.Client, random = Random(5))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(6))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val tap = WireTap(pair)
+            val client = pair.client(random = Random(5))
+            val server = pair.server(random = Random(6))
 
             val channel = client.open(DataChannelConfig(label = "ordered"))
             channel.send(textBuffer("hello"))
@@ -185,4 +151,24 @@ class DcepOrderedBeforeAckTest {
 
             client.shutdown()
         }
+}
+
+/** Decodes every datagram the client puts on the wire and records its DATA chunks (the wire, not what the two ends agree on). */
+private class WireTap(
+    pair: MachinePair,
+) {
+    val sent = mutableListOf<SentData>()
+
+    init {
+        pair.tapClient { bytes ->
+            val view = BufferFactory.Default.wrap(bytes)
+            when (val decoded = SctpPacket.decode(view)) {
+                is SctpDecodeResult.Success ->
+                    decoded.packet.chunks.filterIsInstance<SctpChunk.Data>().forEach {
+                        sent += SentData(it.streamId.value, it.payloadProtocolId, it.flags.unordered)
+                    }
+                is SctpDecodeResult.Reject -> Unit
+            }
+        }
+    }
 }

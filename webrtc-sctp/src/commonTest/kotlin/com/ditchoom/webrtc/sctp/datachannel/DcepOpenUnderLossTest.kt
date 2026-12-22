@@ -47,12 +47,10 @@ class DcepOpenUnderLossTest {
         val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
         // Delay so the retransmission path is actually exercised (not collapsed into one instant), seeded so
         // the whole scenario replays bit-for-bit.
-        val pair = MemoryTransportPair(backgroundScope, lossRate = loss, delay = 10.milliseconds, seed = seed)
+        val pair = MachinePair(backgroundScope, lossRate = loss, delay = 10.milliseconds, seed = seed)
         val config = SctpConfig()
-        val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock, SctpRole.Client, config, Random(seed xor 0x0111))
-        val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock, SctpRole.Server, config, Random(seed xor 0x0222))
-        client.start()
-        server.start()
+        val client = pair.client(config, Random(seed xor 0x0111))
+        val server = pair.server(config, Random(seed xor 0x0222))
 
         val diag = "loss=$loss seed=$seed"
         // open() completing means the client's OPEN was ACKed through the loss; acceptBidirectional()

@@ -69,18 +69,16 @@ class DataChannelCloseTest {
     // A data class so a fixture can destructure it; named for what it holds, not `Pair`, which would
     // shadow kotlin.Pair in every test below.
     private data class Stacks(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
     )
 
     private fun TestScope.connectedPair(seed: Long): Stacks {
-        val transports = MemoryTransportPair(backgroundScope)
+        val transports = MachinePair(backgroundScope)
         val client =
-            SctpDataChannelStack(transports.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(seed))
+            transports.client(random = Random(seed))
         val server =
-            SctpDataChannelStack(transports.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(seed + 1))
-        client.start()
-        server.start()
+            transports.server(random = Random(seed + 1))
         return Stacks(client, server)
     }
 

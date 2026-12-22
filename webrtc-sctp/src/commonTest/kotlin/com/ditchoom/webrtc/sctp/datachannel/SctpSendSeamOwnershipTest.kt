@@ -68,9 +68,9 @@ class SctpSendSeamOwnershipTest {
     }
 
     private class Peers(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
-        val transports: MemoryTransportPair,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
+        val transports: MachinePair,
     )
 
     private fun TestScope.peers(
@@ -80,27 +80,11 @@ class SctpSendSeamOwnershipTest {
         lossRate: Double = 0.0,
         delay: Duration = Duration.ZERO,
     ): Peers {
-        val transports = MemoryTransportPair(backgroundScope, lossRate, delay, seed = seed)
+        val transports = MachinePair(backgroundScope, lossRate, delay, seed = seed)
         val client =
-            SctpDataChannelStack(
-                transports.clientTransport,
-                backgroundScope,
-                clock(),
-                SctpRole.Client,
-                SctpConfig(bufferFactory = clientSctp),
-                Random(seed),
-            )
+            transports.client(SctpConfig(bufferFactory = clientSctp), Random(seed))
         val server =
-            SctpDataChannelStack(
-                transports.serverTransport,
-                backgroundScope,
-                clock(),
-                SctpRole.Server,
-                SctpConfig(bufferFactory = serverSctp),
-                Random(seed + 1),
-            )
-        client.start()
-        server.start()
+            transports.server(SctpConfig(bufferFactory = serverSctp), Random(seed + 1))
         return Peers(client, server, transports)
     }
 
@@ -226,9 +210,9 @@ class SctpSendSeamOwnershipTest {
     // the release is deliberately the writer's, so an assertion that ran ahead of it would be measuring a
     // half-finished teardown and blaming the code for it.
     private suspend fun TestScope.shutDown(
-        client: SctpDataChannelStack,
-        server: SctpDataChannelStack,
-        transports: MemoryTransportPair,
+        client: DataChannelMachine,
+        server: DataChannelMachine,
+        transports: MachinePair,
     ) {
         client.shutdown()
         awaitTrue {

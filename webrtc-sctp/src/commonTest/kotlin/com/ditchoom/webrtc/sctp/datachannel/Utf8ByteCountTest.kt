@@ -26,7 +26,7 @@ import kotlin.test.assertEquals
  *   local to point at.
  * - **over-count** → a message the peer would have taken is refused. Visible, and harmless.
  *
- * Since buffer 6.30.0 the count is load-bearing a second way: `SctpDataChannelStack.encodeUtf8` sizes its
+ * Since buffer 6.30.0 the count is load-bearing a second way: `DataChannelMachine.encodeUtf8` sizes its
  * scratch allocation from this exact number, so an **over**-count is no longer merely a spurious refusal
  * — it would leave uninitialised bytes inside the allocation, and an under-count would overflow it.
  *

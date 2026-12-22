@@ -69,30 +69,17 @@ class ReceiveLimitSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 61)
+            val transports = MachinePair(backgroundScope, seed = 61)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    SctpConfig(bufferFactory = clientSctp),
-                    Random(61),
-                )
+                transports.client(SctpConfig(bufferFactory = clientSctp), Random(61))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
+                transports.server(
                     SctpConfig(bufferFactory = serverSctp, receiveMessageLimit = ReceiveMessageLimit.Bytes(CEILING.toLong())),
                     Random(62),
                 )
             // The sender must be allowed to commit the violation, which is the only way to reach the
             // receiver's refusal at all — no conforming peer produces this.
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
-            client.start()
-            server.start()
 
             val channel = client.open(DataChannelConfig(label = "oversize"))
             server.acceptBidirectional()

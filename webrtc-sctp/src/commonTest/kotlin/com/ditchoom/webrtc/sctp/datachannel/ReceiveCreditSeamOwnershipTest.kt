@@ -82,27 +82,11 @@ class ReceiveCreditSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 71)
+            val transports = MachinePair(backgroundScope, seed = 71)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    config(clientSctp),
-                    Random(71),
-                )
+                transports.client(config(clientSctp), Random(71))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
-                    config(serverSctp),
-                    Random(72),
-                )
-            client.start()
-            server.start()
+                transports.server(config(serverSctp), Random(72))
 
             // (1) DCEP OPEN and ACK — decoded and released inside the drive loop, seen by no application.
             val channel = client.open(DataChannelConfig(label = "census")) as DataChannelConnection
@@ -178,27 +162,11 @@ class ReceiveCreditSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 73)
+            val transports = MachinePair(backgroundScope, seed = 73)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    config(clientSctp),
-                    Random(73),
-                )
+                transports.client(config(clientSctp), Random(73))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
-                    config(serverSctp),
-                    Random(74),
-                )
-            client.start()
-            server.start()
+                transports.server(config(serverSctp), Random(74))
 
             val channel = client.open(DataChannelConfig(label = "window"))
             val incoming = server.acceptBidirectional()

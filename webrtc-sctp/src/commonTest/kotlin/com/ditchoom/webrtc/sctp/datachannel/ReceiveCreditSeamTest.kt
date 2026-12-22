@@ -65,11 +65,9 @@ class ReceiveCreditSeamTest {
             bufferFactory = BufferFactory.managed(),
         )
 
-    private fun TestScope.stacks(pair: MemoryTransportPair): Pair<SctpDataChannelStack, SctpDataChannelStack> {
-        val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(1))
-        val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(2))
-        client.start()
-        server.start()
+    private fun TestScope.stacks(pair: MachinePair): Pair<DataChannelMachine, DataChannelMachine> {
+        val client = pair.client(config(), Random(1))
+        val server = pair.server(config(), Random(2))
         return client to server
     }
 
@@ -82,7 +80,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun a_collector_that_reads_keeps_the_window_open() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "credit"))
             val incoming = server.acceptBidirectional()
@@ -119,7 +117,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun an_unread_message_stays_charged_until_the_collector_takes_it() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "hold"))
             val incoming = server.acceptBidirectional()
@@ -148,7 +146,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun control_messages_credit_their_own_space() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             repeat(4) { client.open(DataChannelConfig(label = "dcep-$it")) }
             repeat(4) { server.acceptBidirectional() }
@@ -168,7 +166,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun an_empty_message_credits_its_marker_byte_at_decode() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "empty"))
             val incoming = server.acceptBidirectional()
@@ -195,7 +193,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun a_discarded_message_credits_its_space() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "malformed")) as DataChannelConnection
             server.acceptBidirectional()
@@ -224,7 +222,7 @@ class ReceiveCreditSeamTest {
     @Test
     fun data_held_for_an_unopened_stream_is_charged_and_released_with_the_stream() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "orphan")) as DataChannelConnection
             server.acceptBidirectional()

@@ -81,6 +81,7 @@ public suspend fun withWebRtcHarness(
     establishTimeout: Duration = 60.seconds,
     block: suspend WebRtcHarnessScope.() -> Unit,
 ) {
+    (webRtcHarnessSupport() as? HarnessSupport.Unavailable)?.let { throw WebRtcHarnessUnavailableException(it.reason) }
     val harnessScope =
         WebRtcHarnessScope(
             scope = scope,

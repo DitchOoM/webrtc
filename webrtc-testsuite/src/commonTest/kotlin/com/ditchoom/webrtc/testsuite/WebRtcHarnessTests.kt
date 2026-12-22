@@ -3,9 +3,12 @@
 package com.ditchoom.webrtc.testsuite
 
 import com.ditchoom.webrtc.ice.CandidateType
+import com.ditchoom.webrtc.testsuite.harness.HarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.NetworkImpairment
 import com.ditchoom.webrtc.testsuite.harness.WebRtcHarnessScope
+import com.ditchoom.webrtc.testsuite.harness.WebRtcHarnessUnavailableException
+import com.ditchoom.webrtc.testsuite.harness.webRtcHarnessSupport
 import com.ditchoom.webrtc.testsuite.harness.withWebRtcHarness
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -254,9 +257,25 @@ class WebRtcHarnessTests {
      * Every scenario of this suite runs with its buffers counted out and in: whatever the block does, the two sessions must have
      * given back every buffer they took when it ends. A block that allocated nothing fails too, since it proved nothing.
      */
-    private suspend fun TestScope.scenario(block: suspend WebRtcHarnessScope.() -> Unit) =
+    private suspend fun TestScope.scenario(block: suspend WebRtcHarnessScope.() -> Unit) {
+        val support = webRtcHarnessSupport()
+        if (support is HarnessSupport.Unavailable) return println("skipped: ${support.reason}")
         withWebRtcHarness(scope = backgroundScope) {
             block()
             assertNoBufferLeaks("the scenario")
+        }
+    }
+
+    /** Where the platform cannot run a scenario, the call says so with the reason the support answer gave, before anything is built. */
+    @Test
+    fun aPlatformThatCannotRunAScenarioAnswersBeforehandAndTheCallFailsWithTheSameReason() =
+        runTest {
+            when (val support = webRtcHarnessSupport()) {
+                HarnessSupport.Available -> Unit
+                is HarnessSupport.Unavailable -> {
+                    val failure = assertFailsWith<WebRtcHarnessUnavailableException> { withWebRtcHarness(scope = backgroundScope) { } }
+                    assertEquals(support.reason, failure.reason)
+                }
+            }
         }
 }

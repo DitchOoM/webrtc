@@ -148,6 +148,7 @@ public sealed interface PathMtuChangeCause {
      * acknowledging.
      */
     public data object BaseRefuted : PathMtuChangeCause
+
 }
 
 /**

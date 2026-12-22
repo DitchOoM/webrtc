@@ -140,6 +140,16 @@ internal class PathMtuTracker(
         data object Complete : Search
     }
 
+    /**
+     * The search a path that swallows full-size packets without a word made necessary, under [PathMtuPolicy.Fixed] (RFC 8899
+     * section 5.1.4: consecutive losses of full-size packets are the black-hole signal, and no ICMP or other message is waited
+     * for). Never set under [PathMtuPolicy.Discover], which is searching already; cleared with the measurements when the path changes.
+     */
+    private var escalated: PathMtuPolicy.Discover? = null
+
+    /** The policy in force: the configured one, or the search a black hole started. */
+    private val active: PathMtuPolicy get() = escalated ?: policy
+
     private var profile: SctpPathProfile = SctpPathProfile.Unassessed
     private var search: Search = Search.Idle
     private var nextNonce: UInt = 0u
@@ -169,10 +179,11 @@ internal class PathMtuTracker(
         probeTimeout: Duration,
     ): List<PathMtuEffect> {
         profile = assessed
+        escalated = null
         measured = MeasuredCeiling.NotMeasured
         val effects = ArrayList<PathMtuEffect>(2)
         effects += PathMtuEffect.CeilingChanged(assessed.unprobedFragmentCeiling, PathMtuChangeCause.PathAssessed(assessed.family))
-        when (policy) {
+        when (active) {
             PathMtuPolicy.Fixed -> {
                 search = Search.Idle
                 deadline = Deadline.Unarmed
@@ -186,6 +197,22 @@ internal class PathMtuTracker(
         return effects
     }
 
+    /**
+     * Data went unanswered over and over (RFC 8899 section 5.1.4 black-hole detection): when nothing is being searched, start the
+     * search now, from the base size, as a path change does. Does nothing when a search is under way or no path is named.
+     */
+    fun onBlackHoleSuspected(
+        now: Instant,
+        probeTimeout: Duration,
+    ): List<PathMtuEffect> {
+        val assessed = profile as? SctpPathProfile.Assessed ?: return emptyList()
+        if (active is PathMtuPolicy.Discover && search != Search.Idle) return emptyList()
+        escalated = PathMtuPolicy.Discover()
+        val probe = mint(assessed.family.unprobedPathMtu)
+        search = Search.Base(probe)
+        return listOf(emit(probe, assessed, now, probeTimeout))
+    }
+
     /** A HEARTBEAT-ACK came back. Confirms a size only when its nonce is the one in flight. */
     fun onProbeAcknowledged(
         nonce: ProbeNonce,
@@ -193,7 +220,7 @@ internal class PathMtuTracker(
         probeTimeout: Duration,
     ): List<PathMtuEffect> {
         val assessed = profile as? SctpPathProfile.Assessed ?: return emptyList()
-        val discover = policy as? PathMtuPolicy.Discover ?: return emptyList()
+        val discover = active as? PathMtuPolicy.Discover ?: return emptyList()
         val confirmed =
             when (val current = search) {
                 Search.Idle, Search.Complete -> return emptyList()
@@ -215,7 +242,7 @@ internal class PathMtuTracker(
     ): List<PathMtuEffect> {
         if (!deadline.dueAt(now)) return emptyList()
         val assessed = profile as? SctpPathProfile.Assessed ?: return emptyList()
-        val discover = policy as? PathMtuPolicy.Discover ?: return emptyList()
+        val discover = active as? PathMtuPolicy.Discover ?: return emptyList()
         return when (val current = search) {
             Search.Idle -> emptyList()
             // RFC 8899 §5.1.1 PMTU_RAISE_TIMER: re-open the search from what is confirmed.

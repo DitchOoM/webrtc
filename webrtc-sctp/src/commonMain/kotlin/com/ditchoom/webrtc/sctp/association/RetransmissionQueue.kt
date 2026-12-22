@@ -20,6 +20,12 @@ internal enum class TxState {
 
     /** Abandoned under partial reliability (RFC 3758) — will be skipped via FORWARD-TSN, never re-sent. */
     Abandoned,
+
+    /**
+     * Reported received by a SACK gap block, not yet by the cumulative ack. The peer may still renege on it (RFC 4960
+     * section 6.2.1), so the encoded packet stays until the cumulative ack passes it; its bytes are already out of the flight.
+     */
+    GapAcked,
 }
 
 /**
@@ -154,6 +160,23 @@ internal class OutstandingData(
     }
 }
 
+/** Whether this chunk still has to reach the peer and is bigger than a packet of [maxUserBytes] user data allows. */
+internal fun OutstandingData.isStuckAbove(maxUserBytes: Int): Boolean =
+    bytes > maxUserBytes && (txState == TxState.InFlight || txState == TxState.NeedsRetransmit)
+
+/**
+ * One message that went on the wire in fragments of a size the path no longer takes, taken out of the queue so it can be sent
+ * again whole (RFC 9260 section 6.9: a fragment keeps its TSN and its size, so the message is the unit that can be re-cut).
+ * [fragments] are in TSN order and still hold their encoded packets; [retired] are the leading fragments the cumulative ack had
+ * already passed, kept by the queue for this moment and now the caller's to release.
+ */
+internal class SentMessage(
+    val fragments: List<OutstandingData>,
+    val retired: List<OutstandingData>,
+    /** The application let this message go already (partial reliability): it is not sent again. */
+    val letGo: Boolean,
+)
+
 /**
  * What one SACK did to the retransmission queue — applied by the association to RTT/cwnd/timers.
  *
@@ -204,6 +227,59 @@ internal class RetransmissionQueue(
         private set
 
     val isEmpty: Boolean get() = outstanding.isEmpty()
+
+    /**
+     * The fragments the cumulative ack passed of a message whose last fragment it has not passed yet. At most one message can be
+     * in that state (fragments of two messages do not interleave without I-DATA), so this is the whole cost of being able to send
+     * a message again when its remaining fragments turn out to be too big for the path: one message's leading fragments.
+     */
+    private val straddle = ArrayList<OutstandingData>()
+
+    private fun retire(
+        data: OutstandingData,
+        reclaimed: MutableList<PlatformBuffer>,
+    ) {
+        straddle += data
+        if (data.flags.ending) releaseStraddle(reclaimed)
+    }
+
+    private fun releaseStraddle(reclaimed: MutableList<PlatformBuffer>) {
+        for (d in straddle) reclaimed += d.packet
+        straddle.clear()
+    }
+
+    /**
+     * Abandons every message that has a fragment still to reach the peer that is bigger than [maxUserBytes], whole: the fragments
+     * keep their TSNs and sizes, so only a new message under new TSNs can carry the data. Everything of such a message is marked
+     * abandoned (the peer is told to skip the TSNs with a FORWARD-TSN once the ack point passes them) and handed back, in the
+     * order the messages were sent. The peer never skips a Stream Sequence Number for them: the new message takes the old one, so
+     * ordered delivery keeps its place.
+     */
+    fun abandonStuckMessages(maxUserBytes: Int): List<SentMessage> {
+        val chunks = ArrayList<OutstandingData>(straddle.size + outstanding.size)
+        chunks.addAll(straddle)
+        chunks.addAll(outstanding.values)
+        val taken = ArrayList<SentMessage>()
+        var start = 0
+        while (start < chunks.size) {
+            var end = start
+            while (end < chunks.size - 1 && !chunks[end].flags.ending) end++
+            val group = chunks.subList(start, end + 1)
+            start = end + 1
+            if (group.none { it.isStuckAbove(maxUserBytes) }) continue
+            val leading = group.filter { it in straddle }
+            if (leading.isNotEmpty()) straddle.clear()
+            val spent = group.any { it.txState == TxState.Abandoned } // the application let this message go already
+            for (data in group) {
+                if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
+                data.txState = TxState.Abandoned
+            }
+            taken += SentMessage(ArrayList(group), leading, spent)
+        }
+        if (taken.isNotEmpty()) recomputeAdvancedAckPoint()
+        if (outstandingBytes < 0) outstandingBytes = 0
+        return taken
+    }
 
     fun setPeerReceiveWindow(rwnd: UInt) {
         peerReceiveWindow = rwnd
@@ -268,7 +344,7 @@ internal class RetransmissionQueue(
         while (cumIterator.hasNext()) {
             val data = cumIterator.next().value
             if (data.tsn.sackPrecedes(cumulativeTsnAck) || data.tsn.value == cumulativeTsnAck.value) {
-                if (data.txState != TxState.NeedsRetransmit && data.txState != TxState.Abandoned) {
+                if (data.txState == TxState.InFlight) {
                     bytesAcked += data.bytes
                     outstandingBytes -= data.bytes
                 }
@@ -284,7 +360,7 @@ internal class RetransmissionQueue(
                     RttOrigin.Ambiguous, RttOrigin.Untransmitted -> Unit
                 }
                 cumIterator.remove()
-                reclaimed += data.packet
+                retire(data, reclaimed)
                 cumulativeAdvanced = true
             }
         }
@@ -302,16 +378,13 @@ internal class RetransmissionQueue(
             val endTsn = Tsn(end)
             if (highestGapAcked.sackPrecedes(endTsn)) highestGapAcked = endTsn
         }
-        val gapIterator = outstanding.entries.iterator()
-        while (gapIterator.hasNext()) {
-            val data = gapIterator.next().value
-            if (gapRanges.any { (s, e) -> inRange(data.tsn.value, s, e) }) {
-                if (data.txState != TxState.NeedsRetransmit && data.txState != TxState.Abandoned) {
+        for (data in outstanding.values) {
+            if (data.txState != TxState.Abandoned && gapRanges.any { (s, e) -> inRange(data.tsn.value, s, e) }) {
+                if (data.txState == TxState.InFlight) {
                     bytesAcked += data.bytes
                     outstandingBytes -= data.bytes
                 }
-                gapIterator.remove()
-                reclaimed += data.packet
+                data.txState = TxState.GapAcked // kept: the cumulative ack, not a gap block, frees it
             }
         }
 
@@ -363,7 +436,7 @@ internal class RetransmissionQueue(
         val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
         var anyAbandoned = false
         for (data in outstanding.values) {
-            if (data.txState == TxState.Abandoned) continue
+            if (data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) continue
             val expired =
                 when (val r = data.reliability) {
                     SctpReliability.Reliable -> false
@@ -387,7 +460,7 @@ internal class RetransmissionQueue(
     }
 
     /** How many tracked chunks carry more user data than [maxUserBytes] — the RFC 8899 oversized backlog. */
-    fun oversized(maxUserBytes: Int): Int = outstanding.values.count { it.txState != TxState.Abandoned && it.bytes > maxUserBytes }
+    fun oversized(maxUserBytes: Int): Int = outstanding.values.count { it.isStuckAbove(maxUserBytes) }
 
     /**
      * Abandon every chunk larger than [maxUserBytes] — the path MTU dropped underneath them and the bytes
@@ -407,7 +480,7 @@ internal class RetransmissionQueue(
         val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
         var anyAbandoned = false
         for (data in outstanding.values) {
-            if (data.txState == TxState.Abandoned || data.bytes <= maxUserBytes) continue
+            if (!data.isStuckAbove(maxUserBytes)) continue
             if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
             data.txState = TxState.Abandoned
             anyAbandoned = true
@@ -454,6 +527,7 @@ internal class RetransmissionQueue(
                 reclaimed += data.packet
             }
         }
+        if (reclaimed.isNotEmpty()) releaseStraddle(reclaimed) // the message the abandoned run belonged to is gone
         return reclaimed
     }
 
@@ -463,7 +537,9 @@ internal class RetransmissionQueue(
      * removal site does: this queue never frees what a driver may still be sending a view of.
      */
     fun drain(): List<PlatformBuffer> {
-        val reclaimed = outstanding.values.map { it.packet }
+        val reclaimed = ArrayList<PlatformBuffer>(outstanding.size)
+        for (data in outstanding.values) reclaimed += data.packet
+        releaseStraddle(reclaimed)
         outstanding.clear()
         outstandingBytes = 0
         return reclaimed
@@ -479,7 +555,7 @@ internal class RetransmissionQueue(
         while (candidate.sackPrecedes(highest)) {
             val next = candidate.next()
             val data = outstanding[next.value]
-            if (data == null || data.txState == TxState.Abandoned) {
+            if (data == null || data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) {
                 candidate = next
             } else {
                 break

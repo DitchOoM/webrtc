@@ -23,6 +23,7 @@ import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpOutput
+import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import kotlin.time.Duration.Companion.nanoseconds
@@ -110,7 +111,7 @@ public class SctpMachine(
         on: PeerKey,
         why: DatagramRefusal,
         now: Nanos,
-    ) = Unit // the association has no liveness use of a refusal: its own timers decide (RFC 4960 section 8)
+    ) = Unit // a too-large refusal names a limit the next flush reads from the outlet; the association's own timers decide the rest (RFC 4960 section 8)
 
     override fun onLinkLost(
         on: PeerKey,
@@ -132,6 +133,11 @@ public class SctpMachine(
             val profile = SctpPathProfile.Assessed(PathIdentity(pathCount++), family, pathOverhead)
             apply(association.handle(SctpEvent.PathChanged(profile), instant))
         }
+        // What one packet may be, read every flush: the limit can fall between two flushes, with a route change or without one.
+        out.maxPayload(peer, local).fold(
+            known = { apply(association.handle(SctpEvent.PacketLimit(SctpPacketLimit.Bytes(it.toIntOrThrow())), instant)) },
+            unknown = {},
+        )
         while (commands.isNotEmpty()) apply(association.handle(commands.removeFirst(), instant))
         val due = association.nextDeadline(instant)
         if (due != null && due <= instant) apply(association.handle(SctpEvent.TimerFired, instant))

@@ -570,6 +570,7 @@ internal class ReassemblyQueue(
         streams: List<ForwardTsnStream>,
     ): List<ReassembledMessage> {
         sackImmediatelyRequested = true
+        val before = cumulativeTsn
         if (cumulativeTsn.sackPrecedes(newCumulativeTsn)) {
             // Consume every TSN up to and including the new cumulative point.
             var t = cumulativeTsn.next()
@@ -581,6 +582,7 @@ internal class ReassemblyQueue(
             }
             cumulativeTsn = newCumulativeTsn
             advanceCumulative()
+            dropMessagesCutShort(before, newCumulativeTsn)
         }
         for (s in streams) {
             val skipTo = s.streamSequenceNumber.value.toInt() + 1
@@ -599,6 +601,33 @@ internal class ReassemblyQueue(
         // keep carrying its bytes — before anything is delivered below, since delivery reads the index.
         rebuildRuns()
         return reassembleDeliverable()
+    }
+
+    /**
+     * A message whose first fragments arrived and whose next TSN the peer then skipped ([oldCumulative], [newCumulative]] can never
+     * be completed: its fragments are dropped here, or they would wait for a TSN that no longer exists. (A sender that takes a
+     * message back sends it again under new TSNs.)
+     */
+    private fun dropMessagesCutShort(
+        oldCumulative: Tsn,
+        newCumulative: Tsn,
+    ) {
+        val tails = ArrayList<UInt>()
+        for ((tsn, fragment) in fragments) {
+            val next = tsn + 1u
+            val skipped = next > oldCumulative.value && next <= newCumulative.value
+            if (skipped && !fragment.flags.ending && !fragments.containsKey(next)) tails += tsn
+        }
+        for (tail in tails) {
+            var at = tail
+            while (true) {
+                val fragment = takeFragment(at) ?: break
+                fragment.payload.freeIfNeeded()
+                if (fragment.flags.beginning) break
+                at -= 1u
+            }
+        }
+        if (tails.isNotEmpty()) rebuildRuns()
     }
 
     /**

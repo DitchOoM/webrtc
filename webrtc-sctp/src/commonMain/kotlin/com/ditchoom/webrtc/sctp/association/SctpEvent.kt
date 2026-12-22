@@ -127,6 +127,31 @@ public sealed interface SctpEvent {
         public val path: SctpPathProfile.Assessed,
     ) : SctpEvent
 
+    /**
+     * The layer below says the most one SCTP packet can be right now (what it takes in a datagram, DTLS record overhead already
+     * taken off). Fragments are cut to fit it. When it drops, the DATA chunks that went out too big are sent again as new
+     * messages and the ones not yet sent are cut again (see [SctpAssociation]); when it is [SctpPacketLimit.Unknown] the
+     * association keeps what it had. A driver sends it whenever its reading changes, and may send it every turn.
+     */
+    public data class PacketLimit(
+        public val limit: SctpPacketLimit,
+    ) : SctpEvent
+
     /** The driver's timer reached [SctpAssociation.nextDeadline] — run every retransmit/SACK/timer due now. */
     public data object TimerFired : SctpEvent
+}
+
+/** What the layer below takes in one datagram for an SCTP packet. */
+public sealed interface SctpPacketLimit {
+    /** The layer below does not know or does not say. */
+    public data object Unknown : SctpPacketLimit
+
+    /** A packet of up to [bytes] goes through (common header and chunks together). */
+    public data class Bytes(
+        public val bytes: Int,
+    ) : SctpPacketLimit {
+        init {
+            require(bytes >= 1) { "a packet limit of $bytes bytes carries nothing" }
+        }
+    }
 }

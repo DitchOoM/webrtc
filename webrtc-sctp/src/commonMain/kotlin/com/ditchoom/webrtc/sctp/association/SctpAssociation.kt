@@ -47,6 +47,15 @@ import kotlin.time.Instant
 // `const val` in a private companion, which is still emitted as a public static field.
 private const val PROBE_NONCE_BYTES = 4
 
+// Consecutive retransmission timeouts without progress after which a silent path black hole is suspected (RFC 8899 section 5.1.4).
+private const val BLACK_HOLE_SUSPECTED_AFTER = 2
+
+// RFC 9260 section 3.1 common header (12) and section 3.3.1 DATA chunk header (16): what one single-chunk packet spends on framing.
+private const val SCTP_DATA_PACKET_OVERHEAD = 12 + 16
+
+// Where the payload protocol identifier sits in a single-chunk DATA packet: common header 12, chunk header 4, TSN 4, stream 2, SSN 2.
+private const val PPID_OFFSET = 12 + 4 + 4 + 2 + 2
+
 /**
  * The **sans-io SCTP association** (RFC 4960 subset per RFC 8831 / ARCHITECTURE §11.2 — dcSCTP-style: one path,
  * no multihoming, no stream interleaving) — a pure `handle(event, now): List<Output>` plus
@@ -289,6 +298,19 @@ public class SctpAssociation(
      *   caller asked for by choosing [PathMtuPolicy.Discover].
      */
     internal val fragmentCeiling: Int
+        get() = minOf(pathCeiling, packetLimitCeiling)
+
+    /** What the layer below said it takes ([SctpEvent.PacketLimit]), as user bytes in one DATA chunk; no bound until it says. */
+    private var packetLimit: SctpPacketLimit = SctpPacketLimit.Unknown
+
+    private val packetLimitCeiling: Int
+        get() =
+            when (val limit = packetLimit) {
+                SctpPacketLimit.Unknown -> Int.MAX_VALUE
+                is SctpPacketLimit.Bytes -> maxOf(4, (limit.bytes - SCTP_DATA_PACKET_OVERHEAD) / 4 * 4) // chunks pad to 4 bytes
+            }
+
+    private val pathCeiling: Int
         get() =
             when (val measured = pathMtu.measured) {
                 is MeasuredCeiling.Confirmed -> measured.ceiling.value
@@ -557,6 +579,7 @@ public class SctpAssociation(
             is SctpEvent.SendMessage -> onSendMessage(event, now, out)
             is SctpEvent.ResetStreams -> onResetStreams(event.scope, now, out)
             is SctpEvent.PathChanged -> onPathChanged(event.path, now, out)
+            is SctpEvent.PacketLimit -> onPacketLimit(event.limit, now, out)
             is SctpEvent.RequestMoreOutgoingStreams -> onRequestMoreOutgoingStreams(event.count, now, out)
             is SctpEvent.MessageConsumed -> onMessageConsumed(event.receipt, out)
             SctpEvent.Shutdown -> onShutdownRequested(now, out)
@@ -1267,7 +1290,6 @@ public class SctpAssociation(
     ) {
         if (_state != SctpAssociationState.Established) return
         val options = event.options
-        val fragments = fragment(event.payload)
         val ssn: StreamSequenceNumber =
             if (options.delivery == DeliveryOrder.Unordered) {
                 StreamSequenceNumber(0u)
@@ -1276,8 +1298,25 @@ public class SctpAssociation(
                 orderedSendSsn[options.streamId] = current + 1
                 StreamSequenceNumber(current.toUShort())
             }
+        enqueueFragments(options, ssn, event.payload, now, begins = true)
+        trySend(now, out)
+    }
+
+    /**
+     * Cuts [payload] to the current [fragmentCeiling] and queues the pieces with consecutive TSNs from [nextTsn], all under [ssn].
+     * [begins] is false for the rest of a message whose first fragments already went out. The last piece always ends the message.
+     */
+    private fun enqueueFragments(
+        options: SctpSendOptions,
+        ssn: StreamSequenceNumber,
+        payload: ReadBuffer,
+        now: Instant,
+        begins: Boolean,
+        enqueuedAt: Instant = now,
+    ) {
+        val fragments = fragment(payload)
         for ((index, fragmentPayload) in fragments.withIndex()) {
-            val beginning = index == 0
+            val beginning = begins && index == 0
             val ending = index == fragments.lastIndex
             val flags =
                 DataChunkFlags.of(beginning = beginning, ending = ending, unordered = options.delivery == DeliveryOrder.Unordered)
@@ -1302,7 +1341,7 @@ public class SctpAssociation(
                     bytes = fragmentPayload.remaining(),
                     packet = encodePacket(listOf(chunk), peerVerificationTag),
                     reliability = options.reliability,
-                    enqueuedAt = now,
+                    enqueuedAt = enqueuedAt,
                     origin = options.origin,
                 )
             enqueuePending(data)
@@ -1313,7 +1352,6 @@ public class SctpAssociation(
         // buffer that is a reference — so a message sent from a pooled factory would pin one chunk per
         // fragment however carefully the caller freed the payload itself.
         for (fragmentPayload in fragments) fragmentPayload.freeIfNeeded()
-        trySend(now, out)
     }
 
     /**
@@ -1491,7 +1529,7 @@ public class SctpAssociation(
             when (effect) {
                 is PathMtuEffect.Probe -> emitProbe(effect, out)
                 is PathMtuEffect.CeilingChanged -> {
-                    val backlog = if (fragmentCeiling < ceilingBefore) abandonOversized(now, out) else OversizedBacklog.None
+                    val backlog = if (fragmentCeiling < ceilingBefore) resegment(now, out) else OversizedBacklog.None
                     out += SctpOutput.PathMtuChanged(effect.ceiling, effect.cause, backlog)
                 }
             }
@@ -1522,43 +1560,119 @@ public class SctpAssociation(
     }
 
     /**
-     * The path MTU dropped under DATA chunks that are already encoded at the old size, so they can never be
-     * delivered (RFC 4960 §6.1 retains the encoded packet; there is no re-fragmentation without RFC 8260
-     * I-DATA, which this stack deliberately does not implement).
-     *
-     * Unsent fragments are **adopted into the retransmission queue as abandoned** rather than dropped: their
-     * TSNs were assigned at enqueue, so discarding them would leave a hole the peer's cumulative TSN can
-     * never advance past. Adopting them is what lets one FORWARD-TSN cover the whole stranded run.
-     *
-     * Where the peer never advertised RFC 3758 support there is nothing to be done — a TSN cannot be
-     * skipped, so the chunks stay and are reported. That is the honest answer rather than a silent drop:
-     * the association will spend its error budget on them, and the backlog is the only warning of it.
+     * The layer below says what one packet may be now. A smaller limit than before sends everything that is cut too big down the
+     * road of [resegment].
      */
-    private fun abandonOversized(
+    private fun onPacketLimit(
+        limit: SctpPacketLimit,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        if (limit == SctpPacketLimit.Unknown || limit == packetLimit) return
+        val ceilingBefore = fragmentCeiling
+        packetLimit = limit
+        if (fragmentCeiling < ceilingBefore) resegment(now, out)
+        trySend(now, out)
+    }
+
+    /**
+     * The fragmentation ceiling fell under DATA chunks that are already cut. What RFC 9260 allows, and what is done:
+     *
+     * - A chunk keeps its TSN and size once assigned (section 6.9: "once a user message is fragmented, it cannot be
+     *   re-fragmented"), and the RFC's answer to a path that no longer takes it is IP fragmentation by the layer below (section
+     *   6.9, RFC 8261 section 5). The datagram outlet this machine rides has no such mode, so that answer is not available.
+     * - A chunk that never went on the wire is invisible to the peer, so its TSN is free to change. Everything still waiting in
+     *   the send queue is cut again to the new ceiling and takes fresh TSNs; the sequence numbers of its messages stay.
+     * - A message that went out in fragments the path will not carry is taken back whole: all its fragments are abandoned (a
+     *   FORWARD-TSN, RFC 3758, moves the peer past their TSNs, and the peer drops what it holds of the message) and the same
+     *   message, under the same stream sequence number, is sent again cut to the new ceiling. The sequence number is not skipped,
+     *   so an ordered stream delivers it in its place, once. The leading fragments the cumulative ack already passed are kept by
+     *   the queue for this (one message at most), and fragments a SACK gap block reported are kept until the cumulative ack.
+     * - A peer that did not advertise FORWARD-TSN cannot be moved past a TSN. Nothing can be done then; the count comes back.
+     */
+    private fun resegment(
         now: Instant,
         out: MutableList<SctpOutput>,
     ): OversizedBacklog {
-        val rq = tcb.liveOrElse { return OversizedBacklog.None }.retransmission
+        val live = tcb.liveOrElse { return OversizedBacklog.None }
+        val rq = live.retransmission
         val ceiling = fragmentCeiling
-        val queued = pendingSend.count { it.bytes > ceiling }
-        val stranded = rq.oversized(ceiling) + queued
-        if (stranded == 0) return OversizedBacklog.None
-        if (!peerExtensions.forwardTsn) return OversizedBacklog.Present(stranded)
-        // Adopt in TSN order: pendingSend is already in that order and every entry is above everything the
-        // queue tracks, which is the precondition adoptAbandoned states.
-        val remaining = ArrayDeque<OutstandingData>(pendingSend.size)
+        val stuck = if (peerExtensions.forwardTsn) rq.abandonStuckMessages(ceiling) else emptyList()
+        val unresolved = if (peerExtensions.forwardTsn) 0 else rq.oversized(ceiling)
+        // Pending chunks, grouped into messages: a group that does not start with a Begin flag continues a message already sent.
+        val groups = ArrayList<ArrayList<OutstandingData>>()
         while (pendingSend.isNotEmpty()) {
             val next = pendingSend.removeFirst()
-            if (next.bytes > ceiling) {
-                dequeuePending(next)
-                rq.adoptAbandoned(next)
-            } else {
-                remaining.addLast(next)
-            }
+            dequeuePending(next)
+            if (groups.isEmpty() || next.flags.beginning) groups += ArrayList<OutstandingData>()
+            groups.last() += next
         }
-        pendingSend.addAll(remaining)
-        flushAbandoned(rq.abandonOversized(ceiling), rq, out)
-        return OversizedBacklog.Present(stranded)
+        val firstPending = groups.firstOrNull()?.first()?.tsn
+        if (firstPending != null) nextTsn = firstPending // none of these TSNs was seen by the peer
+        val continuation = groups.firstOrNull()?.takeIf { !it.first().flags.beginning }
+        // An abandoned message whose rest is still in the send queue sends that rest as part of itself.
+        val merged = stuck.lastOrNull()?.takeIf { continuation != null && !it.fragments.last().flags.ending }
+        if (continuation != null) groups.removeAt(0)
+        // The rest of a message that is not abandoned keeps its place in the TSN sequence, so it is queued first.
+        if (continuation != null && merged == null) enqueueAgain(emptyList(), continuation, now, out)
+        for (message in stuck) {
+            val unsent = if (message === merged) continuation.orEmpty() else emptyList()
+            if (message.letGo) {
+                reclaim(unsent.map { it.packet }, out)
+            } else {
+                enqueueAgain(message.fragments, unsent, now, out)
+            }
+            reclaim(message.retired.map { it.packet }, out)
+        }
+        for (group in groups) enqueueAgain(emptyList(), group, now, out)
+        if (stuck.isNotEmpty()) flushAbandoned(emptyList(), rq, out)
+        return if (unresolved > 0) OversizedBacklog.Present(unresolved) else OversizedBacklog.None
+    }
+
+    /**
+     * Queues the message made of [sent] (fragments that went out, in TSN order) followed by [unsent] (fragments that did not) again,
+     * cut to the current ceiling, with the stream sequence number, reliability and enqueue time it had. With nothing in [sent] and
+     * a first fragment without a Begin flag, it is the rest of a message and keeps continuing it.
+     */
+    private fun enqueueAgain(
+        sent: List<OutstandingData>,
+        unsent: List<OutstandingData>,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val all = sent + unsent
+        val first = all.first()
+        val total = all.sumOf { it.bytes }
+        val joined = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
+        for (data in all) {
+            val view = data.packet.slice()
+            view.position(SCTP_DATA_PACKET_OVERHEAD)
+            view.setLimit(SCTP_DATA_PACKET_OVERHEAD + data.bytes)
+            joined.write(view)
+            view.freeIfNeeded()
+        }
+        joined.resetForRead()
+        joined.setLimit(total)
+        val ppid = PayloadProtocolId(all.first().packet.slice().let { p ->
+            try {
+                p.position(PPID_OFFSET)
+                p.readUnsignedInt()
+            } finally {
+                p.freeIfNeeded()
+            }
+        })
+        val options =
+            SctpSendOptions(
+                first.streamId,
+                ppid,
+                if (first.flags.unordered) DeliveryOrder.Unordered else DeliveryOrder.Ordered,
+                first.reliability,
+                first.origin,
+            )
+        enqueueFragments(options, first.ssn, joined, now, begins = first.flags.beginning, enqueuedAt = first.enqueuedAt)
+        joined.freeIfNeeded()
+        // The packets of the chunks that were never sent are done with; the sent ones leave through the queue's own purge.
+        reclaim(unsent.map { it.packet }, out)
     }
 
     // ─────────────────── stream reconfiguration (RFC 6525) — the requester half ───────────────────
@@ -2238,8 +2352,14 @@ public class SctpAssociation(
         }
         // RFC 3758: abandon partially-reliable chunks past their budget before retransmitting.
         abandonExpired(now, out)
+        // RFC 8899 section 5.1.4: the same data unanswered twice in a row says a path may be eating full-size packets without
+        // any message. Search for the size it takes; the answers (or the base probe's silence) move the ceiling.
+        if (ride.retransmitErrors == BLACK_HOLE_SUSPECTED_AFTER) {
+            val ceilingBefore = fragmentCeiling
+            applyPathMtu(pathMtu.onBlackHoleSuspected(now, ride.rtt.rto), ceilingBefore, now, out)
+        }
         trySend(now, out)
-        deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
+        deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto), probe = pathMtu.deadline)
     }
 
     /**

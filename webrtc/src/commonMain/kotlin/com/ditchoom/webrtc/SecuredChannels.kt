@@ -1,19 +1,13 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.WriteBuffer
-import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
-import com.ditchoom.io.datagram.PathEpoch
-import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
@@ -140,14 +134,21 @@ internal class SecuredSlot(
             val dtls: DtlsMachine,
             val gate: VerifiedPeerGate,
         ) : Stage {
-            /** When the handshake must be over; counted from the first flush, which is when a pair can carry it. */
-            var until: Nanos = Nanos(0)
-            var flushed = false
+            var limit: Limit = Limit.NotCounting
         }
 
         class Failed(
             val reason: DtlsFailureReason,
         ) : Stage
+    }
+
+    /** When the handshake must be over; counted from the first flush, which is when a pair can carry it. */
+    sealed interface Limit {
+        data object NotCounting : Limit
+
+        class At(
+            val time: Nanos,
+        ) : Limit
     }
 
     var stage: Stage = Stage.Waiting
@@ -173,18 +174,11 @@ internal class SecuredSlot(
         }
     }
 
-    /** Starts the handshake and its clock. */
-    private fun begin(
-        s: Stage.Running,
-        now: Nanos,
-    ) {
-        s.flushed = true
-        s.until = Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds)
-        val none = config.bufferFactory.allocate(1.bytes)
-        none.setLimit(0)
-        s.dtls.onFlush(NoRoom(none), now)
-        none.freeIfNeeded()
-    }
+    private fun Stage.Running.limitFrom(now: Nanos): Nanos =
+        when (val l = limit) {
+            Limit.NotCounting -> Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds).also { limit = Limit.At(it) }
+            is Limit.At -> l.time
+        }
 
     /** Ends the secured half for [reason]; the channels, if there are any, are told their link is lost. */
     private fun fail(
@@ -229,18 +223,7 @@ internal class SecuredSlot(
         mark: Ecn,
         now: Nanos,
     ) {
-        val s = stage as? Stage.Running ?: return
-        // The peer's first flight can come in the same turn as the answer that nominated the pair, before this side's first flush.
-        // A server starts by listening, so it starts now; a client has asked nothing yet that this could answer.
-        // Stays here until DtlsMachine starts itself on its first call.
-        if (!s.flushed) {
-            if (s.role == DtlsRole.Server) {
-                begin(s, now)
-            } else {
-                return
-            }
-        }
-        s.dtls.onDatagram(from, on, payload, mark, now)
+        (stage as? Stage.Running)?.dtls?.onDatagram(from, on, payload, mark, now)
     }
 
     override fun onPeerRefused(
@@ -265,11 +248,11 @@ internal class SecuredSlot(
         now: Nanos,
     ): DatagramWake {
         val s = stage as? Stage.Running ?: return DatagramWake.Idle
-        if (!s.flushed) begin(s, now)
+        val until = s.limitFrom(now)
         val wake = s.dtls.onFlush(out, now)
         when (val state = s.dtls.state) {
             DtlsState.Handshaking ->
-                if (now.raw >= s.until.raw) fail(DtlsFailureReason.HandshakeTimeout, now) else return wake.earlier(DatagramWake.at(s.until))
+                if (now.raw >= until.raw) fail(DtlsFailureReason.HandshakeTimeout, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
                 if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
             // The peer said goodbye: nothing more will come for the channels.
@@ -278,32 +261,4 @@ internal class SecuredSlot(
         }
         return DatagramWake.Idle
     }
-}
-
-/** Nothing can be written now. */
-private class NoRoom(
-    private val none: WriteBuffer,
-) : DatagramOutlet {
-    override fun buffer(from: PeerKey): WriteBuffer = none
-
-    override fun cut(
-        to: PeerKey,
-        mark: Ecn,
-    ): Put = Put.Full
-
-    override fun put(
-        to: PeerKey,
-        from: PeerKey,
-        payload: ReadBuffer,
-        mark: Ecn,
-    ): Put = Put.Full
-
-    override fun maxPayload(
-        to: PeerKey,
-        from: PeerKey,
-    ): PayloadLimit = PayloadLimit.Unknown
-
-    override fun pathEpoch(from: PeerKey): PathEpoch = PathEpoch.First
-
-    override fun routeChanged(from: PeerKey) = Unit
 }

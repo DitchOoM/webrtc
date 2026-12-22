@@ -18,6 +18,8 @@ import com.ditchoom.webrtc.ice.IceAgent
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceGatherer
+import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
@@ -287,6 +289,81 @@ class IceGathererTest {
             assertEquals(before, a.ice.localCredentials)
             assertEquals(pair, a.ice.path)
             assertEquals(setOf(v4(1, 4000), v4(2, 5000)), network.openEnds)
+        }
+
+    private suspend fun TestScope.connected(network: VirtualIceNetwork): Pair<Side, Side> {
+        val a = Side(this, network, IceRole.Controlled, 1, upperA, upperB)
+        val b = Side(this, network, IceRole.Controlling, 2, upperB, upperA)
+        a.gather(GatherPlan(listOf(v4(1, 4000))))
+        b.gather(GatherPlan(listOf(v4(2, 5000))))
+        delay(1)
+        signal(a, b)
+        delay(5_000)
+        assertIs<IcePath.Nominated>(a.ice.path)
+        return a to b
+    }
+
+    @Test
+    fun aPlanForTheCurrentGenerationThatComesWhileARestartIsProposedIsCarriedOutAndSurvivesTheRollback() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            delay(1)
+            val current = a.gatherer.round
+            val ufrag = a.ice.localCredentials.ufrag
+            a.restart()
+            a.loop.post(LoopCommand { host, _ -> a.gatherer.gather(GatherPlan(listOf(v4(1, 4000))), current, host) })
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            delay(1)
+            assertEquals(ufrag, a.gathered.single { it.candidate.address == v4(1, 4000) }.ufrag)
+            assertEquals(setOf(v4(1, 4000), v4(1, 4001)), network.openEnds)
+            a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
+            delay(1)
+            assertEquals(setOf(v4(1, 4000)), network.openEnds)
+        }
+
+    /** The peer may never answer, so the generation in use keeps asking for its consent, and loses it when the peer is gone. */
+    @Test
+    fun theCurrentGenerationGoesOnWhileARestartIsProposed() =
+        runTest {
+            val network = network()
+            val (a, _) = connected(network)
+            a.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            delay(120_000)
+            assertIs<IcePath.Restarting>(a.ice.path)
+            network.takeDown(v4(2, 5000))
+            delay(60_000)
+            assertEquals(IcePath.Unnominated, a.ice.path)
+            assertEquals(IceConnectionState.New, a.ice.state)
+            a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
+            delay(1)
+            assertEquals(IceConnectionState.Failed(IceFailureReason.ConsentExpired), a.ice.state)
+        }
+
+    /** The peer's checks and its nomination overtake its answer, and it does not send them again. */
+    @Test
+    fun aCheckForTheProposedGenerationIsAnsweredAndItsNominationHolds() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            a.restart()
+            b.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            b.gather(GatherPlan(listOf(v4(2, 5001))))
+            delay(1)
+            b.loop.post(LoopCommand { _, _ -> b.ice.setRemoteCredentials(a.ice.localCredentials) })
+            for (g in a.gathered.filter { it.ufrag == a.ice.localCredentials.ufrag }) {
+                b.loop.post(LoopCommand { _, _ -> b.ice.addRemoteCandidate(g.candidate) })
+            }
+            delay(1_000)
+            assertEquals(v4(1, 4001), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            assertEquals(v4(1, 4000), assertIs<IcePath.Restarting>(a.ice.path).previous.local.base)
+            // No candidate of the peer's is told: its address is known from its checks.
+            a.loop.post(LoopCommand { _, _ -> a.ice.setRemoteCredentials(b.ice.localCredentials) })
+            delay(1_000)
+            val pair = assertIs<IcePath.Nominated>(a.ice.path).pair
+            assertEquals(v4(1, 4001) to v4(2, 5001), pair.local.base to pair.remote.address)
         }
 
     @Test

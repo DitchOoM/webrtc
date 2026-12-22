@@ -249,7 +249,22 @@ kotlin {
             // Only the tests already ported (under machine/) and the shared virtual-network driver.
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
-            kotlin.include("**/machine/**", "*.kt")
+            kotlin.include(
+                "**/machine/**",
+                "*.kt",
+                "**/vnet/CountingBufferFactory.kt",
+                "**/vnet/PoolLeakTracking.kt",
+                "**/ice/IcePriorityTest.kt",
+                "**/ice/IceCandidateLineTest.kt",
+                "**/ice/IceServerUrlTest.kt",
+                "**/ice/IceTransmitReasonTest.kt",
+                "**/ice/MdnsMessageTest.kt",
+                "**/ice/MdnsResponderTest.kt",
+                "**/ice/NetworkBufferTest.kt",
+                "**/ice/IceAddressV6Test.kt",
+                "**/ice/IceTest.kt",
+                "**/ice/IceTrickleGenerationTest.kt",
+            )
             dependencies { implementation(libs.socket.io.testkit) }
         }
         for (name in listOf(

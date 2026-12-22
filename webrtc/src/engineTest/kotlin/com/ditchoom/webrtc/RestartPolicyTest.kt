@@ -16,7 +16,6 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -117,10 +116,10 @@ class RestartPolicyTest {
             for ((pause, least) in pauses.zip(wanted)) assertTrue(pause in least..least * 12 / 10, "$pauses")
 
             phone.has(MOBILE)
-            assertIs<PeerConnectionState.Connected>(
-                phone.peers.alice.connectionState
-                    .first { it is PeerConnectionState.Connected },
-            )
+            phone.peers.alice.connectionState
+                .first { it is PeerConnectionState.Connected }
+            val took = currentTimeSince(phone) - phone.asked.last()
+            assertTrue(took < 1_000, "asked at ${phone.asked.last()}, and it took $took")
         }
 
     @Test
@@ -145,6 +144,26 @@ class RestartPolicyTest {
         }
 
     private fun TestScope.currentTimeSince(phone: Phone): Long = currentTime - phone.since
+
+    /** After restarts that found nothing, the one that does is nominated like any other. */
+    @Test
+    fun afterAnyNumberOfFailuresTheNextRestartConnectsAtOnce() =
+        runTest {
+            for (failures in 1..6) {
+                val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+                phone.connect()
+                phone.has(LOOPBACK)
+                phone.peers.alice.connectionState
+                    .first { it is PeerConnectionState.Lost }
+                phone.clear()
+                while (phone.asked.size < failures) passes(100.milliseconds)
+                phone.clear()
+                phone.has(MOBILE)
+                phone.peers.alice.connectionState
+                    .first { it is PeerConnectionState.Connected }
+                assertTrue(currentTimeSince(phone) < 1_000, "after $failures failures it took ${currentTimeSince(phone)} ms")
+            }
+        }
 
     /** The new address goes again while the restart that uses it is under way, and a third one comes. */
     @Test

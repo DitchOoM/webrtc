@@ -56,6 +56,8 @@ internal class OwnStack(
 
     override fun close() = network.close()
 
+    override suspend fun closeAndWait() = network.closeAndWait()
+
     override fun peerConnection(
         scope: CoroutineScope,
         iceServers: List<IceServer>,

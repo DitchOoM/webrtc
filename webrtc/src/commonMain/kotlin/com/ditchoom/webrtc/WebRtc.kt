@@ -54,10 +54,15 @@ public class WebRtc internal constructor(
 
     /**
      * Closes every connection, all at the same time and each as [PeerConnection.close] does, and returns when they have given everything
-     * back, those that had ended before as well. The threads they shared end after that, and nobody has to wait for them. It does so also for a
-     * caller that has been cancelled. A second call does nothing.
+     * back, those that had ended before as well, and the threads they shared have too: a pool that was given as the buffer factory can be closed
+     * right after. A [DataChannel.send] that waits in another coroutine meanwhile has its text encoded there, and gives that back as it throws.
+     * This ends the connections also for a caller that has been cancelled. A second call does nothing.
      */
-    public suspend fun close(): Unit = withContext(NonCancellable) { life.cancelAndJoin() }
+    public suspend fun close(): Unit =
+        withContext(NonCancellable) {
+            life.cancelAndJoin()
+            platform.closeAndWait()
+        }
 }
 
 /** Whether there is WebRTC where this runs. */
@@ -112,6 +117,9 @@ internal fun interface PlatformWebRtc {
 
     /** Every connection has ended, and there will be no other. */
     fun close() = Unit
+
+    /** [close], and returns once what they shared is given back. */
+    suspend fun closeAndWait() = close()
 }
 
 internal sealed interface Platform {

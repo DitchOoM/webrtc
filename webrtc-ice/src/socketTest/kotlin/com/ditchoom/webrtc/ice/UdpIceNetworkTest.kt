@@ -13,6 +13,8 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.LinkAdded
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.Shutdown
+import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.InternalDatagramLoopApi
@@ -294,6 +296,21 @@ class UdpIceNetworkTest {
             val ends = network.enter()
             for (kind in EndFragmentation.entries) assertIs<EndOpened.Opened>(ends.open(loopback, kind)).link.close()
             assertEquals(listOf(Fragmentation.Allowed, Fragmentation.Forbidden), asked)
+        }
+    }
+
+    /** Its close asks the loops to wait, and has their answer when it returns. */
+    @Test
+    fun closeAndWaitReturnsWhenItsThreadsHaveGivenEverythingBack() {
+        val answered = ArrayList<ShutdownReport>()
+        val real = loopsOfThisHost(factory)
+        val loops =
+            object : DatagramLoops by real {
+                override suspend fun close(how: Shutdown): ShutdownReport = real.close(how).also { answered += it }
+            }
+        check(UdpIceNetwork(lazyOf(loops))) { network ->
+            network.closeAndWait()
+            assertEquals(listOf<ShutdownReport>(ShutdownReport.Clean), answered)
         }
     }
 

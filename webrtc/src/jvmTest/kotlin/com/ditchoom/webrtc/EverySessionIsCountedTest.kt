@@ -16,8 +16,6 @@ class EverySessionIsCountedTest {
     private val exempt =
         mapOf(
             "RealUdpTransferTest" to "it is about the default memory, which the collector gives back",
-            "WebRtcOwnerTest" to "its memory is also that of the network's threads, which end after the close",
-            "MainThreadSessionTest" to "the same",
             "PeerConnectionDelegationTest" to "its sessions are the browser's",
         )
 

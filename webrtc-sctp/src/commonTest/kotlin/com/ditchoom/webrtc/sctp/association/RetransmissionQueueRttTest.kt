@@ -43,10 +43,11 @@ class RetransmissionQueueRttTest {
         tsn: Tsn,
         enqueuedAt: Instant,
         reliability: Reliability = Reliability.Reliable,
+        ssn: UShort = 0u,
     ) = OutstandingData(
         tsn = tsn,
         streamId = StreamId(0),
-        ssn = StreamSequenceNumber(0u),
+        ssn = StreamSequenceNumber(ssn),
         flags = DataChunkFlags(0x03u), // B|E — one complete message
         bytes = 100,
         packet = BufferFactory.managed().allocate(16.bytes, ByteOrder.BIG_ENDIAN),
@@ -128,6 +129,31 @@ class RetransmissionQueueRttTest {
             queue.forwardTsn(),
             "a message that spent its whole lifetime queued is abandoned",
         )
+    }
+
+    private fun givenUp(vararg numbers: Int): RetransmissionQueue {
+        val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
+        for ((index, number) in numbers.withIndex()) {
+            queue.onSent(chunk(Tsn(1u + index.toUInt()), t0, Reliability.MaxLifetime(500.milliseconds), number.toUShort()), t0, epoch)
+        }
+        queue.abandonExpired(t0 + queueDelay)
+        return queue
+    }
+
+    @Test
+    fun a_FORWARD_TSN_names_the_last_message_that_is_given_up_also_behind_the_end_of_the_numbers() {
+        assertEquals(
+            SctpChunk.ForwardTsn(Tsn(3u), listOf(ForwardTsnStream(StreamId(0), StreamSequenceNumber(0u)))),
+            givenUp(65_534, 65_535, 0).forwardTsn(),
+        )
+    }
+
+    /** The peer has performed the reset, so it was past them; the SACK that says so can come later, or never. A number from before would skip messages. */
+    @Test
+    fun a_FORWARD_TSN_does_not_name_messages_from_before_a_reset_of_their_stream() {
+        val queue = givenUp(4, 5)
+        queue.forgetSkipped(StreamResetScope.Streams(setOf(StreamId(0))))
+        assertEquals(SctpChunk.ForwardTsn(Tsn(2u), emptyList()), queue.forwardTsn())
     }
 
     /**

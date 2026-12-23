@@ -4,6 +4,7 @@ import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.StreamCount
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -193,5 +194,21 @@ class StreamIdAllocatorTest {
         assertEquals(StreamCount(3u), grant.capacity)
         assertEquals(StreamCount(2u), grant.shortfall, "id 4 needs 5 streams to exist, so 2 more than 3")
         allocator.checkInvariants()
+    }
+
+    @Test
+    fun the_late_answer_to_the_reset_of_the_channel_before_says_nothing_of_the_one_that_has_the_id_now() {
+        val ids = StreamIdAllocator(SctpRole.Client)
+        val id = StreamId(1) // the peer's
+        ids.adoptPeerOpen(id)
+        ids.noteResetHalf(id, ResetHalf.Peers)
+        ids.adoptPeerOpen(id) // it has performed our reset, and we have not heard so
+
+        assertTrue(ids.settleEarlierReset(id), "this answer is for the channel before")
+        assertEquals(StreamIdState.Claimed(ChannelProvenance.PeerInBand), ids.stateOf(id))
+        ids.noteResetHalf(id, ResetHalf.Peers)
+        assertFalse(ids.settleEarlierReset(id), "and this one for the channel of now")
+        ids.noteResetHalf(id, ResetHalf.Ours)
+        assertEquals(StreamIdState.Released(ChannelProvenance.PeerInBand), ids.stateOf(id))
     }
 }

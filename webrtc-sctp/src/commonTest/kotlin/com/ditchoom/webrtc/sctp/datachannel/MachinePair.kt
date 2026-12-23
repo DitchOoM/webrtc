@@ -62,6 +62,7 @@ internal class MachinePair(
     private fun impairment() =
         Impairment { _, from, _, _ ->
             when {
+                lose(from == clientEnd) -> Fate.Lost
                 from == clientEnd && blackholeClientToServer -> Fate.Lost
                 from == serverEnd && blackholeServerToClient -> Fate.Lost
                 lossRate > 0.0 && random.nextDouble() < lossRate -> Fate.Lost
@@ -162,6 +163,9 @@ internal class MachinePair(
             links.firstOrNull { it.inner.local == clientEnd }?.paused = value
             signal.trySend(Unit)
         }
+
+    /** Asked for every datagram in the order they are sent, with whether the client sent it: whether it is lost. */
+    var lose: (byClient: Boolean) -> Boolean = { false }
 
     /** While true every datagram the client sends is lost: a mute peer, not a gone one. */
     var blackholeClientToServer: Boolean = false

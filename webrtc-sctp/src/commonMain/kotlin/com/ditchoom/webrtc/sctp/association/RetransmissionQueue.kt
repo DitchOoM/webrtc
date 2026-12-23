@@ -562,13 +562,18 @@ internal class RetransmissionQueue(
      * stream may still arrive.
      */
     fun forwardTsn(): SctpChunk.ForwardTsn {
-        val last = LinkedHashMap<StreamId, StreamSequenceNumber>()
+        val last = LinkedHashMap<StreamId, Skipped>() // by TSN: a stream sequence number begins again at 0 behind 65535
         for (it in skipped) {
             if (advancedPeerAckPoint.sackPrecedes(it.tsn)) continue
             val known = last[it.streamId]
-            if (known == null || known.value < it.ssn.value) last[it.streamId] = it.ssn
+            if (known == null || known.tsn.sackPrecedes(it.tsn)) last[it.streamId] = it
         }
-        return SctpChunk.ForwardTsn(advancedPeerAckPoint, last.map { (id, ssn) -> ForwardTsnStream(id, ssn) })
+        return SctpChunk.ForwardTsn(advancedPeerAckPoint, last.map { (id, it) -> ForwardTsnStream(id, it.ssn) })
+    }
+
+    /** The streams of [scope] have begun anew: a FORWARD-TSN that named a number from before would skip messages that are numbered since. */
+    fun forgetSkipped(scope: StreamResetScope) {
+        skipped.removeAll { it.streamId in scope }
     }
 
     /** How many tracked chunks carry more user data than [maxUserBytes] — the RFC 8899 oversized backlog. */

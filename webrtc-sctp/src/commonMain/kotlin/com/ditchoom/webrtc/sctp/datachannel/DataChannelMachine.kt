@@ -900,6 +900,7 @@ public class DataChannelMachine internal constructor(
         outcome: StreamResetOutcome,
     ) {
         for (streamId in scope.resolve()) {
+            if (streamIds.settleEarlierReset(streamId)) continue
             // Whatever the peer said of the reset itself. One that knows no resets is answered for at once, and is no WebRTC peer (RFC 8831 §6.7).
             closing.remove(streamId)?.end(ChannelEnding.ClosedHere)
             when (outcome) {
@@ -1021,6 +1022,8 @@ public class DataChannelMachine internal constructor(
             is DataChannelMessage.Open -> {
                 when (val admission = admitInboundOpen(message.streamId)) {
                     InboundOpenAdmission.Admit -> {
+                        // It has performed our reset, or it could not use the id again.
+                        closing.remove(message.streamId)?.end(ChannelEnding.ClosedHere)
                         streamIds.adoptPeerOpen(message.streamId)
                         val config = configOf(decoded)
                         val listener = arrivals.onChannel(config)

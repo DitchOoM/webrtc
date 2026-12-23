@@ -53,12 +53,20 @@ public sealed interface InterfaceChangeTrigger {
 
 /** What a platform's monitor says. */
 @InternalIceApi
-public enum class NetworkSignal {
+public sealed interface NetworkSignal {
     /** The addresses may be others now: the table has to be read. */
-    Moved,
+    @InternalIceApi
+    public data object Moved : NetworkSignal
 
     /** There is a network again, or a better one. The addresses may well be the same ([NetworkImprovements]). */
-    Better,
+    @InternalIceApi
+    public data object Better : NetworkSignal
+
+    /** The system sends by [network] now ([DefaultNetworks]). */
+    @InternalIceApi
+    public data class Default(
+        public val network: DefaultNetwork,
+    ) : NetworkSignal
 }
 
 /**
@@ -164,18 +172,26 @@ public sealed interface InterfaceChangeDetection {
  * and a session would be told its interfaces "changed" the instant it started watching.
  *
  * What the projection leaves out is not lost: [improvements] is the monitor's flow of the changes for the better, whatever they do to the addresses.
+ * [defaults] says which network is the default one, first of all the one there is.
  */
 internal fun <M> platformMonitorSignals(
     open: suspend () -> M,
     signals: (M) -> List<Flow<Any?>>,
     improvements: (M) -> Flow<Unit> = { emptyFlow() },
+    defaults: (M) -> Flow<DefaultNetwork> = { emptyFlow() },
     close: (M) -> Unit,
 ): Flow<NetworkSignal> =
     flow {
         val monitor = open()
         try {
             val moves = signals(monitor).map { flow -> flow.distinctUntilChanged().drop(1).map { NetworkSignal.Moved } }
-            emitAll(merge(*moves.toTypedArray(), improvements(monitor).map { NetworkSignal.Better }))
+            emitAll(
+                merge(
+                    *moves.toTypedArray(),
+                    improvements(monitor).map { NetworkSignal.Better },
+                    defaults(monitor).distinctUntilChanged().map { NetworkSignal.Default(it) },
+                ),
+            )
         } finally {
             close(monitor)
         }
@@ -211,7 +227,8 @@ public class SystemNetworkMonitor
         private val trigger: InterfaceChangeTrigger,
         private val coalesceWindow: Duration = DEFAULT_COALESCE_WINDOW,
     ) : NetworkMonitor,
-        NetworkImprovements {
+        NetworkImprovements,
+        DefaultNetworks {
         // Conflated: N refreshes between two probes are one probe's worth of work, and a refresh that races
         // a signal is never a reason to enumerate twice.
         private val nudges = Channel<Unit>(Channel.CONFLATED)
@@ -261,6 +278,10 @@ public class SystemNetworkMonitor
 
         override val improvements: Flow<Unit> get() = _improvements
 
+        private val _defaultNetwork = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Untold)
+
+        override val defaultNetwork: Flow<DefaultNetwork> get() = _defaultNetwork
+
         /** The last **successfully** read interface set — a failed probe leaves the previous one standing. */
         override fun interfaces(): List<LocalInterface> = probe()
 
@@ -284,6 +305,7 @@ public class SystemNetworkMonitor
                         when (it) {
                             NetworkSignal.Moved -> nudges.trySend(Unit)
                             NetworkSignal.Better -> _improvements.tryEmit(Unit)
+                            is NetworkSignal.Default -> _defaultNetwork.value = it.network
                         }
                     }
                 }

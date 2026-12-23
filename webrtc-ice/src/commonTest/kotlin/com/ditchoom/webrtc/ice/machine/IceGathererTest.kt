@@ -118,7 +118,10 @@ class IceGathererTest {
 
         override fun later(command: LoopCommand) = loop.post(command)
 
-        fun gather(plan: GatherPlan) = loop.post(LoopCommand { host, _ -> gatherer.gather(plan, gatherer.round, host) })
+        fun gather(
+            plan: GatherPlan,
+            preferred: Set<IpAddress> = emptySet(),
+        ) = loop.post(LoopCommand { host, _ -> gatherer.gather(plan, gatherer.round, host, preferred) })
 
         fun restart() = loop.post(LoopCommand { host, now -> gatherer.restart(host, now) })
     }
@@ -379,6 +382,73 @@ class IceGathererTest {
             a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
             delay(1)
             assertEquals(setOf(v4(1, 4000)), network.openEnds)
+        }
+
+    /** [a] restarts with the ends 1 (the one there was) and 3, and is to go to 3. */
+    private suspend fun moves(
+        a: Side,
+        b: Side,
+    ) {
+        a.restart()
+        b.restart()
+        a.gather(GatherPlan(listOf(v4(1, 4001), v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+        b.gather(GatherPlan(listOf(v4(2, 5001))))
+        delay(1)
+        signal(a, b)
+    }
+
+    /** Whoever nominates: without the head start the pair on the end there was is as fast, and comes first. */
+    @Test
+    fun aGenerationThatIsToMoveTheDataTriesThePreferredEndsFirst() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            val ours = a.gathered.filter { it.ufrag == a.ice.localCredentials.ufrag }.map { it.candidate }
+            assertEquals(v4(3, 4002), ours.maxBy { it.priority }.address, "the peer is told which one is wanted")
+        }
+
+    /** The preferred end reaches nobody. The pair there was carries the data for the head start of 1.5 seconds, and then an end like it does. */
+    @Test
+    fun theOtherEndsAreTriedWhenTheHeadStartIsOver() =
+        runTest {
+            for (nominating in listOf(IceRole.Controlled, IceRole.Controlling)) {
+                val network = network()
+                network.net.dropRule =
+                    VirtualDatagramNet.DropRule { from, to, _ -> from == v4(3, 4002).toPeerKey() || to == v4(3, 4002).toPeerKey() }
+                val (controlled, controlling) = connected(network)
+                val (a, b) = if (nominating == IceRole.Controlled) controlled to controlling else controlling to controlled
+                val old = assertIs<IcePath.Nominated>(a.ice.path)
+                val end = old.pair.local.base
+                a.restart()
+                b.restart()
+                a.gather(GatherPlan(listOf(TransportAddress(end.ip, 4001u), v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+                b.gather(GatherPlan(listOf(TransportAddress(old.pair.remote.address.ip, 5001u))))
+                delay(1)
+                signal(a, b)
+                delay(1_400)
+                assertEquals(old.pair, assertIs<IcePath.Restarting>(a.ice.path).previous)
+                delay(1_200)
+                assertEquals(TransportAddress(end.ip, 4001u), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+                assertIs<IcePath.Nominated>(b.ice.path)
+            }
+        }
+
+    /** The two sides go over to the new pair at different moments, and what one sent before is on its way for a while. */
+    @Test
+    fun theEndTheDataHasLeftStaysOpenForWhatIsOnItsWay() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertTrue(v4(1, 4000) in network.openEnds && v4(2, 5000) in network.openEnds)
+            delay(3_000)
+            assertTrue(v4(1, 4000) !in network.openEnds && v4(2, 5000) !in network.openEnds)
         }
 
     /** The peer may never answer, so the generation in use keeps asking for its consent, and loses it when the peer is gone. */

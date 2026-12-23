@@ -84,9 +84,10 @@ private fun triggerFor(
                     // INTERNET-before-VALIDATED window would signal a network change that moved no
                     // address. See [platformMonitorSignals].
                     signals = { monitor ->
-                        if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() })
+                        if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() }, monitor.linkAddresses)
                     },
                     improvements = { monitor -> monitor?.state?.improvements() ?: emptyFlow() },
+                    defaults = { monitor -> monitor?.defaultNetworks() ?: emptyFlow() },
                     close = close,
                 ),
             )

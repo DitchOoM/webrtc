@@ -248,12 +248,8 @@ public class IceAgent internal constructor(
         return if (newest.localCandidates.isEmpty()) newest.supply == LocalSupply.Open else newest.localCandidates.any { it.isLeft() }
     }
 
-    /** Whether a restart that has not found its pair yet has no end on one of [interfaces]. One that is still being gathered may get it. */
-    public fun restartLacks(interfaces: List<LocalInterface>): Boolean {
-        val newest = (proposal as? Proposal.Made)?.generation ?: current
-        if (newest.selected != null || newest.localCandidates.isEmpty()) return false
-        return interfaces.any { i -> newest.localCandidates.none { it.localSocket.ip == i.address.ip } }
-    }
+    /** Whether the newest generation still looks for its pair. */
+    public val isSearching: Boolean get() = newest.selected == null
 
     /**
      * The earliest instant the driver must call `handle(TimerFired)` — the min of the pacing tick, every
@@ -295,9 +291,8 @@ public class IceAgent internal constructor(
                 consider(selection.consent.questions.nextAt())
             }
         }
-        if (current.remote is RemotePeer.Signaled &&
-            current.checklist.any { it.state == CheckState.Waiting }
-        ) {
+        ((current.start as? HeadStart.Running)?.until)?.let { consider(it) }
+        if (current.remote is RemotePeer.Signaled && current.hasWaiting()) {
             consider(current.nextPacingAt)
         }
         for (entry in current.checklist) {
@@ -323,6 +318,7 @@ public class IceAgent internal constructor(
             is IceEvent.Sign -> onSign(event.of, now, out)
             is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
             is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, now, out)
+            is IceEvent.Prefer -> onPrefer(event, now)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
             is IceEvent.Restart -> onRestart(event.generation, out)
             IceEvent.RollbackRestart -> onRollbackRestart(out)
@@ -336,6 +332,29 @@ public class IceAgent internal constructor(
             CandidateGeneration.Untagged -> newest
             is CandidateGeneration.Tagged -> listOf(newest, current).firstOrNull { it.localCredentials.ufrag == tag.ufrag }
         }
+
+    private fun onPrefer(
+        event: IceEvent.Prefer,
+        now: Instant,
+    ) {
+        val generation = ours(event.generation) ?: return
+        if (generation.selection != Selection.None) return
+        generation.start = HeadStart.Promised(event.addresses)
+        if (generation === current) beginHeadStart(now)
+    }
+
+    /** It lasts until a check of the preferred addresses has had the time for two repetitions. The pair a restart is to replace carries the data meanwhile. */
+    private fun beginHeadStart(now: Instant) {
+        val promised = current.start as? HeadStart.Promised ?: return
+        current.start = HeadStart.Running(promised.addresses, now + nominationPatience)
+    }
+
+    private fun endHeadStart(now: Instant) {
+        val running = current.start as? HeadStart.Running ?: return
+        if (now < running.until) return
+        current.start = HeadStart.None
+        if (current.checklist.any { it.state == CheckState.Waiting }) armPacing(now)
+    }
 
     private fun onNoLocalEnds(
         tag: CandidateGeneration,
@@ -765,6 +784,7 @@ public class IceAgent internal constructor(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
+        endHeadStart(now)
         val generation = current
         // 0. RFC 7675 §5.1: a revoked generation is terminal. It retransmits nothing, paces nothing,
         // nominates nothing and refreshes nothing — recovery is an ICE restart, which installs a *new*
@@ -1065,6 +1085,7 @@ public class IceAgent internal constructor(
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return
         if (username.substringBefore(':') != generation.localCredentials.ufrag.value) return
         val localCandidate = generation.localCandidates.firstOrNull { it.base == localBase } ?: return
+        if (generation.holdsBack(localCandidate)) return // the peer asks again
 
         generation.verify(source)
 
@@ -1149,6 +1170,7 @@ public class IceAgent internal constructor(
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return true
         if (username.substringBefore(':') != proposed.localCredentials.ufrag.value) return true
         val local = proposed.localCandidates.firstOrNull { it.base == localBase } ?: return true
+        if (proposed.holdsBack(local)) return true
         proposed.verify(source)
         if (proposed.remoteCandidates.none { it.address == source }) {
             forgetOldestLearned(proposed)
@@ -1272,7 +1294,7 @@ public class IceAgent internal constructor(
             }
             send(next, CheckPurpose.Connectivity, now, out)
         }
-        generation.nextPacingAt = if (generation.checklist.any { it.state == CheckState.Waiting }) now + ta else null
+        generation.nextPacingAt = if (generation.hasWaiting()) now + ta else null
     }
 
     /** A check that does not wait for its turn: see [CheckLimit]. */
@@ -1514,12 +1536,30 @@ public class IceAgent internal constructor(
                 ),
             )
         generation.establishmentDeadline = null
+        settleHeadStart(entry)
         // The new generation has converged, so the retained one has no job left: its sockets are the
         // driver's to retire, which it does off this very transition (Restarting → Nominated).
         retained = RetainedGeneration.None
         publishPath(out)
         transition(IceConnectionState.Connected(entry.pair), out)
         maybeComplete(out)
+    }
+
+    /** With a pair on a preferred address the other ends are out of use for good: a peer that nominates several must not take the data back to one of them. */
+    private fun settleHeadStart(chosen: PairEntry) {
+        val generation = current
+        val preferred = generation.start.preferred
+        if (preferred.isEmpty()) return
+        if (!preferred.holds(chosen.pair.local)) {
+            generation.start = HeadStart.None
+            return
+        }
+        generation.start = HeadStart.Won(preferred)
+        for (entry in generation.checklist) {
+            if (!generation.holdsBack(entry.pair.local)) continue
+            clearTransaction(entry, becomes = CheckState.Failed)
+            entry.state = CheckState.Failed
+        }
     }
 
     private fun maybeComplete(out: MutableList<IceOutput>) {
@@ -1637,6 +1677,7 @@ public class IceAgent internal constructor(
         proposal = Proposal.None
         publishState(out)
         publishPath(out)
+        beginHeadStart(now)
         if (adopted.supply == LocalSupply.Ended) endWithoutLocalEnds(now, out)
     }
 
@@ -1775,6 +1816,39 @@ public class IceAgent internal constructor(
             /** The interval the two of us agreed on. */
             val ta: Duration,
         ) : RemotePeer
+    }
+
+    /**
+     * Some local addresses are tried before the others in a generation that is to move the data to them, while the pair it replaces still carries it.
+     * Whoever chooses, we or the peer, chooses among the pairs that answer, and the first of those is often the one there was. So the others ask
+     * nothing and answer nothing until the time is up.
+     */
+    private sealed interface HeadStart {
+        data object None : HeadStart
+
+        /** It begins with the peer's answer. */
+        class Promised(
+            val addresses: Set<IpAddress>,
+        ) : HeadStart
+
+        class Running(
+            val addresses: Set<IpAddress>,
+            val until: Instant,
+        ) : HeadStart
+
+        /** The pair in use stands on one of [addresses]. */
+        class Won(
+            val addresses: Set<IpAddress>,
+        ) : HeadStart
+
+        val preferred: Set<IpAddress>
+            get() =
+                when (this) {
+                    None -> emptySet()
+                    is Promised -> addresses
+                    is Running -> addresses
+                    is Won -> addresses
+                }
     }
 
     /** The turn among all agents that the next check of the list has taken and waits for. */
@@ -1954,6 +2028,17 @@ public class IceAgent internal constructor(
         val checklist: MutableList<PairEntry> = mutableListOf()
         val byTransaction: HashMap<TransactionId, PairEntry> = HashMap()
 
+        var start: HeadStart = HeadStart.None
+
+        /** Whether [local] waits for the others' head start, or has lost by it. */
+        fun holdsBack(local: IceCandidate): Boolean {
+            val preferred = start.preferred
+            return preferred.isNotEmpty() && !preferred.holds(local)
+        }
+
+        /** Whether a pair waits for its check, and may have it now. */
+        fun hasWaiting(): Boolean = checklist.any { it.state == CheckState.Waiting && !holdsBack(it.pair.local) }
+
         val turns = Turns()
 
         /**
@@ -1963,7 +2048,7 @@ public class IceAgent internal constructor(
          */
         fun nextToCheck(): PairEntry? =
             checklist
-                .filter { it.state == CheckState.Waiting }
+                .filter { it.state == CheckState.Waiting && !holdsBack(it.pair.local) }
                 .minWithOrNull(compareBy({ turns.next(it) }, { turns.of(it) })) // the first of equals, and the list is by priority
 
         /** Where the peer is: the addresses a check or an answer of its came from and verified, the latest last. */
@@ -2276,3 +2361,5 @@ public class IceAgent internal constructor(
         val MAX_RETIRED_REMOTE_GENERATIONS = 8
     }
 }
+
+private fun Set<IpAddress>.holds(local: IceCandidate): Boolean = local.localSocket.ip in this

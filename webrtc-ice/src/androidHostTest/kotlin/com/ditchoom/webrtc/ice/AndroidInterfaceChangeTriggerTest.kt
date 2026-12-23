@@ -96,7 +96,7 @@ class AndroidInterfaceChangeTriggerTest {
             assertIs<InterfaceChangeTrigger.Signalled>(trigger)
 
             val signalled = CompletableDeferred<Unit>()
-            val collector = launch { trigger.signals.collect { signalled.complete(Unit) } }
+            val collector = launch { trigger.signals.collect { if (it == NetworkSignal.Moved) signalled.complete(Unit) } }
             // Let the collector subscribe — and let drop(1) swallow each StateFlow's replayed current
             // value, so what we assert below is a genuine change rather than the seed.
             runCurrent()
@@ -153,7 +153,7 @@ class AndroidInterfaceChangeTriggerTest {
             val trigger = platformInterfaceChangeTrigger(POLL_INTERVAL)
             assertIs<InterfaceChangeTrigger.Signalled>(trigger)
             val signals = mutableListOf<NetworkSignal>()
-            val collector = launch { trigger.signals.collect { signals += it } }
+            val collector = launch { trigger.signals.collect { if (it !is NetworkSignal.Default) signals += it } }
             runCurrent()
             fireNetworkAvailable()
             runCurrent()
@@ -164,7 +164,7 @@ class AndroidInterfaceChangeTriggerTest {
             assertEquals(emptyList(), signals, "that the service goes is no reason to ask")
             fireNetworkAvailable()
             runCurrent()
-            assertEquals(listOf(NetworkSignal.Better), signals)
+            assertEquals(listOf<NetworkSignal>(NetworkSignal.Better), signals)
             collector.cancel()
         }
 
@@ -266,7 +266,7 @@ class AndroidInterfaceChangeTriggerTest {
             )
 
             val signalled = CompletableDeferred<Unit>()
-            val collector = launch { trigger.signals.collect { signalled.complete(Unit) } }
+            val collector = launch { trigger.signals.collect { if (it == NetworkSignal.Moved) signalled.complete(Unit) } }
             runCurrent()
 
             fireNetworkAvailable()

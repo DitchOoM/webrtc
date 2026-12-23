@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.ice.CandidateParse
 import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.DefaultNetworks
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.Foundation
 import com.ditchoom.webrtc.ice.GatheredCandidate
@@ -540,7 +541,16 @@ public class NativePeerConnection(
                 val restarts = restartPolicy(wire, generation)
                 wire.helper(::report) { restarts.run() }
                 wire.helper(::report) { for (stranded in listener.stranded) restarts.restartWouldHelp() }
-                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor, restarts) }
+                val moves =
+                    MovePolicy(
+                        now = { wire.onLoop { _, now -> now } },
+                        wanted = { wire.onLoop { _, _ -> wantsMove() } },
+                        ask = restarts::restartWouldHelp,
+                    )
+                wire.helper(::report) { moves.run() }
+                // A restart that was under way may have ended elsewhere.
+                wire.helper(::report) { connectionState.collect { if (it is PeerConnectionState.Connected) moves.look() } }
+                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor, restarts, moves) }
             }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
@@ -562,7 +572,7 @@ public class NativePeerConnection(
             },
         ) {
             val plan = gathering.plan()
-            wire.loop.post(LoopCommand { host, _ -> wire.machine.gathering.gather(plan, round, host) })
+            wire.loop.post(LoopCommand { host, _ -> wire.machine.gather(plan, round, host) })
         }
 
     /** Takes back what applying the description of [announced] began, and nothing else. Without a session the state is the caller's. */
@@ -1432,7 +1442,8 @@ public class NativePeerConnection(
     /**
      * Asks for a restart when there is an address to go on from and what carries data, or is to, stands on none that is left. Any other change
      * only has the pair in use checked once more: a signal from the system is a hint and ends nothing. A network that is better with the same
-     * addresses does the same for a pair that owes an answer, and for a path that is lost.
+     * addresses does the same for a pair that owes an answer, and for a path that is lost. When the system begins to send by another network than the
+     * one the pair stands on, a restart is asked for while the pair still works ([MovePolicy]).
      *
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
      */
@@ -1440,6 +1451,7 @@ public class NativePeerConnection(
         wire: Wire,
         monitor: NetworkMonitor,
         restarts: RestartPolicy,
+        moves: MovePolicy,
     ) {
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
@@ -1447,6 +1459,12 @@ public class NativePeerConnection(
                 (monitor as? NetworkImprovements)?.improvements?.collect {
                     val interfaces = monitor.interfaces()
                     if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) restarts.restartWouldHelp()
+                }
+            }
+            launch {
+                (monitor as? DefaultNetworks)?.defaultNetwork?.collect {
+                    wire.onLoop { _, _ -> defaultIs(it) }
+                    moves.look()
                 }
             }
             monitor.changes.collect { interfaces ->

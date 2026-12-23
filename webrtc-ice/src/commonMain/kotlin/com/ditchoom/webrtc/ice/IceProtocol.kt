@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
@@ -106,6 +107,16 @@ public sealed interface IceEvent {
     @InternalIceApi
     public class LocalEndsFreed(
         public val kept: Set<TransportAddress>,
+    ) : IceEvent
+
+    /**
+     * The generation of ours that [generation] names (untagged: the newest) is there to move the data to one of [addresses], on which it has an
+     * end. They get a head start before its other ends; after it, or without a pair by then, every end counts the same.
+     */
+    @InternalIceApi
+    public class Prefer(
+        public val addresses: Set<IpAddress>,
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
     ) : IceEvent
 
     /**

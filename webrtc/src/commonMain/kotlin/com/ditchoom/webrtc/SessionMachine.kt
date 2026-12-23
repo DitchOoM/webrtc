@@ -16,7 +16,9 @@ import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.EndFragmentation
+import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringRound
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -41,6 +43,7 @@ import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.asNetworkRefusal
 import com.ditchoom.webrtc.ice.carrier
 import com.ditchoom.webrtc.ice.isGatherable
+import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
@@ -53,6 +56,7 @@ import com.ditchoom.webrtc.sctp.datachannel.ChannelArrivals
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sctp.datachannel.SctpRole
+import com.ditchoom.webrtc.stun.IpAddress
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -258,6 +262,8 @@ internal class SessionMachine(
     ): GatheringRound {
         gatherer.restart(host, now, generation)
         patience = Patience.NotAsked // a new attempt has all of it
+        cameSince.clear()
+        restarts++
         addressesTold = 0
         tellings = Tellings.Something
         derive()
@@ -276,6 +282,17 @@ internal class SessionMachine(
     /** What the monitor told last of what a candidate can stand on; nothing without one. */
     private var usable: List<LocalInterface> = emptyList()
 
+    /** Addresses that came after the newest generation was begun, and that no restart has been asked for yet. */
+    private val cameSince = LinkedHashSet<IpAddress>()
+    private var restarts = 0
+
+    /** Whether a restart that looks for its pair does not know of an address that came during it. One that is still being gathered may get it. */
+    private fun restartLacks(): Boolean {
+        if (cameSince.isEmpty() || !hasAssociation || !ice.isSearching || !gatherer.missed(cameSince)) return false
+        cameSince.clear()
+        return true
+    }
+
     /**
      * Whether a restart would help now that the host has [interfaces]: there is one to gather on, and ICE has failed or stands on none of them.
      * A restart that is under way did not know of those that come during it.
@@ -284,15 +301,75 @@ internal class SessionMachine(
         val before = usable.map { it.address.ip }
         usable = interfaces.filter { it.isGatherable }
         ice.setUsable(usable)
-        val came = usable.filter { it.address.ip !in before }
+        for (it in usable) if (it.address.ip !in before) cameSince += it.address.ip
+        cameSince.retainAll { ip -> usable.any { it.address.ip == ip } }
+        val lacks = restartLacks()
+        if (restarts == 0) cameSince.clear()
         return verdict == Verdict.None &&
             usable.isNotEmpty() &&
             (
                 ice.state is IceConnectionState.Failed ||
                     !ice.standsOn(interfaces) ||
-                    (hasAssociation && ice.restartLacks(came))
+                    lacks
             )
     }
+
+    /** What the monitor told last of the default network. */
+    private var default: DefaultNetwork = DefaultNetwork.Untold
+
+    /** The last one there was, and the other one before it. */
+    private var latest: DefaultNetwork = DefaultNetwork.Untold
+    private var former: DefaultNetwork = DefaultNetwork.Untold
+
+    /** Its addresses that a restart has been asked for, since it is the default one. */
+    private var askedFor: Set<IpAddress> = emptySet()
+
+    /** The system sends by [network] now. It says nothing about the pair in use, which goes on; whether to move is for [wantsMove]. */
+    fun defaultIs(network: DefaultNetwork) {
+        default = network
+        if (network !is DefaultNetwork.Is) return
+        val before = latest
+        latest = network
+        if (before is DefaultNetwork.Is && before.id != network.id) {
+            former = before
+            askedFor = emptySet()
+        }
+    }
+
+    /**
+     * The addresses to move to: those of the default network, when the pair in use still stands on the one before it. A phone that is back on its Wi-Fi
+     * keeps mobile for some seconds only, and tells nobody when it ends. A pair on any other network stays where it is.
+     */
+    private fun wayOn(): Set<IpAddress> {
+        val now = default as? DefaultNetwork.Is ?: return emptySet()
+        val before = former as? DefaultNetwork.Is ?: return emptySet()
+        val at =
+            (ice.path.carrier as? DataCarrier.Riding)
+                ?.pair
+                ?.local
+                ?.localSocket
+                ?.ip ?: return emptySet()
+        return if (before.carries(at) && !now.carries(at)) now.gatherable else emptySet()
+    }
+
+    /**
+     * Whether to ask for a restart that moves the data to the default network while the old one still works. Once for each address it has, however
+     * often this is asked, and not while a restart is under way that may take it there.
+     */
+    fun wantsMove(): Boolean {
+        val to = wayOn()
+        if (verdict != Verdict.None || !hasAssociation || to.all { it in askedFor }) return false
+        if ((ice.hasProposal || ice.isSearching) && !gatherer.missed(to)) return false
+        askedFor = askedFor + to
+        return true
+    }
+
+    /** Carries out [plan]. When it moves a pair that still works, the network it moves to comes first. */
+    fun gather(
+        plan: GatherPlan,
+        round: GatheringRound,
+        host: DatagramHost,
+    ) = gatherer.gather(plan, round, host, preferred = if (ice.isStranded) emptySet() else wayOn())
 
     /**
      * The system has a network again or a better one, perhaps with the [interfaces] there were. The pair in use is asked at once if it owes an answer.
@@ -436,6 +513,7 @@ internal class SessionMachine(
         ice.drain(::onIce)
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
+        if (verdict == Verdict.None && restartLacks()) events.onStranded()
         derive()
         val over = endLost(now)
         return sayGoodbye(now).earlier(wake).earlier(refused).earlier(over)

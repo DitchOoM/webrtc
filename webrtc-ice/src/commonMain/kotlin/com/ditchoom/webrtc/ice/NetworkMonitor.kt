@@ -49,6 +49,44 @@ public interface NetworkImprovements {
     public val improvements: Flow<Unit>
 }
 
+/** A [NetworkMonitor] that also hears which network the system sends by, when nobody asks for another. An application's own monitor may not. */
+@InternalIceApi
+public interface DefaultNetworks {
+    /** Emits the default network there is and each change of it or of its addresses, in order. A **hint**, and heard while [NetworkMonitor.changes] are collected. */
+    public val defaultNetwork: Flow<DefaultNetwork>
+}
+
+/** The network the system sends by, as far as it says. */
+@InternalIceApi
+public sealed interface DefaultNetwork {
+    /** Nobody has said anything yet. */
+    @InternalIceApi
+    public data object Untold : DefaultNetwork
+
+    /** There is none, or it leads nowhere for now. */
+    @InternalIceApi
+    public data object None : DefaultNetwork
+
+    /** It is [id], which only says whether two are the same one. It may have no address yet: IPv6 comes later than IPv4 on many a Wi-Fi. */
+    @InternalIceApi
+    public data class Is(
+        public val id: NetworkId,
+        public val addresses: Set<IpAddress>,
+    ) : DefaultNetwork {
+        /** Those a candidate can stand on. */
+        public val gatherable: Set<IpAddress> get() = addresses.filterTo(LinkedHashSet()) { !it.isLoopback && !it.isLinkLocalV6 }
+
+        /**
+         * Whether a socket on [address] stands on it. The system does not name the IPv4 address that a network without IPv4 lends to its applications
+         * (RFC 7335), so any network without one may be behind it.
+         */
+        public fun carries(address: IpAddress): Boolean = address in addresses || (address.isLent && addresses.none { it is IpAddress.V4 })
+    }
+}
+
+/** 192.0.0.0/29 (RFC 7335). */
+private val IpAddress.isLent: Boolean get() = this is IpAddress.V4 && bits shr 3 == 0xC0000000u shr 3
+
 /** Whether a candidate can stand on it: IPv6 link-local addresses mean nothing without their zone, and loopback reaches nobody. */
 @InternalIceApi
 public val LocalInterface.isGatherable: Boolean get() = !address.ip.isLoopback && !address.ip.isLinkLocalV6

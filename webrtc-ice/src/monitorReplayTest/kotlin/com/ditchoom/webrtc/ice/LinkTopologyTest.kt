@@ -190,7 +190,7 @@ class LinkTopologyTest {
             assertEquals(emptyList(), signals, "that it goes is no good news")
             state.value = NetworkState.Routable(cell, InternetAccess.Observed.Confirmed)
             runCurrent()
-            assertEquals(listOf(NetworkSignal.Better), signals)
+            assertEquals(listOf<NetworkSignal>(NetworkSignal.Better), signals)
         }
 
     @Test

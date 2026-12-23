@@ -87,6 +87,16 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   the first message arrives after 0.1 s with such a signal of the system and 0.6 s without, where it took 3 to 5. Half a minute of silence costs
   20 datagrams instead of 6; a call that answers costs what it did.
 - **A path that is lost is tried again when the network is better**, also with the same address (`IceRestartPolicy.OnNetworkChange`).
+- **A phone that is back on its Wi-Fi moves there while mobile still works** (`IceRestartPolicy.OnNetworkChange`, on Android and Apple). When the
+  system begins to send by another network than the one the connection stands on, an ICE restart is asked for at once, and data goes on over the old
+  network until a pair on the new one has answered; the new network's addresses are tried 1.5 seconds before the others. Before, the restart came when
+  the old network had been silent for 6 to 9 seconds. In a simulation of what a phone did, nothing is late any more. A network without an address yet is
+  waited for. A network that comes and goes is followed at once and then after 1, 2, 4 ... 30 seconds. If the application does not carry the restart out,
+  the connection stays where it is, as before.
+- **A restart that found no address it may use is asked for again when one comes**, also when the peer had answered it already. Such a connection was
+  dead for half a minute.
+- **What the peer sent before a restart moved the data still arrives.** The socket it was sent to stays open for three seconds; it was closed at once,
+  and a message that was on its way was late by a repetition.
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
   timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
 - **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No

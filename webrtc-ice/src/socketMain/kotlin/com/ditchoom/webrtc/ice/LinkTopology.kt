@@ -1,10 +1,16 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.network.InternetAccess
+import com.ditchoom.network.LinkAddresses
 import com.ditchoom.network.NetworkState
+import com.ditchoom.network.canRouteOffLink
+import com.ditchoom.webrtc.stun.IpAddress
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlin.jvm.JvmInline
+import com.ditchoom.address.IpAddress as SocketIpAddress
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * What of a [NetworkState] means that the set of local addresses may have changed: the rung and the link, without the verdict on
@@ -60,4 +66,36 @@ internal fun Flow<NetworkState>.improvements(): Flow<Unit> =
             if (it.isBetterThan(before)) emit(Unit)
             before = it
         }
+    }
+
+/** The default network as this monitor tells it. One that does not say which addresses a network has (Linux, the JVM, Node) tells nothing. */
+internal fun SocketNetworkMonitor.defaultNetworks(): Flow<DefaultNetwork> = combine(state, linkAddresses, ::defaultNetworkOf)
+
+internal fun defaultNetworkOf(
+    state: NetworkState,
+    addresses: LinkAddresses,
+): DefaultNetwork =
+    when (addresses) {
+        LinkAddresses.NotReported -> DefaultNetwork.Untold
+        is LinkAddresses.Reported ->
+            when (state) {
+                NetworkState.Unknown -> DefaultNetwork.Untold
+                NetworkState.Offline, is NetworkState.LinkLocal -> DefaultNetwork.None
+                is NetworkState.Routable ->
+                    if (state.canRouteOffLink) {
+                        // The two flows are read one after the other: until both speak of the same network it has no address yet.
+                        DefaultNetwork.Is(
+                            NetworkId(state.id.toString()),
+                            addresses.byLink[state.id].orEmpty().mapTo(LinkedHashSet()) { it.asOurs() },
+                        )
+                    } else {
+                        DefaultNetwork.None
+                    }
+            }
+    }
+
+private fun SocketIpAddress.asOurs(): IpAddress =
+    when (this) {
+        is SocketIpAddress.V4 -> IpAddress.V4(bits.toUInt())
+        is SocketIpAddress.V6 -> IpAddress.V6(hi.toULong(), lo.toULong())
     }

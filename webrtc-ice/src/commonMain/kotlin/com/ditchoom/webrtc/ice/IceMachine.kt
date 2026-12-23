@@ -20,6 +20,7 @@ import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
@@ -189,8 +190,19 @@ public class IceMachine(
     /** See [IceAgent.standsOn]. */
     public fun standsOn(interfaces: List<LocalInterface>): Boolean = agent.standsOn(interfaces)
 
-    /** See [IceAgent.restartLacks]. */
-    public fun restartLacks(interfaces: List<LocalInterface>): Boolean = agent.restartLacks(interfaces)
+    /** See [IceAgent.isSearching]. */
+    public val isSearching: Boolean get() = agent.isSearching
+
+    /** Whether nothing has come over the pair in use although it was asked again and again, and another address is there. */
+    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
+
+    /** See [IceEvent.Prefer]. */
+    public fun prefer(
+        addresses: Set<IpAddress>,
+        generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) {
+        commands.addLast(IceEvent.Prefer(addresses, generation))
+    }
 
     /** Whether anything still comes over a pair. A restart is owed once it is [Gone], and brings another pair. */
     private enum class Way { Open, Gone }
@@ -596,7 +608,7 @@ public class IceMachine(
         private const val STUN_LAST_FIRST_BYTE = 3
 
         /** How long what was sent on the pair before may still arrive; the peer keeps its end as long (RFC 8445 section 8.3.1). */
-        private val IN_FLIGHT = 3.seconds
+        internal val IN_FLIGHT = 3.seconds
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds

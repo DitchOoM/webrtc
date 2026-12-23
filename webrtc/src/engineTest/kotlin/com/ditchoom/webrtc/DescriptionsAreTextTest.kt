@@ -5,6 +5,7 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -84,6 +85,7 @@ class DescriptionsAreTextTest {
             p.bob.answerTo(p.alice)
             p.alice.connectionState.let { TwoPeers.connected(p.alice) }
             assertEquals("after", TwoPeers.echo(channel, "after"))
+            delay(3_001) // the ends before are kept for what is still on its way to them
             assertEquals(listOf(4001), p.endsOf(ALICE))
         }
 

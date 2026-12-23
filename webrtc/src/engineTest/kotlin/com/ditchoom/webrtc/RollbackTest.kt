@@ -54,7 +54,7 @@ class RollbackTest {
             assertEquals("again", TwoPeers.echo(channel, "again"))
             TwoPeers.connected(p.alice)
             TwoPeers.connected(p.bob)
-            delay(1)
+            delay(3_001) // the ends before are kept for what is still on its way to them
             assertEquals(1, p.endsOf(BOB).size)
             assertEquals(1, p.endsOf(ALICE).size)
         }
@@ -84,6 +84,7 @@ class RollbackTest {
             late.complete(Unit)
             TwoPeers.connected(p.alice)
             assertEquals("after", TwoPeers.echo(channel, "after"))
+            delay(3_001) // the ends before are kept for what is still on its way to them
             assertEquals(listOf(4001), p.endsOf(ALICE))
         }
 

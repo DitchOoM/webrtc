@@ -10,8 +10,9 @@ internal actual fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
     InterfaceChangeTrigger.Signalled(
         platformMonitorSignals(
             open = { SocketNetworkMonitor.open() },
-            signals = { monitor -> listOf(monitor.state.map { it.linkTopology() }) },
+            signals = { monitor -> listOf(monitor.state.map { it.linkTopology() }, monitor.linkAddresses) },
             improvements = { monitor -> monitor.state.improvements() },
+            defaults = { monitor -> monitor.defaultNetworks() },
             close = { it.close() },
         ),
     )

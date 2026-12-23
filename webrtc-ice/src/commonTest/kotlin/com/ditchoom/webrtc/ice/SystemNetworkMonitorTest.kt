@@ -151,6 +151,39 @@ class SystemNetworkMonitorTest {
             assertEquals(readsBefore, enumerator.reads)
         }
 
+    /** It is told at once and in order, and no table is read for it. */
+    @Test
+    fun the_default_network_is_told_apart_from_the_addresses() =
+        runTest {
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
+            val enumerator = ScriptedEnumerator(enumerated(WIFI))
+            val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
+            collectChanges(monitor)
+            val told = mutableListOf<DefaultNetwork>()
+            backgroundScope.launch { monitor.defaultNetwork.collect { told += it } }
+            runCurrent()
+            val readsBefore = enumerator.reads
+            val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(checkNotNull(transportAddressOrNull("10.0.0.7", 0)).ip))
+            for (network in listOf(DefaultNetwork.None, wifi, wifi)) {
+                signals.emit(NetworkSignal.Default(network))
+                runCurrent()
+            }
+            assertEquals(listOf(DefaultNetwork.Untold, DefaultNetwork.None, wifi), told)
+            assertEquals(readsBefore, enumerator.reads)
+        }
+
+    /** A phone whose operator has no IPv4 lends 192.0.0.4 to the applications, and names it nowhere (RFC 7335). */
+    @Test
+    fun an_ipv4_address_that_is_lent_stands_on_a_network_without_ipv4() {
+        fun ip(text: String) = checkNotNull(transportAddressOrNull(text, 0)).ip
+        val mobile = DefaultNetwork.Is(NetworkId("mobile"), setOf(ip("2001:db8::1"), ip("fe80::1")))
+        val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(ip("10.0.0.7")))
+        assertTrue(mobile.carries(ip("192.0.0.4")))
+        assertTrue(!mobile.carries(ip("192.0.0.8")))
+        assertTrue(!wifi.carries(ip("192.0.0.4")))
+        assertEquals(setOf(ip("2001:db8::1")), mobile.gatherable)
+    }
+
     @Test
     fun a_failed_probe_neither_emits_nor_reports_an_empty_interface_set() =
         runTest {

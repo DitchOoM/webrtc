@@ -58,12 +58,14 @@ internal class RestartPolicy(
                 }
                 Next.Ask -> {
                     seen = hints.value
+                    val worked = states.first().let { it is PeerConnectionState.Connected || it is PeerConnectionState.Restarting }
                     ask()
                     delay(FLOOR)
                     withTimeoutOrNull(pause * (1 + spread * SPREAD) - FLOOR) {
                         combine(states, hints) { state, hint -> state is PeerConnectionState.Connected || hint != seen }.first { it }
                     }
-                    pause = minOf(pause * 2, LONGEST_PAUSE)
+                    // A move away from a path that works is no attempt that failed: a loss after it is asked about as soon as any.
+                    if (!worked) pause = minOf(pause * 2, LONGEST_PAUSE)
                 }
             }
         }

@@ -157,6 +157,9 @@ public class IceGatherer(
         val asking = HashSet<TransportAddress>()
         var end = EndOfCandidates.NotYet
         var supply = Supply.PlanAwaited
+
+        /** What its plan named, whether an end could be opened there or not. */
+        val tried = HashSet<IpAddress>()
     }
 
     private sealed interface Outgoing {
@@ -182,6 +185,17 @@ public class IceGatherer(
     private var current = Generation(GatheringRound(0), ice.localCredentials.ufrag)
     private var proposed: Proposed = Proposed.None
     private var outgoing: Outgoing = Outgoing.None
+
+    private class Draining(
+        val generation: Generation,
+        val until: Nanos,
+    )
+
+    /**
+     * Generations the data has left. The peer goes over to the new pair at another moment than we do, so what it sent before is still on its way to
+     * their ends.
+     */
+    private val draining = ArrayList<Draining>()
 
     /** Generations nothing rides any more, until their ends are closed between two turns. */
     private val leaving = ArrayList<Generation>()
@@ -213,8 +227,8 @@ public class IceGatherer(
 
     private fun generations(): List<Generation> =
         when (val o = outgoing) {
-            Outgoing.None -> gathering() + leaving
-            is Outgoing.Kept -> gathering() + leaving + o.generation
+            Outgoing.None -> gathering() + leaving + draining.map { it.generation }
+            is Outgoing.Kept -> gathering() + leaving + draining.map { it.generation } + o.generation
         }
 
     // ------------------------------------------------------------------------------------------------ between turns
@@ -247,14 +261,25 @@ public class IceGatherer(
         ice.noLocalEnds(g.tag)
     }
 
-    /** Opens what [plan] names, unless the generation it was made for ([asked]) is gone. */
+    /** Whether the plan of the newest generation is carried out and did not name one of [addresses], which came too late for it. */
+    public fun missed(addresses: Set<IpAddress>): Boolean {
+        val newest = gathering().last()
+        return newest.supply != Supply.PlanAwaited && addresses.any { it !in newest.tried }
+    }
+
+    /**
+     * Opens what [plan] names, unless the generation it was made for ([asked]) is gone. Ends on [preferred] addresses come first, and get a head start
+     * where there is one ([IceEvent.Prefer]).
+     */
     public fun gather(
         plan: GatherPlan,
         asked: GatheringRound,
         host: DatagramHost,
+        preferred: Set<IpAddress> = emptySet(),
     ) {
         val generation = awaiting(asked) ?: return
-        for (address in plan.hosts) {
+        for (address in plan.hosts.sortedBy { it.ip !in preferred }) {
+            generation.tried += address.ip
             when (plan.offer) {
                 CandidateOffer.RelayedOnly -> openRelays(generation, address, plan, host)
                 CandidateOffer.All -> {
@@ -273,6 +298,11 @@ public class IceGatherer(
             }
         }
         generation.supply = Supply.PlanCarriedOut
+        if (generation.hosts.any { it.ip in preferred } ||
+            generation.relays.any { it.local.ip in preferred }
+        ) {
+            ice.prefer(preferred, generation.tag)
+        }
         relink()
     }
 
@@ -528,9 +558,10 @@ public class IceGatherer(
             for (relay in kept.generation.relays) onRelay(relay, kept.generation)
             if (!kept.generation.carriesData()) {
                 outgoing = Outgoing.None
-                discardLater(kept.generation)
+                draining += Draining(kept.generation, now.after(IceMachine.IN_FLIGHT))
             }
         }
+        val drained = drain(now)
         if (freeing == Freeing.NotNow && unused().any()) {
             freeing = Freeing.Begun
             sink.later { host, at ->
@@ -538,7 +569,15 @@ public class IceGatherer(
                 freeUnused(host, at)
             }
         }
-        return settleReturning(now)
+        return settleReturning(now).earlier(drained)
+    }
+
+    private fun drain(now: Nanos): DatagramWake {
+        if (draining.isEmpty()) return DatagramWake.Idle
+        val done = draining.filter { now.raw >= it.until.raw }
+        draining.removeAll(done)
+        for (d in done) discardLater(d.generation)
+        return draining.fold(DatagramWake.Idle as DatagramWake) { wake, d -> wake.earlier(DatagramWake.at(d.until)) }
     }
 
     private enum class Freeing { NotNow, Begun }

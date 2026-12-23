@@ -533,7 +533,9 @@ internal class RetransmissionQueue(
         for (data in outstanding.values) {
             if (data.flags.beginning) message.clear()
             message += data
-            if (data.txState == TxState.Abandoned || message.first().txState == TxState.Abandoned) {
+            if (message.first().txState == TxState.Abandoned) {
+                if (data.txState != TxState.Abandoned) abandon(data)
+            } else if (data.txState == TxState.Abandoned) {
                 for (part in message) if (part.txState != TxState.Abandoned) abandon(part)
             }
         }

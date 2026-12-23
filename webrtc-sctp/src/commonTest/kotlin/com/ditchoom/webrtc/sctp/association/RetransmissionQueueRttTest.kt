@@ -7,6 +7,8 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.DataChunkFlags
+import com.ditchoom.webrtc.sctp.ForwardTsnStream
+import com.ditchoom.webrtc.sctp.SctpChunk
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.StreamSequenceNumber
 import com.ditchoom.webrtc.sctp.Tsn
@@ -119,11 +121,11 @@ class RetransmissionQueueRttTest {
 
         // Transmitted late — after the lifetime budget already expired while it sat queued.
         queue.onSent(data, t0 + queueDelay, epoch)
-        val abandoned = queue.abandonExpired(now = t0 + queueDelay)
+        queue.abandonExpired(now = t0 + queueDelay)
 
         assertEquals(
-            listOf(StreamId(0) to StreamSequenceNumber(0u)),
-            abandoned,
+            SctpChunk.ForwardTsn(Tsn(1u), listOf(ForwardTsnStream(StreamId(0), StreamSequenceNumber(0u)))),
+            queue.forwardTsn(),
             "a message that spent its whole lifetime queued is abandoned",
         )
     }

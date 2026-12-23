@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.Tsn
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -176,4 +177,15 @@ internal data class AssociationDeadlines(
 
     /** Cancel every timer. Total by construction — see the class KDoc. */
     fun cancelAll(): AssociationDeadlines = AssociationDeadlines()
+}
+
+/** What an association owes its peer, see [SctpAssociation.delivery]. */
+internal sealed interface Delivery {
+    data object NothingOwed : Delivery
+
+    /** The peer has everything up to [acknowledged]; what comes after goes on at [next] at the latest. */
+    data class Owed(
+        val acknowledged: Tsn,
+        val next: Deadline,
+    ) : Delivery
 }

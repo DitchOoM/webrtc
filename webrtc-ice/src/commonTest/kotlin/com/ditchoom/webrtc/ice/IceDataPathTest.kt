@@ -30,8 +30,8 @@ class IceDataPathTest {
         // generation, so the SAME socket comes back with a different RFC 8445 §5.1.2.2 local preference.
         val socket = v4(ALICE_IP, ALICE_PORT)
         val policy = CandidatePreferencePolicy.Default
-        val first = IceCandidate.host(socket, localPreference = policy.localPreference(socket.ip, interfaceIndex = 0))
-        val second = IceCandidate.host(socket, localPreference = policy.localPreference(socket.ip, interfaceIndex = 1))
+        val first = IceCandidate.host(socket, localPreference = policy.localPreference(socket.ip, interfaceIndex = 0, GatheringRound(0)))
+        val second = IceCandidate.host(socket, localPreference = policy.localPreference(socket.ip, interfaceIndex = 1, GatheringRound(0)))
         assertNotEquals(first.priority, second.priority, "the ordinal really did change the §5.1.2.1 priority")
 
         val before = DataCarrier.Riding(CandidatePair(first, remote()))

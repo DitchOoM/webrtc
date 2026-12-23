@@ -36,6 +36,9 @@ public value class GatheringRound internal constructor(
     private val ordinal: Int,
 ) {
     internal fun next(): GatheringRound = GatheringRound(ordinal + 1)
+
+    /** Its number, or [last] when it is a later one. */
+    internal fun upTo(last: Int): Int = ordinal.coerceAtMost(last)
 }
 
 /** What a gatherer tells its session, on the loop. */
@@ -160,6 +163,14 @@ public class IceGatherer(
 
         /** What its plan named, whether an end could be opened there or not. */
         val tried = HashSet<IpAddress>()
+        private val seenOfFamily = HashMap<UByte, Int>()
+
+        /** Candidates of one family on several ends get distinct preferences (RFC 8445 section 5.1.2.2). */
+        fun nextPreference(ip: IpAddress): Int {
+            val index = seenOfFamily.getOrElse(ip.family) { 0 }
+            seenOfFamily[ip.family] = index + 1
+            return CandidatePreferencePolicy.Default.localPreference(ip, index, round)
+        }
     }
 
     private sealed interface Outgoing {
@@ -196,7 +207,6 @@ public class IceGatherer(
 
     /** The one server each relay's own end speaks to. */
     private val relayServers = HashMap<PeerKey, PeerKey>()
-    private val interfacesSeen = HashMap<UByte, Int>()
 
     /** What a plan asked for now is for: the newest generation. */
     public val round: GatheringRound get() = gathering().last().round
@@ -277,7 +287,7 @@ public class IceGatherer(
                 CandidateOffer.All -> {
                     val local = openEnd(address, host) ?: continue
                     generation.hosts += local
-                    val preference = nextPreference(local.ip)
+                    val preference = generation.nextPreference(local.ip)
                     preferences[local.toPeerKey()] = preference
                     give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
                     val stun = plan.stunServers.firstOrNull { it.ip.family == local.ip.family }
@@ -665,7 +675,7 @@ public class IceGatherer(
         val stage = relay.stage
         if (stage == RelayStage.Asked && state is TurnState.Allocated) {
             relay.stage = RelayStage.Given(state.relayed)
-            if (generation in gathering()) give(generation, relayed(state.relayed, relay), relay.offer)
+            if (generation in gathering()) give(generation, relayed(state.relayed, relay, generation), relay.offer)
         } else if (state is TurnState.Failed && (stage == RelayStage.Asked || stage is RelayStage.Given)) {
             relay.stage = RelayStage.Gone
             sink.onNotice(IceGatheringNotice.RelayUnavailable(relay.local, relay.server, state.why))
@@ -700,21 +710,15 @@ public class IceGatherer(
     private fun relayed(
         address: TransportAddress,
         relay: Relay,
+        generation: Generation,
     ) = IceCandidate.Relayed(
         address = address,
         component = ComponentId.Rtp,
         transport = IceTransport.Udp,
         foundation = Foundation.of(CandidateType.Relayed, address.ip(), relay.server.ip(), IceTransport.Udp),
-        priority = IceCandidate.computePriority(CandidateType.Relayed, ComponentId.Rtp, nextPreference(address.ip)),
+        priority = IceCandidate.computePriority(CandidateType.Relayed, ComponentId.Rtp, generation.nextPreference(address.ip)),
         relatedAddress = relay.local,
     )
-
-    /** Candidates of one family on several ends get distinct preferences (RFC 8445 section 5.1.2.2). */
-    private fun nextPreference(ip: IpAddress): Int {
-        val index = interfacesSeen.getOrElse(ip.family) { 0 }
-        interfacesSeen[ip.family] = index + 1
-        return CandidatePreferencePolicy.Default.localPreference(ip, index)
-    }
 
     private companion object {
         val NOTHING_UNUSED = Unused(emptyList(), emptyList(), emptySet())

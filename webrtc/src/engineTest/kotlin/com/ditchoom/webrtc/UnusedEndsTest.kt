@@ -110,9 +110,9 @@ class UnusedEndsTest {
             testScheduler.runCurrent()
             assertTrue(p.net.endsOf(1).size >= 6, "gathered anew: ${p.net.endsOf(1)}")
             p.alice.connectionState.first { it is PeerConnectionState.Connected && p.alice.localEnd() != first }
+            assertEquals("after", TwoPeers.echo(chat, "after"))
             testScheduler.advanceTimeBy(20.seconds)
             assertEquals(2, p.net.openEnds.size)
-            assertEquals("after", TwoPeers.echo(chat, "after"))
         }
 
     /**

@@ -21,6 +21,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -364,6 +365,51 @@ class SilentPairTest : IceWorlds() {
                 check(s.now - start < 10_000) { "never" }
             }
             assertTrue(s.now - start in 4_000..4_010, "after ${s.now - start} ms, a sign every $signsEvery")
+        }
+    }
+
+    /** Silent, back by itself, and silent again: the second silence is told as the first was. A restart may be owed all the time and nobody carries it out. */
+    @Test
+    fun aSecondSilenceIsToldLikeTheFirst() {
+        val s = Scene().justAnswered().dark()
+        s.alice.machine.setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        for (times in 1..3) {
+            s.alice.machine.hintNetworkChanged()
+            s.runFor(4_010)
+            assertEquals(times, s.alice.stranded())
+            assertTrue(s.alice.machine.isStranded)
+            s.aliceArrives = true
+            s.bobArrives = true
+            s.runFor(3_000)
+            assertFalse(s.alice.machine.isStranded, "it answers again")
+            s.dark()
+        }
+    }
+
+    /** The data's own timer has run out. On a pair that answers that is one question, however often it comes before the answer. */
+    @Test
+    fun unansweredDataAsksOnce() {
+        val s = Scene().justAnswered()
+        val from = s.sent.size
+        repeat(5) { s.alice.machine.dataUnanswered() }
+        s.runFor(3_000)
+        assertEquals(1, s.sent.size - from)
+        assertEquals(0, s.alice.stranded())
+    }
+
+    /** And in a silence it changes nothing, as whoever asks already needs no reason. */
+    @Test
+    fun unansweredDataInASilenceChangesNothing() {
+        val calm = Scene().justAnswered().dark().run { others(24_000) { asksAndRuns(0) } }
+        val timers = Scene().justAnswered().dark().run { others(24_000) { asksAndRuns(8) } }
+        assertEquals(calm, timers)
+    }
+
+    private fun Scene.asksAndRuns(timeouts: Int) {
+        alice.machine.hintNetworkChanged()
+        repeat(24) {
+            runFor(1_000)
+            if (it < timeouts) alice.machine.dataUnanswered()
         }
     }
 

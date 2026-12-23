@@ -7,7 +7,7 @@ import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** What speaks for the pair in use, or asks for it. None of it proves anything: it only has the pair asked at once ([IceEvent.Sign]). */
+/** What speaks for the pair in use or against it, or asks for it. None of it proves anything: it only has the pair asked at once ([IceEvent.Sign]). */
 @InternalIceApi
 public enum class PathSign {
     /** The addresses of this host are others now. Whether that is good or bad for the pair is not known, so it is asked in any case. */
@@ -24,6 +24,9 @@ public enum class PathSign {
 
     /** The application has something to send. */
     AppSends,
+
+    /** What was sent to the peer has not been acknowledged in time. It speaks against the pair, unlike the others, and asks once. */
+    DataUnanswered,
 }
 
 /** Ordinary checks of a pair are [space] apart, whatever they are for (RFC 8445 section 14.3 has 500 ms as the least). It stays with the pair. */
@@ -55,8 +58,7 @@ internal class CheckBudget(
  */
 internal class Questions(
     private val budget: CheckBudget,
-    /** From 0 to 1, another one each time. */
-    private val draw: () -> Double,
+    private val jitter: Jitter,
 ) {
     private sealed interface Plan {
         /** Nothing is owed. */
@@ -168,8 +170,8 @@ internal class Questions(
         val before = plan
         if (wasMissed(now)) run.clear()
         val pauses = if (before is Plan.Ask && !wasMissed(now)) before.pauses else 0
-        val jitter = if (pauses > LONGEST) LEAST_JITTER + draw() * JITTER else 1.0
-        plan = Plan.Ask(now + pause(pauses) * jitter, minOf(pauses + 1, LONGEST + 1))
+        val stretch = if (pauses > LONGEST) LEAST_JITTER + jitter.next() * JITTER else 1.0
+        plan = Plan.Ask(now + pause(pauses) * stretch, minOf(pauses + 1, LONGEST + 1))
         if (run.size == MOST_IN_RUN) run.removeFirst()
         run.addLast(now)
     }

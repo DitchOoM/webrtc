@@ -186,16 +186,8 @@ public class IceGatherer(
     private var proposed: Proposed = Proposed.None
     private var outgoing: Outgoing = Outgoing.None
 
-    private class Draining(
-        val generation: Generation,
-        val until: Nanos,
-    )
-
-    /**
-     * Generations the data has left. The peer goes over to the new pair at another moment than we do, so what it sent before is still on its way to
-     * their ends.
-     */
-    private val draining = ArrayList<Draining>()
+    /** Generations the data has left, whose ends stay open while the peer may send to them ([IceMachine.mayBeSentTo]). */
+    private val draining = ArrayList<Generation>()
 
     /** Generations nothing rides any more, until their ends are closed between two turns. */
     private val leaving = ArrayList<Generation>()
@@ -227,8 +219,8 @@ public class IceGatherer(
 
     private fun generations(): List<Generation> =
         when (val o = outgoing) {
-            Outgoing.None -> gathering() + leaving + draining.map { it.generation }
-            is Outgoing.Kept -> gathering() + leaving + draining.map { it.generation } + o.generation
+            Outgoing.None -> gathering() + leaving + draining
+            is Outgoing.Kept -> gathering() + leaving + draining + o.generation
         }
 
     // ------------------------------------------------------------------------------------------------ between turns
@@ -396,7 +388,7 @@ public class IceGatherer(
         // At most one of them carries data; the other never nominated, or has been replaced since.
         val carrying = before.firstOrNull { it.carriesData() }
         outgoing = if (carrying == null) Outgoing.None else Outgoing.Kept(carrying)
-        for (gone in before) if (gone !== carrying) discardLater(gone)
+        for (gone in before) if (gone !== carrying) draining += gone
     }
 
     private fun Generation.carriesData(): Boolean =
@@ -558,10 +550,10 @@ public class IceGatherer(
             for (relay in kept.generation.relays) onRelay(relay, kept.generation)
             if (!kept.generation.carriesData()) {
                 outgoing = Outgoing.None
-                draining += Draining(kept.generation, now.after(IceMachine.IN_FLIGHT))
+                draining += kept.generation
             }
         }
-        val drained = drain(now)
+        drain()
         if (freeing == Freeing.NotNow && unused().any()) {
             freeing = Freeing.Begun
             sink.later { host, at ->
@@ -569,15 +561,19 @@ public class IceGatherer(
                 freeUnused(host, at)
             }
         }
-        return settleReturning(now).earlier(drained)
+        return settleReturning(now)
     }
 
-    private fun drain(now: Nanos): DatagramWake {
-        if (draining.isEmpty()) return DatagramWake.Idle
-        val done = draining.filter { now.raw >= it.until.raw }
+    private fun Generation.mayBeSentTo(): Boolean =
+        hosts.any(ice::mayBeSentTo) ||
+            relays.any { relay -> (relay.stage as? RelayStage.Given)?.let { ice.mayBeSentTo(it.relayed) } == true }
+
+    /** The agent's own deadline brings the flush in which an end is needed no more. */
+    private fun drain() {
+        if (draining.isEmpty()) return
+        val done = draining.filter { !it.mayBeSentTo() }
         draining.removeAll(done)
-        for (d in done) discardLater(d.generation)
-        return draining.fold(DatagramWake.Idle as DatagramWake) { wake, d -> wake.earlier(DatagramWake.at(d.until)) }
+        for (generation in done) discardLater(generation)
     }
 
     private enum class Freeing { NotNow, Begun }

@@ -107,13 +107,7 @@ public class IceMachine(
     public var arrivedFrom: PeerKey = PeerKey.Unknown
         private set
 
-    /** Whether that datagram came over the pair carrying data now (or the one it replaced), not over another pair. */
-    public var arrivedOnSelectedPair: Boolean = false
-        private set
-
     private var selected: Selected = Selected.None
-    private var previous: Selected = Selected.None
-    private var previousUntil = Nanos(0)
 
     /** [generation] is the one of ours that gathered it; untagged means the newest. */
     public fun addLocalCandidate(
@@ -198,8 +192,14 @@ public class IceMachine(
     /** See [IceAgent.isOnItsWay]. */
     public val isOnItsWay: Boolean get() = agent.isOnItsWay
 
+    /** See [IceAgent.mayBeSentTo]. */
+    internal fun mayBeSentTo(end: TransportAddress): Boolean = agent.mayBeSentTo(end)
+
     /** Whether nothing has come over the pair in use although it was asked again and again, and another address is there. */
-    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way is Way.Gone
+    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.let { toldOf(it) is Told.OfAnotherAddress } == true
+
+    /** Whether the pair in use owes an answer that is overdue. */
+    public val isSilent: Boolean get() = agent.isSilent
 
     /** See [IceEvent.Prefer]. */
     public fun prefer(
@@ -209,24 +209,31 @@ public class IceMachine(
         commands.addLast(IceEvent.Prefer(addresses, generation))
     }
 
-    /** Whether anything still comes over a pair. A restart is owed once it is [Gone], and brings another pair. */
-    private sealed interface Way {
-        data object Open : Way
+    /** Whom the silence of a pair was told. Only [toldOf] reads it from the pair, so that it is over with the silence. */
+    private sealed interface Told {
+        data object Nobody : Told
 
-        /** Nothing comes. Whoever can read the addresses is asked again, not before [askAt]. */
-        sealed interface Silent : Way {
-            val askAt: Nanos
+        /** Whoever can read the addresses is asked again, not before [askAt]. */
+        sealed interface At : Told {
+            val at: Nanos
+            val askAt: Nanos get() = Nanos(at.raw + LOOK_AGAIN.inWholeNanoseconds)
         }
 
-        /** No other address is known. */
-        class NoOther(
-            override val askAt: Nanos,
-        ) : Silent
+        /** No other address was known. */
+        class OfNoOther(
+            override val at: Nanos,
+        ) : At
 
-        /** There is another one, and a restart was asked for. */
-        class Gone(
-            override val askAt: Nanos,
-        ) : Silent
+        /** There was another one, and a restart was asked for. */
+        class OfAnotherAddress(
+            override val at: Nanos,
+        ) : At
+    }
+
+    /** What was told of the silence [pair] is in now: nothing when it answers, or when something has come over it since. */
+    private fun toldOf(pair: Selected.Pair): Told {
+        val told = pair.told
+        return if (told is Told.At && agent.isSilent && told.at.raw > pair.heardAt.raw) told else Told.Nobody
     }
 
     private var usable: List<LocalInterface> = emptyList()
@@ -250,6 +257,11 @@ public class IceMachine(
     /** The system has a network again, or a better one. It has the pair in use checked at once if that owes an answer. */
     public fun hintNetworkBetter() {
         signs += PathSign.NetworkBetter
+    }
+
+    /** What [upper] sent was not acknowledged in time: the pair in use is asked at once, unless it is being asked already. */
+    public fun dataUnanswered() {
+        signs += PathSign.DataUnanswered
     }
 
     /** The application gives [upper] something to send. It has the pair in use checked at once if an answer is overdue. */
@@ -299,10 +311,6 @@ public class IceMachine(
                 is DataCarrier.Riding -> Selected.Pair(carrier.path.fromBase.toPeerKey(), carrier.path.to.toPeerKey(), now)
             }
         if (next == selected) return
-        if (selected is Selected.Pair) {
-            previous = selected
-            previousUntil = Nanos(now.raw + IN_FLIGHT.inWholeNanoseconds)
-        }
         selected = next
         outlet.moved()
     }
@@ -319,7 +327,10 @@ public class IceMachine(
         if (pair != null && pair.carries(d.on, from)) {
             pair.heardAt = now
             // A check says who sent it, and the agent looks at that itself.
-            if (first > STUN_LAST_FIRST_BYTE && agent.isSilent) signs += PathSign.PeerHeard
+            if (first > STUN_LAST_FIRST_BYTE) {
+                if (agent.isSilent) signs += PathSign.PeerHeard
+                if (agent.awaitsPeer) agent.onPeerFollowed(now.toInstant())
+            }
         }
         if (first <= STUN_LAST_FIRST_BYTE) {
             applyCommands(now) // an end of ours that was opened in this turn may have its first check already
@@ -328,7 +339,7 @@ public class IceMachine(
                 now,
             )
             deliverVouched(now)
-        } else if (isPeers(from, now)) {
+        } else if (isPeers(from)) {
             pass(d, now)
         } else {
             wait(d, now)
@@ -339,11 +350,7 @@ public class IceMachine(
      * Whether the peer is at [from] ([IceAgent.isPeerAddress]). Asked for every datagram, so the pair in use, which checks have verified, is
      * compared first, and that costs nothing.
      */
-    private fun isPeers(
-        from: PeerKey,
-        now: Nanos,
-    ): Boolean =
-        selected.isTo(from) || (previous.isTo(from) && now.raw < previousUntil.raw) || agent.isPeerAddress(from.toTransportAddress())
+    private fun isPeers(from: PeerKey): Boolean = selected.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
 
     private class Waiting(
         val datagram: Arrived,
@@ -393,7 +400,7 @@ public class IceMachine(
         forgetOld(now)
         repeat(unvouched.size) {
             val w = unvouched.removeFirst()
-            if (isPeers(w.datagram.from, now)) {
+            if (isPeers(w.datagram.from)) {
                 try {
                     pass(w.datagram, now)
                 } finally {
@@ -413,10 +420,9 @@ public class IceMachine(
         now: Nanos,
     ) {
         // Also before this side's own nomination completes: the layer above is told which local end and which remote address this
-        // one came from ([arrivedOn], [arrivedFrom]) and whether that is the pair carrying data ([arrivedOnSelectedPair]).
+        // one came from ([arrivedOn], [arrivedFrom]).
         arrivedOn = d.on
         arrivedFrom = d.from
-        arrivedOnSelectedPair = selected.carries(d.on, d.from) || previous.carries(d.on, d.from)
         up.relay(d, upperPeer, upperLocal, d.payload)
         upper.onDatagram(up, now)
         arrivedOn = PeerKey.Unknown
@@ -428,7 +434,7 @@ public class IceMachine(
         on: PeerKey,
         now: Nanos,
     ) {
-        if (isPeers(from, now)) upper.onCut(upperPeer, upperLocal, now)
+        if (isPeers(from)) upper.onCut(upperPeer, upperLocal, now)
     }
 
     override fun onPeerRefused(
@@ -452,33 +458,25 @@ public class IceMachine(
 
     /**
      * Tells when the pair in use has become silent, and answers when to look again. As long as it is silent the addresses are to be read again: the one
-     * a restart was asked for may be gone before that has found a pair. The questions the pair is asked wake the machine often enough for it.
+     * a restart was asked for may be gone before that has found a pair. The questions the pair is asked wake the machine often enough for it, but a
+     * restart that looks for its pair is not to wait for them.
      */
-    private fun watchWay(now: Nanos): DatagramWake {
+    private fun watchSilence(now: Nanos): DatagramWake {
         val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
-        val gone = pair.way
-        if (gone is Way.Gone && agent.isSearching) {
-            // The pair is asked nothing more, and the restart that is to replace it may stand on an address that has gone as well.
-            if (now.raw < gone.askAt.raw) return DatagramWake.at(gone.askAt)
-            val next = Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds)
-            pair.way = Way.Gone(next)
-            onSilent()
-            return DatagramWake.at(next)
-        }
         if (!agent.isSilent) return DatagramWake.Idle
         // The agent's own deadlines wake the machine while there is more to ask.
         val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
         if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
-        val way = pair.way
-        val next = Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds)
-        if (way !is Way.Gone && usable.any { !agent.standsOn(listOf(it)) }) {
-            pair.way = Way.Gone(next)
+        val told = toldOf(pair)
+        if (told !is Told.OfAnotherAddress && usable.any { !agent.standsOn(listOf(it)) }) {
+            pair.told = Told.OfAnotherAddress(now)
             onStranded()
-        } else if (way !is Way.Silent || now.raw >= way.askAt.raw) {
-            pair.way = if (way is Way.Gone) Way.Gone(next) else Way.NoOther(next)
+        } else if (told !is Told.At || now.raw >= told.askAt.raw) {
+            pair.told = if (told is Told.OfAnotherAddress) Told.OfAnotherAddress(now) else Told.OfNoOther(now)
             onSilent()
         }
-        return DatagramWake.Idle
+        val again = (pair.told as? Told.At)?.askAt
+        return if (again == null || !agent.isSearching) DatagramWake.Idle else DatagramWake.at(again)
     }
 
     override fun onLinkLost(
@@ -502,7 +500,7 @@ public class IceMachine(
         applySigns(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant), now)
-        val wayAt = watchWay(now)
+        val lookAt = watchSilence(now)
         forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
@@ -522,7 +520,7 @@ public class IceMachine(
             }
         }
         agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
-        wake = wake.earlier(wayAt)
+        wake = wake.earlier(lookAt)
         if ((selected as? Selected.Pair)?.sends == Sends.Tried) wake = wake.earlier(DatagramWake.at(now))
         unvouched.firstOrNull()?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.since.raw + WAIT.inWholeNanoseconds))) }
         return wake
@@ -566,7 +564,8 @@ public class IceMachine(
                 heardAt = now
             }
 
-            var way: Way = Way.Open
+            /** See [toldOf]. */
+            var told: Told = Told.Nobody
 
             var sends: Sends = Sends.Taken
 
@@ -646,9 +645,6 @@ public class IceMachine(
     internal companion object {
         /** RFC 7983 section 7: a first byte of 0 to 3 is STUN. */
         private const val STUN_LAST_FIRST_BYTE = 3
-
-        /** How long what was sent on the pair before may still arrive; the peer keeps its end as long (RFC 8445 section 8.3.1). */
-        internal val IN_FLIGHT = 3.seconds
 
         /** The least time between two readings of the addresses while nothing comes: a phone whose Wi-Fi has died may name another network seconds later, or never. */
         private val LOOK_AGAIN = 1.seconds

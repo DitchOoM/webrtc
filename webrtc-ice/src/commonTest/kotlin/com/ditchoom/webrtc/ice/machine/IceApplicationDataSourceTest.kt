@@ -256,8 +256,13 @@ class IceApplicationDataSourceTest {
         assertTrue(w.run { (w.bob.ice.path as? IcePath.Nominated)?.pair?.local?.base == b2 })
         w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 9)), w.net.now)
         assertEquals(listOf(listOf<Byte>(0x16, 9)), w.bob.got)
+        w.alice.upper.send(byteArrayOf(0x16, 10))
         w.runFor(20_000)
-        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 10)), w.net.now)
-        assertEquals(1, w.bob.got.size, "long after, the old address is nobody's")
+        w.bob.ice.onDatagram(arrived(a1.toPeerKey(), b1.toPeerKey(), payload(0x16, 11)), w.net.now)
+        assertEquals(
+            listOf<Byte>(9, 10),
+            w.bob.got.map { it[1] },
+            "long after the data came over the new pair, the old address is nobody's",
+        )
     }
 }

@@ -9,6 +9,7 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndFragmentation
@@ -49,6 +50,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -122,6 +124,8 @@ class IceGathererTest {
             plan: GatherPlan,
             preferred: Set<IpAddress> = emptySet(),
         ) = loop.post(LoopCommand { host, _ -> gatherer.gather(plan, gatherer.round, host, preferred) })
+
+        fun sends(number: Int) = loop.post(LoopCommand { _, _ -> upper.send(byteArrayOf(0x16, number.toByte())) })
 
         fun restart() = loop.post(LoopCommand { host, now -> gatherer.restart(host, now) })
     }
@@ -320,7 +324,9 @@ class IceGathererTest {
             assertTrue(a.gatherer.holds(v4(1, 4000)))
 
             signal(a, b)
-            delay(5_000)
+            delay(1_000)
+            b.sends(1)
+            delay(4_000)
             assertEquals(v4(1, 4001), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
             assertEquals(setOf(v4(1, 4001)), network.openEnds.filter { it.ip == v4(1, 0).ip }.toSet())
             assertEquals(0, server.live, "the outgoing generation's relay went back to its server")
@@ -437,7 +443,10 @@ class IceGathererTest {
             }
         }
 
-    /** The two sides go over to the new pair at different moments, and what one sent before is on its way for a while. */
+    /**
+     * The two sides go over to the new pair at different moments. Three seconds after the first data over the new one the old ends are closed: what was on
+     * its way has arrived.
+     */
     @Test
     fun theEndTheDataHasLeftStaysOpenForWhatIsOnItsWay() =
         runTest {
@@ -446,9 +455,127 @@ class IceGathererTest {
             moves(a, b)
             delay(1_000)
             assertIs<IcePath.Nominated>(a.ice.path)
+            a.sends(1)
+            b.sends(1)
+            delay(2_990)
             assertTrue(v4(1, 4000) in network.openEnds && v4(2, 5000) in network.openEnds)
-            delay(3_000)
+            a.sends(2) // more data does not make it longer
+            b.sends(2)
+            delay(20)
             assertTrue(v4(1, 4000) !in network.openEnds && v4(2, 5000) !in network.openEnds)
+        }
+
+    /** A nomination may be lost again and again. Until it arrives the peer sends to the old end, and has it asked for its consent. */
+    @Test
+    fun theOldEndHearsAPeerThatGoesOverFourSecondsLater() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            // The peer nominates and gets no answer.
+            val old = v4(1, 4000).toPeerKey()
+            network.net.dropRule =
+                VirtualDatagramNet.DropRule { from, to, _ ->
+                    a.ice.path is IcePath.Nominated && to.ipv4 == v4(2, 0).toPeerKey().ipv4 && from != old
+                }
+            repeat(40) {
+                delay(100)
+                b.sends(it)
+            }
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertEquals(
+                old,
+                assertIs<IcePath.Restarting>(b.ice.path)
+                    .previous.remote.address
+                    .toPeerKey(),
+            )
+            network.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
+            delay(20_000)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            assertEquals((0 until 40).toList(), a.upper.received.map { it.bytes[1].toInt() })
+        }
+
+    /** The peer sends no data, so nothing says that it has gone over. Its last word on the old pair was good for thirty seconds, and so is the end. */
+    @Test
+    fun withoutDataTheOldEndGoesWithTheConsentOfItsPair() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            delay(22_000)
+            assertTrue(v4(1, 4000) in network.openEnds && v4(2, 5000) in network.openEnds)
+            delay(8_000)
+            assertTrue(v4(1, 4000) !in network.openEnds && v4(2, 5000) !in network.openEnds)
+        }
+
+    /**
+     * The restart is answered and none of its pairs works. The old one does, so it goes on past the time of a consent; and when it dies it has thirty
+     * seconds from its last answer (RFC 7675 section 5.1), and its silence is noticed before.
+     */
+    @Test
+    fun thePairInUseKeepsTheClockOfItsConsentDuringARestart() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            val new = setOf(v4(1, 4001), v4(3, 4002), v4(2, 5001)).map { it.toPeerKey() }
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from in new || to in new }
+            moves(a, b)
+            delay(60_000)
+            for (side in listOf(a, b)) {
+                assertIs<IcePath.Restarting>(side.ice.path)
+                assertFalse(side.ice.isSilent)
+            }
+            a.sends(1)
+            delay(1)
+            assertEquals(1, b.upper.received.size)
+
+            network.takeDown(v4(2, 5000))
+            delay(11_000)
+            assertTrue(a.ice.isSilent)
+            assertIs<IcePath.Restarting>(a.ice.path)
+            delay(19_001)
+            assertEquals(IcePath.Unnominated, a.ice.path)
+            assertEquals(DataCarrier.None, a.ice.carrier)
+        }
+
+    /**
+     * The peer was told of every end, so each answers its checks (RFC 8445 section 7.3), also while the preferred one has its head start. A nomination
+     * there is refused with an error (section 7.3.1.5): here the preferred end is deaf at first, and whoever chooses takes the other one, if he can.
+     */
+    @Test
+    fun anEndThatWaitsAnswersAndIsNotNominated() =
+        runTest {
+            for (role in listOf(IceRole.Controlled, IceRole.Controlling)) {
+                val network = network()
+                val (controlled, controlling) = connected(network)
+                val (a, b) = if (role == IceRole.Controlled) controlled to controlling else controlling to controlled
+                val peersOld = assertIs<IcePath.Nominated>(a.ice.path).pair.remote.address
+                val old = assertIs<IcePath.Nominated>(a.ice.path).pair.local.base
+                val waits = TransportAddress(old.ip, 4001u)
+                val preferred = v4(3, 4002).toPeerKey()
+                val until = currentTime + 400
+                var answers = 0
+                network.net.dropRule =
+                    VirtualDatagramNet.DropRule { from, to, _ ->
+                        if (from == waits.toPeerKey()) answers++
+                        currentTime < until && (from == preferred || to == preferred)
+                    }
+                a.restart()
+                b.restart()
+                a.gather(GatherPlan(listOf(waits, v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+                b.gather(GatherPlan(listOf(TransportAddress(peersOld.ip, 5001u))))
+                delay(1)
+                signal(a, b)
+                delay(390)
+                // The peer asks once, and once more to nominate if the choice is his.
+                assertEquals(if (role == IceRole.Controlled) 2 else 1, answers, "as $role")
+                assertIs<IcePath.Restarting>(b.ice.path)
+                delay(1_000)
+                assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base, "as $role")
+                assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address, "as $role")
+            }
         }
 
     /** The peer may never answer, so the generation in use keeps asking for its consent, and loses it when the peer is gone. */

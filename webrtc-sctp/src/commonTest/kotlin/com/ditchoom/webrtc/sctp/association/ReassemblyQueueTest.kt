@@ -88,20 +88,34 @@ class ReassemblyQueueTest {
         assertEquals(0, delivered.size, "a stream-discontinuous B..E run is not assembled")
     }
 
-    // R3-F6: a FORWARD-TSN that skips past an already-reassembled-but-held ordered message drops it,
-    // rather than leaving it stuck in the ordered-ready map, and delivery resumes at the new SSN.
+    // RFC 3758 section 3.6: "immediately make available for delivery stream sequence numbers earlier than or equal to the stream sequence number
+    // listed". The sender gives up what it has no acknowledgement for, which may have arrived all the same.
     @Test
-    fun forward_tsn_drops_held_ordered_message_it_skips() {
+    fun a_message_that_arrived_whole_is_delivered_when_a_FORWARD_TSN_passes_it() {
         val q = reassemblyQueue(peerInitialTsn = Tsn(1u))
         // Deliver ordered ssn=1 first (held: we still expect ssn=0).
         val held = q.delivered(data(tsn = 2, ssn = 1))
         assertEquals(0, held.size, "ssn=1 is held while ssn=0 is missing")
         // Peer abandons ssn=0 and ssn=1: FORWARD-TSN to cum TSN 2, stream0 skip to ssn 1.
         val afterForward = q.onForwardTsn(Tsn(2u), listOf(ForwardTsnStream(stream0, StreamSequenceNumber(1u))))
-        assertEquals(0, afterForward.size, "the skipped-over held message is dropped, not delivered")
+        assertEquals(listOf(2), afterForward.map { it.payload.bytes().first() }, "it waited for ssn=0 only, which will not come")
         // A subsequent ssn=2 delivers immediately (expected advanced past the skip).
         val next = q.delivered(data(tsn = 3, ssn = 2))
         assertEquals(1, next.size, "delivery resumes at the SSN after the skip")
+    }
+
+    @Test
+    fun a_FORWARD_TSN_skips_over_the_end_of_the_stream_sequence_numbers() {
+        val q = reassemblyQueue(peerInitialTsn = Tsn(1u))
+        // The stream has come as far as 65534.
+        q.onForwardTsn(Tsn(1u), listOf(ForwardTsnStream(stream0, StreamSequenceNumber(30_000u))))
+        q.onForwardTsn(Tsn(2u), listOf(ForwardTsnStream(stream0, StreamSequenceNumber(60_000u))))
+        q.onForwardTsn(Tsn(3u), listOf(ForwardTsnStream(stream0, StreamSequenceNumber(65_533u))))
+        assertEquals(0, q.delivered(data(tsn = 5, ssn = 65_535)).size)
+        assertEquals(0, q.delivered(data(tsn = 7, ssn = 1)).size)
+        // 65534 and 0 are given up.
+        assertEquals(2, q.onForwardTsn(Tsn(6u), listOf(ForwardTsnStream(stream0, StreamSequenceNumber(0u)))).size, "65535, then 1")
+        assertEquals(1, q.delivered(data(tsn = 8, ssn = 2)).size)
     }
 }
 

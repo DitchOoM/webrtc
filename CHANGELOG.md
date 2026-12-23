@@ -28,6 +28,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   it as well. **What the peer's signalling brought is never `UsedWrongly`**: it is `Peer.UnusableDescription` or `Peer.UnusableCandidate`, also for an
   answer nobody asked for (`SdpRejectReason.OutOfTurn`).
 - **A send that throws was not sent**, also when it was cancelled.
+- **No artifacts for Intel Macs and their simulators any more** (`macosX64`, `iosX64`, `tvosX64`, `watchosX64`), as in buffer 7 and socket 5.
 - **`setLocalDescriptionWithCandidates()`** for signalling without trickle: `GatheredDescription.Complete` or `.Partial`, the description with its
   candidates in it. A loop that reads `localIceCandidates` beside it loses nothing.
 - **A negotiation call that was cancelled has done nothing, or returns what it did.** Before, a cancelled `setLocalDescription()` could have been

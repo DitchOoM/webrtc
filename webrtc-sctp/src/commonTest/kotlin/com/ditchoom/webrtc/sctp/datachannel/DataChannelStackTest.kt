@@ -5,9 +5,10 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.association.SctpReliability
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -27,7 +28,7 @@ private val EPOCH = Instant.fromEpochSeconds(0)
 
 private fun textBuffer(s: String): ReadBuffer {
     val bytes = s.encodeToByteArray()
-    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     for (b in bytes) buf.writeByte(b)
     buf.resetForRead()
     buf.setLimit(bytes.size)
@@ -50,15 +51,13 @@ class DataChannelStackTest {
     @Test
     fun channel_opens_and_messages_flow_client_to_server() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
 
             val channel = client.open(DataChannelConfig(label = "chat"))
-            val incoming = server.acceptBidirectional()
-            assertEquals("chat", (incoming as DataChannelConnection).config.label, "label survives DCEP OPEN")
+            val incoming = server.accept()
+            assertEquals("chat", incoming.config.label, "label survives DCEP OPEN")
 
             channel.send(textBuffer("hello"))
             channel.send(textBuffer("world"))
@@ -76,14 +75,12 @@ class DataChannelStackTest {
     @Test
     fun bidirectional_data_channel() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(3))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(4))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(3))
+            val server = pair.server(random = Random(4))
 
             val clientChannel = client.open(DataChannelConfig(label = "duplex"))
-            val serverChannel = server.acceptBidirectional()
+            val serverChannel = server.accept()
 
             clientChannel.send(textBuffer("ping"))
             assertEquals("ping", serverChannel.receive().first().text())
@@ -94,16 +91,14 @@ class DataChannelStackTest {
     @Test
     fun unreliable_channel_over_lossy_transport_stays_alive() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope, lossRate = 0.3, delay = 10.milliseconds, seed = 5)
+            val pair = MachinePair(backgroundScope, lossRate = 0.3, delay = 10.milliseconds, seed = 5)
             val config = SctpConfig()
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(6))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(7))
-            client.start()
-            server.start()
+            val client = pair.client(config, Random(6))
+            val server = pair.server(config, Random(7))
 
             // Reliable channel: every message must arrive despite 30% loss (the retransmit path end-to-end).
-            val channel = client.open(DataChannelConfig(label = "reliable", reliability = SctpReliability.Reliable))
-            val incoming = server.acceptBidirectional()
+            val channel = client.open(DataChannelConfig(label = "reliable", reliability = Reliability.Reliable))
+            val incoming = server.accept()
 
             val n = 15
             for (i in 0 until n) channel.send(textBuffer("m$i"))
@@ -119,16 +114,14 @@ class DataChannelStackTest {
     @Test
     fun open_after_transport_close_fails_fast_not_hangs() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(10))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(11))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(10))
+            val server = pair.server(random = Random(11))
             client.open(DataChannelConfig(label = "live")) // establish
-            server.acceptBidirectional()
+            server.accept()
 
             // The transport dies (peer socket gone): the client's reader sees EOF → the stack tears down.
-            pair.serverTransport.close()
+            pair.closeClientEnd()
             kotlinx.coroutines.delay(2.seconds) // virtual time: let the reader see EOF and the drive loop tear down
             assertEquals(true, client.isTornDown, "stack tore down after transport close (server=${server.isTornDown})")
 
@@ -164,25 +157,19 @@ class DataChannelStackTest {
     @Test
     fun datagram_arriving_after_teardown_does_not_crash_the_reader() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(
-                    pair.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    // Nobody answers the INIT, so the association exhausts this budget and aborts —
+                pair.client( // Nobody answers the INIT, so the association exhausts this budget and aborts —
                     // teardown arrives from the DRIVE loop, not from the reader.
                     SctpConfig(rtoInitial = 100.milliseconds, rtoMin = 100.milliseconds, maxInitRetransmits = 1),
                     Random(12),
                 )
-            client.start()
             kotlinx.coroutines.delay(10.seconds) // virtual time: let the INIT budget run out
             assertEquals(true, client.isTornDown, "an unanswered INIT aborts the association and tears the stack down")
 
             // The far side is still able to put a datagram on the wire (its send channel was never closed —
             // exactly the real case: the socket is torn down locally while packets are still in flight).
-            pair.serverTransport.send(textBuffer("straggler"))
+            pair.straggler(9)
             kotlinx.coroutines.delay(1.seconds)
             assertEquals(true, client.isTornDown, "the stack stays torn down and the straggler is dropped, not fatal")
         }
@@ -190,15 +177,13 @@ class DataChannelStackTest {
     @Test
     fun empty_message_round_trips() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(8))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(9))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(8))
+            val server = pair.server(random = Random(9))
 
             val channel = client.open(DataChannelConfig(label = "empty"))
-            val incoming = server.acceptBidirectional()
-            channel.send(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN))
+            val incoming = server.accept()
+            channel.send(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN))
             channel.send(textBuffer("after"))
 
             val received = incoming.receive().take(2).toList()

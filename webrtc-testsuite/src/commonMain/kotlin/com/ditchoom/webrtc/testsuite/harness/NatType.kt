@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.testsuite.harness
 
-import com.ditchoom.webrtc.testsuite.vnet.NatProfile
+import com.ditchoom.datagramsim.NatProfile
 
 /**
  * The RFC 4787 NAT behavior a [withWebRtcHarness] scenario places **both** peers behind — a sealed,
@@ -31,7 +31,7 @@ public sealed interface NatType {
     public data object Symmetric : NatType
 }
 
-/** The internal vnet [NatProfile] for this [NatType], or `null` for [NatType.None] (flat network). */
+/** The [NatProfile] of the test support for this [NatType], or `null` for [NatType.None] (flat network). */
 internal fun NatType.toProfileOrNull(): NatProfile? =
     when (this) {
         NatType.None -> null

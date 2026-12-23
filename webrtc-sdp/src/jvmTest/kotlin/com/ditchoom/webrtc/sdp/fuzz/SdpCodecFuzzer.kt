@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.sdp.fuzz
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.sdp.SdpParseResult
 import com.ditchoom.webrtc.sdp.SessionDescription
 import com.ditchoom.webrtc.sdp.fingerprints
@@ -39,7 +40,7 @@ object SdpCodecFuzzer {
         if (len == 0) return
         // The single byte[] → buffer conversion at the driver ABI boundary; everything below is buffers.
         val source =
-            factory.allocate(len, ByteOrder.BIG_ENDIAN).apply {
+            factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN).apply {
                 writeBytes(data, 0, len)
                 resetForRead()
                 setLimit(len)

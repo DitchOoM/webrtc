@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.LeakTrackingFactory
@@ -51,7 +52,7 @@ class ReceiveLimitSeamOwnershipTest {
     ) = withTimeout(timeout) { while (!condition()) delay(1.milliseconds) }
 
     private fun bytes(size: Int): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
         buf.resetForRead()
         buf.setLimit(size)
@@ -68,33 +69,20 @@ class ReceiveLimitSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 61)
+            val transports = MachinePair(backgroundScope, seed = 61)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    SctpConfig(bufferFactory = clientSctp),
-                    Random(61),
-                )
+                transports.client(SctpConfig(bufferFactory = clientSctp), Random(61))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
+                transports.server(
                     SctpConfig(bufferFactory = serverSctp, receiveMessageLimit = ReceiveMessageLimit.Bytes(CEILING.toLong())),
                     Random(62),
                 )
             // The sender must be allowed to commit the violation, which is the only way to reach the
             // receiver's refusal at all — no conforming peer produces this.
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
-            client.start()
-            server.start()
 
             val channel = client.open(DataChannelConfig(label = "oversize"))
-            server.acceptBidirectional()
+            server.accept()
 
             val oversized = bytes(CEILING * 4)
             try {

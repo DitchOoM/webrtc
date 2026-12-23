@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -22,8 +23,16 @@ internal class ReassemblyLimits(
     }
 }
 
-/** Whether the bytes of a fragment were authenticated before they came here. Ordered: the later one is worth more. */
-internal enum class FragmentOrigin { Unauthenticated, Authenticated }
+/** When a [BoundedReassembler] hands a whole message out. */
+internal sealed interface DeliveryOrder {
+    /** Each number once and in sequence, beginning with [first]. */
+    class InSequence(
+        val first: Int,
+    ) : DeliveryOrder
+
+    /** As soon as it is whole, whatever its number, and as often as it comes. For messages that prove nothing yet: the next one may differ. */
+    data object AsTheyComplete : DeliveryOrder
+}
 
 /** One piece of message [sequence]: [bytes] belong at [offset] of a message of [total] bytes. [kind] is opaque here. */
 internal class MessageFragment(
@@ -31,7 +40,6 @@ internal class MessageFragment(
     val kind: Int,
     val total: Int,
     val offset: Int,
-    val origin: FragmentOrigin,
     val bytes: ReadBuffer,
 )
 
@@ -43,21 +51,20 @@ internal class ReassembledMessage(
 )
 
 /**
- * Puts fragmented, reordered and repeated messages back together and hands them out in sequence order, inside fixed
+ * Puts fragmented, reordered and repeated messages back together and hands them out in [order], inside fixed
  * [limits]. It knows no protocol: a message is a number, a kind and bytes.
  *
  * A message has one kind, one length and one content. A fragment that contradicts what is pending starts the message again,
- * so a stray fragment costs one retransmission; a fragment with a lower
- * [FragmentOrigin] than the pending one is dropped. When the byte budget is full, the message furthest ahead gives way, so the
+ * so a stray fragment costs one retransmission. When the byte budget is full, the message furthest ahead gives way, so the
  * next one in order always finds room.
  */
 internal class BoundedReassembler(
     private val factory: BufferFactory,
     private val limits: ReassemblyLimits = ReassemblyLimits(),
+    private val order: DeliveryOrder = DeliveryOrder.InSequence(0),
 ) {
     private class Assembly(
         val kind: Int,
-        val origin: FragmentOrigin,
         val total: Int,
         val buffer: PlatformBuffer,
     ) {
@@ -69,15 +76,19 @@ internal class BoundedReassembler(
     private val pending = HashMap<Int, Assembly>()
     private var pendingBytes = 0
 
-    /** The sequence number handed out next; everything below it was delivered. */
-    var nextSequence: Int = 0
+    /** The lowest number that is still taken: everything below it was delivered. */
+    var nextSequence: Int =
+        when (order) {
+            is DeliveryOrder.InSequence -> order.first
+            DeliveryOrder.AsTheyComplete -> 0
+        }
         private set
 
     fun isDelivered(sequence: Int): Boolean = sequence < nextSequence
 
     /**
-     * Take one fragment (its bytes are copied) and [deliver] the messages that are now next in order, one at a time: what
-     * [deliver] does with one, such as [discardUnauthenticated] or [close], counts for the ones behind it.
+     * Take one fragment (its bytes are copied) and [deliver] the messages that are ready now, one at a time: what
+     * [deliver] does with one, such as [close], counts for the ones behind it.
      */
     fun offer(
         fragment: MessageFragment,
@@ -85,18 +96,13 @@ internal class BoundedReassembler(
     ) {
         if (!isAcceptable(fragment)) return
         val existing = pending[fragment.sequence]
-        if (existing != null && contradicts(existing, fragment)) {
-            if (fragment.origin < existing.origin) return
-            discard(fragment.sequence)
-        }
+        if (existing != null && contradicts(existing, fragment)) discard(fragment.sequence)
         val assembly = pending[fragment.sequence] ?: open(fragment) ?: return
         store(assembly, fragment)
-        while (true) deliver(takeReady() ?: return)
-    }
-
-    /** Forget every pending message whose bytes nobody authenticated. */
-    fun discardUnauthenticated() {
-        for (sequence in pending.filterValues { it.origin == FragmentOrigin.Unauthenticated }.keys) discard(sequence)
+        when (order) {
+            is DeliveryOrder.InSequence -> while (true) deliver(take(nextSequence)?.also { nextSequence++ } ?: return)
+            DeliveryOrder.AsTheyComplete -> take(fragment.sequence)?.let(deliver)
+        }
     }
 
     fun close() {
@@ -117,7 +123,6 @@ internal class BoundedReassembler(
         fragment: MessageFragment,
     ): Boolean {
         if (assembly.kind != fragment.kind || assembly.total != fragment.total) return true
-        if (assembly.origin != fragment.origin) return true
         val start = fragment.offset
         val base = fragment.bytes.position()
         val end = start + fragment.bytes.remaining()
@@ -135,9 +140,9 @@ internal class BoundedReassembler(
             if (furthest < fragment.sequence) return null
             discard(furthest)
         }
-        val buffer = factory.allocate(maxOf(fragment.total, 1), ByteOrder.BIG_ENDIAN)
+        val buffer = factory.allocate(maxOf(fragment.total, 1).bytes, ByteOrder.BIG_ENDIAN)
         pendingBytes += fragment.total
-        return Assembly(fragment.kind, fragment.origin, fragment.total, buffer).also { pending[fragment.sequence] = it }
+        return Assembly(fragment.kind, fragment.total, buffer).also { pending[fragment.sequence] = it }
     }
 
     private fun store(
@@ -163,13 +168,13 @@ internal class BoundedReassembler(
         assembly.pieces.add(if (at < 0) assembly.pieces.size else at, start..end)
     }
 
-    private fun takeReady(): ReassembledMessage? {
-        val assembly = pending[nextSequence]?.takeIf { it.isComplete } ?: return null
-        pending.remove(nextSequence)
+    private fun take(sequence: Int): ReassembledMessage? {
+        val assembly = pending[sequence]?.takeIf { it.isComplete } ?: return null
+        pending.remove(sequence)
         pendingBytes -= assembly.total
         assembly.buffer.position(0)
         assembly.buffer.setLimit(assembly.total)
-        return ReassembledMessage(nextSequence++, assembly.kind, assembly.buffer)
+        return ReassembledMessage(sequence, assembly.kind, assembly.buffer)
     }
 
     private fun discard(sequence: Int) {

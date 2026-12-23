@@ -359,7 +359,7 @@ class PeerMessageTooLargeTest {
         assertEquals(SctpAssociationState.Established, sim.a.state)
         assertEquals(SctpAssociationState.Established, sim.b.state)
 
-        // The association layer has no send gate — that is `SctpDataChannelStack`'s, one layer up — so
+        // The association layer has no send gate — that is `DataChannelMachine`'s, one layer up — so
         // this stands in for a peer that ignored what we advertised, which is the only way here.
         val oversized: ReadBuffer = payload((ceiling * 2).toInt(), seed = 3)
         sim.post(

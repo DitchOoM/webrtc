@@ -1,0 +1,741 @@
+package com.ditchoom.webrtc.ice.machine
+
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
+import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.datagramsim.TurnServerMachine
+import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.datagram.DatagramOutbox
+import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.DataCarrier
+import com.ditchoom.webrtc.ice.DatagramLoop
+import com.ditchoom.webrtc.ice.Driven
+import com.ditchoom.webrtc.ice.EndFragmentation
+import com.ditchoom.webrtc.ice.EndOpened
+import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.GatheredCandidate
+import com.ditchoom.webrtc.ice.GatheringSink
+import com.ditchoom.webrtc.ice.IceAgent
+import com.ditchoom.webrtc.ice.IceCandidate
+import com.ditchoom.webrtc.ice.IceConfig
+import com.ditchoom.webrtc.ice.IceConnectionState
+import com.ditchoom.webrtc.ice.IceFailureReason
+import com.ditchoom.webrtc.ice.IceGatherer
+import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceMachine
+import com.ditchoom.webrtc.ice.IcePath
+import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.LoopCommand
+import com.ditchoom.webrtc.ice.LoopEnding
+import com.ditchoom.webrtc.ice.ReflexiveFailure
+import com.ditchoom.webrtc.ice.TurnFailure
+import com.ditchoom.webrtc.ice.TurnPermissionRefusal
+import com.ditchoom.webrtc.ice.TurnServer
+import com.ditchoom.webrtc.ice.Ufrag
+import com.ditchoom.webrtc.ice.driveDatagrams
+import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.StunServerMachine
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toPeerKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** Gathering through [IceGatherer], hosted by the production loop on the virtual network and the test scheduler's clock. */
+class IceGathererTest {
+    private val factory = BufferFactory.Default
+    private val upperA = PeerKey.v4(9, 0xC0000201L)
+    private val upperB = PeerKey.v4(9, 0xC0000202L)
+
+    private fun v4(
+        d: Int,
+        port: Int,
+    ) = TransportAddress(IpAddress.V4(((10 shl 24) or d).toUInt()), port.toUShort())
+
+    private val stunServer = v4(90, 3478)
+    private val turnServer = v4(91, 3478)
+    private val relayEnds = listOf(v4(91, 50_000), v4(91, 50_001))
+
+    private inner class Side(
+        test: TestScope,
+        val network: VirtualIceNetwork,
+        role: IceRole,
+        seed: Int,
+        local: PeerKey,
+        remote: PeerKey,
+        scope: CoroutineScope = test.backgroundScope,
+    ) : GatheringSink {
+        val gathered = ArrayList<GatheredCandidate>()
+        val notices = ArrayList<IceGatheringNotice>()
+        val upper = PayloadPeer(local, remote)
+        val ice = IceMachine(IceAgent(role, Random(seed), IceConfig(bufferFactory = factory)), upper, local, remote)
+        private val port = network.enter()
+        val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed)
+        val loop: DatagramLoop =
+            driveDatagrams(scope, port, factory) {
+                Driven(
+                    gatherer,
+                    object : LoopEnding {
+                        override val budget: Duration = 2.seconds
+
+                        override fun begin(now: com.ditchoom.sansio.Nanos) = gatherer.beginClose()
+
+                        override fun isOver() = gatherer.isOver
+
+                        override fun release() = gatherer.release()
+                    },
+                )
+            }
+
+        override fun onGathered(gathered: GatheredCandidate) {
+            this.gathered += gathered
+        }
+
+        override fun onRelayRefusal(refusal: TurnPermissionRefusal) = Unit
+
+        val complete = ArrayList<Ufrag>()
+
+        override fun onGathered(ufrag: Ufrag) {
+            complete += ufrag
+        }
+
+        override fun onNotice(notice: IceGatheringNotice) {
+            notices += notice
+        }
+
+        override fun later(command: LoopCommand) = loop.post(command)
+
+        fun gather(
+            plan: GatherPlan,
+            preferred: Set<IpAddress> = emptySet(),
+        ) = loop.post(LoopCommand { host, _ -> gatherer.gather(plan, gatherer.round, host, preferred) })
+
+        fun sends(number: Int) = loop.post(LoopCommand { _, _ -> upper.send(byteArrayOf(0x16, number.toByte())) })
+
+        fun restart() = loop.post(LoopCommand { host, now -> gatherer.restart(host, now) })
+    }
+
+    private fun TestScope.network() = VirtualIceNetwork(factory) { currentTime * 1_000_000 }
+
+    private fun turn(vararg plan: TransportAddress) =
+        GatherPlan(plan.toList(), turnServers = listOf(TurnServer(turnServer, "alice", "secret")))
+
+    private fun TestScope.serveTurn(network: VirtualIceNetwork): TurnServerMachine {
+        val server = TurnServerMachine(turnServer.toPeerKey(), relayEnds.map { it.toPeerKey() }, factory, mapOf("alice" to "secret"))
+        network.serve(backgroundScope, server, factory, turnServer, *relayEnds.toTypedArray())
+        return server
+    }
+
+    /** Credentials and every candidate gathered so far, as signalling carries them. */
+    private fun signal(
+        a: Side,
+        b: Side,
+    ) {
+        a.loop.post(LoopCommand { _, _ -> a.ice.setRemoteCredentials(b.ice.localCredentials) })
+        b.loop.post(LoopCommand { _, _ -> b.ice.setRemoteCredentials(a.ice.localCredentials) })
+        for (g in b.gathered) {
+            if (g.ufrag ==
+                b.ice.localCredentials.ufrag
+            ) {
+                a.loop.post(LoopCommand { _, _ -> a.ice.addRemoteCandidate(g.candidate) })
+            }
+        }
+        for (g in a.gathered) {
+            if (g.ufrag ==
+                a.ice.localCredentials.ufrag
+            ) {
+                b.loop.post(LoopCommand { _, _ -> b.ice.addRemoteCandidate(g.candidate) })
+            }
+        }
+    }
+
+    @Test
+    fun aHostEndOnPortZeroAdvertisesThePortTheSystemChose() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 0))))
+            delay(1)
+            val host = assertIs<IceCandidate.Host>(a.gathered.single().candidate)
+            assertEquals(network.openEnds.single(), host.address)
+            assertTrue(host.address.port.toInt() != 0)
+        }
+
+    @Test
+    fun aTranslatedEndGetsAServerReflexiveCandidateOnItsHostBase() =
+        runTest {
+            val network = network()
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), listOf(stunServer)))
+            // The end exists after the loop's first turn; its first request is lost, so the second one goes out through the translation.
+            network.net.dropRule = VirtualDatagramNet.DropRule { _, _, index -> index == 0 }
+            delay(1)
+            network.net.rebind(v4(1, 4000).toPeerKey(), v4(200, 61_000).toPeerKey())
+            delay(5_000)
+            val reflexive =
+                a.gathered
+                    .map { it.candidate }
+                    .filterIsInstance<IceCandidate.ServerReflexive>()
+                    .single()
+            assertEquals(v4(200, 61_000), reflexive.address)
+            assertEquals(v4(1, 4000), reflexive.base)
+        }
+
+    @Test
+    fun anUntranslatedEndGetsNoSecondCandidateForTheSameAddress() =
+        runTest {
+            val network = network()
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), listOf(stunServer)))
+            delay(5_000)
+            assertIs<IceCandidate.Host>(a.gathered.single().candidate)
+            assertTrue(a.notices.isEmpty())
+        }
+
+    @Test
+    fun aSilentServerAndAnUnusableAddressAreNoticesAndTheOtherCandidatesStand() =
+        runTest {
+            val network = network()
+            network.refuses = { it == v4(2, 4000) }
+            network.serve(backgroundScope, PayloadPeer(upperA, upperB), factory, stunServer) // takes requests, answers none
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(2, 4000), v4(1, 4000)), listOf(stunServer)))
+            delay(60_000)
+            assertEquals(
+                v4(1, 4000),
+                a.gathered
+                    .single()
+                    .candidate.address,
+            )
+            assertEquals(v4(2, 4000), assertIs<IceGatheringNotice.AddressUnusable>(a.notices[0]).address)
+            assertEquals(ReflexiveFailure.NoResponse, assertIs<IceGatheringNotice.ReflexiveUnavailable>(a.notices[1]).why)
+        }
+
+    @Test
+    fun aRelayTheServerRefusesForItsQuotaIsANoticeAndTheHostCandidateStandsAndNoRelayIsOffered() =
+        runTest {
+            val network = network()
+            val server =
+                TurnServerMachine(
+                    turnServer.toPeerKey(),
+                    relayEnds.map { it.toPeerKey() },
+                    factory,
+                    mapOf("alice" to "secret"),
+                    quota = TurnServerMachine.AllocationQuota.PerUser(1),
+                )
+            network.serve(backgroundScope, server, factory, turnServer, *relayEnds.toTypedArray())
+            val incumbent = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            incumbent.gather(turn(v4(1, 4000)))
+            delay(5_000)
+            assertEquals(1, server.live, "the user's only allocation is spent")
+
+            val refused = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            refused.gather(turn(v4(2, 5000)))
+            delay(5_000)
+
+            assertIs<IceCandidate.Host>(refused.gathered.single().candidate, "a refused relay is not a failed gather")
+            val notice = assertIs<IceGatheringNotice.RelayUnavailable>(refused.notices.single())
+            assertEquals(486, assertIs<TurnFailure.Rejected>(notice.why).error.code)
+            assertEquals(1, server.quotaRefusals)
+        }
+
+    @Test
+    fun aRelayIsGatheredOnAnEndOfItsOwnAndHandedBackWhenTheScopeIsCancelled() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val job = Job(coroutineContext.job)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, CoroutineScope(coroutineContext + job))
+            a.gather(turn(v4(1, 4000)))
+            delay(5_000)
+            val relay =
+                a.gathered
+                    .map { it.candidate }
+                    .filterIsInstance<IceCandidate.Relayed>()
+                    .single()
+            assertTrue(relay.address in relayEnds)
+            assertTrue(relay.relatedAddress != v4(1, 4000), "the relay has an end of its own")
+            assertEquals(1, server.live)
+            job.cancelAndJoin()
+            assertEquals(0, server.live, "a cancelled scope still gives the allocation back")
+            assertTrue(network.openEnds.none { it.ip == v4(1, 0).ip }, "and closes its ends: ${network.openEnds}")
+        }
+
+    /** Not just dropped: a server keeps an allocation for ten minutes, and a user's quota with it (RFC 8656 section 7). */
+    @Test
+    fun aRelayNobodyUsesIsHandedBackWhenThePairHasSettled() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            assertEquals(1, server.live)
+            signal(a, b)
+            delay(2_000)
+            assertEquals(1, server.live)
+            delay(10_000)
+            assertEquals(0, server.live)
+            assertEquals(setOf(v4(1, 4000)), network.openEnds.filter { it.ip == v4(1, 0).ip }.toSet())
+            assertIs<IcePath.Nominated>(a.ice.path)
+        }
+
+    @Test
+    fun aRestartKeepsTheOutgoingEndsUntilTheNewGenerationNominatesAndThenClosesThemAndTheirRelay() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            signal(a, b)
+            delay(2_000) // it has not settled yet, so all it has is still open
+            assertIs<IcePath.Nominated>(a.ice.path)
+
+            a.restart()
+            b.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            b.gather(GatherPlan(listOf(v4(2, 5001))))
+            delay(1_000)
+            assertIs<IcePath.Restarting>(a.ice.path)
+            assertTrue(v4(1, 4000) in network.openEnds, "data still rides the outgoing pair")
+            assertEquals(1, server.live)
+            assertTrue(a.gatherer.holds(v4(1, 4000)))
+
+            signal(a, b)
+            delay(1_000)
+            b.sends(1)
+            delay(4_000)
+            assertEquals(v4(1, 4001), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+            assertEquals(setOf(v4(1, 4001)), network.openEnds.filter { it.ip == v4(1, 0).ip }.toSet())
+            assertEquals(0, server.live, "the outgoing generation's relay went back to its server")
+            assertTrue(!a.gatherer.holds(v4(1, 4000)))
+        }
+
+    @Test
+    fun aRollbackClosesTheNewEndsAndAPlanMadeForThemOpensNothing() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(GatherPlan(listOf(v4(1, 4000))))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1)
+            signal(a, b)
+            delay(5_000)
+            val pair = assertIs<IcePath.Nominated>(a.ice.path)
+            val before = a.ice.localCredentials
+            a.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            delay(1)
+            assertTrue(a.ice.localCredentials != before)
+            val lateFor = a.gatherer.round
+            a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
+            a.loop.post(LoopCommand { host, _ -> a.gatherer.gather(GatherPlan(listOf(v4(1, 4002))), lateFor, host) })
+            delay(1)
+            assertEquals(before, a.ice.localCredentials)
+            assertEquals(pair, a.ice.path)
+            assertEquals(setOf(v4(1, 4000), v4(2, 5000)), network.openEnds)
+        }
+
+    private suspend fun TestScope.connected(network: VirtualIceNetwork): Pair<Side, Side> {
+        val a = Side(this, network, IceRole.Controlled, 1, upperA, upperB)
+        val b = Side(this, network, IceRole.Controlling, 2, upperB, upperA)
+        a.gather(GatherPlan(listOf(v4(1, 4000))))
+        b.gather(GatherPlan(listOf(v4(2, 5000))))
+        delay(1)
+        signal(a, b)
+        delay(5_000)
+        assertIs<IcePath.Nominated>(a.ice.path)
+        return a to b
+    }
+
+    @Test
+    fun aPlanForTheCurrentGenerationThatComesWhileARestartIsProposedIsCarriedOutAndSurvivesTheRollback() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            delay(1)
+            val current = a.gatherer.round
+            val ufrag = a.ice.localCredentials.ufrag
+            a.restart()
+            a.loop.post(LoopCommand { host, _ -> a.gatherer.gather(GatherPlan(listOf(v4(1, 4000))), current, host) })
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            delay(1)
+            assertEquals(ufrag, a.gathered.single { it.candidate.address == v4(1, 4000) }.ufrag)
+            assertEquals(setOf(v4(1, 4000), v4(1, 4001)), network.openEnds)
+            a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
+            delay(1)
+            assertEquals(setOf(v4(1, 4000)), network.openEnds)
+        }
+
+    /** [a] restarts with the ends 1 (the one there was) and 3, and is to go to 3. */
+    private suspend fun moves(
+        a: Side,
+        b: Side,
+    ) {
+        a.restart()
+        b.restart()
+        a.gather(GatherPlan(listOf(v4(1, 4001), v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+        b.gather(GatherPlan(listOf(v4(2, 5001))))
+        delay(1)
+        signal(a, b)
+    }
+
+    /** Whoever nominates: without the head start the pair on the end there was is as fast, and comes first. */
+    @Test
+    fun aGenerationThatIsToMoveTheDataTriesThePreferredEndsFirst() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            val ours = a.gathered.filter { it.ufrag == a.ice.localCredentials.ufrag }.map { it.candidate }
+            assertEquals(v4(3, 4002), ours.maxBy { it.priority }.address, "the peer is told which one is wanted")
+        }
+
+    /** A controlling libwebrtc keeps the pair it has when the new one is below it, so also the end that is not preferred has to be above. */
+    @Test
+    fun everyCandidateOfARestartIsAboveThoseOfItsKindFromBefore() =
+        runTest {
+            val network = network()
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlled, 1, upperA, upperB)
+            a.gather(turn(v4(1, 4000)))
+            delay(1_000)
+            val before = a.gathered.map { it.candidate }
+            a.restart()
+            a.gather(turn(v4(1, 4001), v4(3, 4002)), preferred = setOf(v4(3, 0).ip))
+            delay(1_000)
+            val after = a.gathered.map { it.candidate } - before.toSet()
+            assertTrue(before.any { it is IceCandidate.Relayed } && after.any { it is IceCandidate.Relayed })
+            for (old in before) {
+                for (new in after.filter { it::class == old::class }) assertTrue(new.priority > old.priority, "$new after $old")
+            }
+        }
+
+    /** The preferred end reaches nobody. The pair there was carries the data for the head start of 1.5 seconds, and then an end like it does. */
+    @Test
+    fun theOtherEndsAreTriedWhenTheHeadStartIsOver() =
+        runTest {
+            for (nominating in listOf(IceRole.Controlled, IceRole.Controlling)) {
+                val network = network()
+                network.net.dropRule =
+                    VirtualDatagramNet.DropRule { from, to, _ -> from == v4(3, 4002).toPeerKey() || to == v4(3, 4002).toPeerKey() }
+                val (controlled, controlling) = connected(network)
+                val (a, b) = if (nominating == IceRole.Controlled) controlled to controlling else controlling to controlled
+                val old = assertIs<IcePath.Nominated>(a.ice.path)
+                val end = old.pair.local.base
+                a.restart()
+                b.restart()
+                a.gather(GatherPlan(listOf(TransportAddress(end.ip, 4001u), v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+                b.gather(GatherPlan(listOf(TransportAddress(old.pair.remote.address.ip, 5001u))))
+                delay(1)
+                signal(a, b)
+                delay(1_400)
+                assertEquals(old.pair, assertIs<IcePath.Restarting>(a.ice.path).previous)
+                delay(1_200)
+                assertEquals(TransportAddress(end.ip, 4001u), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+                assertIs<IcePath.Nominated>(b.ice.path)
+            }
+        }
+
+    /**
+     * The two sides go over to the new pair at different moments. Three seconds after the first data over the new one the old ends are closed: what was on
+     * its way has arrived.
+     */
+    @Test
+    fun theEndTheDataHasLeftStaysOpenForWhatIsOnItsWay() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            a.sends(1)
+            b.sends(1)
+            delay(2_990)
+            assertTrue(v4(1, 4000) in network.openEnds && v4(2, 5000) in network.openEnds)
+            a.sends(2) // more data does not make it longer
+            b.sends(2)
+            delay(20)
+            assertTrue(v4(1, 4000) !in network.openEnds && v4(2, 5000) !in network.openEnds)
+        }
+
+    /** A nomination may be lost again and again. Until it arrives the peer sends to the old end, and has it asked for its consent. */
+    @Test
+    fun theOldEndHearsAPeerThatGoesOverFourSecondsLater() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            // The peer nominates and gets no answer.
+            val old = v4(1, 4000).toPeerKey()
+            network.net.dropRule =
+                VirtualDatagramNet.DropRule { from, to, _ ->
+                    a.ice.path is IcePath.Nominated && to.ipv4 == v4(2, 0).toPeerKey().ipv4 && from != old
+                }
+            repeat(40) {
+                delay(100)
+                b.sends(it)
+            }
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertEquals(
+                old,
+                assertIs<IcePath.Restarting>(b.ice.path)
+                    .previous.remote.address
+                    .toPeerKey(),
+            )
+            network.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
+            delay(20_000)
+            assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            assertEquals((0 until 40).toList(), a.upper.received.map { it.bytes[1].toInt() })
+        }
+
+    /** The peer sends no data, so nothing says that it has gone over. Its last word on the old pair was good for thirty seconds, and so is the end. */
+    @Test
+    fun withoutDataTheOldEndGoesWithTheConsentOfItsPair() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            moves(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            delay(22_000)
+            assertTrue(v4(1, 4000) in network.openEnds && v4(2, 5000) in network.openEnds)
+            delay(8_000)
+            assertTrue(v4(1, 4000) !in network.openEnds && v4(2, 5000) !in network.openEnds)
+        }
+
+    /**
+     * The restart is answered and none of its pairs works. The old one does, so it goes on past the time of a consent; and when it dies it has thirty
+     * seconds from its last answer (RFC 7675 section 5.1), and its silence is noticed before.
+     */
+    @Test
+    fun thePairInUseKeepsTheClockOfItsConsentDuringARestart() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            val new = setOf(v4(1, 4001), v4(3, 4002), v4(2, 5001)).map { it.toPeerKey() }
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from in new || to in new }
+            moves(a, b)
+            delay(60_000)
+            for (side in listOf(a, b)) {
+                assertIs<IcePath.Restarting>(side.ice.path)
+                assertFalse(side.ice.isSilent)
+            }
+            a.sends(1)
+            delay(1)
+            assertEquals(1, b.upper.received.size)
+
+            network.takeDown(v4(2, 5000))
+            delay(11_000)
+            assertTrue(a.ice.isSilent)
+            assertIs<IcePath.Restarting>(a.ice.path)
+            delay(19_001)
+            assertEquals(IcePath.Unnominated, a.ice.path)
+            assertEquals(DataCarrier.None, a.ice.carrier)
+        }
+
+    /**
+     * The peer was told of every end, so each answers its checks (RFC 8445 section 7.3), also while the preferred one has its head start. A nomination
+     * there is refused with an error (section 7.3.1.5): here the preferred end is deaf at first, and whoever chooses takes the other one, if he can.
+     */
+    @Test
+    fun anEndThatWaitsAnswersAndIsNotNominated() =
+        runTest {
+            for (role in listOf(IceRole.Controlled, IceRole.Controlling)) {
+                val network = network()
+                val (controlled, controlling) = connected(network)
+                val (a, b) = if (role == IceRole.Controlled) controlled to controlling else controlling to controlled
+                val peersOld = assertIs<IcePath.Nominated>(a.ice.path).pair.remote.address
+                val old = assertIs<IcePath.Nominated>(a.ice.path).pair.local.base
+                val waits = TransportAddress(old.ip, 4001u)
+                val preferred = v4(3, 4002).toPeerKey()
+                val until = currentTime + 400
+                var answers = 0
+                network.net.dropRule =
+                    VirtualDatagramNet.DropRule { from, to, _ ->
+                        if (from == waits.toPeerKey()) answers++
+                        currentTime < until && (from == preferred || to == preferred)
+                    }
+                a.restart()
+                b.restart()
+                a.gather(GatherPlan(listOf(waits, v4(3, 4002))), preferred = setOf(v4(3, 0).ip))
+                b.gather(GatherPlan(listOf(TransportAddress(peersOld.ip, 5001u))))
+                delay(1)
+                signal(a, b)
+                delay(390)
+                // The peer asks once, and once more to nominate if the choice is his.
+                assertEquals(if (role == IceRole.Controlled) 2 else 1, answers, "as $role")
+                assertIs<IcePath.Restarting>(b.ice.path)
+                delay(1_000)
+                assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base, "as $role")
+                assertEquals(v4(3, 4002), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address, "as $role")
+            }
+        }
+
+    /** The peer may never answer, so the generation in use keeps asking for its consent, and loses it when the peer is gone. */
+    @Test
+    fun theCurrentGenerationGoesOnWhileARestartIsProposed() =
+        runTest {
+            val network = network()
+            val (a, _) = connected(network)
+            a.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            delay(120_000)
+            assertIs<IcePath.Restarting>(a.ice.path)
+            network.takeDown(v4(2, 5000))
+            delay(60_000)
+            assertEquals(IcePath.Unnominated, a.ice.path)
+            assertEquals(IceConnectionState.New, a.ice.state)
+            a.loop.post(LoopCommand { host, now -> a.gatherer.rollback(host, now) })
+            delay(1)
+            assertEquals(IceConnectionState.Failed(IceFailureReason.ConsentExpired), a.ice.state)
+        }
+
+    /** The peer's checks and its nomination overtake its answer, and it does not send them again. */
+    @Test
+    fun aCheckForTheProposedGenerationIsAnsweredAndItsNominationHolds() =
+        runTest {
+            val network = network()
+            val (a, b) = connected(network)
+            a.restart()
+            b.restart()
+            a.gather(GatherPlan(listOf(v4(1, 4001))))
+            b.gather(GatherPlan(listOf(v4(2, 5001))))
+            delay(1)
+            b.loop.post(LoopCommand { _, _ -> b.ice.setRemoteCredentials(a.ice.localCredentials) })
+            for (g in a.gathered.filter { it.ufrag == a.ice.localCredentials.ufrag }) {
+                b.loop.post(LoopCommand { _, _ -> b.ice.addRemoteCandidate(g.candidate) })
+            }
+            delay(1_000)
+            assertEquals(v4(1, 4001), assertIs<IcePath.Nominated>(b.ice.path).pair.remote.address)
+            assertEquals(v4(1, 4000), assertIs<IcePath.Restarting>(a.ice.path).previous.local.base)
+            // No candidate of the peer's is told: its address is known from its checks.
+            a.loop.post(LoopCommand { _, _ -> a.ice.setRemoteCredentials(b.ice.localCredentials) })
+            delay(1_000)
+            val pair = assertIs<IcePath.Nominated>(a.ice.path).pair
+            assertEquals(v4(1, 4001) to v4(2, 5001), pair.local.base to pair.remote.address)
+        }
+
+    @Test
+    fun aMachineThatThrowsEndsItsOwnLoopAndClosesItsEndsAndTheScopeGoesOn() =
+        runTest {
+            val network = network()
+            val port = network.enter()
+            val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
+            val heard = ArrayList<String>()
+            val upper = PayloadPeer(upperA, upperB)
+            val loop =
+                driveDatagrams(scope, port, factory) {
+                    Driven(
+                        upper,
+                        object : LoopEnding by LoopEnding.AtOnce {
+                            override fun failed(cause: Throwable) {
+                                heard += "failed ${cause.message}"
+                            }
+
+                            override fun release() {
+                                heard += "released"
+                            }
+                        },
+                    )
+                }
+            loop.post(
+                LoopCommand {
+                    host,
+                    _,
+                    ->
+                    host.add(v4(1, 4000).toPeerKey(), (port.open(v4(1, 4000), EndFragmentation.Allowed) as EndOpened.Opened).link)
+                },
+            )
+            loop.post(LoopCommand { _, _ -> error("broken") })
+            loop.join()
+            assertEquals(listOf("failed broken", "released"), heard)
+            assertTrue(network.openEnds.isEmpty())
+            assertTrue(scope.coroutineContext.job.isActive, "the application's scope is not cancelled")
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+
+    /** The peer's check to the relay may come before ours leaves it, and without a permission the server drops it. */
+    @Test
+    fun aRelayLetsThePeerInAsSoonAsItsAddressIsKnown() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            val hosts = setOf(v4(1, 0).toPeerKey().ipv4, v4(2, 0).toPeerKey().ipv4)
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from.ipv4 in hosts && to.ipv4 in hosts }
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            assertEquals(0, server.permissionsInstalled)
+            signal(a, b)
+            delay(1)
+            assertEquals(1, server.permissionsInstalled, "the first check from the relay is not due yet")
+            delay(1_000)
+            assertEquals(1, server.permissionRequests, "and nobody asks twice")
+        }
+
+    /** A TURN permission is for an IP address, so another program on the peer's host does reach our relay (RFC 8656 section 9). */
+    @Test
+    fun aRelayCarriesThePeersDataAndNotThatOfAnotherPortOfItsHost() =
+        runTest {
+            val network = network()
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            // The two hosts reach each other only through the relay.
+            val hosts = setOf(v4(1, 0).toPeerKey().ipv4, v4(2, 0).toPeerKey().ipv4)
+            network.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from.ipv4 in hosts && to.ipv4 in hosts }
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            signal(a, b)
+            delay(10_000)
+            val relayed = assertIs<IceCandidate.Relayed>(assertIs<IcePath.Nominated>(a.ice.path).pair.local)
+
+            val stranger = network.net.link(v4(2, 6666).toPeerKey())
+            val outbox = DatagramOutbox(stranger, factory, 1, 1500)
+            val payload = factory.allocate(2.bytes)
+            payload.writeByte(0x16)
+            payload.writeByte(66)
+            payload.resetForRead()
+            outbox.put(relayed.address.toPeerKey(), stranger.local, payload)
+            stranger.send(outbox)
+            b.loop.post(LoopCommand { _, _ -> }) // a turn of any loop tells the others that something is on its way
+            delay(1)
+            assertEquals(1, a.ice.waiting, "it came through the relay and nobody vouches for it")
+
+            b.loop.post(LoopCommand { _, _ -> b.upper.send(byteArrayOf(0x16, 1)) })
+            a.loop.post(LoopCommand { _, _ -> a.upper.send(byteArrayOf(0x16, 2)) })
+            delay(60_000)
+            assertEquals(listOf(listOf<Byte>(0x16, 1)), a.upper.received.map { it.bytes.toList() })
+            assertEquals(listOf(listOf<Byte>(0x16, 2)), b.upper.received.map { it.bytes.toList() })
+        }
+}

@@ -2,14 +2,9 @@
 
 package com.ditchoom.webrtc.sdp
 
+import com.ditchoom.webrtc.Side
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
-
-/** Which side of the exchange a description came from (`setLocalDescription` vs `setRemoteDescription`). */
-public enum class DescriptionEndpoint {
-    Local,
-    Remote,
-}
 
 /**
  * An event fed to a [JsepSession] (sans-io: the app/signaling seam owns I/O; the core owns truth).
@@ -21,70 +16,132 @@ public enum class DescriptionEndpoint {
  * type should never have permitted. Neither is constructible now: an `Apply` carries an [AppliedSdpType]
  * (never rollback) and a non-null description, and a `Rollback` carries nothing because it needs nothing.
  */
+@InternalSdpApi
 public sealed interface JsepEvent {
-    /** Set the **local** description: apply one, or roll the pending local offer back (RFC 8829 §4.1.8.2). */
+    /** Set the **local** description: apply one, or roll the pending offer back (RFC 9429 §4.1.10.2). */
+    @InternalSdpApi
     public sealed interface SetLocalDescription : JsepEvent {
         /** Apply a local offer/answer/provisional answer. */
+        @InternalSdpApi
         public data class Apply(
             public val type: AppliedSdpType,
             public val description: SessionDescription,
         ) : SetLocalDescription
 
-        /** Discard the pending local offer, restoring the last stable pair. Carries no description. */
+        /**
+         * Discard the pending offer, whichever side made it, and restore the last stable pair: the effect is the same through either call
+         * (RFC 9429 §5.7). Carries no description.
+         */
+        @InternalSdpApi
         public data object Rollback : SetLocalDescription
     }
 
-    /** Set the **remote** description: apply one, or roll the pending remote offer back. */
+    /** Set the **remote** description: apply one, or roll the pending offer back. */
+    @InternalSdpApi
     public sealed interface SetRemoteDescription : JsepEvent {
         /** Apply a remote offer/answer/provisional answer. */
+        @InternalSdpApi
         public data class Apply(
             public val type: AppliedSdpType,
             public val description: SessionDescription,
         ) : SetRemoteDescription
 
-        /** Discard the pending remote offer, restoring the last stable pair. Carries no description. */
+        /** The same as [SetLocalDescription.Rollback]. */
+        @InternalSdpApi
         public data object Rollback : SetRemoteDescription
     }
 
     /** Close the session — every subsequent description event is rejected [JsepError.SessionClosed]. */
+    @InternalSdpApi
     public data object Close : JsepEvent
 }
 
 /** A side effect / observation emitted from [JsepSession.handle]. */
+@InternalSdpApi
 public sealed interface JsepOutput {
     /**
      * A description was accepted and is now the effective local/remote description. Its [type] is an
      * [AppliedSdpType]: a rollback applies nothing, so this output is never emitted for one and cannot
      * claim to have been.
      */
+    @InternalSdpApi
     public data class DescriptionApplied(
-        public val endpoint: DescriptionEndpoint,
+        public val endpoint: Side,
         public val type: AppliedSdpType,
     ) : JsepOutput
 
     /** The signaling state changed (emitted only on an actual change, W3C `signalingstatechange`). */
+    @InternalSdpApi
     public data class SignalingStateChanged(
         public val from: SignalingState,
         public val to: SignalingState,
     ) : JsepOutput
 
+    /**
+     * A remote offer met our own unanswered one (glare), which was rolled back first, as the W3C's `setRemoteDescription` does. It
+     * comes before the outputs of the offer itself.
+     */
+    @InternalSdpApi
+    public data object LocalOfferRolledBack : JsepOutput
+
     /** The event was rejected; the state is unchanged. The reason is typed, never a string (directive #3). */
+    @InternalSdpApi
     public data class Rejected(
         public val error: JsepError,
     ) : JsepOutput
 }
 
+/** What [JsepSession.check] says. */
+@InternalSdpApi
+public sealed interface JsepCheck {
+    @InternalSdpApi
+    public data object Legal : JsepCheck
+
+    @InternalSdpApi
+    public class Refused(
+        public val error: JsepError,
+    ) : JsepCheck {
+        override fun equals(other: Any?): Boolean = other is Refused && other.error == error
+
+        override fun hashCode(): Int = error.hashCode()
+
+        override fun toString(): String = "Refused(error=$error)"
+    }
+}
+
 /** Why a JSEP event was rejected — a sealed, exhaustive vocabulary (DESIGN_PRINCIPLES §6). */
 public sealed interface JsepError {
     /** The (endpoint, type) is not a legal edge out of [from] in the offer/answer table (RFC 8829 §3.5.1). */
-    public data class InvalidTransition(
+    public class InvalidTransition(
         public val from: SignalingState,
-        public val endpoint: DescriptionEndpoint,
+        public val endpoint: Side,
         public val type: SdpType,
-    ) : JsepError
+    ) : JsepError {
+        override fun equals(other: Any?): Boolean =
+            other is InvalidTransition &&
+                other.from == from &&
+                other.endpoint == endpoint &&
+                other.type == type
+
+        override fun hashCode(): Int = listOf(from, endpoint, type).hashCode()
+
+        override fun toString(): String = "InvalidTransition(from=$from, endpoint=$endpoint, type=$type)"
+    }
 
     /** The session is [SignalingState.Closed]. */
     public data object SessionClosed : JsepError
+
+    /**
+     * The peer's last description asked for another DTLS association (RFC 8842 §3.1). The one there is is being closed, after which the
+     * connection has failed; until then no description is read or written.
+     */
+    public data object AssociationEnding : JsepError
+
+    /**
+     * A local description that this session's `createOffer` or `createAnswer` did not write, or wrote for a state that is over: its ICE
+     * credentials or its DTLS role are none it may announce now (RFC 9429 §5.5, W3C `InvalidModificationError`).
+     */
+    public data object NotOurDescription : JsepError
 }
 
 /**
@@ -96,17 +153,20 @@ public sealed interface JsepError {
  *
  * The offer/answer transition table (RFC 8829 §3.5.1) is enforced in [transitionTo]; an illegal edge
  * is a typed [JsepError.InvalidTransition] output with the state left untouched, never a throw or a
- * silent no-op. Entropy is injected ([random], standing directive #2): the session id in a generated
- * offer's `o=` line comes from it, so ids are `CryptoRandom` in production and replayable in tests.
+ * silent no-op. The session id in a generated offer's `o=` line comes from the
+ * platform's random source; only this module's tests can seed it.
  *
  * [nextDeadline] is always null: JSEP arms no timers of its own (that is the honest single meaning of
  * a null deadline, DESIGN_PRINCIPLES §5). The `now` parameter is part of the uniform core contract and
  * reserved for future time-based signaling (e.g. an ICE-restart backstop).
  */
-public class JsepSession(
+@InternalSdpApi
+public class JsepSession internal constructor(
     private val random: kotlin.random.Random,
     initialState: SignalingState = SignalingState.Stable,
 ) {
+    public constructor(initialState: SignalingState = SignalingState.Stable) : this(EntropyRandom(), initialState)
+
     public var signalingState: SignalingState = initialState
         private set
 
@@ -137,33 +197,49 @@ public class JsepSession(
         @Suppress("UNUSED_PARAMETER") now: Instant,
     ): List<JsepOutput> =
         when (event) {
-            is JsepEvent.SetLocalDescription.Apply -> applyDescription(DescriptionEndpoint.Local, event.type, event.description)
-            JsepEvent.SetLocalDescription.Rollback -> rollback(DescriptionEndpoint.Local)
-            is JsepEvent.SetRemoteDescription.Apply -> applyDescription(DescriptionEndpoint.Remote, event.type, event.description)
-            JsepEvent.SetRemoteDescription.Rollback -> rollback(DescriptionEndpoint.Remote)
+            is JsepEvent.SetLocalDescription.Apply -> applyDescription(Side.Here, event.type, event.description)
+            JsepEvent.SetLocalDescription.Rollback -> rollback(Side.Here)
+            is JsepEvent.SetRemoteDescription.Apply -> applyDescription(Side.Peer, event.type, event.description)
+            JsepEvent.SetRemoteDescription.Rollback -> rollback(Side.Peer)
             JsepEvent.Close -> close()
         }
 
+    /** Whether a description of this [type] can be applied now, from its type alone, before anybody looks into it (RFC 9429 §5.5 and §5.6). */
+    public fun check(
+        endpoint: Side,
+        type: SdpType,
+    ): JsepCheck {
+        val from = signalingState
+        return when {
+            from is SignalingState.Closed -> JsepCheck.Refused(JsepError.SessionClosed)
+            transitionTo(from, endpoint, type) == null -> JsepCheck.Refused(JsepError.InvalidTransition(from, endpoint, type))
+            else -> JsepCheck.Legal
+        }
+    }
+
     private fun applyDescription(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: AppliedSdpType,
         description: SessionDescription,
     ): List<JsepOutput> =
         onLegalEdge(endpoint, type.sdpType) { to ->
+            val glare = signalingState == SignalingState.HaveLocalOffer && to == SignalingState.HaveRemoteOffer
+            if (glare) localDescription = currentLocal
             // Commit the description effect before announcing the transition.
             when (endpoint) {
-                DescriptionEndpoint.Local -> localDescription = description
-                DescriptionEndpoint.Remote -> remoteDescription = description
+                Side.Here -> localDescription = description
+                Side.Peer -> remoteDescription = description
             }
-            commit(to, JsepOutput.DescriptionApplied(endpoint, type))
+            val outputs = commit(to, JsepOutput.DescriptionApplied(endpoint, type))
+            if (glare) listOf(JsepOutput.LocalOfferRolledBack) + outputs else outputs
         }
 
     /**
-     * Discard the pending offer at [endpoint] (RFC 8829 §4.1.8.2). It takes no description because there
+     * Discard the pending offer (RFC 9429 §5.7), through either [endpoint]. It takes no description because there
      * is none to take: rollback restores ALL pending changes to the last stable snapshot — both sides, not
      * just the rolled-back one, and not to null.
      */
-    private fun rollback(endpoint: DescriptionEndpoint): List<JsepOutput> =
+    private fun rollback(endpoint: Side): List<JsepOutput> =
         onLegalEdge(endpoint, SdpType.Rollback) { to ->
             localDescription = currentLocal
             remoteDescription = currentRemote
@@ -180,16 +256,13 @@ public class JsepSession(
      * table anyway, so without this a closed session would blame the transition instead of the close.
      */
     private fun onLegalEdge(
-        endpoint: DescriptionEndpoint,
+        endpoint: Side,
         type: SdpType,
         accepted: (SignalingState) -> List<JsepOutput>,
     ): List<JsepOutput> {
-        val from = signalingState
-        if (from is SignalingState.Closed) return listOf(JsepOutput.Rejected(JsepError.SessionClosed))
-        val to =
-            transitionTo(from, endpoint, type)
-                ?: return listOf(JsepOutput.Rejected(JsepError.InvalidTransition(from, endpoint, type)))
-        return accepted(to)
+        val refused = check(endpoint, type) as? JsepCheck.Refused
+        if (refused != null) return listOf(JsepOutput.Rejected(refused.error))
+        return accepted(checkNotNull(transitionTo(signalingState, endpoint, type)))
     }
 
     /** Publish an accepted event: move to [to], re-baseline on stable, and emit what actually changed. */
@@ -232,15 +305,18 @@ public class JsepSession(
     public fun createAnswer(params: DataChannelParameters): SessionDescription = dataChannelDescription(params, sessionId, offerVersion++)
 
     private companion object {
-        /** The RFC 8829 §3.5.1 offer/answer transition table; null = not a legal edge. */
+        /**
+         * The offer/answer transition table (RFC 9429 §3.2) as the W3C's WebRTC 1.0 has it, which differs from the RFC in two places: a
+         * remote offer rolls back an unanswered local one, and nothing rolls back a provisional answer. null = not a legal edge.
+         */
         fun transitionTo(
             from: SignalingState,
-            endpoint: DescriptionEndpoint,
+            endpoint: Side,
             type: SdpType,
         ): SignalingState? =
             when (endpoint) {
-                DescriptionEndpoint.Local -> localTransition(from, type)
-                DescriptionEndpoint.Remote -> remoteTransition(from, type)
+                Side.Here -> localTransition(from, type)
+                Side.Peer -> remoteTransition(from, type)
             }
 
         fun localTransition(
@@ -265,7 +341,7 @@ public class JsepSession(
                     }
                 SdpType.Rollback ->
                     when (from) {
-                        SignalingState.HaveLocalOffer, SignalingState.HaveLocalPrAnswer -> SignalingState.Stable
+                        SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer -> SignalingState.Stable
                         else -> null
                     }
             }
@@ -277,7 +353,8 @@ public class JsepSession(
             when (type) {
                 SdpType.Offer ->
                     when (from) {
-                        SignalingState.Stable, SignalingState.HaveRemoteOffer -> SignalingState.HaveRemoteOffer
+                        SignalingState.Stable, SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer,
+                        -> SignalingState.HaveRemoteOffer
                         else -> null
                     }
                 SdpType.Answer ->
@@ -292,7 +369,7 @@ public class JsepSession(
                     }
                 SdpType.Rollback ->
                     when (from) {
-                        SignalingState.HaveRemoteOffer, SignalingState.HaveRemotePrAnswer -> SignalingState.Stable
+                        SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer -> SignalingState.Stable
                         else -> null
                     }
             }

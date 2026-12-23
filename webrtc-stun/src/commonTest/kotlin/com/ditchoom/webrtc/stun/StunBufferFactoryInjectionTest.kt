@@ -1,10 +1,12 @@
 package com.ditchoom.webrtc.stun
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,7 +22,7 @@ private class CountingBufferFactory(
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer {
         allocations++
@@ -32,7 +34,7 @@ private fun keyBuffer(text: String): ReadBuffer {
     val bytes = text.encodeToByteArray()
 
     @Suppress("NoByteArrayInProd") // test-only: building a fixture key for the HMAC seam
-    val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.Default.allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
     for (b in bytes) buf.writeByte(b)
     buf.resetForRead()
     buf.setLimit(bytes.size)
@@ -60,13 +62,50 @@ class StunBufferFactoryInjectionTest {
             .add(RawAttribute.ofText(StunAttributeType.Username, "alice:bob", factory))
             .addMessageIntegrity(keyBuffer("secret"))
             .addFingerprint()
-            .encode(factory)
+            .encode()
 
         assertTrue(
             factory.allocations > 0,
             "the injected factory must be the one that allocates — a hardwired BufferFactory.Default " +
                 "would leave this at 0",
         )
+    }
+
+    /** A consent check goes out every few seconds for as long as a session lives, so what one message costs is counted. */
+    @Test
+    fun a_message_is_one_allocation_and_so_is_checking_one() {
+        val factory = CountingBufferFactory()
+        val key = keyBuffer("secret")
+        val message =
+            StunMessageBuilder
+                .of(StunClass.Request, StunMethod.Binding, transactionId, factory)
+                .addText(StunAttributeType.Username, "alice:bob")
+                .addUInt(StunAttributeType(0x0024u), 7u)
+                .addULong(StunAttributeType(0x802Au), 9uL)
+                .addXorAddress(StunAttributeType.XorMappedAddress, loopback(), transactionId)
+                .addFlag(StunAttributeType(0x0025u))
+                .addMessageIntegrity(key)
+                .addFingerprint()
+                .encode()
+        assertEquals(1, factory.allocations)
+
+        val decoded = (StunMessage.decode(message) as StunDecodeResult.Success).message
+        assertTrue(decoded.verifyMessageIntegrity(key, factory) && decoded.verifyFingerprint())
+        assertEquals(2, factory.allocations)
+        assertEquals("alice:bob", decoded.firstOrNull(StunAttributeType.Username)?.asText())
+        assertEquals(loopback(), decoded.firstOrNull(StunAttributeType.XorMappedAddress)?.asXorMappedAddress(transactionId))
+    }
+
+    /** The builder starts with room for the usual message. One that is larger is written whole all the same. */
+    @Test
+    fun a_message_larger_than_usual_keeps_everything_written_before_it_grew() {
+        val key = keyBuffer("secret")
+        val names = List(5) { n -> "$n".repeat(100 + n) }
+        val builder = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, transactionId)
+        for (name in names) builder.addText(StunAttributeType.Software, name)
+        val message = (StunMessage.decode(builder.addMessageIntegrity(key).addFingerprint().encode()) as StunDecodeResult.Success).message
+        assertEquals(names, message.attributes.take(5).map { it.asText() })
+        assertTrue(message.verifyMessageIntegrity(key) && message.verifyFingerprint())
     }
 
     @Test

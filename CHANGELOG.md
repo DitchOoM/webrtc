@@ -6,6 +6,221 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — the public API, before it is frozen (breaking)
+
+- **`webRtc(scope) { … }` is where an application starts, on every platform.** It answers `Available(webRtc)` or `Unavailable(why)`. The
+  `WebRtc` makes connections (`peerConnection()`), owns what they share, and closes them all. Settings that only this library's own stack
+  has are in `ownStack { }`, so nothing is dropped in silence in a browser. `CandidateOffer.RelayedOnly` works in a browser too.
+- **One `DataChannel` type**: `config`, `state`, `bufferedAmount`, `send`, `receiveEach`, `close`, the same object before, during and after the
+  connection.
+- **`receiveEach { message -> }` returns how the channel ended**: `Closed(by)`, `ConnectionEnded(by)`, `Failed(why)` or `Refused(why)`. After the
+  first, everything that was sent before it has arrived. A message is lent for the block, and nothing has to be released.
+- **`DataChannelState.Closing`**, and `Closed` by this side only when the peer has everything that was sent. `channel.close()` and then
+  `channel.awaitClosed()` is how a sender learns that all of it arrived. `bufferedAmount` counts on while a channel closes.
+- **No `receiveEach` block begins after a `close()`** of the channel or the connection on this side, also from inside a block.
+- **A connection says which side closed it**: `PeerConnectionState.Closed(by)`, `Side.Here` or `Side.Peer`.
+- **`PeerConnectionState.Lost` and `Failed` are two states.** `Lost(why)`: there is no way to the peer at the moment, and an ICE restart can bring
+  the connection back with its channels. `Failed(why)`: it is over. A connection that stays lost for `lostPathPatience` (30 seconds unless set)
+  fails by itself, gives everything back and ends `receiveEach` and `incomingDataChannels`; before, it stayed until it was closed.
+- **`IceRestartPolicy.OnLostPath`** asks for a restart when the path is lost, once each time. `OnNetworkChange` does so too.
+- **`why`** is the property with the reason, in every state, end and error.
+- **One exception, `WebRtcException`**, with a sealed `kind`: `UsedWrongly`, `Network`, `Peer`, `Closed(by)`, `Internal`. A browser's errors are in
+  it as well. **What the peer's signalling brought is never `UsedWrongly`**: it is `Peer.UnusableDescription` or `Peer.UnusableCandidate`, also for an
+  answer nobody asked for (`SdpRejectReason.OutOfTurn`).
+- **A send that throws was not sent**, also when it was cancelled.
+- **No artifacts for Intel Macs and their simulators any more** (`macosX64`, `iosX64`, `tvosX64`, `watchosX64`), as in buffer 7 and socket 5.
+- **`setLocalDescriptionWithCandidates()`** for signalling without trickle: `GatheredDescription.Complete` or `.Partial`, the description with its
+  candidates in it. A loop that reads `localIceCandidates` beside it loses nothing.
+- **A negotiation call that was cancelled has done nothing, or returns what it did.** Before, a cancelled `setLocalDescription()` could have been
+  applied without the caller getting its text.
+- **`webRtc.peerConnection()` makes nothing on the caller's thread**, and what the calls of a connection do is done elsewhere: keys, random numbers,
+  texts.
+- **`ReceivedMessage.Binary.bytes` is a `Lent`**, as in the other protocols' libraries: each read looks whether the block is still running, and one
+  afterwards throws and never reads another message. `copy()` takes its memory from the connection's `bufferFactory`.
+- **A session gives back the sockets it does not use.** It opens one for each address of its host, and once a pair has carried it for some
+  seconds it keeps that one (RFC 8445 section 8.3); relays are handed back to their server. A restart gathers on every address again.
+- **A session that told its peer only names, and was not found, says so** (`WithheldReason.OnlyNames`).
+- **`receiveOne { }`** reads one message, or says how the channel ended.
+- **The test kit has `webRtcOfOfferer()` and `webRtcOfAnswerer()`**: a `WebRtc` on the scenario's network, so an application's own code runs on it.
+- **`Description.of("offer", sdp)`, `typeName`, `IceCandidateInit`**: descriptions and candidates to and from what a browser puts in JSON.
+- **The peer is told this host's addresses as they are, unless you say otherwise** (`HostNames.ResolvedOnly`). `ownStack { hostNames =
+  HostNames.Published }` tells names instead, as a browser does. Names the peer tells are looked up either way; no multicast socket is opened before
+  one arrives, and one that is not found costs a diagnostic and no time.
+- **The DTLS handshake runs on Node** (buffer 7.0.0-alpha12). `webRtc()` itself is still not available there, and says why it is not:
+  `WebRtcUnavailable.NoDatagramTransport`, as on WebAssembly. `NoBlockingKeyAgreement` is gone.
+- **Hosts with many addresses find each other sooner.** Every address is checked once before any is checked with a second one: with 24 on each
+  side after 1.2 seconds, where it took 26.
+- **Two peers of this library start a connectivity check every 20 ms.** Each description proposes it (`a=ice-pacing`, RFC 8839 section 5.5) and
+  the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
+  start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
+- **All connections of a `WebRtc` share two threads at most**, where each held one of its own. 200 pairs of connections opened at once on one
+  machine are all open after 2.3 seconds instead of 17.7. That was measured with four threads; on another machine two take as long as four
+  (6.1 and 6.3 seconds). The threads end with the `WebRtc`.
+  `close()` needs nothing of the thread of the scope, so `runBlocking { webRtc.close() }` on a main thread returns.
+- **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
+  DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
+  chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks
+  for a cookie and nothing else. A server that has 1.3 and answers in 1.2 is still refused.
+- **After a silence only what is missing is sent again.** A chunk goes again after three acknowledgements that bring news from behind it, once, and
+  then by its timer (RFC 9260 section 7.2.4). With 300 small messages waiting on each side, 2,100 datagrams bring them over.
+- **DTLS 1.2 needs the extended master secret** (RFC 7627), which every peer we test with names. A peer that
+  speaks 1.2 without it is refused: the connection ends with `Failed(Dtls(HandshakeFailure))`.
+- **Firefox 162 connects.** It takes no candidate whose foundation is not made of letters, digits, `+` and `/` (RFC 8839 section 5.1), and says nothing. Ours had
+  colons and dots in it, unless `HostNames.Published` was set.
+- **`a=tls-id` is written with the characters RFC 8842 allows.** It could have a dot in it, and a peer's with a slash was not taken. No peer we test with
+  minds the dot.
+- **A phone without any network asks for restarts less and less.** `IceRestartPolicy.OnLostPath` asked again at once whenever a restart found no
+  address, 2,670 times in 27 seconds on a phone, each time with an offer to signal. It now asks after 1, 2, 4 seconds and so on up to 30, for as long as
+  `lostPathPatience`, and two requests are never closer than half a second.
+- **A restart of ours works when a browser made the first offer.** With Firefox it ended the connection as a request for another DTLS association
+  (`RoleChangeOnRenegotiation`), and Chrome and Safari could stay on the old pair for as long as that worked. An offer to a peer without a `tls-id` now
+  names the DTLS role we have, `active` or `passive`, once there is an association, and candidates of a restart have a higher priority than
+  those from before.
+- **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
+  when Wi-Fi was back, so the connection returned half a minute later.
+- **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when
+  a new address comes while the last one is still under way, and when the peer has left four questions unanswered, which takes four to five
+  seconds, and the host has another address. Time in which the process was stopped does not count. Both only make a restart earlier and end nothing.
+- **After more than half a minute in the background or asleep** an application sees `Lost(ConsentExpired)` when it runs again, and a send that is waiting throws.
+  The message was not sent. The channel stays open: send it again when the connection is `Connected`.
+- **Checks for consent keep their distance of four to six seconds** (RFC 7675 section 5.1), also after a signal of the network, which brought the next one forward.
+  Such a signal has the path checked with ordinary connectivity checks, which have a clock of their own.
+- **After a lift or a tunnel the connection is back at once.** While the peer does not answer, its path is checked after 0.5, 1, 2, 2 ... seconds and not only
+  every 4 to 6, and at once when there is a sign that it may be back: the system has a network again or a better one, also with the same address
+  (mobile service that returns on Android, which was not heard before), something comes from the peer, the application sends, a send works after refusals,
+  the process wakes. Two of these checks are never closer than half a second, whatever the signs. In a simulated lift of 10 seconds (50 ms round trip)
+  the first message arrives after 0.1 s with such a signal of the system and 0.6 s without, where it took 3 to 5. Half a minute of silence costs
+  20 datagrams instead of 6; a call that answers costs what it did.
+- **A path that is lost is tried again when the network is better**, also with the same address (`IceRestartPolicy.OnNetworkChange`).
+- **A phone that is back on its Wi-Fi moves there while mobile still works** (`IceRestartPolicy.OnNetworkChange`, on Android and Apple). When the
+  system begins to send by another network than the one the connection stands on, an ICE restart is asked for at once, and data goes on over the old
+  network until a pair on the new one has answered; the new network's addresses are tried 1.5 seconds before the others. Before, the restart came when
+  the old network had been silent for 6 to 9 seconds. In a simulation of what a phone did, nothing is late any more. A network without an address yet is
+  waited for. A network that comes and goes is followed at once and then after 1, 2, 4 ... 30 seconds. If the application does not carry the restart out,
+  the connection stays where it is, as before.
+- **A restart that found no address it may use is asked for again when one comes**, also when the peer had answered it already. Such a connection was
+  dead for half a minute.
+- **A network that has died without the system noticing is left after 5 to 6 seconds** when the application sends, not after half a minute: data that
+  is not acknowledged in time has the path checked at once, and while the peer is silent and no other address is known the addresses are read again
+  (`IceRestartPolicy.OnNetworkChange`). When nothing is sent it takes 4.5 to 11 seconds, because the next check for consent finds it. A slow or lossy network
+  that works is not left for it: it costs up to 45 checks a minute, and no restart.
+- **An ICE restart is not asked for again and again for the same reason.** The pause between two requests doubles from 1 to 30 seconds, and something
+  new is asked for at once. A network whose addresses are not those the connection stands on could ask every second.
+- **During an ICE restart the old path keeps its consent** (RFC 7675): it is checked, its silence is noticed, and nothing is sent over it 30 seconds after
+  the last answer. A second silence after a first one is noticed as well.
+- **`SessionDiagnostic.NetworkMonitorTellsAddressesOnly`**: a `NetworkMonitor` of your own, also one that wraps the system's, does not tell which network the
+  system sends by. The connection then moves to a better network only when the old one ends or is silent. Told once for each connection. Pass the monitor
+  of `systemNetworkMonitor()` itself to have it move. It is a new case of a sealed interface, so a `when` over `SessionDiagnostic` without `else` needs a branch.
+- **A network that comes and goes is not asked about each time.** Addresses that a restart was asked for since the connection was last well are nothing new,
+  so the pauses go on growing when two networks take turns.
+- **Small messages that waited out an outage come at once.** They went one to a packet, hundreds at a time, which overran the peer's socket; the rest came
+  after 3, 6, 12 and 24 seconds. They share packets now (RFC 9260 section 6.3.3).
+- **`SctpConfig.rtoInitial` is 1 second**, as RFC 9260 has it, and was 3: that is how long a packet lost right after a move was waited for.
+- **What the peer sent before a restart moved the data still arrives.** The socket it was sent to stays open until three seconds after the peer's
+  first data over the new path, and for at most 30 seconds; it was closed at once, and a message that was on its way was late by a repetition.
+- **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
+  timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
+- **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No
+  message arrived twice, but one that was to be given up could still arrive, a retransmission timeout late. The repeats
+  that the handshake and a close make on their own count among them, and none is made of a message whose lifetime is over.
+- **A shutdown ends, whatever the peer goes on sending.** After five times `rtoMax` it is given up with an ABORT and `SctpFailureReason.ShutdownTimeout`
+  (RFC 9260 section 9.2).
+- **The first message arrives one round trip sooner.** What was sent on a channel before the connection is up, and the channel's own beginning, go in
+  the packet of the SCTP handshake that has room for them (RFC 9260 section 5.1). It needs nothing from the peer.
+- **A connection's certificate is made from `peerConnection()` on**, beside what the application does before it asks for the first description.
+- **The first check of a quick peer is answered at once.** One that arrived in the same turn in which our own address was opened got no answer, and
+  the connection took half a second longer.
+- **`close()` takes two round trips after a message, and one when nothing is on the way.** It waited for the peer's delayed acknowledgement, 200 ms or
+  more, each time. An acknowledgement that is owed now goes with outgoing data (RFC 9260 section 6.2), and a close asks for the last one at once.
+- **A check the system does not let out is sent again after the check interval**, once, and not only after half a second. Two peers on one Android
+  device met it on many first connections.
+- **The handshake begins on the first pair that has answered a check**, half a round trip before one is nominated (RFC 8445 section 12.1). If another
+  one is nominated, it goes on there. `Connected` still waits for the nomination.
+- **A `close()` is no longer reported as `SessionDiagnostic.InternalFailure`.** Each one was.
+- **A lost COOKIE ACK holds nothing up**: data or an acknowledgement from the peer says the same.
+- **A relay lets the peer in as soon as its address is known**, and not when the first check leaves the relay. Two peers behind symmetric NATs meet
+  sooner and need one relay instead of two.
+- **Data counts only from an address the peer has shown to be its own**, with a check or an answer that verified (RFC 8445 section 12). An address
+  that signalling named is not enough. Data that is faster than the first check waits for it, up to two seconds and in a bounded room.
+- **A handshake gets through where datagrams arrive damaged.** A handshake message in clear text that does not parse or does not fit is dropped
+  and uses up no message number (RFC 6347 section 4.1.2.7). One that looks right is followed beside the others with its number, within a fixed
+  limit, until the peer has proven which it sent. A peer that cannot be talked to (no cipher or version in common) is reported when it says the same again a
+  second later, with the same reason as before, and not at its first message.
+- **A handshake gets through where many datagrams are lost**: its timer starts from the round trip the ICE checks have measured, and records that arrive before their keys
+  wait for them.
+- **At most 100 candidates of a peer are kept**; the others are reported with `CandidateDiscardReason.TooMany`.
+- **Names are found in milliseconds on a host with many interfaces**, where it took seconds.
+- **A connection that could tell no address of its host fails with that as its reason**, `PeerConnectionFailureReason.HostAddressesWithheld`, and the
+  setting that changes it.
+- **`diagnostics` is a `SharedFlow`** of the last 64, and says how many a slow reader missed.
+- **What an application does not need takes an opt-in** (`InternalIceApi`, `InternalSctpApi`, …) and is no longer part of the ABI that is kept: 377
+  public classes, before 819. No public type has `copy` or `componentN`; settings are builders.
+
+| Before | Now |
+|---|---|
+| `nativePeerConnection(scope, iceServers, names = …)` | `webRtc(scope) { iceServers = …; ownStack { hostNames = … } }`, then `webRtc.peerConnection()` |
+| `peerConnectionSupport()`, `BrowserDelegated.create(scope, servers)` | the same `webRtc(scope)` |
+| `com.ditchoom.webrtc.IceServer` (a typealias) | `com.ditchoom.webrtc.ice.IceServer` |
+| `onGatheringNotice = { }` | `SessionDiagnostic.CandidateUnavailable` in `pc.diagnostics` |
+| `pc.createDataChannel(DataChannelConfig(label = "chat", delivery = …))` | `pc.createDataChannel("chat") { delivery = … }` |
+| `channel.receive().collect { it.release() }` | `channel.receiveEach { }` |
+| `message.bytes.remaining()`, `.position()`, `.get(i)` | `message.bytes.remaining`, `.readByte()`, `[i]`, `.readInto(buffer)` |
+| `DataChannelPayload.Binary(bytes)`, `.Text(text)` to send | `channel.send(bytes)`, `channel.send(text)` |
+| `Connection<DataChannelPayload>`, `BufferedDataChannel`, `StreamMux` | `DataChannel` |
+| `PeerConnectionState.Closed` | `Closed(Side.Here)`, `Closed(Side.Peer)` |
+| `RtcPeerConnection`, `DescriptionEndpoint.Local`, `.Remote` | `PeerConnection`, `Side.Here`, `Side.Peer` |
+| `PeerConnectionState.Failed(Ice(…))`, then `restartIce()` | `PeerConnectionState.Lost(Ice(…))`, then `restartIce()` |
+| `JsepStateException`, `SdpFormatException`, `SctpClosedException`, `MessageRefusedException`, … | `WebRtcException` and its `kind` |
+| `pc.signalingState` | `pc.negotiation.value.state` |
+| `SctpReliability` | `Reliability` |
+| `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |
+
+### Changed — negotiation: a description owns what it begins (breaking)
+
+- **`createOffer` and `createAnswer` only write text.** Addresses are opened and candidates gathered when the description is passed to
+  `setLocalDescription`. A description that is not used needs no undoing. The answerer gathers when its answer is applied.
+- **A rollback takes back exactly what the pending offer began**, local or remote, with or without an ICE restart, through either
+  `set*Description`. A restart that was rolled back is still owed, and `negotiationNeeded` says so.
+- **`setRemoteDescription(offer)` in `have-local-offer`** rolls the local offer back first, as a browser does
+  (`SessionDiagnostic.LocalOfferRolledBack`), so perfect negotiation works with the same code on every target.
+- **A provisional answer** connects the session. After one, a rollback is refused, as in a browser.
+- `setLocalDescription` takes the last text written, unchanged (`JsepError.NotOurDescription`), and `createOffer` and `createAnswer`
+  refuse the states a browser refuses.
+- **`setLocalDescription()` without an argument** writes the offer or the answer the state asks for, applies it and returns it.
+- **An answer must fit the offer**: `a=setup` is active or passive, and it has new ICE credentials exactly when the offer restarts ICE.
+  Otherwise it is refused and the offer stands. A changed ufrag or password is a restart; it needs not be both.
+- **A lost answer is mended by an offer from either side.** The DTLS role may change until a handshake has completed.
+- **A renegotiation that asks for another DTLS association** closes the one there is, within `gracefulShutdownTimeout`, and then the state
+  says `Failed`. Sends fail, and `receiveEach` and `incomingDataChannels` end.
+- **`EndOfCandidates`** is told when a generation has all its candidates.
+- **At most 32 candidates** wait for a description; what is dropped is a `SessionDiagnostic.RemoteCandidateDiscarded`.
+- `close()` closes the connection also when its caller has been cancelled, and returns to it, so that what comes after it is done as well.
+- **A peer that did not answer the shutdown of the data channels hears DTLS's `close_notify`** when `gracefulShutdownTimeout` is over, and ends with
+  `Closed(Side.Peer)` at once.
+- **Diagnostics name their reasons in this library's words**: `NetworkRefusal` for a socket that could not be opened or a datagram that could
+  not be sent. `NameUnresolved` reports a peer's `.local` name without an address, and why.
+- **A session that measures its path MTU** (`PathMtuPolicy.Discover`) forbids routers to cut its datagrams, so a probe that arrives has
+  arrived whole. Without measuring, the default, nothing changes.
+- **All SHA-256 fingerprints** of the data channel's section, of its bundle or of the session count; the certificate must match one. A
+  description without ICE credentials is refused (`SdpRejectReason.MissingIceCredentials`), and so is one without a fingerprint that could
+  be checked (`SdpRejectReason.NoUsableFingerprint`). Nothing has changed then, and a session that carries data goes on.
+- **One pair that falls silent no longer holds up a session that has others.** The controlling side nominates the next best pair when a
+  nomination gets no answer for 1.5 s, and both sides use the best nominated pair that answers. A session whose pairs worked but whose
+  nominations were never answered fails with `IceFailureReason.NoPairNominated`.
+- What an application's resolver, advertiser, monitor or gathering policy throws is a diagnostic and never reaches its coroutine scope.
+  Everything a session runs ends with `close()`.
+
+| Before | Now |
+|---|---|
+| `PeerConnectionConfig(sctpConfig = c)`, `config.copy(…)` | `PeerConnectionConfig.Default.withSctp(c)`, `config.with…(…)` |
+| `pc.setLocalDescription(SdpType.Offer, pc.createOffer())` | `pc.setLocalDescription()`, or `pc.setLocalDescription(pc.createOffer())` |
+| `pc.setRemoteDescription(SdpType.Answer, sdp)` | `pc.setRemoteDescription(Description.Answer(sdp))` |
+| `pc.setLocalDescription(SdpType.Rollback, "")` | `pc.rollback()` |
+| `pc.addIceCandidate(line)` | `pc.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(mid), generation))` |
+| `pc.localIceCandidates: Flow<String>` | a `ReceiveChannel<IceTrickle>`: `for (candidate in pc.localIceCandidates)` |
+| `pc.incomingDataChannels` as a `Flow` | a `ReceiveChannel<DataChannel>` |
+| `pc.renegotiationNeeded: Flow<Unit>` | `pc.negotiationNeeded: StateFlow<NegotiationNeed>` |
+| one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
 ### Changed — buffer 6.31.9 and Kotlin 2.4.21
 
 - **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the

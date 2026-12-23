@@ -1,8 +1,10 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.pool.BufferPool
@@ -32,9 +34,11 @@ internal class CountingBackingFactory(
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = delegate.allocate(size, byteOrder).also { created++ }
+
+    override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
 
     override fun wrap(
         array: ByteArray,
@@ -45,10 +49,7 @@ internal class CountingBackingFactory(
 /**
  * **Leak tracking that can see the free side**, for the `webrtc` module's own fixtures.
  *
- * A deliberate twin of `webrtc-ice`'s `LeakTrackingFactory`, which is `internal` to *that* module's test
- * source set and therefore invisible here. The duplication is the lesser evil — the alternative is
- * publishing a test artifact solely to share fifty lines — and it is the same trade `webrtc-dtls`'
- * `networkBuffer()` already makes against `webrtc-ice`'s copy. Keep the two in step.
+ * A twin of the one in `webrtc-sctp`'s tests, which this module cannot see. Keep them in step.
  *
  * ## Two probes, answering different questions — use both
  *
@@ -58,9 +59,10 @@ internal class CountingBackingFactory(
  *   *blind* to a refcount that never reached zero — `freed` is set by the first `freeNativeMemory()`
  *   whatever the refcount does. That catches an **unreleased slice**: on a pooled buffer `slice()` is
  *   `addRef()`, so a borrow nobody released keeps the memory out of the pool however diligently its owner
- *   freed it. That is the socket#277 class, and the one zero-copy decode produces.
+ *   freed it. Every retransmission of a DATA chunk takes exactly one such borrow.
  *
- * Neither subsumes the other; `PoolDrainedProbeTest` injects both conditions and pins both verdicts.
+ * Neither subsumes the other. `assertPoolDrained` is the stronger of the two; [assertNoLeaks] earns its
+ * keep by naming *which* buffer.
  *
  * ## Why the pool is native-backed
  *
@@ -69,16 +71,8 @@ internal class CountingBackingFactory(
  * stand-in that reclaims our mistakes for us. Pooled *and* native is also exactly the
  * `BufferPool(factory = BufferFactory.deterministic())` shape CLAUDE.md recommends to consumers.
  *
- * ## Where to point it
- *
- * At **one** seam, and never at a seam shared with scenery. [TestNet]'s copy-on-receive factory is the
- * receive side of both peers — both production code, no harness servers on that link — which is what
- * makes it a valid target here. Pointing a single tracker at two seams produces a number that cannot be
- * attributed to either.
- *
- * It **records without decorating** — the pool's own buffer is handed back unchanged. That matters twice
- * over: a decorating tracker risks breaking `nativeMemoryAccess` resolution for io_uring sends, and an
- * earlier version of this class that *did* decorate (to count slices) perturbed the very balance it was
+ * It **records without decorating** — the pool's own buffer is handed back unchanged. An earlier version
+ * elsewhere in this repo that *did* decorate (to count slices) perturbed the very balance it was
  * measuring, because its own [assertNoLeaks] probe took a slice that nothing counted.
  */
 internal class LeakTrackingFactory(
@@ -86,14 +80,16 @@ internal class LeakTrackingFactory(
     private val pool: BufferPool =
         BufferPool(
             maxPoolSize = MAX_TRACKED_POOL,
-            defaultBufferSize = TRACKED_BUFFER_SIZE,
+            defaultBufferSize = TRACKED_BUFFER_SIZE.bytes,
             factory = backing,
         ),
 ) : BufferFactory {
     private val handedOut = mutableListOf<PlatformBuffer>()
 
+    override val allocatesNativeMemory: Boolean get() = backing.allocatesNativeMemory
+
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.allocate(size, byteOrder).also { handedOut += it }
 
@@ -101,6 +97,9 @@ internal class LeakTrackingFactory(
         array: ByteArray,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.wrap(array, byteOrder).also { handedOut += it }
+
+    /** Frees the idle chunks, which are native memory: a test that makes many trackers must not wait for a collection. */
+    fun free() = pool.trim(0.bytes)
 
     /** How many buffers this factory has handed out — the denominator an assertion should report. */
     val allocations: Int get() = handedOut.size
@@ -110,10 +109,6 @@ internal class LeakTrackingFactory(
 
     /**
      * **Every chunk the pool created is back in it.** The probe [assertNoLeaks] structurally cannot make.
-     *
-     * `backing.created` counts real chunk allocations (see [CountingBackingFactory]) and
-     * `currentPoolSize` counts what is idle, so the difference is exactly what is still referenced. No
-     * arithmetic over `PoolStats`, because every such formula tried here has been wrong.
      *
      * The [MAX_TRACKED_POOL] guard is load-bearing: `release()` starts *dropping* chunks once
      * `pooledCount` reaches `maxPoolSize`, which would make this under-report through no fault of the
@@ -157,7 +152,7 @@ internal class LeakTrackingFactory(
     // A pooled buffer refuses every operation once released, which is the only free-side signal buffer
     // exposes. The probe slice is released immediately: `slice()` also takes a REFERENCE, so a probe that
     // kept one would pin the very chunk [assertPoolDrained] is asking about. The measurement must not
-    // perturb the thing measured — an earlier version of this file got that wrong.
+    // perturb the thing measured.
     private fun PlatformBuffer.isReleased(): Boolean =
         try {
             slice().freeIfNeeded()
@@ -167,7 +162,7 @@ internal class LeakTrackingFactory(
         }
 }
 
-// 8 KiB: comfortably above a DTLS record or an SCTP packet, and far below the pool's own 64 KiB file-I/O
-// default, which would make every fixture allocate in 64 KiB steps for a 100-byte message.
+// 8 KiB: comfortably above an SCTP packet, and far below the pool's own 64 KiB file-I/O default, which
+// would make every fixture allocate in 64 KiB steps for a 100-byte message.
 private const val TRACKED_BUFFER_SIZE = 8 * 1024
 private const val MAX_TRACKED_POOL = 4096

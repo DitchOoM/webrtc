@@ -6,13 +6,17 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.crypto.secureRandom
-import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
-import com.ditchoom.webrtc.dtls.handshake.ClientHelloGate
+import com.ditchoom.webrtc.dtls.handshake.Answers
+import com.ditchoom.webrtc.dtls.handshake.ClearTextNumbers
 import com.ditchoom.webrtc.dtls.handshake.Dtls12Handshake
 import com.ditchoom.webrtc.dtls.handshake.Dtls13Handshake
 import com.ditchoom.webrtc.dtls.handshake.DtlsHandshakeFsm
-import com.ditchoom.webrtc.dtls.handshake.GateResult
+import com.ditchoom.webrtc.dtls.handshake.EitherVersion
+import com.ditchoom.webrtc.dtls.handshake.Refusal
+import com.ditchoom.webrtc.dtls.handshake.Rounds
+import com.ditchoom.webrtc.dtls.handshake.Trials
+import com.ditchoom.webrtc.dtls.handshake.lastRefusal
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -20,19 +24,16 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /** Negotiated DTLS version (RFC 6347 / 9147). [Unknown] covers a value we don't model. */
+@InternalDtlsApi
 public enum class DtlsVersion { Dtls12, Dtls13, Unknown }
 
 /**
  * The (EC)DHE key-exchange group a **DTLS 1.3** client offers (RFC 8446 §4.2.7 / RFC 7748 / 8422).
- * [X25519] is the default because it is what both browser engines offer first for WebRTC — matching it
- * keeps the common path a single round trip. [Secp256r1] (NIST P-256) is the interop breadth fallback.
- *
- * The client offers **exactly one** group — this same value in both `supported_groups` and its single
- * `key_share` — so a 1.3 server can only ever select it and never needs a HelloRetryRequest. A 1.3
- * **server** ignores this field entirely: it adopts whichever supported group the peer key-shared. This
- * affects **only** the DTLS 1.3 path; DTLS 1.2 is P-256-only (its `ServerKeyExchange` is fixed to
- * secp256r1, which is what browsers use for 1.2).
+ * The client sends a share for this one and names the others it can do, so a server may ask for another one (HelloRetryRequest). A **server**
+ * prefers it as well and takes any group the peer has a share for. In DTLS 1.2 the server chooses: ours takes P-256, and our client follows
+ * whichever of the two it is offered.
  */
+@InternalDtlsApi
 public enum class KeyExchangeGroup { X25519, Secp256r1 }
 
 /**
@@ -63,11 +64,8 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   free after the step, and `DtlsRecordSeamOwnershipTest` gates that at zero outstanding chunks for both
  *   negotiated versions. webrtc#125 ends when `buffer` gives that target a GC-managed native buffer,
  *   after which [networkBuffer] picks `Default` back up on its own.
- * @param enableDtls13 negotiate up to DTLS 1.3; min always stays 1.2 (§11.3). **On by default**: both
- *   major browser engines now ship DTLS 1.3 for WebRTC (Firefox in Release, Chrome/BoringSSL on by
- *   default since the libwebrtc flip in 2025), and BoringSSL itself defaults to it. Version negotiation
- *   falls back to 1.2 for peers that lack 1.3 — notably Pion, whose released v3 is still 1.2-only. Set
- *   this false to pin 1.2 (e.g. to reproduce a 1.2-only interop lane).
+ * @param enableDtls13 whether we offer DTLS 1.3 beside 1.2, and choose it when the peer offers it. A peer that has only 1.2 gets that, in either
+ *   role. The interop lanes measure what each peer comes to with us (`dtls_of_peer` in `test-harness/run-interop.sh`).
  * @param keyExchangeGroup the (EC)DHE group a **DTLS 1.3 client** offers — [KeyExchangeGroup.X25519] by
  *   default, matching what browsers offer first. The client lists only this group (in both
  *   `supported_groups` and its single `key_share`), so the server never HelloRetryRequests. A 1.3 server
@@ -84,6 +82,7 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   still come from buffer-crypto's own CSPRNG, which is not seedable — the documented ±1-datagram
  *   Tier-B drift residue, not a `Random.Default`.)
  */
+@InternalDtlsApi
 public class DtlsConfig(
     public val bufferFactory: BufferFactory = networkBuffer(),
     public val enableDtls13: Boolean = true,
@@ -98,8 +97,10 @@ public class DtlsConfig(
  * data valid in it (DESIGN §4: no boolean/nullable soup). [Handshaking] → [Established] | [Failed];
  * [Closed] after an orderly shutdown. Illegal combinations are unrepresentable.
  */
+@InternalDtlsApi
 public sealed interface DtlsState {
     /** The handshake is in flight; records are still being exchanged. */
+    @InternalDtlsApi
     public object Handshaking : DtlsState
 
     /**
@@ -107,15 +108,18 @@ public sealed interface DtlsState {
      * caller verifies it against the SDP-advertised `a=fingerprint` (webrtc root), since the engine
      * is signaling-agnostic.
      */
+    @InternalDtlsApi
     public class Established(
         public val peerFingerprint: CertificateFingerprint,
         public val negotiatedVersion: DtlsVersion,
     ) : DtlsState
 
     /** An orderly close_notify was completed in both directions (or begun locally). */
+    @InternalDtlsApi
     public object Closed : DtlsState
 
     /** The transport failed with a typed [reason]; terminal. */
+    @InternalDtlsApi
     public class Failed(
         public val reason: DtlsFailureReason,
     ) : DtlsState
@@ -126,6 +130,7 @@ public sealed interface DtlsState {
  * application data produced ([applicationData]), and the resulting [state]. Buffers are owned by the
  * caller after return.
  */
+@InternalDtlsApi
 public class DtlsStep(
     public val records: List<ReadBuffer>,
     public val applicationData: List<ReadBuffer>,
@@ -142,10 +147,9 @@ public class DtlsStep(
  *
  * This is a **pure-Kotlin** implementation: a single `commonMain` class over buffer-crypto's
  * primitives, running on every non-browser target (JVM/Android/Apple/Linux) with no native dependency.
- * It negotiates **DTLS 1.3** (`TLS_AES_128_GCM_SHA256`, RFC 9147) by default and falls back to **DTLS 1.2**
- * (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`) — a client picks its version FSM from
- * [DtlsConfig.enableDtls13], a server selects by peeking the peer's ClientHello `supported_versions`.
- * Browsers never construct it — there `peerConnectionSupport()` delegates to the platform
+ * It offers **DTLS 1.3** (`TLS_AES_128_GCM_SHA256`, RFC 9147) and **DTLS 1.2** (`TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`). A client goes on in
+ * the one the server's first answer is in, a server in the best one the ClientHello offers.
+ * Browsers never construct it — there `webRtc()` delegates to the platform
  * `RTCPeerConnection`. The BoringSSL backend that seeded this seam now lives only in `linuxTest` as a
  * differential-testing oracle (proving byte-level interop in both DTLS 1.2 and 1.3).
  *
@@ -162,21 +166,30 @@ public class DtlsStep(
  * Lifecycle: construct → [start] → feed [onDatagram]/[onTimeout] until [DtlsState.Established] → [send]
  * / receive application data → [beginClose] → [close]. Not thread-safe; confine to one driver coroutine.
  */
-public class DtlsEngine(
+@InternalDtlsApi
+public class DtlsEngine private constructor(
     private val config: DtlsConfig,
+    // Not the handshake's: [localFingerprint] is readable before the role is negotiated.
+    private val certificate: SelfSignedCertificate,
+    private val ownership: Ownership,
 ) {
-    // Generated once, at construction, so [localFingerprint] is readable before the role is negotiated.
-    // Owned here (not by the handshake) and freed in [close]; the handshake reuses it per attempt.
-    private val certificate: SelfSignedCertificate =
-        SelfSignedCertificate.generate(config.bufferFactory, config.random)
+    /** With a certificate of its own, which [close] frees. */
+    public constructor(config: DtlsConfig) :
+        this(config, SelfSignedCertificate.generate(config.bufferFactory, config.random), Ownership.Own)
+
+    /** With [certificate], which is lent to it. */
+    @InternalDtlsApi
+    public constructor(config: DtlsConfig, certificate: DtlsCertificate) : this(config, certificate.selfSigned, Ownership.Lent)
+
+    private enum class Ownership { Own, Lent }
 
     /** Which part of the engine is at work. */
     private sealed interface Stage {
         data object Created : Stage
 
-        /** A server before its peer's ClientHello, which decides the version. */
-        class AwaitingHello(
-            val gate: ClientHelloGate,
+        /** A server until its peer has proven its ClientHello, which decides the version. */
+        class Answering(
+            val answers: Answers,
         ) : Stage
 
         class Running(
@@ -205,7 +218,7 @@ public class DtlsEngine(
 
     /**
      * Adopt [role] (from the negotiated `a=setup`) and begin the handshake. A [DtlsRole.Client] sends the
-     * ClientHello immediately (its version FSM chosen from [DtlsConfig.enableDtls13]) and this returns its
+     * ClientHello immediately, which offers what [DtlsConfig.enableDtls13] says, and this returns its
      * first flight. A [DtlsRole.Server] defers: it selects 1.3 or 1.2 by the peer's ClientHello
      * `supported_versions` once a whole one has arrived (real version negotiation), so this returns no records.
      * Call exactly once, before any [onDatagram].
@@ -217,9 +230,12 @@ public class DtlsEngine(
         check(stage == Stage.Created) { "DtlsEngine.start(role, now) called twice" }
         return guarded {
             when (role) {
-                DtlsRole.Client -> newHandshake(config.enableDtls13, role).also { stage = Stage.Running(it) }.start(now)
+                DtlsRole.Client -> newClient().also { stage = Stage.Running(it) }.start(now)
                 DtlsRole.Server -> {
-                    stage = Stage.AwaitingHello(ClientHelloGate(config.bufferFactory))
+                    stage =
+                        Stage.Answering(
+                            Answers(config.bufferFactory) { offersDtls13, trials -> newHandshake(offersDtls13, DtlsRole.Server, trials) },
+                        )
                     idle(DtlsState.Handshaking)
                 }
             }
@@ -241,7 +257,7 @@ public class DtlsEngine(
 
     private fun Stage.release() =
         when (this) {
-            is Stage.AwaitingHello -> gate.close()
+            is Stage.Answering -> answers.close()
             is Stage.Running -> fsm.close()
             Stage.Created, is Stage.Ended -> Unit
         }
@@ -255,30 +271,43 @@ public class DtlsEngine(
         return guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.onDatagram(record, now)
-                is Stage.AwaitingHello ->
-                    when (val hello = current.gate.offer(record)) {
-                        GateResult.Waiting -> idle(DtlsState.Handshaking)
-                        is GateResult.Opened -> onClientHello(current, hello, now)
-                    }
+                is Stage.Answering -> onDatagramOfUnproven(current.answers, record, now)
                 is Stage.Ended -> idle(current.state)
                 Stage.Created -> idle(DtlsState.Handshaking)
             }
         }
     }
 
-    private fun onClientHello(
-        awaiting: Stage.AwaitingHello,
-        hello: GateResult.Opened,
+    private fun onDatagramOfUnproven(
+        answers: Answers,
+        datagram: ReadBuffer,
         now: Instant,
     ): DtlsStep =
-        try {
-            val fsm = newHandshake(useDtls13 = config.enableDtls13 && hello is GateResult.OffersDtls13, DtlsRole.Server)
-            stage = Stage.Running(fsm)
-            awaiting.gate.close()
-            fsm.start(now) // a server sends nothing here; it answers the hello
-            fsm.onDatagram(hello.record, now)
-        } finally {
-            hello.record.freeIfNeeded()
+        when (val result = answers.onDatagram(datagram, now)) {
+            is Answers.Result.Waiting -> DtlsStep(result.records, emptyList(), DtlsState.Handshaking)
+            is Answers.Result.Proven -> {
+                stage = Stage.Running(result.by)
+                result.step
+            }
+            is Answers.Result.Hopeless -> breakDown(result.why)
+        }
+
+    /**
+     * What to report when the time for the handshake is over: why the peer's last message did not fit, or that nothing came. A peer
+     * that cannot be talked to shows earlier, when it repeats what this side cannot use.
+     */
+    public val whyUnfinished: DtlsFailureReason
+        get() {
+            val refusal =
+                when (val current = stage) {
+                    is Stage.Running -> current.fsm.lastRefusal
+                    is Stage.Answering -> current.answers.lastRefusal
+                    Stage.Created, is Stage.Ended -> Refusal.None
+                }
+            return when (refusal) {
+                Refusal.None -> DtlsFailureReason.HandshakeTimeout
+                is Refusal.Because -> refusal.why
+            }
         }
 
     /** Fire an expired DTLS timer (retransmits the current flight). */
@@ -286,8 +315,9 @@ public class DtlsEngine(
         guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.onTimeout(now)
+                is Stage.Answering -> current.answers.onTimeout(now)
                 is Stage.Ended -> idle(current.state)
-                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+                Stage.Created -> idle(DtlsState.Handshaking)
             }
         }
 
@@ -300,7 +330,7 @@ public class DtlsEngine(
             when (val current = stage) {
                 is Stage.Running -> current.fsm.sealApplicationData(applicationData, now)
                 is Stage.Ended -> idle(current.state)
-                Stage.Created, is Stage.AwaitingHello -> idle(DtlsState.Handshaking)
+                Stage.Created, is Stage.Answering -> idle(DtlsState.Handshaking)
             }
         }
 
@@ -309,7 +339,7 @@ public class DtlsEngine(
         guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.beginClose(now)
-                Stage.Created, is Stage.AwaitingHello, is Stage.Ended -> {
+                Stage.Created, is Stage.Answering, is Stage.Ended -> {
                     current.release()
                     stage = Stage.Ended(DtlsState.Closed)
                     idle(DtlsState.Closed)
@@ -318,7 +348,12 @@ public class DtlsEngine(
         }
 
     /** Absolute epoch-micros at which [onTimeout] must next run, or null if no timer is armed. */
-    public fun nextDeadline(now: Instant): Instant? = (stage as? Stage.Running)?.fsm?.nextDeadline(now)
+    public fun nextDeadline(now: Instant): Instant? =
+        when (val current = stage) {
+            is Stage.Running -> current.fsm.nextDeadline(now)
+            is Stage.Answering -> current.answers.nextDeadline(now)
+            Stage.Created, is Stage.Ended -> null
+        }
 
     /**
      * Export keying material once [DtlsState.Established] — the TLS exporter (RFC 5705 for DTLS 1.2,
@@ -334,23 +369,71 @@ public class DtlsEngine(
         length: Int,
     ): ReadBuffer? = (stage as? Stage.Running)?.fsm?.exportKeyingMaterial(label, context, length)
 
-    /** Free the certificate identity and any handshake key material. Idempotent. */
+    /** Free any handshake key material, and the certificate if it is this engine's own. Idempotent. */
     public fun close() {
         if (closed) return
         closed = true
         val last = stage
         stage = Stage.Ended((last as? Stage.Ended)?.state ?: DtlsState.Closed)
         last.release()
-        certificate.close()
+        if (ownership == Ownership.Own) certificate.close()
+    }
+
+    private var expected: ExpectedPeer = ExpectedPeer.NotKnownYet
+
+    /** What a new handshake begins with. */
+    private var roundTrip: PathRoundTrip = PathRoundTrip.NotMeasured
+
+    private sealed interface PathRoundTrip {
+        data object NotMeasured : PathRoundTrip
+
+        class Measured(
+            val time: Duration,
+        ) : PathRoundTrip
+    }
+
+    /**
+     * The layer below has measured the [roundTrip] of the path, with something the peer has proven. A lost flight is repeated after about twice
+     * that, in place of one second.
+     */
+    public fun pathMeasured(roundTrip: Duration) {
+        this.roundTrip = PathRoundTrip.Measured(roundTrip)
+        when (val current = stage) {
+            is Stage.Answering -> current.answers.pathMeasured(roundTrip)
+            is Stage.Running -> current.fsm.pathMeasured(roundTrip)
+            Stage.Created, is Stage.Ended -> Unit
+        }
+    }
+
+    /** Whose certificate is taken from now on, also in a handshake that has begun. One that has completed is the caller's to compare. */
+    public fun expect(peer: ExpectedPeer) {
+        expected = peer
+    }
+
+    /** One that offers what [DtlsConfig.enableDtls13] says, and goes on in the version that the server chooses. */
+    private fun newClient(): DtlsHandshakeFsm {
+        if (!config.enableDtls13) return newHandshake(useDtls13 = false, DtlsRole.Client)
+        val trials = Trials()
+        val numbers = ClearTextNumbers()
+        val dtls13 = Dtls13Handshake(config, DtlsRole.Client, certificate, trials, numbers, Rounds.CountedAbove) { expected }
+        val client =
+            EitherVersion(dtls13, trials) { hello ->
+                Dtls12Handshake(config, DtlsRole.Client, certificate, trials, hello, numbers, Rounds.CountedAbove) { expected }
+            }
+        (roundTrip as? PathRoundTrip.Measured)?.let { client.pathMeasured(it.time) }
+        return client
     }
 
     private fun newHandshake(
         useDtls13: Boolean,
         role: DtlsRole,
+        trials: Trials = Trials(),
     ): DtlsHandshakeFsm =
-        if (useDtls13) {
-            Dtls13Handshake(config, role, certificate)
-        } else {
-            Dtls12Handshake(config, role, certificate)
-        }
+        (
+            if (useDtls13 && config.enableDtls13) {
+                Dtls13Handshake(config, role, certificate, trials) { expected }
+            } else {
+                Dtls12Handshake(config, role, certificate, trials) { expected }
+            }
+        ).also { fsm -> (roundTrip as? PathRoundTrip.Measured)?.let { fsm.pathMeasured(it.time) } }
 }

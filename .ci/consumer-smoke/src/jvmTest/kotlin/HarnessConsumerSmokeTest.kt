@@ -1,19 +1,13 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
-
 package consumer.smoke
 
 import com.ditchoom.webrtc.ice.CandidateType
 import com.ditchoom.webrtc.testsuite.harness.NatType
 import com.ditchoom.webrtc.testsuite.harness.withWebRtcHarness
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
  * W7 Phase 3: drive the deterministic in-memory harness through the PUBLISHED
@@ -28,19 +22,14 @@ import kotlin.time.Instant
  * included, must be a real consumer's dependency at least once).
  */
 class HarnessConsumerSmokeTest {
-    private val epoch = Instant.fromEpochSeconds(0)
-
     @Test
     fun flatHarnessEstablishesThroughPublishedApi() =
         runTest(timeout = kotlin.time.Duration.parse("60s")) {
-            withWebRtcHarness(
-                scope = backgroundScope,
-                clock = { epoch + testScheduler.currentTime.milliseconds },
-            ) {
+            withWebRtcHarness(scope = backgroundScope) {
                 natType(NatType.None)
                 val echoed = roundTrip("consumer-smoke")
                 assertEquals("consumer-smoke", echoed, "published harness must echo the data-channel payload")
-                assertEquals(CandidateType.Host, establish().selectedPair?.local?.type)
+                assertEquals(CandidateType.Host, establish().selectedPair.local.type)
                 println("[consumer-smoke] withWebRtcHarness establish + echo OK via published webrtc-testsuite")
             }
         }
@@ -48,14 +37,10 @@ class HarnessConsumerSmokeTest {
     @Test
     fun symmetricNatRelaysThroughPublishedApi() =
         runTest(timeout = kotlin.time.Duration.parse("60s")) {
-            withWebRtcHarness(
-                scope = backgroundScope,
-                clock = { epoch + testScheduler.currentTime.milliseconds },
-            ) {
+            withWebRtcHarness(scope = backgroundScope) {
                 natType(NatType.Symmetric)
                 val conn = establish()
-                assertNotNull(conn.selectedPair, "symmetric scenario must select a pair")
-                assertEquals(CandidateType.Relayed, conn.selectedPair?.local?.type, "symmetric↔symmetric meets on the relay")
+                assertEquals(CandidateType.Relayed, conn.selectedPair.remote.type, "symmetric↔symmetric meets on the relay")
             }
         }
 
@@ -68,17 +53,14 @@ class HarnessConsumerSmokeTest {
     @Test
     fun relayOnlyForcesTheRelayPathThroughPublishedApi() =
         runTest(timeout = kotlin.time.Duration.parse("60s")) {
-            withWebRtcHarness(
-                scope = backgroundScope,
-                clock = { epoch + testScheduler.currentTime.milliseconds },
-            ) {
+            withWebRtcHarness(scope = backgroundScope) {
                 natType(NatType.None)
                 relayOnly()
                 val echoed = roundTrip("relay-only")
                 assertEquals("relay-only", echoed, "the relayed path must carry data-channel payload end to end")
                 assertEquals(
                     CandidateType.Relayed,
-                    establish().selectedPair?.local?.type,
+                    establish().selectedPair.local.type,
                     "relayOnly() must suppress host/srflx so only a relayed pair can be selected",
                 )
             }
@@ -93,10 +75,7 @@ class HarnessConsumerSmokeTest {
     @Test
     fun impairedRelayOnlySymmetricScenarioThroughPublishedApi() =
         runTest(timeout = kotlin.time.Duration.parse("120s")) {
-            withWebRtcHarness(
-                scope = backgroundScope,
-                clock = { epoch + testScheduler.currentTime.milliseconds },
-            ) {
+            withWebRtcHarness(scope = backgroundScope) {
                 natType(NatType.Symmetric)
                 relayOnly()
                 impaired(loss = 0.05, delay = 20.milliseconds, jitter = 5.milliseconds, duplicate = 0.01)
@@ -105,10 +84,7 @@ class HarnessConsumerSmokeTest {
                 assertEquals("impaired-relay", echoed, "the stack must ride out loss/jitter/duplication and echo intact")
 
                 val conn = establish()
-                assertEquals(CandidateType.Relayed, conn.selectedPair?.local?.type)
-                assertEquals(NatType.Symmetric, conn.manifest.natType, "the manifest must report the scenario it ran")
-                assertTrue(conn.manifest.relayOnly, "the manifest must report relayOnly")
-                assertNotNull(conn.manifest.impairment, "the manifest must report the impairment")
+                assertEquals(CandidateType.Relayed, conn.selectedPair.local.type)
                 assertTrue(allocationCount > 0, "the counting buffer factory must have observed allocations")
                 println("[consumer-smoke] impaired relay-only symmetric scenario OK (allocations=$allocationCount)")
             }

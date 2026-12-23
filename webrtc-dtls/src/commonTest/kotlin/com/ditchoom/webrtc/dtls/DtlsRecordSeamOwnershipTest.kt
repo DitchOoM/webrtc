@@ -5,11 +5,13 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -61,7 +63,13 @@ class DtlsRecordSeamOwnershipTest {
     @Test
     fun a_dtls12_session_returns_every_chunk_of_both_seams() = sessionDrains(enableDtls13 = false)
 
-    private fun sessionDrains(enableDtls13: Boolean) {
+    @Test
+    fun a_session_that_falls_back_returns_every_chunk_of_both_seams() = sessionDrains(enableDtls13 = true, serverHasDtls13 = false)
+
+    private fun sessionDrains(
+        enableDtls13: Boolean,
+        serverHasDtls13: Boolean = enableDtls13,
+    ) {
         if (!engineCryptoAvailable()) return // browsers delegate; the engine's blocking crypto isn't here
         val version = if (enableDtls13) "DTLS 1.3" else "DTLS 1.2"
         val clientRecords = LeakTrackingFactory()
@@ -69,7 +77,7 @@ class DtlsRecordSeamOwnershipTest {
         val wire = LeakTrackingFactory()
 
         val client = DtlsEngine(config(clientRecords, enableDtls13))
-        val server = DtlsEngine(config(serverRecords, enableDtls13))
+        val server = DtlsEngine(config(serverRecords, serverHasDtls13))
         val net = Wire(wire)
         try {
             val (c, s) = net.handshake(client, server)
@@ -104,6 +112,57 @@ class DtlsRecordSeamOwnershipTest {
         // this line failed on macosArm64, both record seams still passing — and fixed upstream in buffer
         // PR #335, which reads the ciphertext through pointer offsets rather than slices. We ride it from
         // buffer 6.26.0, so the exemption this line carried is retired.
+        wire.assertPoolDrained("the $version wire")
+    }
+
+    @Test
+    fun dtls13_records_that_do_not_decrypt_are_dropped_with_every_chunk() = undecryptableRecordsDrain(enableDtls13 = true)
+
+    @Test
+    fun dtls12_records_that_do_not_decrypt_are_dropped_with_every_chunk() = undecryptableRecordsDrain(enableDtls13 = false)
+
+    /** Datagrams of several records each, for every epoch and content type there are keys for, to both ends; the session goes on after them. */
+    private fun undecryptableRecordsDrain(enableDtls13: Boolean) {
+        if (!engineCryptoAvailable()) return
+        val version = if (enableDtls13) "DTLS 1.3" else "DTLS 1.2"
+        val clientRecords = LeakTrackingFactory()
+        val serverRecords = LeakTrackingFactory()
+        val wire = LeakTrackingFactory()
+        val client = DtlsEngine(config(clientRecords, enableDtls13))
+        val server = DtlsEngine(config(serverRecords, enableDtls13))
+        val net = Wire(wire)
+        try {
+            val (c, s) = net.handshake(client, server)
+            assertIs<DtlsState.Established>(c, version)
+            assertIs<DtlsState.Established>(s, version)
+            for ((engine, records) in listOf(client to clientRecords, server to serverRecords)) {
+                val allocated = records.allocations
+                val held = records.outstandingChunks
+                val headers =
+                    if (enableDtls13) {
+                        listOf("2e", "2f").map { it + "0000" }
+                    } else {
+                        listOf("15", "16", "17").map { it + "fefd" + "0001" + "0000000000ff" }
+                    }
+                repeat(3) {
+                    val datagram = headers.joinToString("") { h -> (h + "0040" + "5a".repeat(64)).repeat(4) }
+                    val step = net.arrives(at = engine, hex = datagram)
+                    assertIs<DtlsState.Established>(step.state, version)
+                    assertEquals(0, step.applicationData.size, version)
+                }
+                assertTrue(records.allocations - allocated >= 3 * 4, "$version: the records were tried")
+                assertEquals(held, records.outstandingChunks, "$version: and cost nothing")
+            }
+            assertEquals("deadbeef", net.exchange(from = client, to = server, hex = "deadbeef"))
+            assertEquals("0123", net.exchange(from = server, to = client, hex = "0123"))
+        } finally {
+            client.close()
+            server.close()
+        }
+        for (records in listOf(clientRecords, serverRecords)) {
+            records.assertNoLeaks(version)
+            records.assertPoolDrained(version)
+        }
         wire.assertPoolDrained("the $version wire")
     }
 
@@ -149,6 +208,19 @@ class DtlsRecordSeamOwnershipTest {
                 }
             }
             return cState to sState
+        }
+
+        /** One datagram that nobody here has sealed. */
+        fun arrives(
+            at: DtlsEngine,
+            hex: String,
+        ): DtlsStep {
+            val datagram = bytes(hex)
+            return try {
+                at.onDatagram(datagram, now)
+            } finally {
+                datagram.freeIfNeeded()
+            }
         }
 
         /** Seals [hex] at [from], delivers every record to [to], and returns what [to] decrypted. */
@@ -245,7 +317,7 @@ class DtlsRecordSeamOwnershipTest {
             val slice = payload.slice()
             return try {
                 val len = slice.remaining()
-                val copy = factory.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+                val copy = factory.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
                 copy.write(slice)
                 copy.resetForRead()
                 copy.setLimit(len)
@@ -256,7 +328,7 @@ class DtlsRecordSeamOwnershipTest {
         }
 
         private fun bytes(hex: String): PlatformBuffer {
-            val b = factory.allocate(hex.length / 2, ByteOrder.BIG_ENDIAN)
+            val b = factory.allocate((hex.length / 2).bytes, ByteOrder.BIG_ENDIAN)
             for (i in hex.indices step 2) b.writeByte(hex.substring(i, i + 2).toInt(HEX).toByte())
             b.resetForRead()
             b.setLimit(hex.length / 2)

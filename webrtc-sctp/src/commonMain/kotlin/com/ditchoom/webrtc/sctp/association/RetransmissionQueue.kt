@@ -20,6 +20,12 @@ internal enum class TxState {
 
     /** Abandoned under partial reliability (RFC 3758) — will be skipped via FORWARD-TSN, never re-sent. */
     Abandoned,
+
+    /**
+     * Reported received by a SACK gap block, not yet by the cumulative ack. The peer may still renege on it (RFC 4960
+     * section 6.2.1), so the encoded packet stays until the cumulative ack passes it; its bytes are already out of the flight.
+     */
+    GapAcked,
 }
 
 /**
@@ -78,6 +84,27 @@ internal sealed interface RttOrigin {
     data object Ambiguous : RttOrigin
 }
 
+/** What acknowledgements have said about a chunk being missing (RFC 9260 section 7.2.4). */
+internal sealed interface LossReports {
+    /** [count] in a row, since it was last sent. */
+    data class Heard(
+        val count: Int,
+    ) : LossReports
+
+    /** It has been repeated because of them. That happens once; from here on only the timer repeats it. */
+    data object Answered : LossReports
+}
+
+/** Whether a SACK makes a chunk go again before its timer (RFC 9260 section 7.2.4). */
+internal sealed interface FastRetransmit {
+    data object None : FastRetransmit
+
+    /** Chunks were marked; everything sent by now is numbered up to [upTo]. */
+    data class Marked(
+        val upTo: Tsn,
+    ) : FastRetransmit
+}
+
 /**
  * One DATA chunk the sender is tracking for reliability (RFC 4960 §6.1).
  *
@@ -108,10 +135,10 @@ internal class OutstandingData(
      * driver when this chunk leaves the queue; nothing here frees it (see [wirePacket]).
      */
     val packet: PlatformBuffer,
-    val reliability: SctpReliability,
+    val reliability: Reliability,
     /**
      * When the application handed this fragment over — **not** when it reached the wire. It is the right
-     * origin for [SctpReliability.MaxLifetime] (W3C `maxPacketLifeTime` is measured from `send()`, so a
+     * origin for [Reliability.MaxLifetime] (W3C `maxPacketLifeTime` is measured from `send()`, so a
      * message that spent its whole budget queued behind cwnd is correctly abandoned) and the **wrong**
      * origin for an RTT sample, which is what [rttOrigin] exists to keep separate.
      */
@@ -135,8 +162,13 @@ internal class OutstandingData(
     var rttOrigin: RttOrigin = RttOrigin.Untransmitted
 
     var retransmitCount: Int = 0
-    var missingReports: Int = 0
+    var lossReports: LossReports = LossReports.Heard(0)
     var txState: TxState = TxState.InFlight
+
+    /** What was reported was about the send before. That it went once for reports is about the chunk, and stays. */
+    fun forgetReports() {
+        if (lossReports is LossReports.Heard) lossReports = LossReports.Heard(0)
+    }
 
     /**
      * A fresh read view over the encoded packet, for the initial send and for every retransmit. The
@@ -154,6 +186,23 @@ internal class OutstandingData(
     }
 }
 
+/** Whether this chunk still has to reach the peer and is bigger than a packet of [maxUserBytes] user data allows. */
+internal fun OutstandingData.isStuckAbove(maxUserBytes: Int): Boolean =
+    bytes > maxUserBytes && (txState == TxState.InFlight || txState == TxState.NeedsRetransmit)
+
+/**
+ * One message that went on the wire in fragments of a size the path no longer takes, taken out of the queue so it can be sent
+ * again whole (RFC 9260 section 6.9: a fragment keeps its TSN and its size, so the message is the unit that can be re-cut).
+ * [fragments] are in TSN order and still hold their encoded packets; [retired] are the leading fragments the cumulative ack had
+ * already passed, kept by the queue for this moment and now the caller's to release.
+ */
+internal class SentMessage(
+    val fragments: List<OutstandingData>,
+    val retired: List<OutstandingData>,
+    /** The application let this message go already (partial reliability): it is not sent again. */
+    val letGo: Boolean,
+)
+
 /**
  * What one SACK did to the retransmission queue — applied by the association to RTT/cwnd/timers.
  *
@@ -165,7 +214,7 @@ internal class SackOutcome(
     val bytesNewlyAcked: Int,
     val cumulativeAdvanced: Boolean,
     val rttSample: kotlin.time.Duration?,
-    val fastRetransmitTriggered: Boolean,
+    val fastRetransmit: FastRetransmit,
     val allDataAcknowledged: Boolean,
     val reclaimed: List<PlatformBuffer>,
 )
@@ -205,6 +254,65 @@ internal class RetransmissionQueue(
 
     val isEmpty: Boolean get() = outstanding.isEmpty()
 
+    /**
+     * The fragments the cumulative ack passed of a message whose last fragment it has not passed yet. At most one message can be
+     * in that state (fragments of two messages do not interleave without I-DATA), so this is the whole cost of being able to send
+     * a message again when its remaining fragments turn out to be too big for the path: one message's leading fragments.
+     */
+    private val straddle = ArrayList<OutstandingData>()
+
+    private fun retire(
+        data: OutstandingData,
+        reclaimed: MutableList<PlatformBuffer>,
+    ) {
+        straddle += data
+        if (data.flags.ending) releaseStraddle(reclaimed)
+    }
+
+    private fun releaseStraddle(reclaimed: MutableList<PlatformBuffer>) {
+        for (d in straddle) reclaimed += d.packet
+        straddle.clear()
+    }
+
+    /**
+     * Every message that has a fragment still to reach the peer that is bigger than [maxUserBytes], in the order the messages were sent. The
+     * fragments keep their TSNs and sizes, so only a new message under new TSNs can carry the data. Changes nothing: see [abandon].
+     */
+    fun stuckMessages(maxUserBytes: Int): List<SentMessage> {
+        val chunks = ArrayList<OutstandingData>(straddle.size + outstanding.size)
+        chunks.addAll(straddle)
+        chunks.addAll(outstanding.values)
+        val found = ArrayList<SentMessage>()
+        var start = 0
+        while (start < chunks.size) {
+            var end = start
+            while (end < chunks.size - 1 && !chunks[end].flags.ending) end++
+            val group = chunks.subList(start, end + 1)
+            start = end + 1
+            if (group.none { it.isStuckAbove(maxUserBytes) }) continue
+            val spent = group.any { it.txState == TxState.Abandoned } // the application let this message go already
+            found += SentMessage(ArrayList(group), group.filter { it in straddle }, spent)
+        }
+        return found
+    }
+
+    /**
+     * Abandons [messages], whole. The peer is told to skip their TSNs with a FORWARD-TSN once the ack point passes them. It never skips a
+     * Stream Sequence Number for them: the new message takes the old one, so ordered delivery keeps its place. Their
+     * [retired][SentMessage.retired] fragments are the caller's from now on.
+     */
+    fun abandon(messages: List<SentMessage>) {
+        for (message in messages) {
+            if (message.retired.isNotEmpty()) straddle.clear()
+            for (data in message.fragments) {
+                if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
+                data.txState = TxState.Abandoned
+            }
+        }
+        if (messages.isNotEmpty()) recomputeAdvancedAckPoint()
+        if (outstandingBytes < 0) outstandingBytes = 0
+    }
+
     fun setPeerReceiveWindow(rwnd: UInt) {
         peerReceiveWindow = rwnd
     }
@@ -222,6 +330,29 @@ internal class RetransmissionQueue(
         outstandingBytes += data.bytes
     }
 
+    /** Whether [data] is the lowest TSN that is not acknowledged. */
+    fun isFirst(data: OutstandingData): Boolean = outstanding.values.firstOrNull() === data
+
+    /** What was sent and is not acknowledged, in TSN order. */
+    fun inFlight(): List<OutstandingData> = outstanding.values.filter { it.txState == TxState.InFlight }
+
+    /** Goes out once more while it still counts as in flight: an answer does not say which of the two it is for (Karn's algorithm). */
+    fun markSentAgain(data: OutstandingData) {
+        data.rttOrigin = RttOrigin.Ambiguous
+        data.retransmitCount += 1
+    }
+
+    /** Whether the application's bounds let [data] go out once more (RFC 3758 section 3.5). */
+    fun mayGoAgain(
+        data: OutstandingData,
+        now: Instant,
+    ): Boolean =
+        when (val r = data.reliability) {
+            Reliability.Reliable -> true
+            is Reliability.MaxRetransmits -> data.retransmitCount < r.maxRetransmits
+            is Reliability.MaxLifetime -> now - data.enqueuedAt <= r.maxLifetime
+        }
+
     /**
      * Chunks currently marked for retransmit, in TSN send order — the caller ([SctpAssociation.trySend])
      * sends them **paced by cwnd** (RFC 4960 §6.3.3 E3: the collapsed cwnd bounds how much of the lost
@@ -232,9 +363,7 @@ internal class RetransmissionQueue(
 
     /**
      * Mark one [NeedsRetransmit][TxState.NeedsRetransmit] chunk as (re)sent: back to [TxState.InFlight],
-     * re-counted into the flight size, retransmit count bumped, and — critically — its missing-report
-     * counter reset so a fresh set of three SACK gap reports is required before it is fast-retransmitted
-     * again (else it would be re-fast-retransmitted on every subsequent gapped SACK, RFC 4960 §7.2.4).
+     * re-counted into the flight size, and its retransmit count bumped. Reports heard so far were about the send before.
      */
     fun markRetransmitted(data: OutstandingData) {
         data.txState = TxState.InFlight
@@ -242,14 +371,14 @@ internal class RetransmissionQueue(
         // a particular transmission, so the chunk is permanently ineligible as an RTT sample.
         data.rttOrigin = RttOrigin.Ambiguous
         data.retransmitCount += 1
-        data.missingReports = 0
+        data.forgetReports()
         outstandingBytes += data.bytes
     }
 
     /**
      * Process a SACK (RFC 4960 §6.2.1): drop cumulatively- and gap-acked chunks, count missing reports
-     * for fast retransmit (RFC 4960 §7.2.4), sample RTT from a non-retransmitted cum-acked chunk (Karn's
-     * algorithm, §6.3.1 C5), and refresh the peer receive window.
+     * for fast retransmit (RFC 9260 section 7.2.4), sample RTT from a non-retransmitted cum-acked chunk (Karn's
+     * algorithm, §6.3.1 C5), and refresh the peer receive window. [recovering]: a fast recovery goes on.
      */
     fun onSack(
         cumulativeTsnAck: Tsn,
@@ -257,6 +386,7 @@ internal class RetransmissionQueue(
         gapAckBlocks: List<Pair<Tsn, Tsn>>,
         now: Instant,
         epoch: PathEpoch,
+        recovering: Boolean,
     ): SackOutcome {
         var bytesAcked = 0
         var rttSample: kotlin.time.Duration? = null
@@ -268,7 +398,7 @@ internal class RetransmissionQueue(
         while (cumIterator.hasNext()) {
             val data = cumIterator.next().value
             if (data.tsn.sackPrecedes(cumulativeTsnAck) || data.tsn.value == cumulativeTsnAck.value) {
-                if (data.txState != TxState.NeedsRetransmit && data.txState != TxState.Abandoned) {
+                if (data.txState == TxState.InFlight) {
                     bytesAcked += data.bytes
                     outstandingBytes -= data.bytes
                 }
@@ -284,55 +414,56 @@ internal class RetransmissionQueue(
                     RttOrigin.Ambiguous, RttOrigin.Untransmitted -> Unit
                 }
                 cumIterator.remove()
-                reclaimed += data.packet
+                retire(data, reclaimed)
                 cumulativeAdvanced = true
             }
         }
         if (cumulativeAckPoint.sackPrecedes(cumulativeTsnAck)) cumulativeAckPoint = cumulativeTsnAck
         if (advancedPeerAckPoint.sackPrecedes(cumulativeTsnAck)) advancedPeerAckPoint = cumulativeTsnAck
 
+        // The highest TSN a gap block acknowledges for the first time. A SACK that repeats what is known, as every duplicate brings, has none.
+        var newlyAcked: Tsn = cumulativeTsnAck
+
         // 2. Gap ack blocks: absolute TSN ranges (offset from cumulativeTsnAck) that are also received.
         val gapRanges = gapAckBlocks.map { (start, end) -> start.value to end.value }
-        // The high-water mark for the missing-report test is the highest TSN the SACK itself reports as
-        // received (the top of its gap blocks) — derived from the blocks, NOT from the chunks we still
-        // hold, so a chunk already removed (previously acked/retransmitted) can't make it under-report and
-        // delay a legitimate fast retransmit (RFC 4960 §7.2.4).
         var highestGapAcked = cumulativeTsnAck
         for ((_, end) in gapRanges) {
             val endTsn = Tsn(end)
             if (highestGapAcked.sackPrecedes(endTsn)) highestGapAcked = endTsn
         }
-        val gapIterator = outstanding.entries.iterator()
-        while (gapIterator.hasNext()) {
-            val data = gapIterator.next().value
-            if (gapRanges.any { (s, e) -> inRange(data.tsn.value, s, e) }) {
-                if (data.txState != TxState.NeedsRetransmit && data.txState != TxState.Abandoned) {
+        for (data in outstanding.values) {
+            if (data.txState != TxState.Abandoned && gapRanges.any { (s, e) -> inRange(data.tsn.value, s, e) }) {
+                if (data.txState == TxState.InFlight) {
                     bytesAcked += data.bytes
                     outstandingBytes -= data.bytes
                 }
-                gapIterator.remove()
-                reclaimed += data.packet
+                if (data.txState != TxState.GapAcked) newlyAcked = data.tsn
+                data.txState = TxState.GapAcked // kept: the cumulative ack, not a gap block, frees it
             }
         }
 
-        // 3. Missing reports (RFC 4960 §7.2.4): any still-outstanding chunk below the highest gap-acked
-        // TSN was skipped by the receiver → count it; three reports trigger a fast retransmit.
-        var fastRetransmit = false
+        // 3. Missing reports (RFC 9260 section 7.2.4): a chunk is reported missing by a SACK that acknowledges a later one for the first time,
+        // and while recovering by every one that moves the cumulative ack. Three reports repeat the chunk, once.
+        var marked = false
+        val reportedBelow = if (recovering && cumulativeAdvanced) highestGapAcked else newlyAcked
         if (gapRanges.isNotEmpty()) {
             for (data in outstanding.values) {
-                if (data.txState == TxState.InFlight && data.tsn.sackPrecedes(highestGapAcked)) {
-                    data.missingReports += 1
-                    if (data.missingReports >= FAST_RETRANSMIT_THRESHOLD) {
-                        data.txState = TxState.NeedsRetransmit
-                        outstandingBytes -= data.bytes
-                        fastRetransmit = true
-                    }
+                val reports = data.lossReports
+                if (data.txState != TxState.InFlight || reports !is LossReports.Heard || !data.tsn.sackPrecedes(reportedBelow)) continue
+                if (reports.count + 1 < FAST_RETRANSMIT_THRESHOLD) {
+                    data.lossReports = LossReports.Heard(reports.count + 1)
+                } else {
+                    data.lossReports = LossReports.Answered
+                    data.txState = TxState.NeedsRetransmit
+                    outstandingBytes -= data.bytes
+                    marked = true
                 }
             }
         }
 
         peerReceiveWindow = advertisedReceiverWindow
         if (outstandingBytes < 0) outstandingBytes = 0
+        val fastRetransmit = if (marked) FastRetransmit.Marked(outstanding.values.last().tsn) else FastRetransmit.None
         return SackOutcome(bytesAcked, cumulativeAdvanced, rttSample, fastRetransmit, outstanding.isEmpty(), reclaimed)
     }
 
@@ -345,7 +476,6 @@ internal class RetransmissionQueue(
         for (data in outstanding.values) {
             if (data.txState == TxState.InFlight) {
                 data.txState = TxState.NeedsRetransmit
-                data.missingReports = 0
                 outstandingBytes -= data.bytes
                 any = true
             }
@@ -363,12 +493,13 @@ internal class RetransmissionQueue(
         val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
         var anyAbandoned = false
         for (data in outstanding.values) {
-            if (data.txState == TxState.Abandoned) continue
+            if (data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) continue
             val expired =
                 when (val r = data.reliability) {
-                    SctpReliability.Reliable -> false
-                    is SctpReliability.MaxRetransmits -> data.retransmitCount > r.maxRetransmits
-                    is SctpReliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
+                    Reliability.Reliable -> false
+                    // Only what is lost needs another send. What is on its way for the last time may still arrive.
+                    is Reliability.MaxRetransmits -> data.txState == TxState.NeedsRetransmit && data.retransmitCount >= r.maxRetransmits
+                    is Reliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
                 }
             if (expired) {
                 if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
@@ -387,7 +518,7 @@ internal class RetransmissionQueue(
     }
 
     /** How many tracked chunks carry more user data than [maxUserBytes] — the RFC 8899 oversized backlog. */
-    fun oversized(maxUserBytes: Int): Int = outstanding.values.count { it.txState != TxState.Abandoned && it.bytes > maxUserBytes }
+    fun oversized(maxUserBytes: Int): Int = outstanding.values.count { it.isStuckAbove(maxUserBytes) }
 
     /**
      * Abandon every chunk larger than [maxUserBytes] — the path MTU dropped underneath them and the bytes
@@ -407,7 +538,7 @@ internal class RetransmissionQueue(
         val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
         var anyAbandoned = false
         for (data in outstanding.values) {
-            if (data.txState == TxState.Abandoned || data.bytes <= maxUserBytes) continue
+            if (!data.isStuckAbove(maxUserBytes)) continue
             if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
             data.txState = TxState.Abandoned
             anyAbandoned = true
@@ -454,6 +585,7 @@ internal class RetransmissionQueue(
                 reclaimed += data.packet
             }
         }
+        if (reclaimed.isNotEmpty()) releaseStraddle(reclaimed) // the message the abandoned run belonged to is gone
         return reclaimed
     }
 
@@ -463,7 +595,9 @@ internal class RetransmissionQueue(
      * removal site does: this queue never frees what a driver may still be sending a view of.
      */
     fun drain(): List<PlatformBuffer> {
-        val reclaimed = outstanding.values.map { it.packet }
+        val reclaimed = ArrayList<PlatformBuffer>(outstanding.size)
+        for (data in outstanding.values) reclaimed += data.packet
+        releaseStraddle(reclaimed)
         outstanding.clear()
         outstandingBytes = 0
         return reclaimed
@@ -479,7 +613,7 @@ internal class RetransmissionQueue(
         while (candidate.sackPrecedes(highest)) {
             val next = candidate.next()
             val data = outstanding[next.value]
-            if (data == null || data.txState == TxState.Abandoned) {
+            if (data == null || data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) {
                 candidate = next
             } else {
                 break

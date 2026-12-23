@@ -4,8 +4,11 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -65,7 +68,8 @@ class StunTurnAndExtrasTest {
                 .add(RawAttribute.ofText(StunAttributeType.Software, "peer")) // comprehension-optional (0x8022)
                 .add(RawAttribute.ofText(StunAttributeType.Username, "u")) // comprehension-required, unrecognized
                 .add(RawAttribute.ofText(StunAttributeType(0x0003u), "x")) // comprehension-required, unrecognized
-                .build()
+                .encode()
+                .let { assertIs<StunDecodeResult.Success>(StunMessage.decode(it)).message }
         val unknown = msg.unknownComprehensionRequired(recognized)
         assertEquals(listOf(StunAttributeType.Username, StunAttributeType(0x0003u)), unknown)
     }
@@ -118,8 +122,8 @@ class StunTurnAndExtrasTest {
     }
 
     private fun keyOf(text: String = "the-secret-key-x"): ReadBuffer {
-        val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        b.writeString(text)
+        val b = BufferFactory.Default.allocate(text.length.bytes, ByteOrder.BIG_ENDIAN)
+        b.writeText(text)
         b.resetForRead()
         return b
     }

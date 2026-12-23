@@ -1,6 +1,6 @@
 
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 androidGradlePlugin = "9.2.1"
 ktlint = "14.2.0"
 # detekt 2.0.0-alpha.5 is built against Kotlin 2.4.0 (matches `kotlin` above).
@@ -143,11 +143,7 @@ kotlinxCoroutines = "1.11.0"
 # NOTE the POM skew is back, deliberately and in the safe direction: socket 4.5.0's POM declares buffer
 # 6.30.1, so we now resolve UP by three patches. Gradle resolves conflicts up, and 6.30.4 strictly
 # contains 6.30.1, so this is the same "buffer rides ahead" posture as 6.26.0..6.28.1 — not the inversion.
-# 6.31.9: the reference count of a multi-threaded pool is thread-safe, a freed deterministic buffer throws on JDK 21+ as it did
-# elsewhere, and AES-GCM on Apple goes through CryptoKit instead of private CommonCrypto symbols (App Store Connect rejects
-# those). It is built with Kotlin 2.4.21 and brings that standard library, which on wasmJs has to match the compiler: hence
-# `kotlin` above moved with it.
-buffer = "6.31.9"
+buffer = "7.0.0-alpha12"
 # DitchOoM socket sibling — the UDP `DatagramChannel` **actuals** webrtc's transport track binds to for
 # real-network candidate gathering (host/srflx/relay). The seam itself is buffer-flow's
 # `DatagramChannel` (on Central, above); `socket-udp` is only the platform real-socket implementation
@@ -273,7 +269,7 @@ buffer = "6.31.9"
 # file drives `buffer-crypto` off the same `buffer` version ref, so dropping that ref to 6.28.0 takes
 # buffer-crypto down with it and reverts the Android X25519 fix. Never let this repo's buffer pin fall
 # to or below 6.28.0, whatever any upstream POM says.
-socket = "4.5.0"
+socket = "5.0.0-a12freeze2-SNAPSHOT"
 ksp = "2.3.13"
 androidxCore = "1.18.0"
 androidxTestRunner = "1.7.0"
@@ -292,16 +288,22 @@ kotlinxBenchmark = "0.4.17"
 # no runtime proof (webrtc#104); every other one asserts against a real platform API. 4.15.1 ships SDKs up
 # to 35, below our compileSdk 36, so the tests pin `@Config(sdk = ...)` rather than inherit it.
 robolectric = "4.16.1"
+# Lincheck model checks the lock-free gate between a session's loop and the threads that wake it, on the JVM.
+lincheck = "4.0"
 
 [libraries]
 buffer = { module = "com.ditchoom:buffer", version.ref = "buffer" }
-buffer-flow = { module = "com.ditchoom:buffer-flow", version.ref = "buffer" }
+buffer-pool = { module = "com.ditchoom:buffer-pool", version.ref = "buffer" }
 buffer-codec = { module = "com.ditchoom:buffer-codec", version.ref = "buffer" }
 buffer-codec-processor = { module = "com.ditchoom:buffer-codec-processor", version.ref = "buffer" }
 buffer-crypto = { module = "com.ditchoom:buffer-crypto", version.ref = "buffer" }
-socket-udp = { module = "com.ditchoom:socket-udp", version.ref = "socket" }
+socket-io = { module = "com.ditchoom:io", version.ref = "socket" }
+socket-sans-io = { module = "com.ditchoom:sans-io", version.ref = "socket" }
+socket-io-testkit = { module = "com.ditchoom:io-testkit", version.ref = "socket" }
+socket-sans-io-testkit = { module = "com.ditchoom:sans-io-testkit", version.ref = "socket" }
+socket-address = { module = "com.ditchoom:address", version.ref = "socket" }
+socket-udp = { module = "com.ditchoom:udp", version.ref = "socket" }
 network-monitor = { module = "com.ditchoom:network-monitor", version.ref = "socket" }
-socket-core = { module = "com.ditchoom:socket", version.ref = "socket" }
 # socket's published test harness — TEST SOURCE SETS ONLY. We take exactly two things from it:
 # `TraceEvent.parseAll` and `networkMonitorScriptFromTrace`, which decode the v1 network-trace format
 # socket's `NetworkMonitorRecorder` emits. That is what lets a flap CAPTURED FROM A PHYSICAL ANDROID
@@ -310,7 +312,7 @@ socket-core = { module = "com.ditchoom:socket", version.ref = "socket" }
 # and its KDoc names this repo's IceRestartPolicy.OnNetworkChange as the intended consumer.
 # Note it pulls `com.ditchoom:socket` core transitively (not just :network-monitor), which is why it is
 # confined to test source sets and never reaches a published artifact's POM.
-socket-testkit = { module = "com.ditchoom:socket-testkit", version.ref = "socket" }
+socket-testkit = { module = "com.ditchoom:testkit", version.ref = "socket" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -322,6 +324,7 @@ kotlin-web = { module = "org.jetbrains.kotlin-wrappers:kotlin-web", version.ref 
 kotlin-js = { module = "org.jetbrains.kotlin-wrappers:kotlin-js", version.ref = "kotlinWrappers" }
 jazzer = { module = "com.code-intelligence:jazzer", version.ref = "jazzer" }
 kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinxBenchmark" }
+lincheck = { module = "org.jetbrains.lincheck:lincheck", version.ref = "lincheck" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]

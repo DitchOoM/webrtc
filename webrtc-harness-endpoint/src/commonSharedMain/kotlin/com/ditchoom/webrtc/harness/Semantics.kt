@@ -6,27 +6,32 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.readText
-import com.ditchoom.buffer.flow.Connection
+import com.ditchoom.webrtc.DataChannel
+import com.ditchoom.webrtc.DataChannelState
 import com.ditchoom.webrtc.NativePeerConnection
+import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.sctp.DeliveryOrder
-import com.ditchoom.webrtc.sctp.association.SctpReliability
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.DataChannelParameters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
@@ -124,7 +129,7 @@ private const val FOREIGN_WITNESS_LABEL = "s10/witness"
  * parks on the mailbox until the harness acknowledges the switch, so neither side ever guesses at timing
  * (directive #4). Change it here and in `run-interop.sh`'s `$CARRIER_SWITCH_CUE` together.
  */
-private const val CARRIER_SWITCH_CUE = "s8/restart: awaiting the carrier switch"
+internal const val CARRIER_SWITCH_CUE = "s8/restart: awaiting the carrier switch"
 
 /**
  * How many times s7 tries to open a channel onto the closed stream id before calling the peer's half of
@@ -252,13 +257,13 @@ internal class Reflector(
 
     /** Launch the pump-attacher over every channel the peer opens (the W3C `ondatachannel` equivalent). */
     fun start(pc: NativePeerConnection) {
-        scope.launch { pc.incomingDataChannels.collect { attach(it) } }
+        scope.launch { pc.incomingDataChannels.receiveAsFlow().collect { attach(it) } }
     }
 
     /** Attach an echo pump to [channel]; it lives until the channel's inbound flow completes. */
-    fun attach(channel: Connection<DataChannelPayload>) {
-        val label = channel.channelLabel()
-        println("[harness] reflect: incoming data channel \"$label\" id=${channel.id}")
+    fun attach(channel: DataChannel) {
+        val label = channel.config.label
+        println("[harness] reflect: incoming data channel \"$label\" ${channel.stream}")
         scope.launch {
             var count = 0
             var bytes = 0L
@@ -267,7 +272,7 @@ internal class Reflector(
             // ICE trickle, the state trace — and the peer would report a cancellation instead of the
             // failure that actually happened.
             try {
-                channel.receive().collect { message ->
+                channel.messages().collect { message ->
                     val size = message.wireSize()
                     count++
                     bytes += size
@@ -317,12 +322,12 @@ internal class Reflector(
  * agreement that the run is over.
  */
 internal class ControlChannel(
-    private val channel: Connection<DataChannelPayload>,
+    private val channel: DataChannel,
 ) {
     private val inbox = Channel<String>(Channel.UNLIMITED)
 
     /** The SCTP stream this channel was opened on. s8 asserts it is the same one after an ICE restart. */
-    val streamId: Long get() = channel.id
+    val stream: DataChannelState get() = channel.stream
 
     /** Launch the single collector over the control channel's inbound flow. */
     fun start(scope: CoroutineScope) {
@@ -331,7 +336,7 @@ internal class ControlChannel(
             // peer's sibling loops. A stopped collector simply makes the next exchange time out — which is
             // exactly the failure the phase should report.
             try {
-                channel.receive().collect { message ->
+                channel.messages().collect { message ->
                     inbox.trySend(message.peekText() ?: "<${message.wireSize()}B binary>")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -490,7 +495,7 @@ internal suspend fun runSemanticsPhases(
             // against a pair the first had just moved. Which one runs is the config's [IceRestartPhase],
             // named case by case so a new direction is a compile error here rather than a silent omission.
             when (val restartPhase = cfg.iceRestart) {
-                IceRestartPhase.Off -> Unit
+                IceRestartPhase.Off, is IceRestartPhase.PrefersDeadAddress -> Unit // the second is the answerer's: see awaitMoveBack
                 IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier ->
                     add(Phase("s8", RESTART_PHASE_TIMEOUT) { phaseIceRestart(pc, ctl, restart, restartPhase) })
                 is IceRestartPhase.ForeignInitiated ->
@@ -512,7 +517,7 @@ internal suspend fun runSemanticsPhases(
         // The BEGIN marker is itself the phase's first assertion: if the control round-trip does not come
         // back, the association is not delivering and the phase has failed before it began.
         //
-        // A phase that THROWS (the association tore down mid-burst → SctpClosedException) is a recorded
+        // A phase that THROWS (the association tore down mid-burst → WebRtcException) is a recorded
         // failure like any other, never an escape from the sequence: decision D2 is record-and-continue,
         // and the remaining phases still carry diagnostic value (they will fail the same way, visibly).
         val verdict =
@@ -617,14 +622,14 @@ private fun negotiatedMaxMessageSize(remote: PeerMessageLimit): Int {
 
 /** Send a [size]-byte deterministic pattern and require the echo to be byte-identical. */
 private suspend fun echoIsIdentical(
-    channel: Connection<DataChannelPayload>,
+    channel: DataChannel,
     size: Int,
     seed: Int,
     wait: Duration = ECHO_WAIT,
 ): Verdict {
     channel.send(patternBuffer(size, seed))
     val message =
-        withTimeoutOrNull(wait) { channel.receive().firstOrNull() }
+        withTimeoutOrNull(wait) { channel.messages().firstOrNull() }
             ?: return Verdict(false, "no echo of the ${size}B message within $wait")
     // A pattern goes out as `WebRTC Binary`; a peer that echoed `WebRTC String` did not echo it verbatim,
     // and decoding its characters into bytes here would compare equal and hide the PPID it changed.
@@ -684,8 +689,8 @@ private suspend fun phasePartialReliable(
     pc: NativePeerConnection,
     ctl: ControlChannel,
 ): Verdict {
-    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = SctpReliability.MaxRetransmits(0)))
-    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = SctpReliability.MaxLifetime(PR_LIFETIME)))
+    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = Reliability.MaxRetransmits(0)))
+    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = Reliability.MaxLifetime(PR_LIFETIME)))
 
     for (i in 0 until PR_BURST) rexmit.send(textBuffer("s3r#$i"))
     for (i in 0 until PR_BURST) timed.send(textBuffer("s3t#$i"))
@@ -740,7 +745,7 @@ private suspend fun phaseMultiplex(
         listOf(
             pc.createDataChannel(DataChannelConfig(label = "s4/a")) to "s4a",
             pc.createDataChannel(DataChannelConfig(label = "s4/b", delivery = DeliveryOrder.Unordered)) to "s4b",
-            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = SctpReliability.MaxRetransmits(3))) to "s4c",
+            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = Reliability.MaxRetransmits(3))) to "s4c",
         )
 
     // Collectors first, then the sends: an unordered channel can deliver its echo before a later send
@@ -750,7 +755,7 @@ private suspend fun phaseMultiplex(
             bg.async {
                 val echoed =
                     try {
-                        withTimeoutOrNull(ECHO_WAIT) { channel.receive().firstOrNull()?.peekText() }
+                        withTimeoutOrNull(ECHO_WAIT) { channel.messages().firstOrNull()?.peekText() }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -822,9 +827,9 @@ private suspend fun phaseReverse(
  * whole stack over the vnet). This phase is that same sequence run against an independent implementation.
  */
 private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
-    val victim = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_VICTIM_LABEL))
-    val keep = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_KEEP_LABEL))
-    val victimId = victim.id
+    val victim = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_VICTIM_LABEL)).opened()
+    val keep = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_KEEP_LABEL)).opened()
+    val victimId = victim.stream
 
     // Baseline BEFORE the close: both channels must already round-trip. Without it, a silent neighbour
     // below would be reported as "the close broke it" when the truth could be "it never worked".
@@ -832,10 +837,10 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
         return Verdict(false, "\"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId) never echoed BEFORE the close — there was nothing live to close")
     }
     if (!echoesBack(keep, "s7k#0")) {
-        return Verdict(false, "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id}) never echoed BEFORE the close — there was no live neighbour to preserve")
+        return Verdict(false, "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream}) never echoed BEFORE the close — there was no live neighbour to preserve")
     }
 
-    println("[harness] s7/close-one: closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId), keeping \"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id})")
+    println("[harness] s7/close-one: closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId), keeping \"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream})")
     victim.close()
 
     // (1) The neighbour survives. This round trip is also a full RTT of real, observed progress on the
@@ -845,18 +850,18 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
         return Verdict(
             false,
             "closing \"$CLOSE_ONE_VICTIM_LABEL\" (stream $victimId) took its neighbour with it — " +
-                "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.id}) stopped echoing within $ECHO_WAIT",
+                "\"$CLOSE_ONE_KEEP_LABEL\" (stream ${keep.stream}) stopped echoing within $ECHO_WAIT",
         )
     }
 
     // (2) The peer reset its half — i.e. its channel closed — which is what frees the id for reuse.
     var probes = 0
-    var reopened: Connection<DataChannelPayload>? = null
+    var reopened: DataChannel? = null
     while (reopened == null && probes < RECYCLE_PROBES) {
         probes++
-        val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL))
-        println("[harness] s7/close-one: reopen probe $probes/$RECYCLE_PROBES landed on stream ${candidate.id} (want the closed $victimId)")
-        if (candidate.id == victimId) {
+        val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL)).opened()
+        println("[harness] s7/close-one: reopen probe $probes/$RECYCLE_PROBES landed on stream ${candidate.stream} (want the closed $victimId)")
+        if (candidate.stream == victimId) {
             reopened = candidate
         } else if (probes < RECYCLE_PROBES && !echoesBack(keep, "s7k#${probes + 1}")) {
             // A probe that misses is not itself a failure — the peer's RE-CONFIG may still be in flight —
@@ -905,7 +910,7 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
  * **Why it is a real assertion and not a sleep.** During the hold the association is silent — the dcSCTP
  * subset has no HEARTBEAT on purpose (ARCHITECTURE §11.2), because ICE consent freshness owns path liveness — so the
  * only thing keeping the pair alive is the consent exchange itself. If the peer does not answer, our agent
- * revokes at [consentTimeout] and the session goes [PeerConnectionState.Failed], which this phase sees and
+ * revokes at [consentTimeout] and the session goes [PeerConnectionState.Lost], which this phase sees and
  * reports. It also proves the NAT mapping survives on nothing but consent traffic, which is the same
  * property from the middlebox's side.
  *
@@ -937,7 +942,7 @@ private suspend fun phaseConsentIdle(
     val before =
         livePair(pc.connectionState.value)
             ?: return Verdict(false, "the session is not riding a known pair (${pc.connectionState.value}) — there is nothing to keep alive")
-    val ctlStream = ctl.streamId
+    val ctlStream = ctl.stream
     println("[harness] s9/idle: holding ${idle.duration} of silence over ${describe(before)} (consent window $consentTimeout)")
 
     // Watch for the session leaving Connected. Returning null here IS the measurement: the full hold really
@@ -956,8 +961,8 @@ private suspend fun phaseConsentIdle(
     // Still Connected is necessary but not sufficient: the pair has to still CARRY something. A control
     // round trip is the smallest proof, and it also re-establishes that the NAT mapping the consent traffic
     // has been holding open is the one the data path is still using.
-    if (ctl.streamId != ctlStream) {
-        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.streamId} across the idle — the association was rebuilt")
+    if (ctl.stream != ctlStream) {
+        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.stream} across the idle — the association was rebuilt")
     }
     if (!ctl.exchange("ALIVE s9", "ALIVE s9")) {
         return Verdict(false, "the session says Connected after $held of silence, but the control channel no longer round-trips")
@@ -1011,10 +1016,10 @@ private suspend fun phaseIceRestart(
     val before =
         livePair(pc.connectionState.value)
             ?: return Verdict(false, "the session is not riding a known pair (${pc.connectionState.value}) — there is nothing to restart from")
-    val ctlStream = ctl.streamId
+    val ctlStream = ctl.stream
 
-    val witness = pc.createDataChannel(DataChannelConfig(label = RESTART_WITNESS_LABEL))
-    val witnessStream = witness.id
+    val witness = pc.createDataChannel(DataChannelConfig(label = RESTART_WITNESS_LABEL)).opened()
+    val witnessStream = witness.stream
     if (!echoesBack(witness, "s8w#0")) {
         return Verdict(false, "\"$RESTART_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
     }
@@ -1043,7 +1048,7 @@ private suspend fun phaseIceRestart(
     // The signal is half the API: a session cannot renegotiate on its own (it does not own the signaling
     // channel), so a restart that recorded its intent but never asked for a round would strand the session
     // on a path that has just stopped working — silently, which is the failure worth pinning.
-    if (withTimeoutOrNull(RENEGOTIATION_WAIT) { pc.renegotiationNeeded.first() } == null) {
+    if (withTimeoutOrNull(RENEGOTIATION_WAIT) { pc.negotiationNeeded.first { it is NegotiationNeed.Needed } } == null) {
         return Verdict(false, "$trigger never signaled that a renegotiation round is owed within $RENEGOTIATION_WAIT")
     }
     signaling.reoffer()
@@ -1077,11 +1082,11 @@ private suspend fun phaseIceRestart(
 
     // (1) + (3): the association rode it out. Ids first — a renumbered stream is a rebuilt association, and
     // saying so is more useful than the timeout the round trip would otherwise become.
-    if (ctl.streamId != ctlStream) {
-        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.streamId} across the restart — the association was rebuilt, not restarted")
+    if (ctl.stream != ctlStream) {
+        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.stream} across the restart — the association was rebuilt, not restarted")
     }
-    if (witness.id != witnessStream) {
-        return Verdict(false, "\"$RESTART_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.id} across the restart — the association was rebuilt, not restarted")
+    if (witness.stream != witnessStream) {
+        return Verdict(false, "\"$RESTART_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.stream} across the restart — the association was rebuilt, not restarted")
     }
     if (!ctl.exchange("ALIVE s8", "ALIVE s8")) {
         return Verdict(false, "the control channel (stream $ctlStream) stopped round-tripping across the restart — the association did not survive it")
@@ -1102,7 +1107,7 @@ private suspend fun phaseIceRestart(
         // `else`-d so adding a case is a compile error here instead of a silent pass.
         // Unreachable: the phase list gives a foreign-initiated lane s10, never this phase. Named rather
         // than `else`-d for the same reason [Off] is.
-        IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated ->
+        IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress ->
             Verdict(false, "s8 ran with the restart phase disabled — the phase list and the config disagree")
         IceRestartPhase.AnyNewPath ->
             Verdict(true, "$moved; $survived")
@@ -1180,10 +1185,10 @@ private suspend fun phaseForeignRestart(
     val before =
         livePair(pc.connectionState.value)
             ?: return Verdict(false, "the session is not riding a known pair (${pc.connectionState.value}) — there is nothing to restart from")
-    val ctlStream = ctl.streamId
+    val ctlStream = ctl.stream
 
-    val witness = pc.createDataChannel(DataChannelConfig(label = FOREIGN_WITNESS_LABEL))
-    val witnessStream = witness.id
+    val witness = pc.createDataChannel(DataChannelConfig(label = FOREIGN_WITNESS_LABEL)).opened()
+    val witnessStream = witness.stream
     if (!echoesBack(witness, "s10w#0")) {
         return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
     }
@@ -1235,11 +1240,11 @@ private suspend fun phaseForeignRestart(
 
     // (1): ids first — a renumbered stream is a rebuilt association, and saying so is more useful than the
     // timeout the round trip would otherwise become.
-    if (ctl.streamId != ctlStream) {
-        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.streamId} across the peer's restart — the association was rebuilt, not restarted")
+    if (ctl.stream != ctlStream) {
+        return Verdict(false, "the control channel moved from stream $ctlStream to ${ctl.stream} across the peer's restart — the association was rebuilt, not restarted")
     }
-    if (witness.id != witnessStream) {
-        return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.id} across the peer's restart — the association was rebuilt, not restarted")
+    if (witness.stream != witnessStream) {
+        return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" moved from stream $witnessStream to ${witness.stream} across the peer's restart — the association was rebuilt, not restarted")
     }
     if (!ctl.exchange("ALIVE s10", "ALIVE s10")) {
         return Verdict(false, "the control channel (stream $ctlStream) stopped round-tripping across the peer's restart — the association did not survive it")
@@ -1276,8 +1281,8 @@ private fun livePair(state: PeerConnectionState): CandidatePair? =
     when (state) {
         is PeerConnectionState.Connected -> knownPair(state.path)
         is PeerConnectionState.Restarting -> knownPair(state.path)
-        PeerConnectionState.New, PeerConnectionState.Connecting, PeerConnectionState.Closed -> null
-        is PeerConnectionState.Failed -> null
+        PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Closed -> null
+        is PeerConnectionState.Lost, is PeerConnectionState.Failed -> null
     }
 
 private fun knownPair(path: SelectedPath): CandidatePair? =
@@ -1286,6 +1291,36 @@ private fun knownPair(path: SelectedPath): CandidatePair? =
         SelectedPath.Opaque -> null
     }
 
+/** The messages as a flow of copies, which the phases read one at a time. It ends when the channel does, however that came about. */
+internal fun DataChannel.messages(): Flow<DataChannelPayload> =
+    flow {
+        val end =
+            receiveEach {
+                emit(
+                    when (it) {
+                        is ReceivedMessage.Text -> DataChannelPayload.Text(it.text)
+                        is ReceivedMessage.Binary -> DataChannelPayload.Binary(it.copy())
+                    },
+                )
+            }
+        println("[harness] channel \"${config.label}\" ended: $end")
+    }
+
+internal suspend fun DataChannel.send(message: DataChannelPayload) =
+    when (message) {
+        is DataChannelPayload.Text -> send(message.text)
+        is DataChannelPayload.Binary -> send(message.bytes)
+    }
+
+/** Where a channel stands: `Open` with its SCTP stream id, once it has one. */
+internal val DataChannel.stream: DataChannelState get() = state.value
+
+/** This channel, when it has its stream id or will not get one; or as it is after [ECHO_WAIT]. */
+private suspend fun DataChannel.opened(): DataChannel {
+    withTimeoutOrNull(ECHO_WAIT) { state.first { it != DataChannelState.Connecting } }
+    return this
+}
+
 /** A pair as one short log token — `srflx 172.30.0.31:40000 → srflx 172.30.0.32:40000`. */
 private fun describe(pair: CandidatePair): String =
     "${pair.local.type.token} ${pair.local.address.ip}:${pair.local.address.port} → " +
@@ -1293,12 +1328,12 @@ private fun describe(pair: CandidatePair): String =
 
 /** Send [text] on [channel] and require exactly [text] back — the smallest proof a channel is live. */
 private suspend fun echoesBack(
-    channel: Connection<DataChannelPayload>,
+    channel: DataChannel,
     text: String,
     wait: Duration = ECHO_WAIT,
 ): Boolean {
     channel.send(textBuffer(text))
-    return withTimeoutOrNull(wait) { channel.receive().firstOrNull() }?.peekText() == text
+    return withTimeoutOrNull(wait) { channel.messages().firstOrNull() }?.peekText() == text
 }
 
 // ── shared helpers ───────────────────────────────────────────────────────────────────────────────────
@@ -1309,7 +1344,7 @@ private suspend fun echoesBack(
  * partial-reliable burst legitimately never reaches [want].
  */
 private suspend fun collectTagged(
-    channel: Connection<DataChannelPayload>,
+    channel: DataChannel,
     prefix: String,
     want: Int,
     timeout: Duration,
@@ -1318,7 +1353,7 @@ private suspend fun collectTagged(
     withTimeoutOrNull(timeout) {
         // `first { … }` collects until the predicate holds, then stops — leaving any later message queued
         // on the channel rather than draining it (the flow is a Channel, not a broadcast).
-        channel.receive().first { message ->
+        channel.messages().first { message ->
             message.peekText()?.removePrefix(prefix)?.toIntOrNull()?.let { seen += it }
             seen.size >= want
         }
@@ -1384,7 +1419,7 @@ internal fun patternBuffer(
     size: Int,
     seed: Int,
 ): ReadBuffer {
-    val buffer = BufferFactory.Default.allocate(size, ByteOrder.BIG_ENDIAN)
+    val buffer = BufferFactory.Default.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
     var state = seed
     repeat(size) {
         state = state * LCG_MULTIPLIER + LCG_INCREMENT
@@ -1411,10 +1446,3 @@ internal fun ReadBuffer.firstPatternMismatch(
 // The classic ANSI-C LCG constants — arbitrary but fixed, so the pattern is identical on every target.
 private const val LCG_MULTIPLIER = 1103515245
 private const val LCG_INCREMENT = 12345
-
-/**
- * The channel's DCEP label. [Connection] is transport-agnostic by design and carries no label, so the
- * harness reads it off the concrete [DataChannelConnection] the SCTP stack hands back. (Exposing the label
- * on the consumer-facing channel type is a reasonable library follow-up.)
- */
-internal fun Connection<DataChannelPayload>.channelLabel(): String = (this as? DataChannelConnection)?.config?.label ?: "<unlabelled>"

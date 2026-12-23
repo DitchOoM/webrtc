@@ -8,7 +8,7 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 deterministic under test. Built on DitchOoM `buffer` (buffers, codec, crypto, flow) and `socket`
 (transport model, typed errors, `NetworkMonitor`, real UDP actuals). The protocol cores are **ours**, in
 common Kotlin — we do not wrap libwebrtc on any non-browser target. Browsers are the sole exception:
-there `peerConnectionSupport()` delegates to `RTCPeerConnection`. Media (RTP/SRTP) is not implemented.
+there `webRtc()` makes connections that are the page's `RTCPeerConnection`. Media (RTP/SRTP) is not implemented.
 
 **Read these first, in order** (a resumed session starts here):
 
@@ -113,13 +113,11 @@ published `-sources.jar` rather than the version order.
 - **TURN is long-lived.** The allocation refreshes at a fraction of the *granted* LIFETIME, permissions
   are re-installed (§9), every request retransmits, and the long-term-credential key is the RFC 8489
   §9.2.2 `MD5(user:realm:pass)` — pure-Kotlin MD5 in `webrtc-stun`, pinned by the RFC 5769 §2.4 vector.
-- **The native entry point exists**: `nativePeerConnection()` in `webrtc`'s `socketMain` over
-  `systemIceGathering()` in `webrtc-ice`'s. Both take the `DatagramBinder` as a **required** parameter,
-  so neither can own a socket (ARCHITECTURE §11.6). `IceGatheringPolicy`, `IceServer` and
-  `IceServerCredentials` live in `webrtc-ice`; `com.ditchoom.webrtc` keeps typealiases, but Kotlin cannot
-  reach a *nested* classifier through one, so `IceServerCredentials.LongTerm` must be imported from the
-  new package. mDNS defaults **on** in the factory only; a hand-built `NativePeerConnection` is
-  unchanged. What it cannot honour is refused by typed reason rather than dropped: `turns:`,
+- **The entry point is `webRtc(scope) { … }`** (common): a `WebRtc` that owns every connection, or why there is none. Its own
+  stack is `OwnStack` in `webrtc`'s `socketMain`, over `systemIceGathering()` and one `UdpIceNetwork` (ARCHITECTURE §11.6).
+  Public for an application is what has no `Internal…Api` marker; `:webrtc-samples` and its `ReadmeTest` check that. A type has
+  one home and no typealias elsewhere: `IceServer` is in `webrtc-ice`. mDNS defaults **on** in `webRtc()` only; a hand-built
+  `NativePeerConnection` has none. What it cannot honour is refused by typed reason rather than dropped: `turns:`,
   `?transport=tcp`, a credential-free `turn:`, an unresolvable name.
 
 ### Buffer ownership: every seam is owned, and gated at zero
@@ -263,15 +261,15 @@ catch-all maps every exception to "mDNS is unavailable here" and would swallow t
     it resolves K/N and JVM, never an Android app.
   - The emulator leg and minSdk move in lockstep: above the floor the leg stops proving it, below the
     floor it certifies a configuration no consumer can build.
-- **mDNS silently receives nothing on Android**, and nothing here or in socket acquires a
-  `WifiManager.MulticastLock` — without one the Wi-Fi driver filters inbound multicast not addressed to
-  the device's own MAC, so queries go out and no response ever arrives. mDNS defaults *on* in
-  `nativePeerConnection()`. Belongs in socket beside `bindMulticast` (`socket-udp`'s androidMain manifest
+- **mDNS silently receives nothing on Android** until the application holds a
+  `WifiManager.MulticastLock` (documented on `MdnsEndpoint` and `HostNames.Published`; nothing here or in socket acquires one) — without one the Wi-Fi driver filters inbound multicast not addressed to
+  the device's own MAC, so queries go out and no response ever arrives. `webRtc()` looks names up
+  by default and publishes none, so what is lost is a peer's names and not the connection. Belongs in socket beside `bindMulticast` (`socket-udp`'s androidMain manifest
   already declares INTERNET, and `CHANGE_WIFI_MULTICAST_STATE` is `protectionLevel="normal"` — no user
   prompt). Note `socket-udp` does **not** depend on `network-monitor`, so the application `Context` is
   not reachable there either; that PR needs its own androidx.startup capture. An emulator cannot prove
-  this half — it has no Wi-Fi driver. mDNS on tvOS/watchOS is unproven for a different reason: no test
-  anywhere binds real multicast, so the entitlement those platforms require has never been exercised.
+  this half — it has no Wi-Fi driver. mDNS on tvOS/watchOS devices is unproven for a different reason: the
+  group tests run over loopback on hosts and simulators, where the entitlement is not asked for.
 - **Media** (RTP/SRTP), which remains out of scope.
 
 ## Traps
@@ -401,7 +399,7 @@ checked in the adversarial review gate.
    time, entropy and concurrency is a constructor-injected seam with a production default. This is what
    lets the whole stack run under `runTest` virtual time. A genuine production-default construction
    annotates the line `@Suppress("UnseamedEntropy")`.
-3. **Errors are typed, never stringly.** Everything maps into the `SocketException` sealed hierarchy with
+3. **Errors are typed, never stringly.** Everything an application meets is a `WebRtcException` and its sealed `kind`, with
    exhaustive sealed reasons (`IceFailureReason.NoCandidatePairs`, `.ConsentExpired`, …). Strings are
    diagnostics, never discriminants.
 4. **Assert observable state + a watchdog, never wall-clock budgets.**

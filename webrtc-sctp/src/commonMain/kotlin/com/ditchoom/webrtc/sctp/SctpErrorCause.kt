@@ -3,8 +3,10 @@ package com.ditchoom.webrtc.sctp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeUInt
 import kotlin.jvm.JvmInline
 
 /**
@@ -15,9 +17,11 @@ import kotlin.jvm.JvmInline
  * (the exhaustive `when` in this stack lives at the sealed [SctpChunk] layer, which drives behavior).
  */
 @JvmInline
+@InternalSctpApi
 public value class ErrorCauseCode(
     public val value: UShort,
 ) {
+    @InternalSctpApi
     public companion object {
         public val InvalidStreamIdentifier: ErrorCauseCode = ErrorCauseCode(1u)
         public val MissingMandatoryParameter: ErrorCauseCode = ErrorCauseCode(2u)
@@ -44,6 +48,7 @@ public value class ErrorCauseCode(
  * view; [length] excludes padding. On decode both are slices over the datagram (never an array —
  * ARCHITECTURE §6), so a cause must not outlive that buffer's scope.
  */
+@InternalSctpApi
 public class SctpErrorCause internal constructor(
     public val code: ErrorCauseCode,
     public val length: Int,
@@ -66,6 +71,7 @@ public class SctpErrorCause internal constructor(
 
     override fun toString(): String = "SctpErrorCause(code=0x${code.value.toString(HEX)}, length=$length)"
 
+    @InternalSctpApi
     public companion object {
         private const val HASH_SEED = 31
         private const val HEX = 16
@@ -82,7 +88,7 @@ public class SctpErrorCause internal constructor(
             value: UInt,
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpErrorCause {
-            val padded = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             padded.writeUInt(value)
             padded.resetForRead()
             return SctpErrorCause(code, U32_BYTES, padded)
@@ -95,7 +101,7 @@ public class SctpErrorCause internal constructor(
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpErrorCause {
             val len = declared.remaining()
-            val padded = factory.allocate(paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)

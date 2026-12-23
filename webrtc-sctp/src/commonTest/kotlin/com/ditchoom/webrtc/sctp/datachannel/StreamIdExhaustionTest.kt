@@ -103,19 +103,21 @@ class StreamIdExhaustionTest {
     fun an_open_with_no_stream_id_left_fails_its_caller_with_a_typed_refusal() =
         runTest {
             val config = SctpConfig(outboundStreams = 4u, inboundStreams = 4u)
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config, Random(1))
+            val server = pair.server(config, Random(2))
 
             // A negotiated count of 4 admits ids 0..3, of which the client owns 0 and 2.
-            val first = client.open(DataChannelConfig(label = "one")) as DataChannelConnection
-            val second = client.open(DataChannelConfig(label = "two")) as DataChannelConnection
-            assertEquals(listOf(0L, 2L), listOf(first.id, second.id), "the client's parity inside a count of 4")
+            val first = client.open(DataChannelConfig(label = "one"))
+            val second = client.open(DataChannelConfig(label = "two"))
+            assertEquals(
+                listOf(0L, 2L),
+                listOf(first.streamId.value.toLong(), second.streamId.value.toLong()),
+                "the client's parity inside a count of 4",
+            )
 
             val refused =
-                assertFailsWith<DataChannelOpenRefusedException>("a third open has no id and must say so") {
+                assertFailsWith<SctpClosedException>("a third open has no id and must say so") {
                     client.open(DataChannelConfig(label = "three"))
                 }
             val refusal = assertIs<DataChannelOpenRefusal.StreamIdOutsideNegotiatedRange>(refused.refusal)

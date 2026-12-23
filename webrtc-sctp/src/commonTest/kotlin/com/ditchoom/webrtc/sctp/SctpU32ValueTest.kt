@@ -2,7 +2,9 @@ package com.ditchoom.webrtc.sctp
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeUInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -22,7 +24,7 @@ import kotlin.test.assertTrue
  */
 class SctpU32ValueTest {
     private fun viaScratch(value: UInt): SctpParameter {
-        val scratch = BufferFactory.managed().allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+        val scratch = BufferFactory.managed().allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         scratch.writeUInt(value)
         scratch.resetForRead()
         scratch.setLimit(U32_BYTES)

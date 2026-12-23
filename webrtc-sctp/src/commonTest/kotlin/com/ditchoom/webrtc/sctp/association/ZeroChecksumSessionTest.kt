@@ -102,7 +102,8 @@ class ZeroChecksumSessionTest {
 
         val init = a.handle(SctpEvent.Associate, epoch)
         val initAck = b.handle(SctpEvent.DatagramReceived(wire(init)), epoch)
-        val cookieEcho = a.handle(SctpEvent.DatagramReceived(wire(initAck)), epoch)
+        a.handle(SctpEvent.DatagramReceived(wire(initAck)), epoch)
+        val cookieEcho = a.handle(SctpEvent.TimerFired, epoch)
         val cookieAck = b.handle(SctpEvent.DatagramReceived(wire(cookieEcho)), epoch)
         a.handle(SctpEvent.DatagramReceived(wire(cookieAck)), epoch)
 

@@ -50,6 +50,7 @@ public enum class SetupRole(
  * the SDP-line representation only — the DTLS layer owns certificate identity; here it is a pair
  * of text fields interpreted from the attribute value, kept exactly as written for round-trip fidelity.
  */
+@InternalSdpApi
 public data class Fingerprint(
     public val hashFunction: String,
     public val value: String,
@@ -64,21 +65,24 @@ public data class Fingerprint(
  *
  * Wrapped so it is never a bare `String` at an API boundary (DESIGN_PRINCIPLES §2) — the compiler refuses
  * to pass it where a [Mid] or an ICE ufrag is expected, and the RFC 8842 §5.3 grammar
- * (`tls-id-value = 20*(token-char)`) is enforced at construction, so a malformed one cannot exist. Parse
+ * (`tls-id-value = 20*255(tls-id-char)`) is enforced at construction, so a malformed one cannot exist. Parse
  * an untrusted value with [fromValue] (null on malformed) or [SdpSection.tlsId] (a typed
  * [TlsIdAttribute]); the constructor is for values already known to be well-formed.
  */
 @JvmInline
+@InternalSdpApi
 public value class TlsId(
     public val value: String,
 ) {
     init {
-        require(isWellFormed(value)) { "tls-id must be at least $MIN_LENGTH SDP token characters (RFC 8842 §5.3)" }
+        require(isWellFormed(value)) { "tls-id must be $MIN_LENGTH to $MAX_LENGTH characters of its alphabet (RFC 8842 §5.3)" }
     }
 
+    @InternalSdpApi
     public companion object {
-        /** RFC 8842 §5.3: `tls-id-value = 20*(token-char)` — at least 20 characters. */
+        /** RFC 8842 §5.3: `tls-id-value = 20*255(tls-id-char)`. */
         public const val MIN_LENGTH: Int = 20
+        private const val MAX_LENGTH = 255
 
         /**
          * The generated length: 24 characters over a 64-symbol alphabet is 144 bits, comfortably past the
@@ -86,29 +90,28 @@ public value class TlsId(
          */
         private const val GENERATED_LENGTH = 24
 
-        /** 64 RFC 4566 `token-char`s — one alphabet symbol per 6 bits drawn, no rejection sampling. */
-        private const val TLS_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-."
+        /** 64 of the 66 `tls-id-char`s — one alphabet symbol per 6 bits drawn, no rejection sampling. */
+        private const val TLS_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
         /** The [TlsId] for a signaled value, or null if it does not meet the grammar (typed-reject discipline). */
         public fun fromValue(value: String): TlsId? = if (isWellFormed(value)) TlsId(value) else null
 
-        /**
-         * A fresh tls-id from [random] — the seam production wires to `CryptoRandom` and a test to a seed
-         * (standing directive #2). RFC 8842 §5.3 requires a cryptographically random source here, which is
-         * a property of the injected [Random], not of this function.
-         */
-        public fun random(random: Random): TlsId =
+        /** A fresh tls-id from the platform's cryptographic source, as RFC 8842 §5.3 requires. */
+        public fun fresh(): TlsId = random(EntropyRandom())
+
+        internal fun random(random: Random): TlsId =
             TlsId(
                 buildString(GENERATED_LENGTH) {
                     repeat(GENERATED_LENGTH) { append(TLS_ID_CHARS[random.nextInt(TLS_ID_CHARS.length)]) }
                 },
             )
 
-        private fun isWellFormed(value: String): Boolean = value.length >= MIN_LENGTH && value.all(::isTokenChar)
+        private fun isWellFormed(value: String): Boolean = value.length in MIN_LENGTH..MAX_LENGTH && value.all(::isTaken)
 
-        /** RFC 4566 `token-char = %x21 / %x23-27 / %x2A-2B / %x2D-2E / %x30-39 / %x41-5A / %x5E-7E`. */
-        private fun isTokenChar(c: Char): Boolean =
-            c == '!' ||
+        /** `tls-id-char = ALPHA / DIGIT / "+" / "/" / "-" / "_"`, and every other `token-char` of SDP: this library wrote "." up to version 0.35. */
+        private fun isTaken(c: Char): Boolean =
+            c == '/' ||
+                c == '!' ||
                 c in '#'..'\'' ||
                 c in '*'..'+' ||
                 c in '-'..'.' ||
@@ -129,16 +132,20 @@ public value class TlsId(
  * - [Malformed] — the line is there but its value does not meet the §5.3 grammar. A **typed reject**, never
  *   a throw (T0 discipline): the raw text rides along as a diagnostic, never as a discriminant.
  */
+@InternalSdpApi
 public sealed interface TlsIdAttribute {
     /** No `a=tls-id` in this section — the peer says nothing about DTLS association identity. */
+    @InternalSdpApi
     public data object Absent : TlsIdAttribute
 
     /** A well-formed `a=tls-id`. */
+    @InternalSdpApi
     public data class Present(
         public val tlsId: TlsId,
     ) : TlsIdAttribute
 
     /** An `a=tls-id` whose value is not `20*(token-char)`; [value] is the verbatim text, a diagnostic only. */
+    @InternalSdpApi
     public data class Malformed(
         public val value: String,
     ) : TlsIdAttribute

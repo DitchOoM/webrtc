@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.dtls.handshake
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsRole
@@ -135,7 +136,7 @@ class Dtls12HandshakeTest {
     }
 
     private fun bytes(vararg v: Int): ReadBuffer {
-        val b = BufferFactory.managed().allocate(v.size, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate(v.size.bytes, ByteOrder.BIG_ENDIAN)
         v.forEach { b.writeByte(it.toByte()) }
         b.resetForRead()
         return b

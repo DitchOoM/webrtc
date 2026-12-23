@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.nativeMemoryAccess
@@ -26,7 +27,7 @@ import com.ditchoom.buffer.nativeMemoryAccess
 internal fun networkBuffer(): BufferFactory = resolvedNetworkBuffer
 
 private val resolvedNetworkBuffer: BufferFactory by lazy {
-    val probe: PlatformBuffer = BufferFactory.Default.allocate(1)
+    val probe: PlatformBuffer = BufferFactory.Default.allocate(1.bytes)
     val isNative = probe.nativeMemoryAccess != null
     probe.freeIfNeeded()
     if (isNative) BufferFactory.Default else BufferFactory.deterministic()

@@ -14,6 +14,7 @@ import kotlin.time.Instant
  * requests total, the RTO doubling after each, and a final wait of `Rm` × RTO ([finalWaitRtoMultiple]
  * = 16) after the last request before the transaction is declared timed out.
  */
+@InternalStunApi
 public data class StunRetransmitPolicy(
     public val rto: Duration = DEFAULT_RTO,
     public val maxTransmissions: Int = DEFAULT_RC,
@@ -24,6 +25,7 @@ public data class StunRetransmitPolicy(
         require(finalWaitRtoMultiple >= 1) { "Rm must be >= 1" }
     }
 
+    @InternalStunApi
     public companion object {
         /** RFC 8489 §6.2.1 default initial RTO. */
         public val DEFAULT_RTO: Duration = 500.milliseconds
@@ -37,44 +39,54 @@ public data class StunRetransmitPolicy(
 }
 
 /** An event fed to a [StunTransaction] (sans-io: the driver owns I/O and the clock). */
+@InternalStunApi
 public sealed interface StunTransactionEvent {
     /** Kick off the transaction: send the first request and arm the first retransmit timer. */
+    @InternalStunApi
     public data object Start : StunTransactionEvent
 
     /** The retransmit/timeout timer reached [StunTransaction.nextDeadline]. */
+    @InternalStunApi
     public data object TimerExpired : StunTransactionEvent
 
     /** A candidate response arrived (already parsed); ignored unless its transaction id matches. */
+    @InternalStunApi
     public data class ResponseReceived(
         public val message: StunMessage,
     ) : StunTransactionEvent
 }
 
 /** A side effect the driver must perform, returned from [StunTransaction.handle]. */
+@InternalStunApi
 public sealed interface StunTransactionOutput {
     /**
      * Transmit these request bytes on the wire. A **fresh read-view** of the request is handed out on
      * every (re)transmission, so a driver whose socket write advances the buffer position cannot
      * exhaust the shared request on retransmit #2+.
      */
+    @InternalStunApi
     public data class SendRequest(
         public val datagram: ReadBuffer,
     ) : StunTransactionOutput
 
     /** The matching success/error response arrived; the transaction is done. */
+    @InternalStunApi
     public data class Completed(
         public val response: StunMessage,
     ) : StunTransactionOutput
 
     /** No response after `Rc` requests + the final wait; the transaction failed. */
+    @InternalStunApi
     public data class Failed(
         public val reason: StunTransactionFailure,
     ) : StunTransactionOutput
 }
 
 /** Why a [StunTransaction] terminated unsuccessfully — a typed reason, never a string (directive #3). */
+@InternalStunApi
 public sealed interface StunTransactionFailure {
     /** `Rc` requests were sent and the final `Rm × RTO` wait elapsed with no response. */
+    @InternalStunApi
     public data object TimedOut : StunTransactionFailure
 }
 
@@ -96,6 +108,7 @@ public sealed interface StunTransactionFailure {
  * transaction goes terminal, whether that is a response or a timeout. A caller that reuses the buffer
  * afterwards is reading memory the allocator has taken back.
  */
+@InternalStunApi
 public class StunTransaction(
     public val transactionId: TransactionId,
     private val request: ReadBuffer,

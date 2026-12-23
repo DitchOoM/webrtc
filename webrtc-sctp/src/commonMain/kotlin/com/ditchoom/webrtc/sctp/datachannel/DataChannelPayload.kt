@@ -1,8 +1,8 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 
 /**
  * One data-channel message, and which kind of message it is (RFC 8831 §6.6).
@@ -35,6 +35,7 @@ import com.ditchoom.buffer.freeIfNeeded
  * matching on the variant — the asymmetry is real, and making every call site remember it is how the
  * leaks in `TurnAllocation` happened.
  */
+@InternalSctpApi
 public sealed interface DataChannelPayload {
     /**
      * How many bytes this message occupies on the wire — the number RFC 8841 §6's `a=max-message-size`
@@ -55,6 +56,7 @@ public sealed interface DataChannelPayload {
      * A binary message — `WebRTC Binary` (PPID 53), or `WebRTC Binary Empty` (57) when [bytes] has no
      * remaining bytes. The buffer is the message: it is transmitted as-is and never decoded.
      */
+    @InternalSctpApi
     public class Binary(
         public val bytes: ReadBuffer,
     ) : DataChannelPayload {
@@ -71,6 +73,7 @@ public sealed interface DataChannelPayload {
      * A text message — `WebRTC String` (PPID 51), or `WebRTC String Empty` (56) when [text] is empty.
      * Encoded to UTF-8 once, at the send seam, using the stack's configured buffer factory.
      */
+    @InternalSctpApi
     public class Text(
         public val text: CharSequence,
     ) : DataChannelPayload {
@@ -104,9 +107,9 @@ public sealed interface DataChannelPayload {
  *
  * An **unpaired** surrogate charges three, which is exactly `Utf8.Lenient`'s U+FFFD substitution cost, so
  * the agreement is now **equality on every target**. It used to be the weaker "never under-states any
- * target's answer", because the targets did not agree with each other: `writeString` threw on the JVM
+ * target's answer", because the targets did not agree with each other: `writeText` threw on the JVM
  * where a `TextEncoder`-backed target substituted. The send path moved to `Utf8.Lenient`, which
- * substitutes everywhere, and `SctpDataChannelStack.encodeUtf8` sizes its allocation from this number —
+ * substitutes everywhere, and `DataChannelMachine.encodeUtf8` sizes its allocation from this number —
  * so equality is what that buffer's exactness rests on, not just the RFC 8841 §6 gate.
  *
  * **This is deliberately not buffer's `CharSequence.utf8Size()`**, which is the same count and is what
@@ -153,19 +156,3 @@ private const val HIGH_SURROGATE_FIRST = 0xD800
 private const val HIGH_SURROGATE_LAST = 0xDBFF
 private const val LOW_SURROGATE_FIRST = 0xDC00
 private const val LOW_SURROGATE_LAST = 0xDFFF
-
-/**
- * Send one binary message — sugar for `send(DataChannelPayload.Binary(bytes))`, which is what the
- * overwhelming majority of sends are. The buffer is borrowed for the duration of the call and is still
- * the caller's afterwards (sending does not consume it).
- */
-public suspend fun Connection<DataChannelPayload>.send(bytes: ReadBuffer): Unit = send(DataChannelPayload.Binary(bytes))
-
-/**
- * Send one text message — sugar for `send(DataChannelPayload.Text(text))`. The UTF-8 encoding happens
- * once, inside the stack, with its injected buffer factory; nothing is allocated by the caller.
- *
- * This is the call that had no equivalent before: every message this library sent was `WebRTC Binary`,
- * so a browser peer's `onmessage` never once saw a `String`.
- */
-public suspend fun Connection<DataChannelPayload>.send(text: CharSequence): Unit = send(DataChannelPayload.Text(text))

@@ -4,9 +4,10 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.HmacSha256Mac
-import com.ditchoom.buffer.crypto.secure
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.secure
 
 /**
  * The TLS 1.2 PRF and the DTLS 1.2 key schedule for the WebRTC cipher suite
@@ -38,7 +39,7 @@ internal class Tls12KeySchedule(
         seed: ReadBuffer,
         outLen: Int,
     ): ReadBuffer {
-        val labelSeed = factory.allocate(label.length + seed.remaining(), ByteOrder.BIG_ENDIAN)
+        val labelSeed = factory.allocate((label.length + seed.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         for (ch in label) labelSeed.writeByte(ch.code.toByte())
         writeView(labelSeed, seed)
         labelSeed.resetForRead()
@@ -52,22 +53,13 @@ internal class Tls12KeySchedule(
     }
 
     /**
-     * The 48-byte master secret. With [sessionHash] non-null this is the RFC 7627 extended master secret
-     * (`PRF(pms, "extended master secret", session_hash)`), which WebRTC always negotiates; the legacy
-     * form (`PRF(pms, "master secret", client_random ‖ server_random)`) is kept for a peer that omits the
-     * extension.
+     * The 48-byte extended master secret, `PRF(pms, "extended master secret", session_hash)` (RFC 7627 section 4). The form without the
+     * session hash is not here: a peer that does not name the extension is refused.
      */
     fun masterSecret(
         premaster: ReadBuffer,
-        clientRandom: ReadBuffer,
-        serverRandom: ReadBuffer,
-        sessionHash: ReadBuffer?,
-    ): ReadBuffer =
-        if (sessionHash != null) {
-            prf(premaster, "extended master secret", sessionHash, MASTER_SECRET_BYTES)
-        } else {
-            withSeed(concat(clientRandom, serverRandom)) { prf(premaster, "master secret", it, MASTER_SECRET_BYTES) }
-        }
+        sessionHash: ReadBuffer,
+    ): ReadBuffer = prf(premaster, "extended master secret", sessionHash, MASTER_SECRET_BYTES)
 
     /**
      * The key block `PRF(master_secret, "key expansion", server_random ‖ client_random)`, sized to
@@ -112,7 +104,7 @@ internal class Tls12KeySchedule(
             } else {
                 val out =
                     factory.allocate(
-                        clientRandom.remaining() + serverRandom.remaining() + 2 + context.remaining(),
+                        (clientRandom.remaining() + serverRandom.remaining() + 2 + context.remaining()).bytes,
                         ByteOrder.BIG_ENDIAN,
                     )
                 writeView(out, clientRandom)
@@ -149,7 +141,7 @@ internal class Tls12KeySchedule(
         seed: ReadBuffer,
         outLen: Int,
     ): ReadBuffer {
-        val out = factory.allocate(outLen, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(outLen.bytes, ByteOrder.BIG_ENDIAN)
         var a = hmac(secret, seed) // A(1)
         var written = 0
         while (written < outLen) {
@@ -191,7 +183,7 @@ internal class Tls12KeySchedule(
             mac.update(m2)
             m2.position(p2)
         }
-        val dest = factory.allocate(HMAC_BYTES, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate(HMAC_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         mac.doFinalInto(dest)
         mac.close()
         dest.resetForRead()
@@ -202,7 +194,7 @@ internal class Tls12KeySchedule(
         a: ReadBuffer,
         b: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(a.remaining() + b.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((a.remaining() + b.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, a)
         writeView(out, b)
         out.resetForRead()

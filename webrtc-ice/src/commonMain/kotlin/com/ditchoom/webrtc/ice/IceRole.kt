@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.EntropyRandom
+import com.ditchoom.webrtc.stun.TransactionId
 import kotlin.jvm.JvmInline
 import kotlin.random.Random
 
@@ -8,6 +10,7 @@ import kotlin.random.Random
  * nominated for use — and the other is **controlled**. In JSEP the offerer is controlling. A role is a
  * closed, dataless pair, so an enum (DESIGN_PRINCIPLES §3).
  */
+@InternalIceApi
 public enum class IceRole {
     Controlling,
     Controlled,
@@ -24,15 +27,15 @@ public enum class IceRole {
  * Wrapped so it is never a bare `Long` (it is compared as **unsigned**, which a bare `Long` would get wrong).
  */
 @JvmInline
-public value class TieBreaker(
+internal value class TieBreaker(
     public val value: Long,
 ) {
     /** Unsigned comparison, per RFC 8445 §7.3.1.1 (the tie-breaker is an unsigned 64-bit number). */
     public operator fun compareTo(other: TieBreaker): Int = value.toULong().compareTo(other.value.toULong())
 
     public companion object {
-        /** A fresh tie-breaker from injected entropy (directive #2 — seeded [Random] replays in tests). */
-        public fun random(random: Random): TieBreaker = TieBreaker(random.nextLong())
+        /** A fresh tie-breaker from the agent's random source. */
+        internal fun random(random: Random): TieBreaker = TieBreaker(random.nextLong())
     }
 }
 
@@ -41,10 +44,12 @@ public value class TieBreaker(
  * against which a peer's connectivity checks are authenticated. Generated from injected entropy so a
  * test replays the exact ufrag/pwd (directive #2).
  */
+@InternalIceApi
 public data class IceCredentials(
     public val ufrag: Ufrag,
     public val password: IcePassword,
 ) {
+    @InternalIceApi
     public companion object {
         // RFC 8445 §5.3: ufrag >= 4 chars, pwd >= 22 chars, drawn from the ICE-char set (RFC 3986
         // unreserved plus '+' and '/'). These are the minimum lengths; longer is fine.
@@ -52,8 +57,8 @@ public data class IceCredentials(
         private const val PASSWORD_LENGTH = 24
         private const val ICE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-        /** Fresh credentials from [random] — the seam production wires to `CryptoRandom`, tests to a seed. */
-        public fun random(random: Random): IceCredentials =
+        /** Fresh credentials from the agent's random source. */
+        internal fun random(random: Random): IceCredentials =
             IceCredentials(
                 ufrag = Ufrag(randomIceString(random, UFRAG_LENGTH)),
                 password = IcePassword(randomIceString(random, PASSWORD_LENGTH)),
@@ -65,3 +70,23 @@ public data class IceCredentials(
         ): String = buildString(length) { repeat(length) { append(ICE_CHARS[random.nextInt(ICE_CHARS.length)]) } }
     }
 }
+
+/**
+ * The credentials of an ICE generation of ours that may not have begun: what a description announces before it is applied. Only
+ * [fresh] makes one, from the platform's cryptographic source.
+ */
+@InternalIceApi
+public class IceGeneration internal constructor(
+    public val credentials: IceCredentials,
+) {
+    @InternalIceApi
+    public companion object {
+        public fun fresh(): IceGeneration = random(EntropyRandom())
+
+        internal fun random(random: Random): IceGeneration = IceGeneration(IceCredentials.random(random))
+    }
+}
+
+/** A fresh transaction id from this module's own random source. */
+internal fun transactionId(random: Random): TransactionId =
+    TransactionId(random.nextInt().toUInt(), random.nextInt().toUInt(), random.nextInt().toUInt())

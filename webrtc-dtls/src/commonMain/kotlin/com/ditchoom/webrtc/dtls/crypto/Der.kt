@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -34,7 +35,7 @@ internal class Der(
     ): ReadBuffer {
         val len = content.remaining()
         val lengthOctets = lengthOctets(len)
-        val out = factory.allocate(1 + lengthOctets.size + len, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((1 + lengthOctets.size + len).bytes, ByteOrder.BIG_ENDIAN)
         out.writeByte((tag and 0xFF).toByte())
         for (o in lengthOctets) out.writeByte(o.toByte())
         writeView(out, content)
@@ -60,7 +61,7 @@ internal class Der(
 
     /** `BIT STRING` with zero unused bits — prepends the `00` unused-bits octet before [content]. */
     fun bitString(content: ReadBuffer): ReadBuffer {
-        val wrapped = factory.allocate(1 + content.remaining(), ByteOrder.BIG_ENDIAN)
+        val wrapped = factory.allocate((1 + content.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         wrapped.writeByte(0)
         writeView(wrapped, content)
         wrapped.resetForRead()
@@ -76,14 +77,14 @@ internal class Der(
 
     /** A pre-encoded literal TLV (an OID or full AlgorithmIdentifier), spliced verbatim. */
     fun literal(vararg octets: Int): ReadBuffer {
-        val out = factory.allocate(octets.size, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(octets.size.bytes, ByteOrder.BIG_ENDIAN)
         for (o in octets) out.writeByte((o and 0xFF).toByte())
         out.resetForRead()
         return out
     }
 
     fun ascii(value: String): ReadBuffer {
-        val out = factory.allocate(value.length, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(value.length.bytes, ByteOrder.BIG_ENDIAN)
         for (ch in value) out.writeByte((ch.code and 0xFF).toByte())
         out.resetForRead()
         return out
@@ -92,7 +93,7 @@ internal class Der(
     /** Joins [children] into one buffer, **consuming every one of them**. */
     fun concat(children: List<ReadBuffer>): ReadBuffer {
         val total = children.sumOf { it.remaining() }
-        val out = factory.allocate(maxOf(total, 1), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(maxOf(total, 1).bytes, ByteOrder.BIG_ENDIAN)
         for (c in children) writeView(out, c)
         out.resetForRead()
         for (c in children) c.freeIfNeeded()

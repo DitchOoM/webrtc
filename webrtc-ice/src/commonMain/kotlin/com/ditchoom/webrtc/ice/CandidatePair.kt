@@ -16,7 +16,7 @@ package com.ditchoom.webrtc.ice
  * immutable *identity* of a pair; the agent tracks its mutable state (checklist position, in-flight
  * transaction, nomination) separately, so the identity is a clean map key and diffable fixture value.
  */
-public data class CandidatePair(
+public class CandidatePair(
     public val local: IceCandidate,
     public val remote: IceCandidate,
 ) {
@@ -29,6 +29,7 @@ public data class CandidatePair(
      * the `2^32·min` term reaches ~2^63 — beyond a signed `Long` — while still fitting 64 unsigned bits.
      * [localRole] tells us which of [local]/[remote] plays `G`.
      */
+    @InternalIceApi
     public fun priority(localRole: IceRole): ULong {
         val g = (if (localRole == IceRole.Controlling) local.priority else remote.priority).toULong()
         val d = (if (localRole == IceRole.Controlling) remote.priority else local.priority).toULong()
@@ -39,6 +40,12 @@ public data class CandidatePair(
     }
 
     private companion object {
-        const val PAIR_PRIORITY_SHIFT = 32
+        private const val PAIR_PRIORITY_SHIFT = 32
     }
+
+    override fun equals(other: Any?): Boolean = other is CandidatePair && other.local == local && other.remote == remote
+
+    override fun hashCode(): Int = listOf(local, remote).hashCode()
+
+    override fun toString(): String = "CandidatePair(local=$local, remote=$remote)"
 }

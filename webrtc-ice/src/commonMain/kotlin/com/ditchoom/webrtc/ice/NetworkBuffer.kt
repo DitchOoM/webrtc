@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.nativeMemoryAccess
@@ -10,7 +11,7 @@ import com.ditchoom.buffer.nativeMemoryAccess
 /**
  * The buffer factory for anything that will be handed to a **real socket**.
  *
- * Every datagram this stack transmits is sent *unmodified* — `IceAgentDriver.send(packet)` passes it
+ * Every datagram this stack transmits is sent *unmodified* — the host passes it
  * straight to the bound `DatagramChannel` — and socket-udp's Linux (`io_uring sendmsg`) and Apple
  * (`NWConnection`) send paths reject a buffer with no native address outright:
  *
@@ -66,11 +67,11 @@ private val resolvedNetworkBuffer: BufferFactory by lazy {
  *
  * **Not made obsolete by `DatagramCapabilities.requiresNativeMemoryBuffers`**, which answers the *other*
  * half of the question: the capability is what the CHANNEL demands, this is what the FACTORY supplies,
- * and #131 is the comparison of the two ([requireSendableWith]). `BufferFactory` still exposes no
+ * and #131 is the comparison of the two. `BufferFactory` still exposes no
  * capability flag of its own, so a probe remains the only way to ask it.
  */
 internal fun BufferFactory.backsNativeMemory(): Boolean {
-    val probe: PlatformBuffer = allocate(1)
+    val probe: PlatformBuffer = allocate(1.bytes)
     val isNative = probe.nativeMemoryAccess != null
     probe.freeIfNeeded()
     return isNative

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.jvm.JvmInline
 
 // The SCTP bytes every DATA packet spends before a single byte of user data: the RFC 4960 §3.1 common
@@ -54,6 +55,7 @@ private const val FOUR_BYTE_ALIGNMENT = 4
  * first and only the association needs the second.
  */
 @JvmInline
+@InternalSctpApi
 public value class PathIdentity(
     public val ordinal: UInt,
 )
@@ -87,6 +89,7 @@ public value class PmtuBytes(
  * derived that no `require` could have saved.
  */
 @JvmInline
+@InternalSctpApi
 public value class PathOverheadBytes(
     public val value: Int,
 ) {
@@ -110,6 +113,7 @@ public value class PathOverheadBytes(
  * deliberate inverse of clamping a result that could have been wrong.
  */
 @JvmInline
+@InternalSctpApi
 public value class FragmentCeilingBytes(
     public val value: Int,
 ) : Comparable<FragmentCeilingBytes> {
@@ -120,6 +124,7 @@ public value class FragmentCeilingBytes(
 
     override fun compareTo(other: FragmentCeilingBytes): Int = value.compareTo(other.value)
 
+    @InternalSctpApi
     public companion object {
         /**
          * The ceiling a path of [pathMtu] carrying [overhead] bytes of lower-layer headers admits: the
@@ -143,6 +148,7 @@ public value class FragmentCeilingBytes(
  * a way that a single "minimum MTU" column cannot express and that the difference between the two
  * properties below is exactly about.
  */
+@InternalSctpApi
 public sealed interface PathAddressFamily {
     /**
      * RFC 8899 §5.1.2's MIN_PMTU: the smallest datagram the family guarantees end-to-end, and therefore
@@ -170,12 +176,14 @@ public sealed interface PathAddressFamily {
     public val unprobedPathMtu: PmtuBytes
 
     /** IPv4 (RFC 791). */
+    @InternalSctpApi
     public data object Ipv4 : PathAddressFamily {
         override val minimumPathMtu: PmtuBytes get() = PmtuBytes(IPV4_MINIMUM_PATH_MTU)
         override val unprobedPathMtu: PmtuBytes get() = PmtuBytes(IPV4_UNPROBED_PATH_MTU)
     }
 
     /** IPv6 (RFC 8200). */
+    @InternalSctpApi
     public data object Ipv6 : PathAddressFamily {
         override val minimumPathMtu: PmtuBytes get() = PmtuBytes(IPV6_MINIMUM_PATH_MTU)
         override val unprobedPathMtu: PmtuBytes get() = PmtuBytes(IPV6_MINIMUM_PATH_MTU)
@@ -192,12 +200,14 @@ public sealed interface PathAddressFamily {
  * state it must behave exactly as it did before any of this existed. A `null` would have made "no profile"
  * and "a profile that happens to be missing" the same value at every read.
  */
+@InternalSctpApi
 public sealed interface SctpPathProfile {
     /**
      * Nobody has said anything about the path. The association falls back to `SctpConfig.maxPayloadBytes`
      * for fragmentation, which is the behaviour it had before path events existed — deliberately, so that
      * a driver which never sends [SctpEvent.PathChanged] is unaffected by this whole mechanism.
      */
+    @InternalSctpApi
     public data object Unassessed : SctpPathProfile
 
     /**
@@ -210,6 +220,7 @@ public sealed interface SctpPathProfile {
      * across most migrations, and a relayed path and a direct one over the same interface differ in
      * overhead alone.
      */
+    @InternalSctpApi
     public data class Assessed(
         public val identity: PathIdentity,
         public val family: PathAddressFamily,
@@ -224,3 +235,10 @@ public sealed interface SctpPathProfile {
             get() = FragmentCeilingBytes.of(family.unprobedPathMtu, overhead)
     }
 }
+
+/** What a route under the association is made of: whose MTU rules it obeys, and what every packet on it pays below SCTP. */
+@InternalSctpApi
+public data class SctpPathShape(
+    public val family: PathAddressFamily,
+    public val overhead: PathOverheadBytes,
+)

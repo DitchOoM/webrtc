@@ -6,6 +6,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.crc32
@@ -14,6 +15,7 @@ import com.ditchoom.buffer.crypto.HMAC_SHA256_BYTES
 import com.ditchoom.buffer.crypto.HmacSha1Mac
 import com.ditchoom.buffer.crypto.HmacSha256Mac
 import com.ditchoom.buffer.crypto.constantTimeEquals
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.stun.StunDecodeResult.Reject
 import com.ditchoom.webrtc.stun.StunDecodeResult.Success
 
@@ -27,6 +29,7 @@ import com.ditchoom.webrtc.stun.StunDecodeResult.Success
  * decoded message must not outlive that datagram's scope. [verifyMessageIntegrity] / [verifyFingerprint]
  * read those same bytes in place. Build outgoing messages with [StunMessageBuilder].
  */
+@InternalStunApi
 public class StunMessage internal constructor(
     public val header: StunHeader,
     public val attributes: List<RawAttribute>,
@@ -118,6 +121,9 @@ public class StunMessage internal constructor(
         return computed == src.u32be(fpAt + TLV_HEADER_BYTES)
     }
 
+    /** Whether this message has a FINGERPRINT and is not what it was made of. Without one, nothing tells. */
+    public fun isDamaged(): Boolean = fingerprintOffset != null && !verifyFingerprint()
+
     /**
      * Recomputes MESSAGE-INTEGRITY (RFC 8489 §14.5) with [key] and compares it to the value on the
      * wire. Returns false if there is no MESSAGE-INTEGRITY attribute or this message was not decoded.
@@ -135,9 +141,9 @@ public class StunMessage internal constructor(
         // A conforming MESSAGE-INTEGRITY value is exactly 20 bytes (HMAC-SHA1); a malformed short
         // length would make the 20-byte compare below run off the datagram (Jazzer regression).
         if (src.u16be(miAt + TYPE_FIELD_BYTES) != HMAC_SHA1_BYTES) return false
-        val out = factory.allocate(HMAC_SHA1_BYTES, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HMAC_SHA1_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha1Mac(key)
-        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + HMAC_SHA1_BYTES, factory) { mac.update(it) }
+        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + HMAC_SHA1_BYTES, out) { mac.update(it) }
         mac.doFinalInto(out)
         out.resetForRead()
         // Both of these are scratch this call created — the computed MAC from [factory], and a view over
@@ -169,9 +175,9 @@ public class StunMessage internal constructor(
         if (declaredLen < MIN_SHA256_MI_BYTES || declaredLen > HMAC_SHA256_BYTES || declaredLen % ALIGNMENT != 0) {
             return false
         }
-        val out = factory.allocate(HMAC_SHA256_BYTES, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HMAC_SHA256_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val mac = HmacSha256Mac(key)
-        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + declaredLen, factory) { mac.update(it) }
+        feedIntegrityPrefix(src, miAt, TLV_HEADER_BYTES + declaredLen, out) { mac.update(it) }
         mac.doFinalInto(out)
         out.resetForRead()
         // Compare only the declared (possibly truncated) prefix of the computed MAC. All three of these
@@ -194,21 +200,20 @@ public class StunMessage internal constructor(
         src: ReadBuffer,
         attrAt: Int,
         attrWireSize: Int,
-        factory: BufferFactory,
+        scratch: PlatformBuffer,
         update: (ReadBuffer) -> Unit,
     ) {
         val patchedLength = (attrAt - (sourceStart + StunHeader.SIZE_BYTES)) + attrWireSize
-        val patched = factory.allocate(LENGTH_FIELD_BYTES, ByteOrder.BIG_ENDIAN)
-        patched.writeUShort(patchedLength.toUShort())
-        patched.resetForRead()
-        // Each of the three is consumed synchronously by [update] (an HMAC absorb), so each is released
-        // the moment it has been fed. Two are views over the datagram — references against the chunk on a
-        // pooled buffer — and `patched` is a fresh allocation; none of them was released before.
+        // Each of these is absorbed by [update] before it returns. The views over the datagram are references to a pooled buffer's memory,
+        // so each is released at once.
         val messageType = src.sliceOf(sourceStart, sourceStart + TYPE_FIELD_BYTES)
         update(messageType)
         messageType.releaseIfOwnable()
-        update(patched) // rewritten length
-        patched.releaseIfOwnable()
+        // The rewritten length, in [scratch]: it holds nothing yet, and is empty again when this returns.
+        scratch.writeUShort(patchedLength.toUShort())
+        scratch.resetForRead()
+        update(scratch)
+        scratch.resetForWrite()
         val covered = src.sliceOf(sourceStart + TYPE_FIELD_BYTES + LENGTH_FIELD_BYTES, attrAt) // cookie‖txid‖attrs
         update(covered)
         covered.releaseIfOwnable()
@@ -221,12 +226,13 @@ public class StunMessage internal constructor(
      */
     public fun encode(factory: BufferFactory = BufferFactory.Default): PlatformBuffer {
         val attrBytes = attributes.sumOf { TLV_HEADER_BYTES + paddedLength(it.length) }
-        val dest = factory.allocate(StunHeader.SIZE_BYTES + attrBytes, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate((StunHeader.SIZE_BYTES + attrBytes).bytes, ByteOrder.BIG_ENDIAN)
         writeInto(dest, header.copy(messageLength = attrBytes.toUShort()), attributes)
         dest.resetForRead()
         return dest
     }
 
+    @InternalStunApi
     public companion object {
         /** FINGERPRINT XOR constant (RFC 8489 §14.7). */
         public const val FINGERPRINT_XOR: UInt = 0x5354554Eu

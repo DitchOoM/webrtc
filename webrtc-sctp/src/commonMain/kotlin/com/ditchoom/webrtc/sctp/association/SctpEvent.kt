@@ -1,6 +1,8 @@
 package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.webrtc.sctp.InternalSctpApi
+import kotlin.time.Duration
 
 /**
  * An input to the sans-io [SctpAssociation] (ARCHITECTURE §5.1). The driver owns I/O and the clock; it feeds
@@ -8,11 +10,13 @@ import com.ditchoom.buffer.ReadBuffer
  * core never reads a clock — so the whole association (handshake, RTO/T3-rtx, delayed SACK, shutdown)
  * runs under `runTest` virtual time on every platform.
  */
+@InternalSctpApi
 public sealed interface SctpEvent {
     /**
      * Begin the association as the active opener (RFC 4960 §5.1): emit an INIT and enter `CookieWait`.
      * In WebRTC the DTLS client drives this (RFC 8831 §6). Idempotent-guarded: ignored unless closed.
      */
+    @InternalSctpApi
     public data object Associate : SctpEvent
 
     /**
@@ -21,6 +25,7 @@ public sealed interface SctpEvent {
      * retain (reassembly, cookie). Non-SCTP / malformed bytes are dropped as a typed reject internally,
      * never a throw (T0 discipline).
      */
+    @InternalSctpApi
     public data class DatagramReceived(
         public val payload: ReadBuffer,
     ) : SctpEvent
@@ -30,6 +35,7 @@ public sealed interface SctpEvent {
      * as needed, per [options]. [payload] is borrowed for this call only; the association copies what it
      * queues. Rejected (no output) unless the association is `Established`.
      */
+    @InternalSctpApi
     public data class SendMessage(
         public val options: SctpSendOptions,
         public val payload: ReadBuffer,
@@ -49,6 +55,7 @@ public sealed interface SctpEvent {
      * last TSN assigned at the moment it goes out, and data queued after that is data the peer will
      * deliver on a stream whose SSN state has already been reset out from under it.
      */
+    @InternalSctpApi
     public data class ResetStreams(
         public val scope: StreamResetScope,
     ) : SctpEvent
@@ -66,6 +73,7 @@ public sealed interface SctpEvent {
      * caller waiting on the capacity is never left without an answer. On success the new ceiling is also
      * announced as [SctpOutput.OutgoingCapacityChanged].
      */
+    @InternalSctpApi
     public data class RequestMoreOutgoingStreams(
         public val count: StreamCount,
     ) : SctpEvent
@@ -91,14 +99,17 @@ public sealed interface SctpEvent {
      * stops — so without this the peer learns only when its own RFC 4960 §6.1 probe times out, an RTO of
      * silence for a receiver that is ready now.
      */
+    @InternalSctpApi
     public data class MessageConsumed(
         public val receipt: DeliveryReceipt,
     ) : SctpEvent
 
     /** Begin a graceful shutdown (RFC 4960 §9.2): drain outstanding data, then SHUTDOWN handshake. */
+    @InternalSctpApi
     public data object Shutdown : SctpEvent
 
     /** Abort the association immediately (RFC 4960 §9.1): emit ABORT and close. */
+    @InternalSctpApi
     public data object Abort : SctpEvent
 
     /**
@@ -123,10 +134,51 @@ public sealed interface SctpEvent {
      * Delivering this is **optional**: an association that never receives one stays
      * [SctpPathProfile.Unassessed] and behaves exactly as it did before the event existed.
      */
+    @InternalSctpApi
     public data class PathChanged(
         public val path: SctpPathProfile.Assessed,
     ) : SctpEvent
 
+    /**
+     * Something below has asked the peer over this path and got its answer after [roundTrip]. When the retransmission timer has run out since the
+     * peer last acknowledged anything, the path was silent and is back, so the oldest chunk goes at once instead of at the end of a time that has
+     * doubled again and again.
+     */
+    @InternalSctpApi
+    public data class PathAnswered(
+        public val roundTrip: Duration,
+    ) : SctpEvent
+
+    /**
+     * The layer below says the most one SCTP packet can be right now (what it takes in a datagram, DTLS record overhead already
+     * taken off). Fragments are cut to fit it. When it drops, the DATA chunks that went out too big are sent again as new
+     * messages and the ones not yet sent are cut again (see [SctpAssociation]); when it is [SctpPacketLimit.Unknown] the
+     * association keeps what it had. A driver sends it whenever its reading changes, and may send it every turn.
+     */
+    @InternalSctpApi
+    public data class PacketLimit(
+        public val limit: SctpPacketLimit,
+    ) : SctpEvent
+
     /** The driver's timer reached [SctpAssociation.nextDeadline] — run every retransmit/SACK/timer due now. */
+    @InternalSctpApi
     public data object TimerFired : SctpEvent
+}
+
+/** What the layer below takes in one datagram for an SCTP packet. */
+@InternalSctpApi
+public sealed interface SctpPacketLimit {
+    /** The layer below does not know or does not say. */
+    @InternalSctpApi
+    public data object Unknown : SctpPacketLimit
+
+    /** A packet of up to [bytes] goes through (common header and chunks together). */
+    @InternalSctpApi
+    public data class Bytes(
+        public val bytes: Int,
+    ) : SctpPacketLimit {
+        init {
+            require(bytes >= 1) { "a packet limit of $bytes bytes carries nothing" }
+        }
+    }
 }

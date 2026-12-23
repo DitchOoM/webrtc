@@ -10,6 +10,7 @@ package com.ditchoom.webrtc.sdp
  * and JSEP treats them as opaque numeric strings, so parsing to `Long` would both lose fidelity and
  * risk an overflow throw on a hostile input.
  */
+@InternalSdpApi
 public data class Origin(
     public val username: String,
     public val sessionId: String,
@@ -21,6 +22,7 @@ public data class Origin(
     /** Serializes back to the `o=` line value (space-joined), exactly as [parse] consumed it. */
     public fun toValue(): String = "$username $sessionId $sessionVersion $netType $addrType $unicastAddress"
 
+    @InternalSdpApi
     public companion object {
         private const val FIELD_COUNT = 6
 

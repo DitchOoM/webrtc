@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,7 +18,7 @@ import kotlin.test.assertTrue
  * every parser must reject a truncated/overrunning input with a typed null (T0 totality), never a throw.
  */
 class DtlsWireTest {
-    private fun buf(size: Int): PlatformBuffer = BufferFactory.managed().allocate(size, ByteOrder.BIG_ENDIAN)
+    private fun buf(size: Int): PlatformBuffer = BufferFactory.managed().allocate(size.bytes, ByteOrder.BIG_ENDIAN)
 
     private fun bytes(vararg v: Int): ReadBuffer {
         val b = buf(v.size)
@@ -96,7 +97,7 @@ class DtlsWireTest {
     @Test
     fun reassembler_stitches_out_of_order_fragments_in_message_seq_order() {
         val factory = BufferFactory.managed()
-        val re = HandshakeReassembler(factory)
+        val re = HandshakeReassembler(factory, DeliveryOrder.InSequence(0))
         // message_seq 0 is a 5-byte body split into [0,2) and [2,5), delivered reversed.
         val full = bytes(10, 20, 30, 40, 50)
 
@@ -126,7 +127,7 @@ class DtlsWireTest {
 
     @Test
     fun reassembler_drops_already_delivered_and_holds_future_until_gap_fills() {
-        val re = HandshakeReassembler(BufferFactory.managed())
+        val re = HandshakeReassembler(BufferFactory.managed(), DeliveryOrder.InSequence(0))
 
         fun whole(
             seq: Int,
@@ -211,5 +212,4 @@ class DtlsWireTest {
     }
 }
 
-private fun HandshakeReassembler.collect(fragment: HandshakeFragment): List<HandshakeMessage> =
-    buildList { offer(fragment, FragmentOrigin.Unauthenticated) { add(it) } }
+private fun HandshakeReassembler.collect(fragment: HandshakeFragment): List<HandshakeMessage> = buildList { offer(fragment) { add(it) } }

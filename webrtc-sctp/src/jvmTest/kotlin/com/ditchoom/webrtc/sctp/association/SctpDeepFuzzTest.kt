@@ -59,7 +59,7 @@ class SctpDeepFuzzTest {
                             stream,
                             PayloadProtocolId.WebRtcBinary,
                             delivery = DeliveryOrder.Unordered,
-                            reliability = SctpReliability.MaxRetransmits(1),
+                            reliability = Reliability.MaxRetransmits(1),
                         ),
                         payload(24, seed = i),
                     ),

@@ -245,7 +245,7 @@ internal class SctpSim(
                 SctpOutput.PeerRestarted -> (if (fromA) restartsA else restartsB).let { it.add(Unit) }
                 is SctpOutput.IncomingStreamsReset -> (if (fromA) incomingResetsA else incomingResetsB) += output.scope
                 is SctpOutput.OutgoingStreamsReset -> (if (fromA) outgoingResetsA else outgoingResetsB) += output
-                is SctpOutput.StateChanged -> Unit
+                is SctpOutput.StateChanged, SctpOutput.DataUnanswered -> Unit
                 is SctpOutput.PathMtuChanged -> (if (fromA) pathMtuA else pathMtuB) += output
                 is SctpOutput.OutgoingCapacityChanged -> (if (fromA) capacitiesA else capacitiesB) += output.capacity
                 is SctpOutput.OutgoingStreamsAdded -> (if (fromA) streamsAddedA else streamsAddedB) += output

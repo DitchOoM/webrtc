@@ -26,106 +26,211 @@ bytes, and the part with no codec or hardware dependencies.
 
 ## Quickstart
 
-One thing has to be decided before a session exists, and the library asks rather than guessing: **which
-sockets to bind**. Everything else — interface enumeration, STUN/TURN gathering, the DTLS identity, mDNS
-candidate privacy — is defaulted by `nativePeerConnection`.
-
-The binder stays a parameter on purpose. A factory that bound its own UDP socket could never share one
-with a QUIC-P2P connection, which is the arrangement this stack is built for, so the constraint is
-structural rather than documented.
+A `WebRtc` makes the connections and owns what they share: one for a process, a page or a server. Everything lives in the scope it is given,
+and ends in order with it.
 
 ```kotlin
-fun peerConnection(
-    scope: CoroutineScope,
-    seed: Long,
-    iceServers: List<IceServer> = emptyList(), // listOf(IceServer("stun:stun.example.org"))
-) = nativePeerConnection(
-    scope = scope,
-    // The one seam between a virtual-time test and a real kernel — and a *parameter*, never
-    // something the factory binds for itself, so one demuxed UDP socket can carry more than
-    // this session.
-    binder = udpDatagramBinder(),
-    // `stun:` / `turn:` URLs. Parsed, resolved, and gathered on per address family; whatever is
-    // unusable (a `turns:` URL, a TURN server with no credential) is reported, never dropped.
-    iceServers = iceServers,
-    // Off here ONLY because both peers share this process: mDNS publishes host candidates as a
-    // `<uuid>.local` name the peer must resolve over real multicast. Leave it on in an app —
-    // that is the default, and what a browser does unconditionally.
-    mdns = false,
-    random = Random(seed),
-)
+val webRtc =
+    when (val support = webRtc(scope) { iceServers = listOf(IceServer("stun:stun.example.org")) }) {
+        is WebRtcSupport.Available -> support.webRtc
+        is WebRtcSupport.Unavailable -> return null.also { println("no WebRTC here: ${support.why}") }
+    }
 ```
 
-That block is not an illustration — it is compiled and run on every build, as
-[`ReadmeQuickstartTest`](webrtc/src/jvmTest/kotlin/com/ditchoom/webrtc/ReadmeQuickstartTest.kt), which
-stands two peers up over real loopback UDP and echoes a message between them.
-
-Then run the ordinary offer/answer dance and ship the results over **your** signaling:
+A connection is described by one side, answered by the other, and both descriptions cross **your** signalling:
 
 ```kotlin
-val pc = peerConnection(scope, seed = Random.nextLong(), iceServers = listOf(IceServer("stun:stun.example.org")))
-val chat = pc.createDataChannel(DataChannelConfig(label = "chat"))
+val pc = webRtc.peerConnection()
+val chat = pc.createDataChannel("chat")
 
-val offer = pc.createOffer()
-pc.setLocalDescription(SdpType.Offer, offer)
-signaling.send(offer)                                  // your transport, your protocol
+scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
+signaling.send(pc.setLocalDescription())
 
-pc.setRemoteDescription(SdpType.Answer, signaling.awaitAnswer())
+scope.launch {
+    signaling.receiveEach { signal ->
+        when (signal) {
+            is Signal.Describe -> pc.setRemoteDescription(signal.description)
+            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+        }
+    }
+}
 
-// Trickle both ways (RFC 8838)
-scope.launch { pc.localIceCandidates.collect { signaling.send(it) } }
-scope.launch { signaling.remoteCandidates.collect { pc.addIceCandidate(it) } }
-
-pc.connectionState.first { it is PeerConnectionState.Connected }
+chat.send("hello") // waits until the peer is there
 ```
 
-**Signaling is a seam, never an implementation.** Descriptions and candidates cross as SDP text and
-`candidate:` lines — the exact currency a browser `RTCPeerConnection` speaks — and how they reach the
-peer is yours. WebRTC standardizes no signaling protocol, and keeping it out is also what makes the
-offer/answer machine testable without a network.
+The other side, with the same two loops:
+
+```kotlin
+val pc = webRtc.peerConnection()
+pc.setRemoteDescription(offer.description)
+signaling.send(pc.setLocalDescription())
+```
+
+**Signalling is yours.** A `Description` is an SDP text and its type (`typeName`, and `Description.of(type, sdp)` back). An `IceTrickle` is a
+candidate with its section and its ICE generation; `toInit()` and `IceCandidateInit(…).toTrickle()` are the four fields a browser's
+`JSON.stringify(event.candidate)` has. How they reach the peer is up to you: WebRTC standardizes no protocol for it.
+
+Where the signalling carries one request and one response, and candidates cannot follow, wait for them:
+
+```kotlin
+when (val offer = pc.setLocalDescriptionWithCandidates()) {
+    is GatheredDescription.Complete -> pc.setRemoteDescription(post(offer.description))
+    is GatheredDescription.Partial -> pc.setRemoteDescription(post(offer.description)) // a server was slow; it may still do
+}
+```
 
 ### Sending and receiving
 
-A data channel **is** a buffer-flow `Connection<DataChannelPayload>`. A message is `Text` or `Binary` —
-the same distinction the wire draws (RFC 8831 §6.6 PPIDs) and that a browser peer sees as a `String` or
-an `ArrayBuffer` on `event.data`:
-
 ```kotlin
-chat.send(buffer)                       // binary, zero-copy — the buffer is the message
-chat.send("hello")                      // text, UTF-8 encoded once inside the stack
+chat.send("hello") // a text, a String in a browser
+chat.send(picture) // bytes, an ArrayBuffer in a browser; the memory stays yours
 
-chat.receive().collect { message ->
-    when (message) {
-        is DataChannelPayload.Binary -> use(message.bytes)  // not a copy
-        is DataChannelPayload.Text -> use(message.text)
+val end =
+    chat.receiveEach { message ->
+        when (message) {
+            is ReceivedMessage.Text -> show(message.text)
+            is ReceivedMessage.Binary -> store(message.bytes) // lent until the block ends; copy() keeps it
+        }
     }
-    message.release()                   // a received Binary transfers its buffer to you
+when (end) {
+    is ChannelEnd.Closed -> show("closed by ${end.by}") // and everything the peer had sent before has arrived
+    is ChannelEnd.ConnectionEnded -> show("connection closed by ${end.by}")
+    is ChannelEnd.Failed -> show("lost: ${end.why}")
+    is ChannelEnd.Refused -> show("never opened: ${end.why}")
 }
 
-pc.incomingDataChannels.collect { channel -> /* the peer opened one (ondatachannel) */ }
+for (channel in pc.incomingDataChannels) show("the peer opened ${channel.config.label}")
 ```
 
-`Text` carries characters rather than bytes, so a message that claims to be a string cannot hold
-something that is not valid UTF-8 — the receiving browser would reject it, and by then it is already on
-the wire.
+`send` returns when the message is taken, and waits while too much is on its way, so a plain loop goes at the peer's pace. If it throws, a
+cancellation included, the message was not sent. `bufferedAmount` says how much has not left yet.
 
-Channels are ordered and reliable by default; `DataChannelConfig` selects `DeliveryOrder.Unordered` and
-the partial-reliability modes — `SctpReliability.MaxRetransmits(n)` or `.MaxLifetime(duration)`
-(PR-SCTP, RFC 3758).
+`close()` on a channel is the end of what you send, and `awaitClosed()` tells when the peer has all of it: `ChannelEnd.Closed` by `Side.Here`.
+On the other side `Closed` means that everything *sent* has arrived. Whether it was everything you meant to send is up to your protocol; the
+[file sample](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/SendFile.kt) sends the length first. `receiveOne { }` reads a single message.
 
-### On a browser
-
-`peerConnectionSupport()` is a sealed type, so the branch is checked at compile time rather than
-discovered at runtime:
+Channels are ordered and reliable unless you say otherwise:
 
 ```kotlin
-val pc = when (val support = peerConnectionSupport()) {
-    is PeerConnectionSupport.BrowserDelegated -> support.create(scope, iceServers)
-    PeerConnectionSupport.Native              -> nativePeerConnection(scope, binder, iceServers)
+val positions =
+    pc.createDataChannel("positions") {
+        delivery = DeliveryOrder.Unordered
+        reliability = Reliability.MaxRetransmits(0)
+    }
+```
+
+### When something goes wrong
+
+There is one exception, `WebRtcException`, and its `kind` says whose matter it is:
+
+```kotlin
+try {
+    pc.awaitConnected()
+} catch (e: WebRtcException) {
+    when (val kind = e.kind) {
+        is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program
+        is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
+        is WebRtcErrorKind.Peer -> show("$kind") // the other side, or what the signalling brought of it
+        is WebRtcErrorKind.Closed -> Unit
+        is WebRtcErrorKind.Internal -> throw e
+    }
 }
 ```
 
-Both arms return the same `RtcPeerConnection`, so everything after this point is shared code.
+A connection whose peer stops answering is `Lost`, not over: its channels stay, and an ICE restart brings them back on another path. After
+`lostPathPatience` (30 seconds) it is `Failed`, everything it held is given back, and `receiveEach` ends with `ChannelEnd.Failed`. So a server
+needs no code for clients that disappear.
+
+```kotlin
+pc.connectionState.collect { state ->
+    when (state) {
+        is PeerConnectionState.Lost -> pc.restartIce() // it may come back; negotiationNeeded asks for the offer
+        is PeerConnectionState.Failed -> show("over: ${state.why}")
+        else -> Unit
+    }
+}
+```
+
+`ownStack { iceRestart = IceRestartPolicy.OnNetworkChange(monitor) }` calls `restartIce()` for you. On a phone that is the one to have, because it
+does not wait for the loss.
+
+A phone needs more patience than the 30 seconds: `lostPathPatience = 2.minutes`. After a minute without any network, in a lift or a tunnel, the
+loss is noticed after 24 to 30 seconds, and 30 seconds later the connection is `Failed`, at about the moment when the network returns. Its
+signalling has to be reached again as well before a restart can bring it back. Waiting costs a phone one connection; a server that waits as long
+holds those of all the clients that are gone.
+
+On Android an application that is not in the foreground has no network to speak of: a few seconds after the screen went off or another application came
+to the front, the system refuses its datagrams, and the connection is `Lost` half a minute later. With a foreground service nothing changed in our
+measurements: two phones with Android 16 and 17, 90 seconds with the screen off, also in forced deep Doze, and no pause of more than 0.7 seconds (they
+were on USB, which may keep a phone more awake than its battery does).
+
+What happens without being an error (a STUN server that did not answer, a candidate that could not be used) is in `pc.diagnostics`.
+
+### Settings
+
+What is set at the top works everywhere. `ownStack { }` is for the platforms where this library is the stack; a browser decides those things
+itself.
+
+```kotlin
+webRtc(scope) {
+    iceServers =
+        listOf(
+            IceServer("stun:stun.example.org"),
+            IceServer("turn:turn.example.org", IceServerCredentials.LongTerm("user", "secret")),
+        )
+    lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
+    ownStack {
+        hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
+        gracefulShutdownTimeout = 1.seconds
+        sctp { pathMtu = PathMtuPolicy.Discover() }
+        when (val support = systemNetworkMonitor()) {
+            is NetworkMonitorSupport.Available -> iceRestart = IceRestartPolicy.OnNetworkChange(support.monitor)
+            is NetworkMonitorSupport.Unavailable -> println("a move to another network goes unnoticed: ${support.reason}")
+        }
+    }
+}
+```
+
+**What the peer learns of this host.** A connection tells the peer this host's addresses as they are, those of its local network too, and
+whoever carries your signalling can read them. With `HostNames.Published` it tells random names (`<uuid>.local`) instead, which only hosts on the
+same network can look up, by multicast. In a browser the browser decides, and it usually tells names.
+
+Looking a name up needs a `WifiManager.MulticastLock` on Android and the multicast networking entitlement on iOS, tvOS and watchOS. With the
+default you can do without: a browser's name is then not found, `diagnostics` says so, and the browser comes to the addresses it was told. With
+`Published` both hosts need it, and two peers on one network may not find each other without it; the connection then fails with
+`PeerConnectionFailureReason.HostAddressesWithheld`.
+
+These blocks are compiled, and the programs they come from run, on every build: [`webrtc-samples`](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples).
+There is also a server for many clients, a file transfer with progress, and the W3C's perfect negotiation.
+
+### Android: build with R8
+
+The first connection of a process loads most of the code it needs. With R8 (`isMinifyEnabled = true`) it took a quarter to a third less time on the
+phones we measured. The library needs no keep rules of yours.
+
+### A server with many clients
+
+One `WebRtc` for the process shares its settings and one limit between all connections: together they start one connectivity
+check every 5 ms at most (RFC 8445 section 14.2), which is 200 a second. Connections beyond that are not refused, they find their path later. A server
+that has to take more new clients a second than that uses several `WebRtc` instances, each with a limit of its own. Connections that are up do not
+count.
+
+## Not here
+
+What you may know from another WebRTC stack and will not find in this one:
+
+| | |
+|---|---|
+| Audio and video (RTP, SRTP, tracks, transceivers) | Data channels only. A media section in a peer's offer is not answered with media. |
+| Statistics (`getStats`) | None. `connectionState` has the selected pair, `bufferedAmount` what has not left, `diagnostics` what was noticed. |
+| A range for the local ports, or one port for all sessions | The system chooses a port for each connection. |
+| ICE-lite | Full ICE only. A peer that is lite is not tested. |
+| `setConfiguration` | Servers are given per connection: `webRtc.peerConnection(iceServers)`. A running one keeps its own. |
+| `turns:`, TURN over TCP, ICE over TCP | UDP only. Such a server is reported in `diagnostics` and left out. |
+| Your own certificate, or one that survives a restart | Made anew for each connection. |
+| Which candidate types or interfaces to use | All, or `CandidateOffer.RelayedOnly`. |
+| What the peer has acknowledged | `send` tells what was taken, `bufferedAmount` what has left. |
+| Message priorities | `priority` is told to the peer, and nothing is scheduled by it. |
 
 ## Platform support
 
@@ -135,7 +240,7 @@ Both arms return the same `RtcPeerConnection`, so everything after this point is
 | Linux (x64, arm64) | **Full** |
 | macOS, iOS (x64, arm64, simulator) | **Full** |
 | Browser (js, wasmJs) | **Full**, by delegating to the platform `RTCPeerConnection` |
-| Node (js) | **Not usable.** There is no `RTCPeerConnection` to delegate to, and the native path's DTLS handshake fails with a typed `DtlsFailureReason.BackendUnavailable` — the raw-ECDH primitive it needs is async-only on that target |
+| Node (js, wasmJs) | **Not yet.** `webRtc()` returns `Unavailable` with the reason: no blocking key agreement (js), no UDP sockets (wasmJs) |
 | tvOS (arm64, x64, simulator) | **Full**, since `socket-udp` 4.1.6 published its UDP actual for these targets |
 | watchOS (simulator only) | **Full on the simulator**, same as tvOS. There is no watchOS *device* target in the matrix — `watchosArm64` (32-bit `arm64_32`) is omitted because `buffer-crypto` publishes no klib for it, so a real watch app cannot link this library yet |
 | Windows | Via the JVM. There is no Kotlin/Native Windows target |
@@ -149,13 +254,13 @@ where the handshake depends on a native library being present.
   freshness (RFC 7675), and **ICE restart** — including the part most stacks skip: the session *survives*
   it. DTLS and SCTP are not renegotiated (RFC 8842 §5.5), open channels keep their stream ids, and data
   keeps riding the old pair until the new one nominates.
-- **mDNS candidate privacy** (RFC 8828), both directions — resolve a peer's `<uuid>.local` and publish
-  your own instead of your LAN address. **On by default** in `nativePeerConnection` (`mdns = false` opts
-  out); a hand-built `NativePeerConnection` still wires it explicitly via `withMulticastMdns(…)`.
+- **mDNS candidate privacy** (RFC 8828), both directions: a peer's `<uuid>.local` names are looked up by default, and with `HostNames.Published`
+  your addresses are told as such names (see Settings). The session then asks for its own names once and reports
+  `SessionDiagnostic.HostNameDoubtful` when they look useless.
 - **STUN/TURN from `IceServer` URLs** — `stun:` and `turn:` are parsed, resolved and gathered on per
-  address family by `systemIceGathering()`. What we cannot honour is refused *by reason* rather than
+  address family. What we cannot honour is refused *by reason* rather than
   dropped: `turns:` and `?transport=tcp` (no TCP TURN client), a `turn:` server with no credential, a
-  name that does not resolve. Each arrives as a typed `IceGatheringNotice`, so an absent candidate is
+  name that does not resolve. Each arrives in `diagnostics` as a typed `IceGatheringNotice`, so an absent candidate is
   never indistinguishable from a server that failed to answer.
 - **DTLS 1.2 / 1.3** with the RFC 8122 fingerprint check binding the signaling channel to the data path.
 - **SCTP** (RFC 8831) + **DCEP** (RFC 8832): ordered/unordered, reliable/partially-reliable, fragmentation
@@ -208,14 +313,12 @@ dependencies {
 ```
 
 ```kotlin
-runTest {
-    withWebRtcHarness(scope = backgroundScope, clock = virtualClock) {
-        natType(NatType.Symmetric)      // both peers behind a symmetric NAT (RFC 4787)
-        relayOnly()                     // force the TURN-relay path
-        impaired(loss = 0.05)           // 5% packet loss
-        assertEquals("ping", roundTrip("ping"))
-        assertNoBufferLeaks()           // every buffer the scenario allocated came back
-    }
+withWebRtcHarness(scope = backgroundScope) {
+    natType(NatType.Symmetric) // both peers behind a symmetric NAT (RFC 4787)
+    relayOnly() // through the TURN server
+    impaired(loss = 0.05)
+    assertEquals("ping", roundTrip("ping"))
+    assertNoBufferLeaks() // every buffer the scenario allocated came back
 }
 ```
 
@@ -234,16 +337,17 @@ Requires **JDK 21** (via toolchain). Apple targets build on macOS only.
 
 ## Modules
 
-`webrtc` is the only artifact most consumers need; it brings the rest transitively.
+`webrtc` is the only artifact most consumers need; it brings the rest transitively. What a module marks `Internal…Api` is for the other
+modules, takes an opt-in, and changes without notice.
 
 | Module | What |
 |---|---|
-| `webrtc` | `PeerConnection`, the JSEP state machine, data channels — the consumer API |
-| `webrtc-sdp` | SDP parse/serialize — no I/O |
-| `webrtc-stun` | STUN/TURN wire codec (RFC 8489/8656) + sans-io client machines |
-| `webrtc-ice` | ICE agent (RFC 8445, 8838) — sans-io core, gathering seams, `udpDatagramBinder()` |
-| `webrtc-dtls` | DTLS 1.2/1.3 + the DTLS-SRTP exporter |
-| `webrtc-sctp` | SCTP (RFC 8831) + DCEP (RFC 8832) |
+| `webrtc` | `WebRtc`, `PeerConnection`, `DataChannel` — the consumer API |
+| `webrtc-ice` | For an application: `IceServer`, the network monitor, the reasons a path was not found. Inside: ICE (RFC 8445, 8838) and the UDP sockets |
+| `webrtc-sctp` | For an application: how a data channel delivers. Inside: SCTP (RFC 8831) and DCEP (RFC 8832) |
+| `webrtc-dtls` | For an application: why a handshake failed. Inside: DTLS 1.2/1.3 |
+| `webrtc-sdp` | For an application: why a description was refused. Inside: SDP and the offer/answer machine |
+| `webrtc-stun` | For an application: `TransportAddress`. Inside: STUN and TURN (RFC 8489, 8656) |
 | `webrtc-testsuite` | The published harness above |
 
 ## Documentation

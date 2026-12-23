@@ -4,6 +4,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.NativeBuffer
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.nativeMemoryAccess
 import com.ditchoom.webrtc.dtls.cinterop.boringssl.bd_do_handshake
 import com.ditchoom.webrtc.dtls.cinterop.boringssl.bd_export_srtp_keys
@@ -216,7 +217,7 @@ internal class BoringSslDtlsEngine(
             if (bd_export_srtp_keys(engine, out, length) != BD_OK) {
                 throw DtlsException(DtlsFailureReason.Internal("bd_export_srtp_keys failed"))
             }
-            val buf = config.bufferFactory.allocate(length)
+            val buf = config.bufferFactory.allocate(length.bytes)
             for (i in 0 until length) buf.writeByte(out[i].toByte())
             buf.resetForRead()
             buf
@@ -316,7 +317,7 @@ internal class BoringSslDtlsEngine(
     }
 
     /** Copy [n] bytes sitting in [scratch] out into a fresh buffer from the injected factory. */
-    private fun copyOutOfScratch(n: Int): ReadBuffer = finish(config.bufferFactory.allocate(n), native = false, n = n)
+    private fun copyOutOfScratch(n: Int): ReadBuffer = finish(config.bufferFactory.allocate(n.bytes), native = false, n = n)
 
     /**
      * Finalize an output buffer just filled with [n] bytes. Fast path (buffer is native): the bytes
@@ -346,7 +347,7 @@ internal class BoringSslDtlsEngine(
             val pending = bd_pending(engine)
             if (pending <= 0) break
             val size = minOf(pending, SCRATCH_SIZE)
-            val out = config.bufferFactory.allocate(size)
+            val out = config.bufferFactory.allocate(size.bytes)
             val native = out.nativeMemoryAccess
             val n =
                 if (native != null) {

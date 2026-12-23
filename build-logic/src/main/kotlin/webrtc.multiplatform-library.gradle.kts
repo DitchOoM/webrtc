@@ -1,5 +1,4 @@
 @file:OptIn(ExperimentalWasmDsl::class, kotlinx.validation.ExperimentalBCVApi::class)
-@file:Suppress("DEPRECATION") // x64 Apple tiers warn as deprecated but stay for consumer compatibility (matches buffer/socket)
 
 import com.ditchoom.webrtc.gradle.computeNextVersion
 import org.gradle.api.publish.PublishingExtension
@@ -75,7 +74,19 @@ val androidNamespace = "com.ditchoom." + name.replace('-', '.')
 // Lock the published public ABI so additive minors are proven non-breaking by `apiCheck`. Validate
 // the JVM dump only: it is host-independent and the common public surface is wholly contained in it,
 // whereas klib validation diverges between partial-target dev hosts and CI runners.
+//
+// The klib dumps must be on before the beta. They are to be made and checked on macOS only: this build configures the Apple targets nowhere
+// else, so a dump made on Linux replaces them instead of keeping them. What is missing is a socket release on a repository the Mac can
+// resolve every target from, Linux included.
 apiValidation {
+    // What is marked is no part of what this library promises, so it is in no dump.
+    nonPublicMarkers.addAll(listOf("Stun", "Sdp", "Dtls", "Ice", "Sctp").map { "com.ditchoom.webrtc.${it.lowercase()}.Internal${it}Api" })
+    nonPublicMarkers.addAll(listOf("com.ditchoom.webrtc.InternalWebRtcApi", "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi"))
+    // Written by the codec generator, which cannot mark them. Their signatures name marked types, so using one takes the opt-in all the same.
+    ignoredClasses.addAll(
+        listOf("SctpCommonHeader", "Tsn", "VerificationTag", "ReConfigRequestSequenceNumber").map { "com.ditchoom.webrtc.sctp.${it}Codec" } +
+            listOf("StunHeader", "StunMessageType", "TransactionId").map { "com.ditchoom.webrtc.stun.${it}Codec" },
+    )
     klib {
         enabled = false
     }
@@ -101,19 +112,47 @@ val benchmarkRuntime = sharedCatalog.findLibrary("kotlinx-benchmark-runtime").ge
 val androidTestRunner = sharedCatalog.findLibrary("androidx-test-runner").get()
 
 repositories {
+    // The socket 5 snapshot for this branch is published to mavenLocal (socket origin/a11/datagram-v2 16091e1d4).
+    mavenLocal()
     google()
     mavenCentral()
 }
 
+val withLinuxTargets = providers.gradleProperty("webrtc.linux").orNull != "false"
+
+// The markers of what the modules share and an application does not need. Every module of this library opts in to those it can see.
+val internalMarkers =
+    mapOf(
+        "webrtc-stun" to listOf("webrtc-stun"),
+        "webrtc-sdp" to listOf("webrtc-sdp"),
+        "webrtc-dtls" to listOf("webrtc-dtls"),
+        "webrtc-ice" to listOf("webrtc-stun", "webrtc-ice"),
+        "webrtc-sctp" to listOf("webrtc-sctp"),
+        "webrtc" to listOf("webrtc-stun", "webrtc-sdp", "webrtc-dtls", "webrtc-ice", "webrtc-sctp", "webrtc"),
+        "webrtc-testsuite" to listOf("webrtc-stun", "webrtc-sdp", "webrtc-dtls", "webrtc-ice", "webrtc-sctp", "webrtc", "webrtc-testsuite"),
+    ).mapValues { (_, modules) -> modules.map(::internalMarkerOf) }
+
+fun internalMarkerOf(module: String): String =
+    when (module) {
+        "webrtc" -> "com.ditchoom.webrtc.InternalWebRtcApi"
+        "webrtc-testsuite" -> "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi"
+        else -> module.removePrefix("webrtc-").let { "com.ditchoom.webrtc.$it.Internal${it.replaceFirstChar(Char::uppercase)}Api" }
+    }
+
 kotlin {
     jvmToolchain(21)
+
+    // Nothing becomes public by leaving a word out.
+    explicitApi()
+
+    compilerOptions { optIn.addAll(internalMarkers.getValue(project.name)) }
 
     // Android as a first-class KMP target (new AGP KMP-library DSL). namespace / compileSdk / minSdk
     // are the only Android facts a library needs; the plugin publishes the release variant itself, so
     // there is no separate `android {}` block. commonTest also runs on the Android host JVM.
     android {
         namespace = androidNamespace
-        compileSdk = 36
+        compileSdk = 37 // socket 5 asks it of everybody who depends on it
         // 28, and every level below it is excluded by evidence rather than by preference. Two separate
         // floors stack here; 28 is the higher, but both are real and removing either one alone changes
         // nothing.
@@ -165,7 +204,7 @@ kotlin {
             .configure { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     }
     jvm {
-        compilerOptions.jvmTarget.set(JvmTarget.JVM_1_8)
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
         // Benchmark compilation associated with main so benchmarks see the module's classes.
         compilations.create("benchmark") {
             associateWith(this@jvm.compilations.getByName("main"))
@@ -174,7 +213,8 @@ kotlin {
     js {
         outputModuleName.set(jsModuleName)
         browser()
-        nodejs()
+        // Sweeps of thousands of handshakes take seconds; mocha's own limit is two of them for each test.
+        nodejs { testTask { useMocha { timeout = "60s" } } }
     }
     wasmJs {
         browser()
@@ -182,28 +222,25 @@ kotlin {
     }
     // Apple targets register on macOS hosts only (compile-faithful locally, runtime-validated on the
     // macOS runner). Linux K/N always registers — the server-side lane and a downstream consumer.
-    // This set MATCHES com.ditchoom:buffer-crypto's Apple matrix (webrtc-dtls depends on it), so every
-    // module resolves: notably watchosArm64 — the 32-bit arm64_32 device — is omitted exactly as
-    // buffer-crypto omits it. The x64 tiers stay (deprecation suppressed file-wide) for consumer
-    // compatibility, matching buffer/socket (ARCHITECTURE §8: same target matrix as socket).
+    // Each is one that buffer-crypto and socket have as well, or a module would not resolve. None of them is for an Intel Mac or its simulators.
     if (HostManager.hostIsMac) {
-        macosX64()
         macosArm64()
         iosArm64()
         iosSimulatorArm64()
-        iosX64()
         watchosSimulatorArm64()
-        watchosX64()
         tvosArm64()
         tvosSimulatorArm64()
-        tvosX64()
     }
-    linuxX64 {
-        compilations.create("benchmark") {
-            associateWith(this@linuxX64.compilations.getByName("main"))
+    // -Pwebrtc.linux=false leaves the Linux targets out. The socket 5 snapshot in mavenLocal is published per host, so its root
+    // metadata lists the targets of the host that published last; a Mac build that resolves Linux variants it does not list fails.
+    if (withLinuxTargets) {
+        linuxX64 {
+            compilations.create("benchmark") {
+                associateWith(this@linuxX64.compilations.getByName("main"))
+            }
         }
+        linuxArm64()
     }
-    linuxArm64()
 
     applyDefaultHierarchyTemplate()
 
@@ -223,10 +260,12 @@ kotlin {
                 implementation(benchmarkRuntime)
             }
         }
-        val linuxX64Benchmark by getting {
-            kotlin.srcDir("src/commonBenchmark/kotlin")
-            dependencies {
-                implementation(benchmarkRuntime)
+        if (withLinuxTargets) {
+            val linuxX64Benchmark by getting {
+                kotlin.srcDir("src/commonBenchmark/kotlin")
+                dependencies {
+                    implementation(benchmarkRuntime)
+                }
             }
         }
     }
@@ -237,7 +276,7 @@ kotlin {
 benchmark {
     targets {
         register("jvmBenchmark")
-        register("linuxX64Benchmark")
+        if (withLinuxTargets) register("linuxX64Benchmark")
     }
     configurations {
         named("main") {

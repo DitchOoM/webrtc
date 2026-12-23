@@ -90,6 +90,14 @@ internal sealed interface IceRestartPhase {
     data class Automatic(
         val carrierIp: String,
     ) : IceRestartPhase
+
+    /**
+     * The peer made the first offer, so it chooses the pair. The system goes over to the network of [to], a second address of ours that nothing gets
+     * out of or into, while the first one goes on working. We restart and give [to] its head start, and the data has to end on the first address.
+     */
+    data class PrefersDeadAddress(
+        val to: String,
+    ) : IceRestartPhase
 }
 
 /**
@@ -111,7 +119,7 @@ internal sealed interface ConsentIdlePhase {
 
 /**
  * The peer's whole configuration, read from `WEBRTC_*` environment variables the compose harness sets.
- * Pure data; no seams here — the seams (clock/random/binder) are constructed in [runPeer] from this.
+ * Pure data; no seams here — the clock and the network are made in [runPeer] from this.
  */
 internal data class HarnessConfig(
     val role: Role,
@@ -119,7 +127,6 @@ internal data class HarnessConfig(
     /** The per-family local binds (≥1); the peer gathers host+relay for each. See [FamilyBinding]. */
     val bindings: List<FamilyBinding>,
     val localPort: Int,
-    val relayPort: Int,
     val stunPort: Int,
     val turnPort: Int,
     val turnUser: String,
@@ -139,11 +146,8 @@ internal data class HarnessConfig(
      */
     val altLocalIp: String?,
     val timeout: Duration,
-    val seed: Long,
     /**
-     * Negotiate up to DTLS 1.3 (the production default). Set `WEBRTC_DTLS13=false` for the Pion interop
-     * lane: Pion's released v3 speaks DTLS 1.2 only, so our side must pin 1.2 to talk to it (the version
-     * would otherwise negotiate up to 1.3 with another of our peers). Our 1.2 fallback is tested.
+     * Offer DTLS 1.3 and 1.2, as an application does. `WEBRTC_DTLS13=false` offers 1.2 alone.
      */
     val enableDtls13: Boolean,
     /**
@@ -256,7 +260,7 @@ internal data class HarnessConfig(
      */
     fun bindingsPresentIn(live: Set<String>?): List<FamilyBinding> {
         if (live == null) return bindings
-        val usable = (bindings + altBindings()).filter { it.localIp in live }
+        val usable = (bindings + altBindings()).filter { addressOf(it.localIp, 0).ip.toString() in live }
         return usable.ifEmpty { bindings }
     }
 
@@ -276,7 +280,7 @@ internal data class HarnessConfig(
     val negotiationRounds: Int
         get() =
             when (iceRestart) {
-                IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated -> 1
+                IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress -> 1
                 // s11 re-offers exactly as s8 does — the difference is who DECIDED to, not who signals it.
                 // A restart is a renegotiation only the app's signaling channel can carry, automatic or not.
                 IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier, is IceRestartPhase.Automatic -> 2
@@ -293,13 +297,13 @@ internal data class HarnessConfig(
                 IceRestartPhase.Off, IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier,
                 is IceRestartPhase.Automatic,
                 -> 0
-                is IceRestartPhase.ForeignInitiated -> 1
+                is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress -> 1
             }
 
     companion object {
         fun fromEnv(): HarnessConfig {
             val role = if (envRequired("WEBRTC_ROLE").equals("offerer", ignoreCase = true)) Role.Offerer else Role.Answerer
-            val localPort = env("WEBRTC_LOCAL_PORT")?.toIntOrNull() ?: 40000
+            val localPort = env("WEBRTC_LOCAL_PORT")?.toIntOrNull() ?: 20000
             val stunHost = env("WEBRTC_STUN_HOST") ?: "coturn"
             val turnHost = env("WEBRTC_TURN_HOST") ?: "coturn"
             // The primary family = the address in WEBRTC_LOCAL_IP (v4 on a v4/dual lane, v6 on a v6-only
@@ -318,7 +322,6 @@ internal data class HarnessConfig(
                 session = env("WEBRTC_SESSION") ?: "harness",
                 bindings = bindings,
                 localPort = localPort,
-                relayPort = env("WEBRTC_RELAY_PORT")?.toIntOrNull() ?: (localPort + 1),
                 stunPort = env("WEBRTC_STUN_PORT")?.toIntOrNull() ?: 3478,
                 turnPort = env("WEBRTC_TURN_PORT")?.toIntOrNull() ?: 3478,
                 turnUser = env("WEBRTC_TURN_USER") ?: "webrtc",
@@ -328,9 +331,6 @@ internal data class HarnessConfig(
                 icePolicy = if (env("WEBRTC_ICE_POLICY").equals("relay", ignoreCase = true)) IcePolicy.RelayOnly else IcePolicy.All,
                 altLocalIp = env("WEBRTC_LOCAL_IP_ALT"),
                 timeout = (env("WEBRTC_TIMEOUT_MS")?.toLongOrNull() ?: 45_000L).milliseconds,
-                // Distinct default seeds per role so the two peers never collide ufrag/tie-breaker; override
-                // with WEBRTC_SEED. This is entropy for a driver, not a core, so a fixed seed is fine.
-                seed = env("WEBRTC_SEED")?.toLongOrNull() ?: if (role == Role.Offerer) 1L else 2L,
                 // Default true (production); the Pion lane sets WEBRTC_DTLS13=false. Any value other than
                 // an explicit "false" keeps 1.3 on.
                 enableDtls13 = env("WEBRTC_DTLS13")?.equals("false", ignoreCase = true) != true,
@@ -363,6 +363,10 @@ internal data class HarnessConfig(
                             env("WEBRTC_RESTART_CARRIER")
                                 ?.let { IceRestartPhase.Automatic(it) }
                                 ?: error("WEBRTC_RESTART_INITIATOR=network requires WEBRTC_RESTART_CARRIER")
+                        env("WEBRTC_RESTART_INITIATOR").equals("default-network", ignoreCase = true) ->
+                            env("WEBRTC_LOCAL_IP_ALT")
+                                ?.let { IceRestartPhase.PrefersDeadAddress(it) }
+                                ?: error("WEBRTC_RESTART_INITIATOR=default-network requires WEBRTC_LOCAL_IP_ALT")
                         env("WEBRTC_RESTART_INITIATOR").equals("peer", ignoreCase = true) ->
                             env("WEBRTC_RESTART_CARRIER")
                                 ?.let { IceRestartPhase.ForeignInitiated(it) }

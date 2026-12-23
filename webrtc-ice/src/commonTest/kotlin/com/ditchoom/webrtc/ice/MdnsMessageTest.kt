@@ -1,4 +1,3 @@
-@file:OptIn(ExperimentalDatagramApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -7,9 +6,13 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.readUByte
+import com.ditchoom.buffer.readUShort
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -25,29 +28,29 @@ import kotlin.test.assertTrue
 class MdnsMessageTest {
     @Test
     fun encodes_a_one_shot_qu_query_for_a_dot_local_name() {
-        val query = MdnsMessage.encodeQuery("abcd.local", MdnsMessage.TYPE_A, BufferFactory.Default)
+        val query = MdnsMessage.encodeQuery(listOf("abcd.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_A))
 
-        assertEquals(0, query.readUnsignedShort().toInt(), "ID is 0 (ignored on multicast, RFC 6762 §18.1)")
-        assertEquals(0, query.readUnsignedShort().toInt(), "flags: QR=0 query")
-        assertEquals(1, query.readUnsignedShort().toInt(), "QDCOUNT")
-        assertEquals(0, query.readUnsignedShort().toInt(), "ANCOUNT")
-        assertEquals(0, query.readUnsignedShort().toInt(), "NSCOUNT")
-        assertEquals(0, query.readUnsignedShort().toInt(), "ARCOUNT")
+        assertEquals(0, query.readUShort().toInt(), "ID is 0 (ignored on multicast, RFC 6762 §18.1)")
+        assertEquals(0, query.readUShort().toInt(), "flags: QR=0 query")
+        assertEquals(1, query.readUShort().toInt(), "QDCOUNT")
+        assertEquals(0, query.readUShort().toInt(), "ANCOUNT")
+        assertEquals(0, query.readUShort().toInt(), "NSCOUNT")
+        assertEquals(0, query.readUShort().toInt(), "ARCOUNT")
         assertEquals("abcd", readLabel(query))
         assertEquals("local", readLabel(query))
-        assertEquals(0, query.readUnsignedByte().toInt(), "root label terminates the QNAME")
-        assertEquals(MdnsMessage.TYPE_A, query.readUnsignedShort().toInt(), "QTYPE = A")
-        assertEquals(0x8001, query.readUnsignedShort().toInt(), "QCLASS = IN with the QU unicast-response bit")
+        assertEquals(0, query.readUByte().toInt(), "root label terminates the QNAME")
+        assertEquals(MdnsMessage.TYPE_A, query.readUShort().toInt(), "QTYPE = A")
+        assertEquals(0x8001, query.readUShort().toInt(), "QCLASS = IN with the QU unicast-response bit")
     }
 
     @Test
     fun encodes_aaaa_qtype_when_asked() {
-        val query = MdnsMessage.encodeQuery("host.local", MdnsMessage.TYPE_AAAA, BufferFactory.Default)
-        repeat(6) { query.readUnsignedShort() } // header
+        val query = MdnsMessage.encodeQuery(listOf("host.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_AAAA))
+        repeat(6) { query.readUShort() } // header
         readLabel(query)
         readLabel(query)
-        query.readUnsignedByte() // root
-        assertEquals(MdnsMessage.TYPE_AAAA, query.readUnsignedShort().toInt(), "QTYPE = AAAA")
+        query.readUByte() // root
+        assertEquals(MdnsMessage.TYPE_AAAA, query.readUShort().toInt(), "QTYPE = AAAA")
     }
 
     @Test
@@ -132,7 +135,7 @@ class MdnsMessageTest {
 
     @Test
     fun returns_null_on_a_truncated_datagram() {
-        val truncated = BufferFactory.Default.allocate(4, ByteOrder.BIG_ENDIAN)
+        val truncated = BufferFactory.Default.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         truncated.writeUShort(0u)
         truncated.writeUShort(0u) // only 4 bytes — shorter than a header
         truncated.resetForRead()
@@ -149,7 +152,7 @@ class MdnsMessageTest {
     fun our_own_query_decodes_back_into_the_question_it_asked() {
         // The exact bytes the resolver puts on the wire, read by the responder half — the two ends of this
         // codec are each other's only real fixture, so they are pinned against each other.
-        val query = MdnsMessage.encodeQuery("abcd.local", MdnsMessage.TYPE_A, BufferFactory.Default)
+        val query = MdnsMessage.encodeQuery(listOf("abcd.local"), BufferFactory.Default, listOf(MdnsMessage.TYPE_A))
         val decoded = assertIs<MdnsMessage.QueryDecode.Decoded>(MdnsMessage.decodeQuery(query)).query
         assertEquals(1, decoded.questions.size)
         assertEquals("abcd.local", decoded.questions[0].name, "the QNAME is reassembled label by label")
@@ -169,7 +172,7 @@ class MdnsMessageTest {
 
     @Test
     fun a_truncated_query_is_a_typed_reject_not_a_throw() {
-        val truncated = BufferFactory.Default.allocate(4, ByteOrder.BIG_ENDIAN)
+        val truncated = BufferFactory.Default.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         truncated.writeUShort(0u)
         truncated.writeUShort(0u)
         truncated.resetForRead()
@@ -178,7 +181,7 @@ class MdnsMessageTest {
 
     @Test
     fun a_question_promised_but_missing_is_malformed() {
-        val query = BufferFactory.Default.allocate(HEADER_ONLY_CAPACITY, ByteOrder.BIG_ENDIAN)
+        val query = BufferFactory.Default.allocate(HEADER_ONLY_CAPACITY.bytes, ByteOrder.BIG_ENDIAN)
         query.writeUShort(0u) // ID
         query.writeUShort(0u) // flags: QR=0
         query.writeUShort(1u) // QDCOUNT claims one question…
@@ -195,7 +198,7 @@ class MdnsMessageTest {
         // anything on the local link. RFC 1035 §4.1.4 pointers are BACKWARD references, so one that does
         // not reach a strictly lower offset simply ends the name where it stands — the decode terminates,
         // the record after it is still read, and the empty name is nobody's, so a responder refuses it.
-        val query = BufferFactory.Default.allocate(HEADER_ONLY_CAPACITY + 6, ByteOrder.BIG_ENDIAN)
+        val query = BufferFactory.Default.allocate((HEADER_ONLY_CAPACITY + 6).bytes, ByteOrder.BIG_ENDIAN)
         query.writeUShort(0u)
         query.writeUShort(0u)
         query.writeUShort(1u) // QDCOUNT
@@ -212,7 +215,7 @@ class MdnsMessageTest {
         assertEquals("", decoded.questions.single().name, "the name is unreassemblable, so it is empty — never chased")
         assertEquals(
             MdnsResponse.Silent(MdnsSilenceReason.NotOurs(MdnsHostName(""))),
-            MdnsResponder().respond(query.also { it.resetForRead() }, SocketAddress.ofLiteral("10.0.0.9", 40000)),
+            MdnsResponder().respond(query.also { it.resetForRead() }, TransportAddress(IpAddress.V4(0x0A000009u), 40000u)),
             "and a responder that advertises nothing under that name says so, rather than answering",
         )
     }
@@ -299,8 +302,8 @@ class MdnsMessageTest {
     // ── helpers ──
 
     private fun readLabel(buffer: ReadBuffer): String {
-        val length = buffer.readUnsignedByte().toInt()
-        return buildString { repeat(length) { append(buffer.readUnsignedByte().toInt().toChar()) } }
+        val length = buffer.readUByte().toInt()
+        return buildString { repeat(length) { append(buffer.readUByte().toInt().toChar()) } }
     }
 
     // Build a response datagram: header (ANCOUNT = [answerCount], QDCOUNT = 0) then the [answers] body.
@@ -308,7 +311,7 @@ class MdnsMessageTest {
         answerCount: Int,
         answers: WriteBuffer.() -> Unit,
     ): ReadBuffer {
-        val buffer = BufferFactory.Default.allocate(RESPONSE_CAPACITY, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.Default.allocate(RESPONSE_CAPACITY.bytes, ByteOrder.BIG_ENDIAN)
         buffer.writeUShort(0u) // ID
         buffer.writeUShort(0x8400u) // flags: QR=1 response, AA=1
         buffer.writeUShort(0u) // QDCOUNT

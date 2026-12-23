@@ -3,8 +3,10 @@ package com.ditchoom.webrtc.sctp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeUInt
 import kotlin.jvm.JvmInline
 
 /**
@@ -13,6 +15,7 @@ import kotlin.jvm.JvmInline
  * receiver applies when it does not recognize the parameter.
  */
 @JvmInline
+@InternalSctpApi
 public value class ParameterType(
     public val value: UShort,
 ) {
@@ -20,6 +23,7 @@ public value class ParameterType(
     public val unrecognizedAction: UnrecognizedAction
         get() = UnrecognizedAction.ofHighBits(value.toInt() ushr PARAM_HIGH_BITS_SHIFT)
 
+    @InternalSctpApi
     public companion object {
         private const val PARAM_HIGH_BITS_SHIFT = 14
 
@@ -83,6 +87,7 @@ public value class ParameterType(
  * slices over the datagram (never an array — ARCHITECTURE §6), so a parameter must not outlive that buffer's
  * scope; the companion builders produce caller-owned buffers with zero padding.
  */
+@InternalSctpApi
 public class SctpParameter internal constructor(
     public val type: ParameterType,
     public val length: Int,
@@ -109,6 +114,7 @@ public class SctpParameter internal constructor(
 
     override fun toString(): String = "SctpParameter(type=0x${type.value.toString(HEX)}, length=$length)"
 
+    @InternalSctpApi
     public companion object {
         private const val HASH_SEED = 31
         private const val HEX = 16
@@ -138,7 +144,7 @@ public class SctpParameter internal constructor(
             value: UInt,
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpParameter {
-            val padded = factory.allocate(U32_BYTES, ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(U32_BYTES.bytes, ByteOrder.BIG_ENDIAN)
             padded.writeUInt(value)
             padded.resetForRead()
             return SctpParameter(type, U32_BYTES, padded)
@@ -151,7 +157,7 @@ public class SctpParameter internal constructor(
             factory: BufferFactory = BufferFactory.managed(),
         ): SctpParameter {
             val len = declared.remaining()
-            val padded = factory.allocate(paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)
@@ -186,7 +192,7 @@ public class SctpParameter internal constructor(
         ): SctpParameter {
             // Written straight into the padded buffer: the value is already its own wire form, so the
             // scratch-then-copy `ofValue` round trip bought nothing but an allocation nobody released.
-            val padded = factory.allocate(maxOf(1, paddedLength(types.size)), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate((maxOf(1, paddedLength(types.size))).bytes, ByteOrder.BIG_ENDIAN)
             for (t in types) padded.writeByte(t.value.toByte())
             repeat(paddedLength(types.size) - types.size) { padded.writeByte(0) }
             padded.resetForRead()
@@ -199,6 +205,7 @@ public class SctpParameter internal constructor(
  * The chunk types listed by a Supported Extensions parameter (RFC 5061 §4.2.7), or `null` if this is
  * not that parameter. Each byte is one [SctpChunkType]; a total read (never throws on hostile length).
  */
+@InternalSctpApi
 public fun SctpParameter.asSupportedExtensions(): List<SctpChunkType>? {
     if (type != ParameterType.SupportedExtensions) return null
     val v = value
@@ -222,6 +229,7 @@ public fun SctpParameter.asSupportedExtensions(): List<SctpChunkType>? {
  * is IANA's, and refusing to parse a conforming peer's advertisement would turn a missed optimization
  * into a failed handshake.
  */
+@InternalSctpApi
 public fun SctpParameter.asZeroChecksumAcceptable(): ZeroChecksumParameterDecode {
     if (type != ParameterType.ZeroChecksumAcceptable) return ZeroChecksumParameterDecode.NotZeroChecksum
     val v = value

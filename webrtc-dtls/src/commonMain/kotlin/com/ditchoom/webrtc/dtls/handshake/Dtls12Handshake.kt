@@ -7,45 +7,55 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.EcdsaSignatureEncoding
+import com.ditchoom.buffer.crypto.KeyAgreementCurve
 import com.ditchoom.buffer.crypto.SignatureScheme
 import com.ditchoom.buffer.crypto.ecdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.ecdsaSignatureToDer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsException
 import com.ditchoom.webrtc.dtls.DtlsFailureReason
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.DtlsVersion
+import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.crypto.Dtls12RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.crypto.Tls12KeySchedule
+import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.CertificateMessage
+import com.ditchoom.webrtc.dtls.wire.CertificateRequest
 import com.ditchoom.webrtc.dtls.wire.CertificateVerify
 import com.ditchoom.webrtc.dtls.wire.CipherSuiteId
+import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.ClientHello
 import com.ditchoom.webrtc.dtls.wire.ClientKeyExchange
 import com.ditchoom.webrtc.dtls.wire.ContentType
 import com.ditchoom.webrtc.dtls.wire.DtlsRecord
 import com.ditchoom.webrtc.dtls.wire.Extension
 import com.ditchoom.webrtc.dtls.wire.ExtensionType
-import com.ditchoom.webrtc.dtls.wire.FragmentOrigin
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
-import com.ditchoom.webrtc.dtls.wire.HandshakeReassembler
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.HeldRecords
+import com.ditchoom.webrtc.dtls.wire.HelloVerifyRequest
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
+import com.ditchoom.webrtc.dtls.wire.Said
 import com.ditchoom.webrtc.dtls.wire.ServerHello
 import com.ditchoom.webrtc.dtls.wire.ServerKeyExchange
 import com.ditchoom.webrtc.dtls.wire.SignatureSchemeId
 import com.ditchoom.webrtc.dtls.wire.SrtpProtectionProfile
+import com.ditchoom.webrtc.dtls.wire.Tls13Bodies
 import com.ditchoom.webrtc.dtls.wire.TlsAlert
+import com.ditchoom.webrtc.dtls.wire.copyOf
 import com.ditchoom.webrtc.dtls.wire.releaseDecodedViews
 import com.ditchoom.webrtc.dtls.wire.u16
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -56,16 +66,20 @@ import kotlin.time.Instant
  * a virtual clock and puts the returned records on the wire.
  *
  * WebRTC is **mutually authenticated** (RFC 8827: each peer presents a certificate and both fingerprints
- * are in the SDP), so both sides send a Certificate + CertificateVerify. Flights (the server skips the
- * optional stateless-cookie HelloVerifyRequest, and the client does not answer one: no WebRTC peer asks for it):
+ * are in the SDP), so both sides send a Certificate + CertificateVerify. Our server asks for no cookie; our client answers one that does,
+ * as Pion's does (RFC 6347 section 4.2.1):
  * ```
  *   client → ClientHello
+ *  [server → HelloVerifyRequest
+ *   client → ClientHello with the cookie]
  *   server → ServerHello, Certificate, ServerKeyExchange, CertificateRequest, ServerHelloDone
  *   client → Certificate, ClientKeyExchange, CertificateVerify, [ChangeCipherSpec], Finished
  *   server → [ChangeCipherSpec], Finished
  * ```
  * Uses the RFC 7627 extended master secret when both peers advertise it. The record layer is plaintext
  * in epoch 0 and AES-128-GCM in epoch 1 (from the ChangeCipherSpec on).
+ *
+ * All but the two Finished travel in clear text, so until the peer has proven what it said, that part is a search over [Candidates].
  */
 internal class Dtls12Handshake(
     private val config: DtlsConfig,
@@ -74,14 +88,42 @@ internal class Dtls12Handshake(
     // fingerprint is readable before the role is known) and reused for every handshake attempt. The
     // engine owns its lifecycle, so this class never closes it.
     private val certificate: SelfSignedCertificate,
+    private val trials: Trials = Trials(),
+    private val beginning: Beginning = Beginning.OwnHello,
+    private val numbers: ClearTextNumbers = ClearTextNumbers(),
+    private val rounds: Rounds = Rounds.CountedHere,
+    private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
     private val random = config.random
     private val keySchedule = Tls12KeySchedule(factory)
-    private val reassembler = HandshakeReassembler(factory)
-    private val transcript = TranscriptHash(factory)
 
-    private val ecdhe: EcdheKeyExchange = EcdheKeyExchange.generate()
+    /** A Finished that overtook the message its keys come from. */
+    private val held = HeldRecords(factory)
+
+    /** Our pairs, made when they are needed: the server chooses the group. One for each, so that a way that comes again says what it said before. */
+    private val pairs = HashMap<NamedGroup, EcdheKeyExchange>()
+
+    /** The groups that our hello names. */
+    private val groups: List<NamedGroup> =
+        when (beginning) {
+            Beginning.OwnHello -> listOf(NamedGroup.Secp256r1)
+            is Beginning.HelloForBoth ->
+                listOf(NamedGroup.Secp256r1, NamedGroup.X25519).filter { EcdheKeyExchange.isAvailable(curveOf(it)) }
+        }
+
+    private fun pair(group: NamedGroup): EcdheKeyExchange =
+        pairs.getOrPut(group) {
+            EcdheKeyExchange.generateOrNull(curveOf(group)) ?: throw DtlsException(DtlsFailureReason.BackendUnavailable)
+        }
+
+    private fun curveOf(group: NamedGroup) = if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256
+
+    private var hello: OurHello = OurHello.NotSent
+
+    /** The extensions of our hello: a server may answer these and no other. */
+    private val offered: Set<ExtensionType> =
+        HelloForDtls12.EXTENSIONS + if (beginning is Beginning.HelloForBoth) Tls13Bodies.OFFERED_EXTENSIONS else emptySet()
 
     private var phase: Dtls12Phase = Dtls12Phase.NotStarted
 
@@ -91,67 +133,79 @@ internal class Dtls12Handshake(
      * attacker who stripped that offer.
      */
     private val localRandom: ReadBuffer =
-        randomBytes(RANDOM_BYTES).let { random ->
-            if (role == DtlsRole.Server && config.enableDtls13) {
-                stampDowngradeSentinel(random).also { random.freeIfNeeded() }
-            } else {
-                random
-            }
+        when (beginning) {
+            is Beginning.HelloForBoth -> ClientHello.randomOf(beginning.hello, factory)
+            Beginning.OwnHello ->
+                randomBytes(RANDOM_BYTES).let { random ->
+                    if (role == DtlsRole.Server && config.enableDtls13) {
+                        stampDowngradeSentinel(random).also { random.freeIfNeeded() }
+                    } else {
+                        random
+                    }
+                }
         }
 
-    // ── record send state: monotonic seq per epoch (retransmits reuse epochs, get fresh seqs) ─────
-    private var epoch0Seq = 0L
+    // ── record send state: monotonic seq per epoch (retransmits reuse epochs, get fresh seqs). One count for all candidates, because
+    //    two of them can have the same keys and no key may seal two records under one number. ─────
     private var epoch1Seq = 0L
 
-    private var sendMsgSeq = 0
     private var closed = false
 
-    // ── retransmission (RFC 6347 §4.2.4): last flight + a backoff timer ───────────────────────────
-    private var lastFlight: List<FlightItem>? = null
-    private var retransmitDeadline: Instant? = null
-    private var retransmitBackoff = INITIAL_RETRANSMIT
+    /** Every flight that may be sent again. */
+    private val flights = ArrayList<Flight12>()
+    private val timer = RetransmitTimer()
 
     // Set within one onDatagram when a handshake record arrives AFTER we reached Established — the peer is
     // still handshaking and retransmitting, i.e. our final flight was lost (in DTLS 1.2 the SERVER sends the
     // last flight, so this is the server side). RFC 6347 §4.2.4: retain + retransmit the last flight, else a
-    // lost final flight deadlocks. onDatagram re-emits lastFlight when this is set.
+    // lost final flight deadlocks. onDatagram sends it again when this is set.
     private var peerRetransmitAfterEstablished = false
 
     // The clock instant of our most recent post-Established last-flight retransmit. Rate-limits that
-    // response (below) to at most once per INITIAL_RETRANSMIT so two finished peers cannot echo each other's
+    // response (below) to at most once per the timer's initial interval so two finished peers cannot echo each other's
     // re-sent flights forever: a genuinely lost final flight draws the peer's timer-spaced (≥ 1 s) retransmit
     // — each still answered — but the peer's immediate echo of our own re-send (sub-RTT ≪ 1 s) is suppressed,
     // so the mutual handshake-record storm dies after one exchange instead of starving the SCTP handshake
     // riding above (the impaired-lane stall the DTLS+SCTP repro caught).
     private var lastEstablishedResendAt: Instant? = null
 
-    /** One record of a flight, kept for retransmission; [payload] is the flight's to free. */
-    private sealed interface FlightItem {
-        val payload: ReadBuffer
-
-        class Plain(
-            val contentType: ContentType,
-            override val payload: ReadBuffer,
-        ) : FlightItem
-
-        class Protected(
-            override val payload: ReadBuffer,
-            val protection: Dtls12RecordProtection,
-        ) : FlightItem
-    }
-
     // ── public sans-io surface (mirrors DtlsEngine) ──────────────────────────────────────────────
 
     override fun start(now: Instant): DtlsStep {
         check(phase == Dtls12Phase.NotStarted) { "start() called twice" }
         val out = mutableListOf<ReadBuffer>()
-        when (role) {
-            DtlsRole.Client -> {
-                beginClientHelloFlight(out, now)
-                phase = Dtls12Phase.AwaitServerHello
+        val conversation = Conversation(TranscriptHash(factory))
+        val first =
+            when (role) {
+                DtlsRole.Client ->
+                    Candidate12(
+                        conversation,
+                        Dtls12Step.AwaitServerHello,
+                        when (beginning) {
+                            Beginning.OwnHello -> clientHelloFlight(conversation, out, now)
+                            is Beginning.HelloForBoth -> sentAlready(conversation, beginning.hello, now)
+                        },
+                        Candidate.Origin.Beginning,
+                    )
+                DtlsRole.Server -> Candidate12(conversation, Dtls12Step.AwaitClientHello, SILENCE, Candidate.Origin.Beginning)
             }
-            DtlsRole.Server -> phase = Dtls12Phase.AwaitClientHello
-        }
+        phase =
+            Dtls12Phase.InClearText(
+                Candidates(
+                    first,
+                    ClearTextMessages(factory, parses = ::parses),
+                    trials,
+                    { trials.rounds },
+                    repetitionsNeeded =
+                        if (role ==
+                            DtlsRole.Client
+                        ) {
+                            2
+                        } else {
+                            0
+                        },
+                ),
+            )
         return step(out, emptyList())
     }
 
@@ -160,57 +214,133 @@ internal class Dtls12Handshake(
         now: Instant,
     ): DtlsStep {
         if (phase is Dtls12Phase.Ended) return step(emptyList(), emptyList())
-        val records = DtlsRecord.decodeAll(datagram) ?: return step(emptyList(), emptyList())
         val out = mutableListOf<ReadBuffer>()
         val appData = mutableListOf<ReadBuffer>()
         peerRetransmitAfterEstablished = false
+        processRecords(datagram, out, appData, now, Source.Wire)
+        retryHeld(out, appData, now)
+        // Retransmit our last flight if the peer is still handshaking after we established (RFC 6347 §4.2.4),
+        // rate-limited to once per the timer's initial interval so two finished peers don't echo forever (see the field).
+        val established = phase as? Dtls12Phase.Established
+        if (peerRetransmitAfterEstablished && established != null) {
+            val last = lastEstablishedResendAt
+            if (last == null || now - last >= timer.initial) {
+                for (item in established.settled.flight.items) out += emit(item)
+                lastEstablishedResendAt = now
+            }
+        }
+        // Keep our retransmit timer armed while still handshaking with an unacked flight: an answer
+        // drops it, so a PARTIAL peer flight would otherwise leave us with progress but no
+        // timer — we would stop retransmitting and deadlock on a lost final message. Reset to the initial
+        // interval since new handshake bytes are genuine progress.
+        if (toRepeat().isNotEmpty() && timer.deadline == null) timer.restart(now)
+        return step(out, appData)
+    }
+
+    /** The ways that have keys no held record was tried with. */
+    private val newlyKeyed = ArrayList<Candidate12>()
+
+    private sealed interface Source {
+        data object Wire : Source
+
+        /** Held already, and tried with every key but those of [untried]. */
+        class Held(
+            val untried: List<Candidate12>,
+        ) : Source
+    }
+
+    private fun retryHeld(
+        out: MutableList<ReadBuffer>,
+        appData: MutableList<ReadBuffer>,
+        now: Instant,
+    ) {
+        while (newlyKeyed.isNotEmpty()) {
+            val source = Source.Held(newlyKeyed.toList())
+            newlyKeyed.clear()
+            held.retry { processRecords(it, out, appData, now, source) }
+        }
+        if (phase !is Dtls12Phase.InClearText) {
+            held.retry { processRecords(it, out, appData, now, Source.Held(emptyList())) } // the peer is proven by a message in clear text
+            held.close() // no other keys will come
+        }
+    }
+
+    /** Whether every record in [datagram] was used, or dropped. */
+    private fun processRecords(
+        datagram: ReadBuffer,
+        out: MutableList<ReadBuffer>,
+        appData: MutableList<ReadBuffer>,
+        now: Instant,
+        source: Source,
+    ): Boolean {
+        val records = DtlsRecord.decodeAll(datagram) ?: return true
+        var used = true
         // Each `rec.fragment` is a view over `datagram` — a reference on a pooled chunk, and this loop's to
         // return.
         try {
+            var start = datagram.position()
             for (rec in records) {
+                val end = start + rec.wireSize
                 when (rec.contentType) {
-                    ContentType.Handshake -> processHandshakeRecord(rec, out, now)
+                    ContentType.Handshake ->
+                        when (rec.epoch) {
+                            EPOCH_0 ->
+                                withFragments(
+                                    rec.fragment,
+                                ) { onClearText(it, Arrival(rec.sequenceNumber, now, trials.rounds), out, now) }
+                            EPOCH_1 ->
+                                if (onSealedHandshake(rec, source, out, now) == Opening.NoKeysYet) {
+                                    used = false
+                                    if (source == Source.Wire) held.hold(datagram, start, end)
+                                }
+                            else -> Unit // there is no third epoch without renegotiation
+                        }
                     ContentType.ApplicationData -> openApplicationData(rec)?.let { appData += it }
                     ContentType.Alert -> onAlert(rec)
                     else -> Unit // ChangeCipherSpec (the epoch is in each record's own header), or an unknown type
                 }
                 if (phase is Dtls12Phase.Ended) break
+                start = end
             }
         } finally {
             records.releaseDecodedViews()
         }
-        // Retransmit our last flight if the peer is still handshaking after we established (RFC 6347 §4.2.4),
-        // rate-limited to once per INITIAL_RETRANSMIT so two finished peers don't echo forever (see the field).
-        if (peerRetransmitAfterEstablished && phase is Dtls12Phase.Established) {
-            val last = lastEstablishedResendAt
-            if (last == null || now - last >= INITIAL_RETRANSMIT) {
-                lastFlight?.let { flight ->
-                    for (item in flight) out += emit(item)
-                    lastEstablishedResendAt = now
-                }
-            }
-        }
-        // Keep our retransmit timer armed while still handshaking with an unacked flight: cancelRetransmit()
-        // (after processing) drops it, so a PARTIAL peer flight would otherwise leave us with progress but no
-        // timer — we would stop retransmitting and deadlock on a lost final message. Reset to the initial
-        // interval since new handshake bytes are genuine progress.
-        if (isHandshaking() && lastFlight != null && retransmitDeadline == null) {
-            retransmitBackoff = INITIAL_RETRANSMIT
-            retransmitDeadline = now + retransmitBackoff
-        }
-        return step(out, appData)
+        return used
     }
 
     override fun onTimeout(now: Instant): DtlsStep {
-        if (!isHandshaking()) return step(emptyList(), emptyList())
-        val deadline = retransmitDeadline ?: return step(emptyList(), emptyList())
-        if (now < deadline) return step(emptyList(), emptyList())
-        val flight = lastFlight ?: return step(emptyList(), emptyList())
-        val out = flight.map { emit(it) }.toMutableList()
-        retransmitBackoff = minOf(retransmitBackoff * 2, MAX_RETRANSMIT)
-        retransmitDeadline = now + retransmitBackoff
-        return step(out, emptyList())
+        val deadline = timer.deadline ?: return step(emptyList(), emptyList())
+        val items = toRepeat()
+        if (items.isEmpty() || now < deadline) return step(emptyList(), emptyList())
+        val out = items.map { emit(it) }
+        timer.repeated(now)
+        if (rounds == Rounds.CountedAbove) return step(out, emptyList())
+        trials.timerFired()
+        val more = goOn(now)
+        return DtlsStep(out + more.records, more.applicationData, more.state)
     }
+
+    /** Whether anything the server said was of any use here. */
+    val hasHeardTheServer: Boolean get() = (phase as? Dtls12Phase.InClearText)?.let { it.candidates.all.size > 1 } ?: true
+
+    enum class FirstHelloRepeatedBy { Us, TheOther }
+
+    /** The first hello of [Beginning.HelloForBoth] is one for both handshakes, so one of them says it again. */
+    var firstHelloRepeatedBy = if (beginning is Beginning.HelloForBoth) FirstHelloRepeatedBy.TheOther else FirstHelloRepeatedBy.Us
+
+    private fun isRepeatedByUs(flight: Flight12) = firstHelloRepeatedBy == FirstHelloRepeatedBy.Us || flight !== flights.firstOrNull()
+
+    /** What the timer is for: nothing once the handshake is over. */
+    private fun toRepeat(): List<FlightItem12> =
+        when (val p = phase) {
+            is Dtls12Phase.InClearText ->
+                p.candidates
+                    .toRepeat(timer.repetitions)
+                    .filter(::isRepeatedByUs)
+                    .flatMap { it.items }
+            is Dtls12Phase.AwaitFinished -> p.settled.flight.items
+            Dtls12Phase.NotStarted, is Dtls12Phase.Established, is Dtls12Phase.Ended -> emptyList()
+        }
 
     override fun sealApplicationData(
         applicationData: ReadBuffer,
@@ -218,7 +348,8 @@ internal class Dtls12Handshake(
     ): DtlsStep {
         val established = phase as? Dtls12Phase.Established ?: return step(emptyList(), emptyList())
         val seq = epoch1Seq++
-        val fragment = established.keys.protection.seal(applicationData, EPOCH_1, seq, ContentType.ApplicationData.value, DTLS12)
+        val protection = established.settled.keys.protection
+        val fragment = protection.seal(applicationData, EPOCH_1, seq, ContentType.ApplicationData.value, DTLS12)
         val record = DtlsRecord(ContentType.ApplicationData, ProtocolVersion.Dtls12, EPOCH_1, seq, fragment)
         return try {
             step(listOf(encode(record)), emptyList())
@@ -242,7 +373,9 @@ internal class Dtls12Handshake(
                     it.writeByte(0) // description = close_notify
                 }
             val seq = epoch1Seq++
-            val fragment = established.keys.protection.seal(alert, EPOCH_1, seq, ContentType.Alert.value, DTLS12)
+            val fragment =
+                established.settled.keys.protection
+                    .seal(alert, EPOCH_1, seq, ContentType.Alert.value, DTLS12)
             out += encode(DtlsRecord(ContentType.Alert, ProtocolVersion.Dtls12, EPOCH_1, seq, fragment))
             // Both are spent: `seal` copies the plaintext rather than consuming it (the flight path
             // re-seals the same payload per retransmit, so it cannot), and `encode` copies the sealed
@@ -254,14 +387,28 @@ internal class Dtls12Handshake(
         return step(out, emptyList())
     }
 
-    override fun nextDeadline(now: Instant): Instant? = if (isHandshaking()) retransmitDeadline else null
+    override fun nextDeadline(now: Instant): Instant? = if (toRepeat().isEmpty()) null else timer.deadline
+
+    override val standing: DtlsHandshakeFsm.Standing
+        get() =
+            when (val p = phase) {
+                Dtls12Phase.NotStarted -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
+                is Dtls12Phase.InClearText -> DtlsHandshakeFsm.Standing.Unproven(p.candidates.lastRefusal)
+                is Dtls12Phase.AwaitFinished -> DtlsHandshakeFsm.Standing.Unproven(Refusal.None)
+                is Dtls12Phase.Established -> DtlsHandshakeFsm.Standing.Proven
+                is Dtls12Phase.Ended -> DtlsHandshakeFsm.Standing.Over
+            }
+
+    override fun pathMeasured(roundTrip: Duration) = timer.pathMeasured(roundTrip)
+
+    override val hasOpenedKeys: Boolean get() = phase is Dtls12Phase.AwaitFinished || phase is Dtls12Phase.Established
 
     override fun exportKeyingMaterial(
         label: String,
         context: ReadBuffer?,
         length: Int,
     ): ReadBuffer? {
-        val keys = (phase as? Dtls12Phase.Established)?.keys ?: return null
+        val keys = (phase as? Dtls12Phase.Established)?.settled?.keys ?: return null
         return keySchedule.exportKeyingMaterial(
             keys.master,
             label,
@@ -274,79 +421,293 @@ internal class Dtls12Handshake(
 
     /**
      * Release everything this FSM holds — key material, retained handshake artifacts, the transcript, the
-     * reassembler's partial messages, and the last flight kept for retransmission. Idempotent.
+     * partial messages, and the flights kept for retransmission. Idempotent.
      */
     override fun close() {
         if (closed) return
         closed = true
-        ecdhe.close()
-        phase.release()
-        phase = Dtls12Phase.Ended(DtlsState.Closed)
+        end(DtlsState.Closed)
+        for (pair in pairs.values) pair.close()
+        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
         localRandom.freeIfNeeded()
-        lastFlight?.forEach { it.payload.freeIfNeeded() }
-        lastFlight = null
-        transcript.close()
-        reassembler.close()
     }
 
     private fun clientRandom(hellos: Hellos): ReadBuffer = if (role == DtlsRole.Client) localRandom else hellos.peerRandom
 
     private fun serverRandom(hellos: Hellos): ReadBuffer = if (role == DtlsRole.Server) localRandom else hellos.peerRandom
 
-    // ── handshake record processing ──────────────────────────────────────────────────────────────
+    // ── what comes in clear text ─────────────────────────────────────────────────────────────────
 
-    private fun processHandshakeRecord(
-        record: DtlsRecord,
-        out: MutableList<ReadBuffer>,
-        now: Instant,
-    ) {
-        when (record.epoch) {
-            // A view the caller (`onDatagram`) already owes.
-            EPOCH_0 -> processHandshakeBytes(record.fragment, FragmentOrigin.Unauthenticated, out, now)
-            EPOCH_1 -> {
-                // The AEAD's OWN output buffer, this method's to free. Undecryptable, or before keys: dropped (RFC 6347).
-                val decrypted = protection()?.open(record, ContentType.Handshake) ?: return
-                try {
-                    processHandshakeBytes(decrypted, FragmentOrigin.Authenticated, out, now)
-                } finally {
-                    decrypted.freeIfNeeded()
-                }
-            }
-            else -> Unit // there is no third epoch without renegotiation
-        }
-    }
-
-    private fun processHandshakeBytes(
+    private inline fun withFragments(
         handshakeBytes: ReadBuffer,
-        origin: FragmentOrigin,
-        out: MutableList<ReadBuffer>,
-        now: Instant,
+        take: (HandshakeFragment) -> Unit,
     ) {
         val fragments = HandshakeFragment.decodeAll(handshakeBytes) ?: return
         // Each fragment body is a `sliceOf` the record — a BORROW, and on a pooled buffer a reference. The
-        // reassembler copies it, so the borrow is spent the moment `offer` returns; releasing it is what
+        // reassembler copies it, so the borrow is spent the moment `take` returns; releasing it is what
         // stops one inbound handshake message pinning one chunk for good.
         try {
-            processFragments(fragments, origin, out, now)
+            for (fragment in fragments) take(fragment)
         } finally {
             fragments.releaseDecodedViews()
         }
     }
 
-    private fun processFragments(
-        fragments: List<HandshakeFragment>,
-        origin: FragmentOrigin,
+    /** A clear-text record. Every handshake message but Finished travels in one, and Finished never does. */
+    private fun onClearText(
+        fragment: HandshakeFragment,
+        arrival: Arrival,
         out: MutableList<ReadBuffer>,
         now: Instant,
     ) {
-        for (fragment in fragments) {
-            if (!isAdmissible(fragment, origin)) continue
-            reassembler.offer(fragment, origin) { message ->
-                // The body is this block's to free (see HandshakeReassembler.offer). Everything a handler keeps past
-                // the call it has COPIED, so this is the message's last reader, also after the handshake ended.
+        when (val current = phase) {
+            is Dtls12Phase.InClearText -> {
+                if (!isExpected(fragment)) return
+                // A server is made for one ClientHello; another one gets a server of its own (DtlsEngine).
+                if (role == DtlsRole.Server && fragment.messageSeq == 0 && current.candidates.all.size > 1) {
+                    return current.candidates.note(fragment, arrival)
+                }
+                follow(current.candidates, current.candidates.offer(fragment, arrival) { at, said -> react(at, said, out, now) }, now)
+            }
+            // After the handshake no message is taken at all: one the peer has sent before means that it lost our last flight, anything
+            // else is dropped (there is no renegotiation).
+            is Dtls12Phase.Established ->
+                if (fragment.msgType != HandshakeType.Finished) onMessageAfterTheEnd(current, fragment)
+            Dtls12Phase.NotStarted, is Dtls12Phase.AwaitFinished, is Dtls12Phase.Ended -> Unit
+        }
+    }
+
+    private fun follow(
+        candidates: Candidates<Dtls12Step, Flight12>,
+        outcome: Candidates.Outcome<Dtls12Step, Flight12>,
+        now: Instant,
+    ) {
+        when (outcome) {
+            is Candidates.Outcome.Proven -> {
+                timer.answered(now)
+                phase = Dtls12Phase.AwaitFinished(settle(candidates, outcome.right, outcome.by.keys), outcome.by.certificate)
+            }
+            // While there is a handshake in 1.3 beside this one, the server may be another one than who says this.
+            is Candidates.Outcome.Hopeless -> if (firstHelloRepeatedBy == FirstHelloRepeatedBy.Us) fail(outcome.why)
+            Candidates.Outcome.Advanced, Candidates.Outcome.NothingNew -> Unit
+        }
+    }
+
+    /** [Trials] has got some work back, and what waits for it goes on. */
+    fun goOn(now: Instant): DtlsStep {
+        val current = phase as? Dtls12Phase.InClearText ?: return step(emptyList(), emptyList())
+        val out = mutableListOf<ReadBuffer>()
+        follow(current.candidates, current.candidates.goOn { at, said -> react(at, said, out, now) }, now)
+        return step(out, emptyList())
+    }
+
+    /**
+     * Whether [fragment] is of the one message the peer sends under its number. Anything else is left over from a handshake with other roles,
+     * is an echo, or was damaged on the way, and must not use up the number.
+     */
+    private fun isExpected(fragment: HandshakeFragment): Boolean {
+        val number = fragment.messageSeq
+        val type = fragment.msgType
+        return when (role) {
+            DtlsRole.Server -> CLIENT_MESSAGES.getOrNull(number) == type
+            // A HelloVerifyRequest comes before all of them, and then each has the next number.
+            DtlsRole.Client ->
+                SERVER_MESSAGES.getOrNull(number) == type ||
+                    if (number == 0) type == HandshakeType.HelloVerifyRequest else SERVER_MESSAGES.getOrNull(number - 1) == type
+        }
+    }
+
+    private fun parses(message: HandshakeMessage): Boolean {
+        val body = message.body
+        return when (message.msgType) {
+            HandshakeType.ClientHello -> ClientHello.isWellFormed(body)
+            HandshakeType.HelloVerifyRequest -> HelloVerifyRequest.parse(body)?.also { it.releaseViews() } != null
+            HandshakeType.ServerHello -> ServerHello.isWellFormed(body)
+            HandshakeType.Certificate -> CertificateMessage.parse(body)?.also { it.releaseViews() } != null
+            HandshakeType.ServerKeyExchange -> ServerKeyExchange.parse(body)?.also { it.releaseViews() } != null
+            HandshakeType.CertificateRequest -> CertificateRequest.isWellFormed(body)
+            HandshakeType.ServerHelloDone -> body.remaining() == 0
+            HandshakeType.ClientKeyExchange -> ClientKeyExchange.parse(body)?.also { it.releaseViews() } != null
+            HandshakeType.CertificateVerify -> CertificateVerify.parse(body)?.also { it.releaseViews() } != null
+            else -> false
+        }
+    }
+
+    /** The one place that says which message each step takes. */
+    private fun react(
+        at: Candidate12,
+        said: Said,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Reaction<Dtls12Step, Flight12> {
+        val type = said.message.msgType
+        return when (val step = at.step) {
+            Dtls12Step.AwaitServerHello ->
+                when (type) {
+                    HandshakeType.HelloVerifyRequest -> onHelloVerifyRequest(at, said, out, now)
+                    HandshakeType.ServerHello -> onServerHello(at, said)
+                    else -> misfit()
+                }
+            else -> if (type == typeFor(step)) reactTo(at, step, said, out, now) else misfit()
+        }
+    }
+
+    /** The same number can hold two types, because the numbers move by one behind a HelloVerifyRequest. */
+    private fun typeFor(step: Dtls12Step): HandshakeType =
+        when (step) {
+            Dtls12Step.AwaitServerHello -> HandshakeType.ServerHello
+            is Dtls12Step.AwaitServerCertificate, is Dtls12Step.AwaitClientCertificate -> HandshakeType.Certificate
+            is Dtls12Step.AwaitServerKeyExchange -> HandshakeType.ServerKeyExchange
+            is Dtls12Step.AwaitCertificateRequest -> HandshakeType.CertificateRequest
+            is Dtls12Step.AwaitServerHelloDone -> HandshakeType.ServerHelloDone
+            Dtls12Step.AwaitClientHello -> HandshakeType.ClientHello
+            is Dtls12Step.AwaitClientKeyExchange -> HandshakeType.ClientKeyExchange
+            is Dtls12Step.AwaitCertificateVerify -> HandshakeType.CertificateVerify
+            is Dtls12Step.AwaitServerFinished -> HandshakeType.Finished
+        }
+
+    private fun reactTo(
+        at: Candidate12,
+        step: Dtls12Step,
+        said: Said,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Reaction<Dtls12Step, Flight12> =
+        when (step) {
+            Dtls12Step.AwaitServerHello -> misfit() // two messages may come there ([react])
+            is Dtls12Step.AwaitServerCertificate ->
+                onCertificate(at, said) { Dtls12Step.AwaitServerKeyExchange(step.hellos.fork(factory), it) }
+            is Dtls12Step.AwaitServerKeyExchange -> onServerKeyExchange(at, step, said)
+            is Dtls12Step.AwaitCertificateRequest -> at.take(said, Dtls12Step.AwaitServerHelloDone(step.exchange.fork(factory)))
+            is Dtls12Step.AwaitServerHelloDone -> onServerHelloDone(at, step.exchange, said, out, now)
+            Dtls12Step.AwaitClientHello -> onClientHello(at, said, out, now)
+            is Dtls12Step.AwaitClientCertificate ->
+                onCertificate(at, said) { Dtls12Step.AwaitClientKeyExchange(step.hellos.fork(factory), it) }
+            is Dtls12Step.AwaitClientKeyExchange -> onClientKeyExchange(at, step, said)
+            is Dtls12Step.AwaitCertificateVerify -> onCertificateVerify(at, step, said)
+            is Dtls12Step.AwaitServerFinished -> misfit() // not in clear text
+        }
+
+    /** Whatever came before it, this side cannot use the message. */
+    private fun unusable(why: DtlsFailureReason = DtlsFailureReason.HandshakeFailure): Reaction<Dtls12Step, Flight12> =
+        Reaction.Refused(why, RestsOn.TheMessage)
+
+    /** It does not go with what came before. */
+    private fun misfit(): Reaction<Dtls12Step, Flight12> = Reaction.Refused(DtlsFailureReason.HandshakeFailure, RestsOn.WhatCameBefore)
+
+    /** [message] fits, and [step] is what comes then; the flight that is out stays the one to repeat. */
+    private fun Candidate12.take(
+        said: Said,
+        step: Dtls12Step,
+    ): Reaction<Dtls12Step, Flight12> =
+        Reaction.Taken(Candidate(conversation.fork().also { it.heard(said.message) }, step, flight, Candidate.Origin.Took(said, this)))
+
+    private inline fun onCertificate(
+        at: Candidate12,
+        said: Said,
+        next: (ReceivedCertificate) -> Dtls12Step,
+    ): Reaction<Dtls12Step, Flight12> {
+        val list = CertificateMessage.parse(said.message.body) ?: return unusable()
+        val received =
+            try {
+                val der = list.certificates.firstOrNull() ?: return unusable(DtlsFailureReason.PeerCertificateMissing)
+                if (!expected().admits(
+                        SelfSignedCertificate.fingerprintOf(der, factory),
+                    )
+                ) {
+                    return unusable(DtlsFailureReason.FingerprintMismatch)
+                }
+                ReceivedCertificate.of(der, factory)
+            } finally {
+                list.releaseViews()
+            }
+        return when (received) {
+            is Check.Passed -> at.take(said, next(received.value))
+            Check.Refused -> unusable()
+        }
+    }
+
+    // ── what comes protected ─────────────────────────────────────────────────────────────────────
+
+    private enum class Opening { Done, NoKeysYet }
+
+    private fun onSealedHandshake(
+        record: DtlsRecord,
+        source: Source,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Opening =
+        when (val current = phase) {
+            is Dtls12Phase.InClearText -> onFirstSealed(current.candidates, record, source, out, now)
+            is Dtls12Phase.AwaitFinished -> {
+                current.settled.opened(record, ContentType.Handshake) { onSealedMessages(it, out, now) }
+                Opening.Done
+            }
+            is Dtls12Phase.Established -> {
+                current.settled.opened(record, ContentType.Handshake) { content ->
+                    withFragments(content) { if (it.msgType == HandshakeType.Finished) onMessageAfterTheEnd(current, it) }
+                }
+                Opening.Done
+            }
+            Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> Opening.Done
+        }
+
+    /** The server's Finished covers all that was said, our signature too, so the candidate it fits is the way the handshake went. */
+    private fun onFirstSealed(
+        candidates: Candidates<Dtls12Step, Flight12>,
+        record: DtlsRecord,
+        source: Source,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Opening {
+        var opening = Opening.NoKeysYet
+        val ways =
+            when (source) {
+                Source.Wire -> candidates.all
+                is Source.Held -> source.untried
+            }
+        for (candidate in ways) {
+            val step = candidate.step as? Dtls12Step.AwaitServerFinished ?: continue
+            val content = step.keys.protection.open(record, ContentType.Handshake) ?: continue
+            opening = Opening.Done
+            try {
+                if (!isFinishedOf(candidate, step, content)) continue
+                phase = Dtls12Phase.AwaitFinished(settle(candidates, candidate, step.keys), step.certificate)
+                onSealedMessages(content, out, now)
+                return Opening.Done
+            } finally {
+                content.freeIfNeeded()
+            }
+        }
+        return opening
+    }
+
+    private fun isFinishedOf(
+        candidate: Candidate12,
+        step: Dtls12Step.AwaitServerFinished,
+        content: ReadBuffer,
+    ): Boolean {
+        var fits = false
+        withFragments(content) {
+            if (it.msgType == HandshakeType.Finished && it.fragmentLength == it.length) {
+                fits = confirmed(candidate.conversation, step.keys, step.certificate, it.fragmentBody) is Check.Passed
+            }
+        }
+        return fits
+    }
+
+    /** Only Finished is missing, so nothing else is taken. */
+    private fun onSealedMessages(
+        content: ReadBuffer,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ) = withFragments(content) { fragment ->
+        val current = phase
+        if (current is Dtls12Phase.AwaitFinished && fragment.msgType == HandshakeType.Finished) {
+            current.settled.messages.offer(fragment) { message ->
                 try {
-                    cancelRetransmit()
-                    handle(message, out, now)
+                    timer.answered(now)
+                    onFinished(current, message, out, now)
                 } finally {
                     message.body.freeIfNeeded()
                 }
@@ -355,107 +716,30 @@ internal class Dtls12Handshake(
     }
 
     /**
-     * Whether [fragment] may reach the reassembler. In DTLS 1.2 every handshake message but Finished travels in clear text,
-     * and Finished never does. Once only Finished is missing, clear text cannot add to the handshake any more. After the
-     * handshake no message is taken at all: one the peer has sent before means that it lost our last flight, anything else
-     * is dropped (there is no renegotiation). A HelloVerifyRequest is not supported and must not use up its message number.
+     * In DTLS 1.2 the server sends the last flight, so only it may have to send it again. A finished
+     * peer that answered too would be answered in turn, for ever where the round trip exceeds the limit on it.
      */
-    private fun isAdmissible(
+    private fun onMessageAfterTheEnd(
+        current: Dtls12Phase.Established,
         fragment: HandshakeFragment,
-        origin: FragmentOrigin,
-    ): Boolean {
-        val finished = fragment.msgType == HandshakeType.Finished
-        val rightEpoch = finished == (origin == FragmentOrigin.Authenticated)
-        return when (phase) {
-            Dtls12Phase.AwaitServerHello -> rightEpoch && fragment.msgType != HandshakeType.HelloVerifyRequest
-            is Dtls12Phase.AwaitServerCertificate,
-            is Dtls12Phase.AwaitServerKeyExchange,
-            is Dtls12Phase.AwaitCertificateRequest,
-            is Dtls12Phase.AwaitServerHelloDone,
-            Dtls12Phase.AwaitClientHello,
-            is Dtls12Phase.AwaitClientCertificate,
-            is Dtls12Phase.AwaitClientKeyExchange,
-            is Dtls12Phase.AwaitCertificateVerify,
-            -> rightEpoch
-            is Dtls12Phase.AwaitFinished -> rightEpoch && finished
-            is Dtls12Phase.Established -> {
-                if (rightEpoch && reassembler.isRetransmission(fragment)) peerRetransmitAfterEstablished = true
-                false
-            }
-            Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> false
-        }
+    ) {
+        if (role == DtlsRole.Server && current.settled.messages.isRetransmission(fragment)) peerRetransmitAfterEstablished = true
     }
 
-    /** The one place that says which message each phase takes. Everything else ends the handshake. */
-    private fun handle(
-        message: HandshakeMessage,
-        out: MutableList<ReadBuffer>,
-        now: Instant,
-    ) {
-        val type = message.msgType
-        when (val current = phase) {
-            Dtls12Phase.AwaitServerHello -> if (type == HandshakeType.ServerHello) onServerHello(message) else unexpected()
-            is Dtls12Phase.AwaitServerCertificate ->
-                if (type == HandshakeType.Certificate) {
-                    onCertificate(message) { phase = Dtls12Phase.AwaitServerKeyExchange(current.hellos, it) }
-                } else {
-                    unexpected()
-                }
-            is Dtls12Phase.AwaitServerKeyExchange ->
-                if (type == HandshakeType.ServerKeyExchange) onServerKeyExchange(current, message) else unexpected()
-            is Dtls12Phase.AwaitCertificateRequest ->
-                if (type == HandshakeType.CertificateRequest) {
-                    transcript.append(message)
-                    phase = Dtls12Phase.AwaitServerHelloDone(current.hellos, current.certificate, current.premaster)
-                } else {
-                    unexpected()
-                }
-            is Dtls12Phase.AwaitServerHelloDone ->
-                if (type == HandshakeType.ServerHelloDone) {
-                    transcript.append(message)
-                    sendClientFinishFlight(current, out, now)
-                } else {
-                    unexpected()
-                }
-            Dtls12Phase.AwaitClientHello -> if (type == HandshakeType.ClientHello) onClientHello(message, out, now) else unexpected()
-            is Dtls12Phase.AwaitClientCertificate ->
-                if (type == HandshakeType.Certificate) {
-                    onCertificate(message) { phase = Dtls12Phase.AwaitClientKeyExchange(current.hellos, it) }
-                } else {
-                    unexpected()
-                }
-            is Dtls12Phase.AwaitClientKeyExchange ->
-                if (type == HandshakeType.ClientKeyExchange) onClientKeyExchange(current, message) else unexpected()
-            is Dtls12Phase.AwaitCertificateVerify ->
-                if (type == HandshakeType.CertificateVerify) onCertificateVerify(current, message) else unexpected()
-            is Dtls12Phase.AwaitFinished -> if (type == HandshakeType.Finished) onFinished(current, message, out, now) else unexpected()
-            Dtls12Phase.NotStarted, is Dtls12Phase.Established, is Dtls12Phase.Ended -> Unit
-        }
+    /** [right] is the way the handshake went; everything of the others is given back. */
+    private fun settle(
+        candidates: Candidates<Dtls12Step, Flight12>,
+        right: Candidate12,
+        keys: SessionKeys,
+    ): Settled12 {
+        candidates.settleOn(right)
+        releaseFlights(except = right.flight)
+        return Settled12(right.conversation, keys, right.flight, factory)
     }
 
-    private fun unexpected() = fail(DtlsFailureReason.HandshakeFailure)
-
-    // ── both roles ───────────────────────────────────────────────────────────────────────────────
-
-    private inline fun onCertificate(
-        message: HandshakeMessage,
-        advance: (ReceivedCertificate) -> Unit,
-    ) {
-        val list = CertificateMessage.parse(message.body) ?: return unexpected()
-        val received =
-            try {
-                val der = list.certificates.firstOrNull() ?: return fail(DtlsFailureReason.PeerCertificateMissing)
-                ReceivedCertificate.of(der, factory)
-            } finally {
-                list.releaseViews()
-            }
-        when (received) {
-            is Check.Passed -> {
-                transcript.append(message)
-                advance(received.value)
-            }
-            Check.Refused -> unexpected()
-        }
+    private fun releaseFlights(except: Flight12) {
+        for (flight in flights) if (flight !== except) flight.release()
+        flights.retainAll { it === except }
     }
 
     private fun onFinished(
@@ -464,99 +748,187 @@ internal class Dtls12Handshake(
         out: MutableList<ReadBuffer>,
         now: Instant,
     ) {
+        val settled = current.settled
+        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch) // known since it came
+        when (val peer = confirmed(settled.conversation, settled.keys, current.certificate, message.body)) {
+            is Check.Passed -> {
+                settled.conversation.heard(message)
+                if (role == DtlsRole.Server) {
+                    settled.flight = serverFinishFlight(settled, out, now)
+                    releaseFlights(except = settled.flight)
+                }
+                establish(peer.value, settled)
+            }
+            Check.Refused -> fail(DtlsFailureReason.HandshakeFailure)
+        }
+    }
+
+    private fun confirmed(
+        conversation: Conversation,
+        keys: SessionKeys,
+        certificate: ProvenCertificate,
+        verifyData: ReadBuffer,
+    ): Check<AuthenticatedPeer> {
         val peerLabel =
             when (role) {
                 DtlsRole.Client -> Tls12KeySchedule.SERVER_FINISHED_LABEL
                 DtlsRole.Server -> Tls12KeySchedule.CLIENT_FINISHED_LABEL
             }
-        val expected = withTranscriptHash { keySchedule.verifyData(current.keys.master, peerLabel, it) }
-        val confirmed =
-            try {
-                AuthenticatedPeer.confirm(current.certificate, expected, message.body)
-            } finally {
-                expected.freeIfNeeded()
-            }
-        when (confirmed) {
-            is Check.Passed -> {
-                transcript.append(message)
-                if (role == DtlsRole.Server) sendServerFinishFlight(current.keys, out, now)
-                establish(confirmed.value, current.keys)
-            }
-            Check.Refused -> unexpected()
+        val expected = withTranscriptHash(conversation) { keySchedule.verifyData(keys.master, peerLabel, it) }
+        return try {
+            AuthenticatedPeer.confirm(certificate, expected, verifyData)
+        } finally {
+            expected.freeIfNeeded()
         }
     }
 
     // ── client role ──────────────────────────────────────────────────────────────────────────────
 
-    private fun onServerHello(message: HandshakeMessage) {
-        val sh = ServerHello.parse(message.body) ?: return unexpected()
-        // Every field is a view over `message.body`; what survives this handler is copied.
-        try {
-            if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unexpected()
-            phase = Dtls12Phase.AwaitServerCertificate(Hellos(copyOf(sh.random), masterSecretKind(sh.extensions)))
+    /**
+     * The server wants to see that we get what it sends to our address: our hello again, the same but for the cookie. The first hello and the
+     * request are not part of what the handshake proves (RFC 6347 section 4.2.1), so what is heard begins anew.
+     *
+     * [Trials] counts the answers there are for a while. A request that says the same again gets none, and neither does one that comes for the
+     * second hello or after the server has proven its first flight.
+     */
+    private fun onHelloVerifyRequest(
+        at: Candidate12,
+        said: Said,
+        out: MutableList<ReadBuffer>,
+        now: Instant,
+    ): Reaction<Dtls12Step, Flight12> {
+        val sent = hello as? OurHello.Sent ?: return misfit()
+        val request = HelloVerifyRequest.parse(said.message.body) ?: return misfit()
+        return try {
+            if (serverHasSpoken()) return misfit()
+            if (!trials.takeCookieAnswer()) return Reaction.Waits
+            val conversation = Conversation(TranscriptHash(factory), ownNumber = 1, peerNumber = 1)
+            val again = plain(conversation, HandshakeType.ClientHello, ClientHello.withCookie(sent.body, request.cookie, factory))
+            Reaction.Taken(
+                Candidate(conversation, Dtls12Step.AwaitServerHello, emitFlight(listOf(again), out, now), Candidate.Origin.Took(said, at)),
+            )
+        } finally {
+            request.releaseViews()
+        }
+    }
+
+    private fun serverHasSpoken(): Boolean =
+        (phase as? Dtls12Phase.InClearText)?.candidates?.all?.any { it.step is Dtls12Step.AwaitServerFinished } == true
+
+    private fun onServerHello(
+        at: Candidate12,
+        said: Said,
+    ): Reaction<Dtls12Step, Flight12> {
+        val sh = ServerHello.parse(said.message.body) ?: return unusable()
+        // Every field is a view over `said.message.body`; what survives this handler is copied.
+        return try {
+            // We offered DTLS 1.3. A server that speaks it and answers in 1.2 did not get that offer (RFC 8446 section 4.1.3).
+            if (beginning is Beginning.HelloForBoth && carriesDowngradeSentinel(sh.random)) {
+                return unusable(DtlsFailureReason.DowngradeDetected)
+            }
+            if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unusable()
+            if (sh.extensions.any { it.type !in offered }) return unusable() // RFC 5246 section 7.4.1.4
+            if (!sh.extensions.nameExtendedMasterSecret()) return unusable()
+            at.take(said, Dtls12Step.AwaitServerCertificate(Hellos(copyOf(sh.random, factory))))
         } finally {
             sh.releaseViews()
         }
-        transcript.append(message)
     }
 
-    private fun masterSecretKind(peerExtensions: List<Extension>): MasterSecretKind =
-        if (peerExtensions.any { it.type == ExtensionType.ExtendedMasterSecret }) MasterSecretKind.Extended else MasterSecretKind.Classic
+    /** RFC 7627 sections 5.2 and 5.3: without it the master secret is not bound to this handshake, and there is none. */
+    private fun List<Extension>.nameExtendedMasterSecret(): Boolean = any { it.type == ExtensionType.ExtendedMasterSecret }
 
     /** The signature over the key exchange is what proves the server's certificate in DTLS 1.2 (RFC 8422 §5.4). */
     private fun onServerKeyExchange(
-        current: Dtls12Phase.AwaitServerKeyExchange,
-        message: HandshakeMessage,
-    ) {
-        val ske = ServerKeyExchange.parse(message.body) ?: return unexpected()
+        at: Candidate12,
+        step: Dtls12Step.AwaitServerKeyExchange,
+        said: Said,
+    ): Reaction<Dtls12Step, Flight12> {
+        val ske = ServerKeyExchange.parse(said.message.body) ?: return misfit()
         try {
-            if (ske.curve != NamedGroup.Secp256r1) return unexpected()
-            val signed = signedParamsBytes(ske, current.hellos.peerRandom)
+            if (ske.curve !in groups) return unusable()
+            if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
+            val signed = signedParamsBytes(ske, step.hellos.peerRandom)
             val proven =
                 try {
-                    ProvenCertificate.verify(current.certificate, signed, ske.signatureScheme, ske.signature, factory)
+                    ProvenCertificate.verify(step.certificate, signed, ske.signatureScheme, ske.signature, factory)
                 } finally {
                     signed.freeIfNeeded()
                 }
-            if (proven !is Check.Passed) return unexpected()
-            when (val premaster = ecdhe.agree(ske.publicPoint)) {
-                is Check.Passed ->
-                    phase = Dtls12Phase.AwaitCertificateRequest(current.hellos, proven.value, premaster.value)
-                Check.Refused -> return unexpected()
+            if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
+            return when (proven) {
+                is Check.Passed -> {
+                    val exchange = ServerExchange(step.hellos.fork(factory), proven.value, ske.curve, copyOf(ske.publicPoint, factory))
+                    at.take(said, Dtls12Step.AwaitCertificateRequest(exchange))
+                }
+                Check.Refused -> misfit()
             }
         } finally {
             ske.releaseViews()
         }
-        transcript.append(message)
     }
 
-    private fun sendClientFinishFlight(
-        current: Dtls12Phase.AwaitServerHelloDone,
+    /** The server has said all it says in clear text; we answer with our flight, which ends in our Finished. */
+    private fun onServerHelloDone(
+        at: Candidate12,
+        exchange: ServerExchange,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        val flight = mutableListOf<FlightItem>()
+    ): Reaction<Dtls12Step, Flight12> {
+        if (!trials.takeOperations(3)) return Reaction.OutOfWork // a pair, agree, sign
+        val pair = pair(exchange.group)
+        val premaster =
+            when (val agreed = pair.agree(exchange.serverPoint)) {
+                is Check.Passed -> agreed.value
+                Check.Refused -> return misfit()
+            }
+        val conversation = at.conversation.fork().also { it.heard(said.message) }
+        val items = mutableListOf<FlightItem12>()
         // Certificate (our own — WebRTC mutual auth), then ClientKeyExchange.
-        val certMsg = buildBody { CertificateMessage(listOf(certificate.derEncoded)).bodyInto(it) }
-        flight += plain(HandshakeType.Certificate, certMsg)
-        val cke = buildBody { ClientKeyExchange(ecdhe.localPublicPoint).bodyInto(it) }
-        flight += plain(HandshakeType.ClientKeyExchange, cke)
+        items +=
+            plain(conversation, HandshakeType.Certificate, buildBody { CertificateMessage(listOf(certificate.derEncoded)).bodyInto(it) })
+        items += plain(conversation, HandshakeType.ClientKeyExchange, buildBody { ClientKeyExchange(pair.localPublicPoint).bodyInto(it) })
         // Derive keys now that both points are known — session_hash (RFC 7627) is the transcript through
         // ClientKeyExchange, so this MUST run before CertificateVerify is appended.
-        val keys = deriveKeys(current.hellos, current.premaster)
+        val keys = deriveKeys(conversation, exchange.hellos.fork(factory), premaster)
         // CertificateVerify proves we own the cert whose fingerprint is in our SDP — sign the transcript
         // so far (ClientHello … ClientKeyExchange) with our identity key.
-        flight += buildCertificateVerify()
+        items += certificateVerify(conversation)
         // ChangeCipherSpec then the encrypted Finished.
-        flight += FlightItem.Plain(ContentType.ChangeCipherSpec, singleByte(1))
-        flight += buildFinished(Tls12KeySchedule.CLIENT_FINISHED_LABEL, keys)
-        phase = Dtls12Phase.AwaitFinished(keys, current.certificate)
-        reassembler.discardUnauthenticated()
-        emitFlight(flight, out, now)
+        items += FlightItem12.Plain(ContentType.ChangeCipherSpec, singleByte(1))
+        items += buildFinished(conversation, Tls12KeySchedule.CLIENT_FINISHED_LABEL, keys)
+        val step = Dtls12Step.AwaitServerFinished(keys, exchange.certificate)
+        val next = Candidate12(conversation, step, emitFlight(items, out, now), Candidate.Origin.Took(said, at))
+        newlyKeyed += next
+        return Reaction.Taken(next)
     }
 
-    private fun buildCertificateVerify(): FlightItem {
-        val message = transcript.currentBytes()
+    /** What we signed, and the CertificateVerify with it. */
+    private class Signed(
+        val transcript: ReadBuffer,
+        val body: ReadBuffer,
+    )
+
+    private val signed = ArrayList<Signed>()
+
+    /**
+     * One signature for one transcript. Two are never alike, and the peer's Finished covers the one it got: a way that was given up and comes again has
+     * to say what it said before.
+     */
+    private fun certificateVerify(conversation: Conversation): FlightItem12 {
+        val transcript = conversation.transcript.currentSha256()
+        val known = signed.firstOrNull { it.transcript.contentEquals(transcript) }
+        if (known != null) {
+            transcript.freeIfNeeded()
+        } else {
+            signed += Signed(transcript, signCertificateVerify(conversation))
+        }
+        return plain(conversation, HandshakeType.CertificateVerify, copyOf((known ?: signed.last()).body, factory))
+    }
+
+    private fun signCertificateVerify(conversation: Conversation): ReadBuffer {
+        val message = conversation.transcript.currentBytes()
         val raw = blockingSignatures().ops.signBlocking(certificate.signingKey, message)
         val derSig = if (ecdsaSignatureEncoding == EcdsaSignatureEncoding.Der) raw else ecdsaSignatureToDer(SignatureScheme.EcdsaP256, raw)
         val body = buildBody { CertificateVerify(SignatureSchemeId.EcdsaSecp256r1Sha256, derSig).bodyInto(it) }
@@ -565,81 +937,92 @@ internal class Dtls12Handshake(
         message.freeIfNeeded()
         if (derSig !== raw) raw.freeIfNeeded()
         derSig.freeIfNeeded()
-        return plain(HandshakeType.CertificateVerify, body)
+        return body
     }
 
     // ── server role ──────────────────────────────────────────────────────────────────────────────
 
     private fun onClientHello(
-        message: HandshakeMessage,
+        at: Candidate12,
+        said: Said,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        val ch = ClientHello.parse(message.body) ?: return unexpected()
-        try {
-            if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unexpected()
-            val hellos = Hellos(copyOf(ch.random), masterSecretKind(ch.extensions))
-            transcript.append(message)
-            sendServerHelloFlight(ch, hellos, out, now)
-            phase = Dtls12Phase.AwaitClientCertificate(hellos)
+    ): Reaction<Dtls12Step, Flight12> {
+        val ch = ClientHello.parse(said.message.body) ?: return misfit()
+        return try {
+            if (CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256 !in ch.cipherSuites) return unusable()
+            if (!ch.extensions.nameExtendedMasterSecret()) return unusable()
+            if (!trials.takeOperations(2)) return Reaction.OutOfWork // a pair, sign
+            val hellos = Hellos(copyOf(ch.random, factory))
+            val conversation = at.conversation.fork().also { it.heard(said.message) }
+            val flight = serverHelloFlight(conversation, ch, hellos, out, now)
+            Reaction.Taken(
+                Candidate(conversation, Dtls12Step.AwaitClientCertificate(hellos), flight, Candidate.Origin.Took(said, at)),
+            )
         } finally {
             ch.releaseViews()
         }
     }
 
     private fun onClientKeyExchange(
-        current: Dtls12Phase.AwaitClientKeyExchange,
-        message: HandshakeMessage,
-    ) {
-        val cke = ClientKeyExchange.parse(message.body) ?: return unexpected()
+        at: Candidate12,
+        step: Dtls12Step.AwaitClientKeyExchange,
+        said: Said,
+    ): Reaction<Dtls12Step, Flight12> {
+        val cke = ClientKeyExchange.parse(said.message.body) ?: return misfit()
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // agree
         val premaster =
             try {
-                ecdhe.agree(cke.publicPoint)
+                pair(NamedGroup.Secp256r1).agree(cke.publicPoint)
             } finally {
                 cke.releaseViews()
             }
-        when (premaster) {
+        return when (premaster) {
             is Check.Passed -> {
-                transcript.append(message)
-                phase = Dtls12Phase.AwaitCertificateVerify(deriveKeys(current.hellos, premaster.value), current.certificate)
+                val conversation = at.conversation.fork().also { it.heard(said.message) }
+                val keys = deriveKeys(conversation, step.hellos.fork(factory), premaster.value)
+                val next = Dtls12Step.AwaitCertificateVerify(keys, step.certificate)
+                Reaction.Taken(Candidate(conversation, next, at.flight, Candidate.Origin.Took(said, at)))
             }
-            Check.Refused -> unexpected()
+            Check.Refused -> misfit()
         }
     }
 
     /** The client's proof that it owns its certificate: a signature over the handshake up to here (RFC 5246 §7.4.8). */
     private fun onCertificateVerify(
-        current: Dtls12Phase.AwaitCertificateVerify,
-        message: HandshakeMessage,
-    ) {
-        val cv = CertificateVerify.parse(message.body) ?: return unexpected()
-        val signed = transcript.currentBytes()
+        at: Candidate12,
+        step: Dtls12Step.AwaitCertificateVerify,
+        said: Said,
+    ): Reaction<Dtls12Step, Flight12> {
+        if (!expected().admits(step.certificate.fingerprint)) return misfit() // known since it came
+        if (!trials.takeOperations(1)) return Reaction.OutOfWork // verify
+        val cv = CertificateVerify.parse(said.message.body) ?: return misfit()
+        val signed = at.conversation.transcript.currentBytes()
         val proven =
             try {
-                ProvenCertificate.verify(current.certificate, signed, cv.signatureScheme, cv.signature, factory)
+                ProvenCertificate.verify(step.certificate, signed, cv.signatureScheme, cv.signature, factory)
             } finally {
                 signed.freeIfNeeded()
                 cv.releaseViews()
             }
-        when (proven) {
+        return when (proven) {
             is Check.Passed -> {
-                transcript.append(message)
-                phase = Dtls12Phase.AwaitFinished(current.keys, proven.value)
-                reassembler.discardUnauthenticated()
+                at.conversation.heard(said.message)
+                Reaction.Proves(proven.value, step.keys)
             }
-            Check.Refused -> unexpected()
+            Check.Refused -> misfit()
         }
     }
 
-    private fun sendServerHelloFlight(
+    private fun serverHelloFlight(
+        conversation: Conversation,
         ch: ClientHello,
         hellos: Hellos,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        val flight = mutableListOf<FlightItem>()
-        val extensions = mutableListOf<Extension>()
-        if (hellos.masterSecret == MasterSecretKind.Extended) extensions += Extension(ExtensionType.ExtendedMasterSecret, empty())
+    ): Flight12 {
+        val flight = mutableListOf<FlightItem12>()
+        val extensions = mutableListOf(Extension(ExtensionType.ExtendedMasterSecret, empty()))
         // Echo an empty renegotiation_info when the client indicated RFC 5746 support (initial handshake:
         // renegotiated_connection is zero-length). Required by OpenSSL; browsers/BoringSSL send it too.
         val securesRenegotiation =
@@ -661,10 +1044,10 @@ internal class Dtls12Handshake(
             }
         legacySessionId.freeIfNeeded()
         for (extension in extensions) extension.body.freeIfNeeded()
-        flight += plain(HandshakeType.ServerHello, sh)
+        flight += plain(conversation, HandshakeType.ServerHello, sh)
 
         val certMsg = buildBody { CertificateMessage(listOf(certificate.derEncoded)).bodyInto(it) }
-        flight += plain(HandshakeType.Certificate, certMsg)
+        flight += plain(conversation, HandshakeType.Certificate, certMsg)
 
         val skeMessage = serverKeyExchange(hellos)
         val ske = buildBody { skeMessage.bodyInto(it) }
@@ -672,28 +1055,31 @@ internal class Dtls12Handshake(
         // `bodyInto` copies them into `ske` — so despite the name, this is the *built* case of
         // [ServerKeyExchange.releaseViews], not the decoded one, and the buffers really are ours.
         skeMessage.releaseViews()
-        flight += plain(HandshakeType.ServerKeyExchange, ske)
+        flight += plain(conversation, HandshakeType.ServerKeyExchange, ske)
 
         // CertificateRequest — WebRTC mutual auth (RFC 8827): ask the client for its certificate.
-        flight += plain(HandshakeType.CertificateRequest, certificateRequestBody())
+        flight += plain(conversation, HandshakeType.CertificateRequest, certificateRequestBody())
 
-        flight += plain(HandshakeType.ServerHelloDone, empty())
-        emitFlight(flight, out, now)
+        flight += plain(conversation, HandshakeType.ServerHelloDone, empty())
+        return emitFlight(flight, out, now)
     }
 
-    private fun sendServerFinishFlight(
-        keys: SessionKeys,
+    private fun serverFinishFlight(
+        settled: Settled12,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        val flight = mutableListOf<FlightItem>()
-        flight += FlightItem.Plain(ContentType.ChangeCipherSpec, singleByte(1))
-        flight += buildFinished(Tls12KeySchedule.SERVER_FINISHED_LABEL, keys)
-        emitFlight(flight, out, now)
-    }
+    ): Flight12 =
+        emitFlight(
+            listOf(
+                FlightItem12.Plain(ContentType.ChangeCipherSpec, singleByte(1)),
+                buildFinished(settled.conversation, Tls12KeySchedule.SERVER_FINISHED_LABEL, settled.keys),
+            ),
+            out,
+            now,
+        )
 
     private fun serverKeyExchange(hellos: Hellos): ServerKeyExchange {
-        val point = copyOf(ecdhe.localPublicPoint)
+        val point = copyOf(pair(NamedGroup.Secp256r1).localPublicPoint, factory)
         // `unsigned` exists only so `signServerParams` can serialize the params it signs over; its
         // placeholder signature is a real buffer and its `point` is shared with the result below, so only
         // the placeholder is released here.
@@ -706,25 +1092,22 @@ internal class Dtls12Handshake(
 
     // ── key schedule + Finished ──────────────────────────────────────────────────────────────────
 
-    /** Consumes [premaster]; the transcript has to end with the ClientKeyExchange, which the session hash covers. */
+    /** Consumes [hellos] and [premaster]; the transcript has to end with the ClientKeyExchange, which the session hash covers. */
     private fun deriveKeys(
+        conversation: Conversation,
         hellos: Hellos,
         premaster: PlatformBuffer,
     ): SessionKeys {
         val clientRandom = clientRandom(hellos)
         val serverRandom = serverRandom(hellos)
-        val sessionHash =
-            when (hellos.masterSecret) {
-                MasterSecretKind.Extended -> transcript.currentSha256()
-                MasterSecretKind.Classic -> null
-            }
+        val sessionHash = conversation.transcript.currentSha256()
         val master =
             try {
-                keySchedule.masterSecret(premaster, clientRandom, serverRandom, sessionHash)
+                keySchedule.masterSecret(premaster, sessionHash)
             } finally {
                 premaster.freeNativeMemory()
                 // The session hash is a one-shot input to the extended-master-secret PRF (RFC 7627).
-                sessionHash?.freeIfNeeded()
+                sessionHash.freeIfNeeded()
             }
         val keyBlock = keySchedule.keyBlock(master, serverRandom, clientRandom, Dtls12RecordProtection.KEY_BLOCK_BYTES)
         // `fromKeyBlock` copies out of the block, so it is spent as soon as it has been split.
@@ -734,19 +1117,26 @@ internal class Dtls12Handshake(
     }
 
     private fun buildFinished(
+        conversation: Conversation,
         label: String,
         keys: SessionKeys,
-    ): FlightItem =
-        withTranscriptHash { hash ->
-            FlightItem.Protected(framed(HandshakeType.Finished, keySchedule.verifyData(keys.master, label, hash)), keys.protection)
+    ): FlightItem12 =
+        withTranscriptHash(conversation) { hash ->
+            FlightItem12.Protected(
+                framed(conversation, HandshakeType.Finished, keySchedule.verifyData(keys.master, label, hash)),
+                keys.protection,
+            )
         }
 
     /**
      * Run [block] with the transcript hash at this instant, releasing it afterwards. Every use of the
      * running hash is a one-shot input to a signature, a MAC or a key derivation — none of them retain it.
      */
-    private inline fun <T> withTranscriptHash(block: (ReadBuffer) -> T): T {
-        val hash = transcript.currentSha256()
+    private inline fun <T> withTranscriptHash(
+        conversation: Conversation,
+        block: (ReadBuffer) -> T,
+    ): T {
+        val hash = conversation.transcript.currentSha256()
         return try {
             block(hash)
         } finally {
@@ -784,7 +1174,7 @@ internal class Dtls12Handshake(
         peerRandom: ReadBuffer,
     ): ReadBuffer {
         val params = buildBody { ske.serverEcdhParamsInto(it) }
-        val out = factory.allocate(RANDOM_BYTES * 2 + params.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((RANDOM_BYTES * 2 + params.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, if (role == DtlsRole.Client) localRandom else peerRandom)
         writeView(out, if (role == DtlsRole.Server) localRandom else peerRandom)
         writeView(out, params)
@@ -795,23 +1185,12 @@ internal class Dtls12Handshake(
 
     // ── flight assembly + record emission ────────────────────────────────────────────────────────
 
-    private fun beginClientHelloFlight(
+    private fun clientHelloFlight(
+        conversation: Conversation,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        val extensions =
-            listOf(
-                supportedGroupsExtension(),
-                ecPointFormatsExtension(),
-                signatureAlgorithmsExtension(),
-                Extension(ExtensionType.ExtendedMasterSecret, empty()),
-                // RFC 5746: advertise secure-renegotiation support so servers that require it (OpenSSL)
-                // accept our initial handshake. Empty renegotiated_connection = initial handshake.
-                renegotiationInfoExtension(),
-                // RFC 5764: offer use_srtp — every WebRTC peer negotiates DTLS-SRTP, and a strict server
-                // expects it. Our server (below) echoes the selected profile back.
-                useSrtpClientExtension(),
-            )
+    ): Flight12 {
+        val extensions = listOf(supportedGroupsExtension(), signatureAlgorithmsExtension()) + HelloForDtls12(factory).extensions()
         val legacySessionId = empty()
         val legacyCookie = empty() // no cookie on the initial hello
         val ch =
@@ -821,7 +1200,7 @@ internal class Dtls12Handshake(
                     localRandom,
                     legacySessionId,
                     legacyCookie,
-                    listOf(CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256),
+                    listOf(HelloForDtls12.CIPHER_SUITE),
                     extensions,
                 ).bodyInto(it)
             }
@@ -830,18 +1209,31 @@ internal class Dtls12Handshake(
         legacySessionId.freeIfNeeded()
         legacyCookie.freeIfNeeded()
         for (extension in extensions) extension.body.freeIfNeeded()
-        val item = plain(HandshakeType.ClientHello, ch)
-        emitFlight(listOf(item), out, now)
+        hello = OurHello.Sent(copyOf(ch, factory))
+        return emitFlight(listOf(plain(conversation, HandshakeType.ClientHello, ch)), out, now)
+    }
+
+    /** The flight of a [body] that somebody else has sent; from here on it is ours to repeat. */
+    private fun sentAlready(
+        conversation: Conversation,
+        body: ReadBuffer,
+        now: Instant,
+    ): Flight12 {
+        hello = OurHello.Sent(copyOf(body, factory))
+        val item = plain(conversation, HandshakeType.ClientHello, copyOf(body, factory))
+        timer.sent(now)
+        return Flight12(listOf(item)).also { flights += it }
     }
 
     /** Frame [body] as one handshake message, hash it into the transcript, and return its wire form. **Consumes [body].** */
     private fun framed(
+        conversation: Conversation,
         msgType: HandshakeType,
         body: ReadBuffer,
     ): ReadBuffer {
-        val message = HandshakeMessage(msgType, sendMsgSeq++, body)
-        transcript.append(message)
-        val wire = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val message = HandshakeMessage(msgType, conversation.ownNumber++, body)
+        conversation.transcript.append(message)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
         body.freeIfNeeded()
@@ -849,28 +1241,25 @@ internal class Dtls12Handshake(
     }
 
     private fun plain(
+        conversation: Conversation,
         msgType: HandshakeType,
         body: ReadBuffer,
-    ): FlightItem = FlightItem.Plain(ContentType.Handshake, framed(msgType, body))
+    ): FlightItem12 = FlightItem12.Plain(ContentType.Handshake, framed(conversation, msgType, body))
 
     private fun emitFlight(
-        flight: List<FlightItem>,
+        items: List<FlightItem12>,
         out: MutableList<ReadBuffer>,
         now: Instant,
-    ) {
-        for (item in flight) out += emit(item)
-        // Superseded: the previous flight is never retransmitted again and this field was its only
-        // reference (see the DTLS 1.3 twin).
-        lastFlight?.forEach { it.payload.freeIfNeeded() }
-        lastFlight = flight
-        retransmitBackoff = INITIAL_RETRANSMIT
-        retransmitDeadline = now + retransmitBackoff
+    ): Flight12 {
+        for (item in items) out += emit(item)
+        timer.sent(now)
+        return Flight12(items).also { flights += it }
     }
 
-    private fun emit(item: FlightItem): ReadBuffer =
+    private fun emit(item: FlightItem12): ReadBuffer =
         when (item) {
-            is FlightItem.Plain -> encode(DtlsRecord(item.contentType, ProtocolVersion.Dtls12, EPOCH_0, epoch0Seq++, item.payload))
-            is FlightItem.Protected -> {
+            is FlightItem12.Plain -> encode(DtlsRecord(item.contentType, ProtocolVersion.Dtls12, EPOCH_0, numbers.take(), item.payload))
+            is FlightItem12.Protected -> {
                 val seq = epoch1Seq++
                 val sealed = item.protection.seal(item.payload, EPOCH_1, seq, ContentType.Handshake.value, DTLS12)
                 try {
@@ -883,76 +1272,106 @@ internal class Dtls12Handshake(
 
     // ── protected records ────────────────────────────────────────────────────────────────────────
 
-    private fun protection(): Dtls12RecordProtection? =
-        when (val p = phase) {
-            is Dtls12Phase.AwaitCertificateVerify -> p.keys.protection
-            is Dtls12Phase.AwaitFinished -> p.keys.protection
-            is Dtls12Phase.Established -> p.keys.protection
-            Dtls12Phase.NotStarted,
-            Dtls12Phase.AwaitServerHello,
-            is Dtls12Phase.AwaitServerCertificate,
-            is Dtls12Phase.AwaitServerKeyExchange,
-            is Dtls12Phase.AwaitCertificateRequest,
-            is Dtls12Phase.AwaitServerHelloDone,
-            Dtls12Phase.AwaitClientHello,
-            is Dtls12Phase.AwaitClientCertificate,
-            is Dtls12Phase.AwaitClientKeyExchange,
-            is Dtls12Phase.Ended,
-            -> null
-        }
-
     private fun Dtls12RecordProtection.open(
         record: DtlsRecord,
         type: ContentType,
     ): ReadBuffer? = open(record.fragment, record.epoch, record.sequenceNumber, type.value, DTLS12)
 
-    /** Nothing is opened as application data before the peer is authenticated. */
-    private fun openApplicationData(record: DtlsRecord): ReadBuffer? {
-        if (record.epoch != EPOCH_1) return null
-        return (phase as? Dtls12Phase.Established)?.keys?.protection?.open(record, ContentType.ApplicationData)
-    }
-
-    /** Only an alert that decrypts under the current keys is the peer's; any other is dropped (RFC 6347 section 4.1.2.7). */
-    private fun onAlert(record: DtlsRecord) {
-        if (record.epoch != EPOCH_1) return
-        val content = protection()?.open(record, ContentType.Alert) ?: return
+    /** Gives [use] what [record] says, if it opens. */
+    private inline fun Settled12.opened(
+        record: DtlsRecord,
+        type: ContentType,
+        use: (ReadBuffer) -> Unit,
+    ) {
+        // The AEAD's OWN output buffer, this method's to free. Undecryptable: dropped (RFC 6347).
+        val content = keys.protection.open(record, type) ?: return
         try {
-            when (TlsAlert.parse(content, ProtocolVersion.Dtls12)) {
-                TlsAlert.CloseNotify -> end(DtlsState.Closed)
-                TlsAlert.Fatal -> fail(DtlsFailureReason.HandshakeFailure)
-                TlsAlert.Ignorable -> Unit
-            }
+            use(content)
         } finally {
             content.freeIfNeeded()
         }
     }
 
+    /** Nothing is opened as application data before the peer is authenticated. */
+    private fun openApplicationData(record: DtlsRecord): ReadBuffer? {
+        if (record.epoch != EPOCH_1) return null
+        return (phase as? Dtls12Phase.Established)
+            ?.settled
+            ?.keys
+            ?.protection
+            ?.open(record, ContentType.ApplicationData)
+    }
+
+    /** Only an alert that decrypts under keys of this handshake is the peer's; any other is dropped (RFC 6347 section 4.1.2.7). */
+    private fun onAlert(record: DtlsRecord) {
+        if (record.epoch != EPOCH_1) return
+        for (keys in keysInUse()) {
+            val content = keys.protection.open(record, ContentType.Alert) ?: continue
+            val alert =
+                try {
+                    TlsAlert.parse(content, ProtocolVersion.Dtls12)
+                } finally {
+                    content.freeIfNeeded()
+                }
+            return when (alert) {
+                TlsAlert.CloseNotify -> end(DtlsState.Closed)
+                TlsAlert.Fatal -> fail(DtlsFailureReason.HandshakeFailure)
+                TlsAlert.Ignorable -> Unit
+            }
+        }
+    }
+
+    private fun keysInUse(): List<SessionKeys> =
+        when (val p = phase) {
+            is Dtls12Phase.InClearText ->
+                p.candidates.all.mapNotNull {
+                    when (val step = it.step) {
+                        is Dtls12Step.AwaitServerFinished -> step.keys
+                        else -> null
+                    }
+                }
+            is Dtls12Phase.AwaitFinished -> listOf(p.settled.keys)
+            is Dtls12Phase.Established -> listOf(p.settled.keys)
+            Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> emptyList()
+        }
+
     // ── terminal transitions ─────────────────────────────────────────────────────────────────────
 
     private fun establish(
         peer: AuthenticatedPeer,
-        keys: SessionKeys,
+        settled: Settled12,
     ) {
-        cancelRetransmit()
-        phase = Dtls12Phase.Established(peer, keys, DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls12))
+        timer.stop()
+        phase = Dtls12Phase.Established(settled, DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls12))
     }
 
     private fun fail(reason: DtlsFailureReason) = end(DtlsState.Failed(reason))
 
     /** Terminal: the keys go now, so nothing after this can use them. */
     private fun end(state: DtlsState) {
-        cancelRetransmit()
-        phase.release()
+        timer.stop()
+        val last = phase
         phase = Dtls12Phase.Ended(state)
+        held.close()
+        when (last) {
+            is Dtls12Phase.InClearText -> last.candidates.close()
+            is Dtls12Phase.AwaitFinished -> last.settled.release()
+            is Dtls12Phase.Established -> last.settled.release()
+            Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> Unit
+        }
+        releaseFlights(except = SILENCE)
+        for (s in signed) {
+            s.transcript.freeIfNeeded()
+            s.body.freeIfNeeded()
+        }
+        signed.clear()
     }
-
-    private fun isHandshaking(): Boolean = phase !is Dtls12Phase.Established && phase !is Dtls12Phase.Ended
 
     private fun stateNow(): DtlsState =
         when (val p = phase) {
             is Dtls12Phase.Established -> p.state
             is Dtls12Phase.Ended -> p.state
-            else -> DtlsState.Handshaking
+            Dtls12Phase.NotStarted, is Dtls12Phase.InClearText, is Dtls12Phase.AwaitFinished -> DtlsState.Handshaking
         }
 
     private fun step(
@@ -960,30 +1379,18 @@ internal class Dtls12Handshake(
         appData: List<ReadBuffer>,
     ): DtlsStep = DtlsStep(records, appData, stateNow())
 
-    private fun cancelRetransmit() {
-        retransmitDeadline = null
-    }
-
     // ── extension builders ───────────────────────────────────────────────────────────────────────
 
     private fun supportedGroupsExtension(): Extension {
-        val body = factory.allocate(4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // list length
         body.writeShort(NamedGroup.Secp256r1.value.toShort())
         body.resetForRead()
         return Extension(ExtensionType.SupportedGroups, body)
     }
 
-    private fun ecPointFormatsExtension(): Extension {
-        val body = factory.allocate(2, ByteOrder.BIG_ENDIAN)
-        body.writeByte(1) // list length
-        body.writeByte(0) // uncompressed
-        body.resetForRead()
-        return Extension(ExtensionType.EcPointFormats, body)
-    }
-
     private fun signatureAlgorithmsExtension(): Extension {
-        val body = factory.allocate(4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // list length
         body.writeShort(SignatureSchemeId.EcdsaSecp256r1Sha256.value.toShort())
         body.resetForRead()
@@ -992,25 +1399,15 @@ internal class Dtls12Handshake(
 
     /** RFC 5746 renegotiation_info for an initial handshake: a single zero byte (empty renegotiated_connection). */
     private fun renegotiationInfoExtension(): Extension {
-        val body = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         body.writeByte(0) // renegotiated_connection length = 0
         body.resetForRead()
         return Extension(ExtensionType.RenegotiationInfo, body)
     }
 
-    /** ClientHello `use_srtp` (RFC 5764 §4.1.2): our supported profiles, most-preferred first, empty MKI. */
-    private fun useSrtpClientExtension(): Extension {
-        val body = factory.allocate(2 + SUPPORTED_SRTP_PROFILES.size * 2 + 1, ByteOrder.BIG_ENDIAN)
-        body.writeShort((SUPPORTED_SRTP_PROFILES.size * 2).toShort()) // SRTPProtectionProfiles length
-        for (p in SUPPORTED_SRTP_PROFILES) body.writeShort(p.toShort())
-        body.writeByte(0) // srtp_mki<0..255> = empty
-        body.resetForRead()
-        return Extension(ExtensionType.UseSrtp, body)
-    }
-
     /** ServerHello `use_srtp` (RFC 5764 §4.1.2): the single selected [profile], empty MKI. */
     private fun useSrtpServerExtension(profile: SrtpProtectionProfile): Extension {
-        val body = factory.allocate(2 + 2 + 1, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + 2 + 1).bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(2) // one SRTPProtectionProfile (2 bytes)
         body.writeShort(profile.value.toShort())
         body.writeByte(0) // srtp_mki<0..255> = empty
@@ -1031,7 +1428,7 @@ internal class Dtls12Handshake(
         var off = 2
         while (off + 2 <= 2 + profilesLen) {
             val id = body.u16(off)
-            if (id in SUPPORTED_SRTP_PROFILES) return SrtpProtectionProfile(id)
+            if (id in HelloForDtls12.SRTP_PROFILES) return SrtpProtectionProfile(id)
             off += 2
         }
         return null
@@ -1040,14 +1437,14 @@ internal class Dtls12Handshake(
     // ── small buffer helpers ─────────────────────────────────────────────────────────────────────
 
     private inline fun buildBody(block: (WriteBuffer) -> Unit): ReadBuffer {
-        val b = factory.allocate(MAX_MESSAGE_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(MAX_MESSAGE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         block(b)
         b.resetForRead()
         return b
     }
 
     private fun randomBytes(n: Int): ReadBuffer {
-        val b = factory.allocate(n, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < n) {
             val r = random.nextInt()
@@ -1068,7 +1465,7 @@ internal class Dtls12Handshake(
      * negotiates DTLS 1.2. The high 24 bytes stay random. Read-ready.
      */
     private fun stampDowngradeSentinel(random: ReadBuffer): ReadBuffer {
-        val b = factory.allocate(RANDOM_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(RANDOM_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         val p = random.position()
         for (i in 0 until RANDOM_BYTES - DOWNGRADE_SENTINEL.size) b.writeByte(random.get(p + i))
         for (v in DOWNGRADE_SENTINEL) b.writeByte(v.toByte())
@@ -1078,30 +1475,21 @@ internal class Dtls12Handshake(
     }
 
     private fun singleByte(v: Int): ReadBuffer {
-        val b = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(v.toByte())
         b.resetForRead()
         return b
     }
 
     private fun empty(): ReadBuffer {
-        val b = factory.allocate(1, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         b.resetForRead()
         b.setLimit(0)
         return b
     }
 
-    private fun copyOf(src: ReadBuffer): ReadBuffer {
-        val p = src.position()
-        val out = factory.allocate(maxOf(src.remaining(), 1), ByteOrder.BIG_ENDIAN)
-        out.write(src)
-        src.position(p)
-        out.resetForRead()
-        return out
-    }
-
     private fun encode(record: DtlsRecord): ReadBuffer {
-        val b = factory.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(b)
         b.resetForRead()
         return b
@@ -1117,7 +1505,27 @@ internal class Dtls12Handshake(
     }
 
     private companion object {
+        val SILENCE = Flight12(emptyList())
+
+        /** What each side says in clear text; the place in the list is the message number. */
+        val SERVER_MESSAGES =
+            listOf(
+                HandshakeType.ServerHello,
+                HandshakeType.Certificate,
+                HandshakeType.ServerKeyExchange,
+                HandshakeType.CertificateRequest,
+                HandshakeType.ServerHelloDone,
+            )
+        val CLIENT_MESSAGES =
+            listOf(
+                HandshakeType.ClientHello,
+                HandshakeType.Certificate,
+                HandshakeType.ClientKeyExchange,
+                HandshakeType.CertificateVerify,
+            )
+
         const val RANDOM_BYTES = 32
+
         const val EPOCH_0 = 0
         const val EPOCH_1 = 1
         const val DTLS12 = 0xFEFD
@@ -1127,16 +1535,7 @@ internal class Dtls12Handshake(
         // "DOWNGRD\x01" — the RFC 8446 §4.1.3 sentinel a 1.3-capable server stamps into its ServerHello
         // Random when negotiating DTLS 1.2 (List, not a primitive array — directive #1).
         val DOWNGRADE_SENTINEL: List<Int> = listOf(0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
-
-        // DTLS-SRTP profiles we negotiate (RFC 5764), most-preferred first — mirrors the BoringSSL oracle's
-        // "SRTP_AEAD_AES_128_GCM:SRTP_AES128_CM_SHA1_80". We negotiate the extension for interop; SRTP key
-        // export is Phase-2 media.
-        val SUPPORTED_SRTP_PROFILES =
-            listOf(
-                SrtpProtectionProfile.AeadAes128Gcm.value,
-                SrtpProtectionProfile.Aes128CmHmacSha1_80.value,
-            )
-        val INITIAL_RETRANSMIT = 1.seconds // RFC 6347/9147 initial retransmit timer
-        val MAX_RETRANSMIT = 60.seconds
     }
 }
+
+private typealias Candidate12 = Candidate<Dtls12Step, Flight12>

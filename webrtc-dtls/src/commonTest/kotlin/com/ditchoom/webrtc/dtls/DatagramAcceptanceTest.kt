@@ -3,9 +3,11 @@
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.secureRandom
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
@@ -44,7 +46,7 @@ class DatagramAcceptanceTest {
     }
 
     private fun buffer(bytes: List<Byte>): PlatformBuffer {
-        val b = managed.allocate(maxOf(bytes.size, 1), ByteOrder.BIG_ENDIAN)
+        val b = managed.allocate(maxOf(bytes.size, 1).bytes, ByteOrder.BIG_ENDIAN)
         bytes.forEach { b.writeByte(it) }
         b.resetForRead()
         b.setLimit(bytes.size)
@@ -59,7 +61,7 @@ class DatagramAcceptanceTest {
         epoch: Int = 0,
     ): ReadBuffer {
         val rec = DtlsRecord(type, ProtocolVersion.Dtls12, epoch, 77, fragment)
-        val out = managed.allocate(rec.wireSize, ByteOrder.BIG_ENDIAN)
+        val out = managed.allocate(rec.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         rec.encodeInto(out)
         out.resetForRead()
         return out
@@ -72,7 +74,7 @@ class DatagramAcceptanceTest {
         offset: Int,
         body: List<Byte>,
     ): ReadBuffer {
-        val b = managed.allocate(12 + body.size, ByteOrder.BIG_ENDIAN)
+        val b = managed.allocate((12 + body.size).bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(type.toByte())
         b.writeU24(length)
         b.writeShort(messageSeq.toShort())
@@ -289,10 +291,20 @@ class DatagramAcceptanceTest {
         assertEquals(emptyList(), early)
     }
 
+    /** What a peer has not proven ends nothing: the endpoint goes on waiting, and knows what to report if nothing better comes. */
+    private fun assertRefused(
+        engine: DtlsEngine,
+        state: DtlsState,
+        message: String,
+    ) {
+        assertIs<DtlsState.Handshaking>(state, message)
+        assertEquals(DtlsFailureReason.HandshakeFailure, engine.whyUnfinished, message)
+    }
+
     // ── invalid key shares ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun an_invalid_key_share_is_a_typed_failure() {
+    fun an_invalid_key_share_is_refused_with_its_reason() {
         if (!engineCryptoAvailable()) return
         val identity = SelfSignedCertificate.generate(managed, Random(9))
         val offCurve = bytes(4, *IntArray(64) { 1 })
@@ -301,19 +313,19 @@ class DatagramAcceptanceTest {
             DtlsEngine(config(dtls13 = true, seed = 2)).using { server ->
                 server.start(DtlsRole.Server, now)
                 val state = server.onDatagram(ScriptedPeer13(DtlsRole.Client, identity).clientHello(point), now).state
-                assertIs<DtlsState.Failed>(state, "1.3 server, point of $size bytes")
+                assertRefused(server, state, "1.3 server, point of $size bytes")
             }
             DtlsEngine(config(dtls13 = true, seed = 2)).using { client ->
                 val peer = ScriptedPeer13(DtlsRole.Server, identity)
                 peer.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
-                assertIs<DtlsState.Failed>(client.onDatagram(peer.serverHello(point), now).state, "1.3 client, point of $size bytes")
+                assertRefused(client, client.onDatagram(peer.serverHello(point), now).state, "1.3 client, point of $size bytes")
             }
             DtlsEngine(config(dtls13 = false, seed = 2)).using { server ->
                 val peer = ScriptedPeer12(DtlsRole.Client, identity)
                 server.start(DtlsRole.Server, now)
                 peer.receiveServerFlight(server.onDatagram(peer.clientHello(), now).records)
                 server.onDatagram(peer.certificate(), now)
-                assertIs<DtlsState.Failed>(server.onDatagram(peer.clientKeyExchange(point), now).state, "1.2 server, point of $size bytes")
+                assertRefused(server, server.onDatagram(peer.clientKeyExchange(point), now).state, "1.2 server, point of $size bytes")
             }
         }
     }
@@ -327,10 +339,12 @@ class DatagramAcceptanceTest {
         var total = 0L
             private set
 
+        override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
+
         override fun allocate(
-            size: Int,
+            size: ByteCount,
             byteOrder: ByteOrder,
-        ): PlatformBuffer = delegate.allocate(size, byteOrder).also { total += size }
+        ): PlatformBuffer = delegate.allocate(size, byteOrder).also { total += size.toIntOrThrow() }
 
         override fun wrap(
             array: ByteArray,
@@ -393,6 +407,19 @@ class DatagramAcceptanceTest {
             }
         }
 
+    /** A whole message under the number of the real one, but of another type: it is not the message, and its number is still to come. */
+    @Test
+    fun a_whole_message_of_another_type_does_not_use_up_the_number() =
+        bothVersions { dtls13 ->
+            for (type in listOf(0, 1, 2, 3, 4, 8, 11, 12, 13, 14, 15, 16, 20, 99)) {
+                fun before(real: ReadBuffer): List<ReadBuffer> {
+                    val f = plaintextMessage(real)?.takeIf { it.msgType.value != type } ?: return listOf(real)
+                    return listOf(record(ContentType.Handshake, fragment(type, f.messageSeq, f.length, 0, f.fragmentBody.toList())), real)
+                }
+                establish(dtls13, toServer = ::before, toClient = ::before).assertWorks("type $type before every message")
+            }
+        }
+
     // ── the first datagram a server sees ───────────────────────────────────────────────────────────
 
     @Test
@@ -416,23 +443,29 @@ class DatagramAcceptanceTest {
         }
 
     /**
-     * The server sends no cookie, so it answers the first complete, well-formed ClientHello. A later one repeats its message
-     * number and is not answered. The ICE driver decides which addresses may send one at all.
+     * The first hello may have been damaged on the way, so a server answers each different one, up to three, and the peer proves which it sent.
+     * The ICE driver decides which addresses may send one at all.
      */
     @Test
-    fun the_first_well_formed_client_hello_is_the_one_a_server_answers() =
+    fun a_server_answers_each_different_client_hello_up_to_a_limit() =
         bothVersions { dtls13 ->
             val other = SelfSignedCertificate.generate(managed, Random(9))
             val first =
                 if (dtls13) ScriptedPeer13(DtlsRole.Client, other).clientHello() else ScriptedPeer12(DtlsRole.Client, other).clientHello()
-            val client = DtlsEngine(config(dtls13, 1))
             DtlsEngine(config(dtls13, 2)).using { server ->
                 server.start(DtlsRole.Server, now)
-                assertTrue(server.onDatagram(first, now).records.isNotEmpty(), "answered")
-                val late = client.start(DtlsRole.Client, now).records.map { server.onDatagram(it, now) }
-                assertTrue(late.all { it.records.isEmpty() && it.state is DtlsState.Handshaking }, "the later one is not")
+                assertTrue(server.onDatagram(first.slice(), now).records.isNotEmpty(), "answered")
+                assertTrue(server.onDatagram(first.slice(), now).records.isEmpty(), "the same again waits for the timer")
+                val answered =
+                    (10..19).count { seed ->
+                        val client = DtlsEngine(config(dtls13, seed))
+                        val steps = client.start(DtlsRole.Client, now).records.map { server.onDatagram(it, now) }
+                        client.close()
+                        assertTrue(steps.all { it.state is DtlsState.Handshaking })
+                        steps.any { it.records.isNotEmpty() }
+                    }
+                assertEquals(2, answered, "with the first one three")
             }
-            client.close()
         }
 
     /** The browser case: a ClientHello with a post-quantum key share does not fit one datagram. */
@@ -475,6 +508,50 @@ class DatagramAcceptanceTest {
         }
     }
 
+    /** [datagram] as its sender would repeat it. */
+    private fun inRecord(
+        datagram: ReadBuffer,
+        number: Int,
+    ) = buffer(datagram.toList().toMutableList().also { it[10] = number.toByte() })
+
+    /** Hellos that all look right and differ in one byte of the random, a thousand of them: a server's answers, a client's memory. */
+    @Test
+    fun a_flood_of_different_hellos_costs_a_fixed_amount() =
+        bothVersions { dtls13 ->
+            fun variants(hello: ReadBuffer) =
+                (0 until 1000).map { i ->
+                    val bytes = hello.toList().toMutableList()
+                    bytes[13 + 12 + 2] = i.toByte() // the random
+                    bytes[13 + 12 + 3] = (i shr 8).toByte()
+                    buffer(bytes)
+                }
+            val client = DtlsEngine(config(dtls13, 1))
+            val hello = client.start(DtlsRole.Client, now).records.single()
+            val memory = AllocationMeter(managed)
+            DtlsEngine(config(dtls13, 2, memory)).using { server ->
+                server.start(DtlsRole.Server, now)
+                val flight = server.onDatagram(hello.slice(), now).records.size
+                val sent = variants(hello).sumOf { server.onDatagram(it, now).records.size }
+                assertTrue(sent <= 5 * flight, "1.3=$dtls13: $sent records in answer, a flight has $flight")
+                server.onDatagram(inRecord(hello, 100), now)
+                val due = checkNotNull(server.nextDeadline(now))
+                val repeated = server.onTimeout(due).records
+                assertEquals(flight, repeated.size, "only one flight is repeated")
+                assertTrue(repeated.any { client.onDatagram(it, due).records.isNotEmpty() }, "1.3=$dtls13: the peer's")
+            }
+            client.close()
+            assertTrue(memory.total < 2_000_000, "1.3=$dtls13: the server allocated ${memory.total} bytes")
+            DtlsEngine(config(dtls13, 2)).using { server ->
+                val mine = AllocationMeter(managed)
+                DtlsEngine(config(dtls13, 1, mine)).using { other ->
+                    server.start(DtlsRole.Server, now)
+                    val serverHello = server.onDatagram(other.start(DtlsRole.Client, now).records.single(), now).records.first()
+                    for (variant in variants(serverHello)) assertIs<DtlsState.Handshaking>(other.onDatagram(variant, now).state)
+                    assertTrue(mine.total < 1_000_000, "1.3=$dtls13: the client allocated ${mine.total} bytes")
+                }
+            }
+        }
+
     private fun fragmented(
         datagram: ReadBuffer,
         size: Int,
@@ -489,6 +566,33 @@ class DatagramAcceptanceTest {
     fun the_default_randomness_is_the_platform_csprng() {
         assertSame(secureRandom, DtlsConfig().random)
     }
+
+    /** A ClientHello is never for a client and a ServerHello never for a server: dropped, and the handshake goes on. */
+    @Test
+    fun a_hello_in_the_wrong_direction_is_dropped() =
+        bothVersions { dtls13 ->
+            val identity = SelfSignedCertificate.generate(managed, Random(9))
+            val clientHello =
+                if (dtls13) {
+                    ScriptedPeer13(
+                        DtlsRole.Client,
+                        identity,
+                    ).clientHello()
+                } else {
+                    ScriptedPeer12(DtlsRole.Client, identity).clientHello()
+                }
+            val serverHello =
+                if (dtls13) {
+                    ScriptedPeer13(
+                        DtlsRole.Server,
+                        identity,
+                    ).serverHello()
+                } else {
+                    ScriptedPeer12(DtlsRole.Server, identity).serverHello()
+                }
+            establish(dtls13, toServer = onceBefore(listOf(serverHello)), toClient = onceBefore(listOf(clientHello)))
+                .assertWorks("a hello in the wrong direction")
+        }
 
     // ── loss, duplication and reordering of every datagram ─────────────────────────────────────────
 

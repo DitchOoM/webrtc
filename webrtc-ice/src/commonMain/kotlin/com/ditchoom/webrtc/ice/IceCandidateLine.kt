@@ -18,6 +18,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * Transport scope: UDP only — a non-UDP / TCP-`tcptype` line parses to `null` rather than a lossy
  * coercion. Both IPv4 and IPv6 connection-addresses (RFC 8839 §5.1, raw/unbracketed) are supported.
  */
+@InternalIceApi
 public object IceCandidateLine {
     private const val PREFIX = "candidate:"
     private const val MIN_TOKENS = 8 // foundation component transport priority addr port "typ" type
@@ -58,7 +59,7 @@ public object IceCandidateLine {
             }
         val foundation =
             when (privacy) {
-                CandidatePrivacy.Disclosed -> candidate.foundation
+                CandidatePrivacy.Disclosed, CandidatePrivacy.RelatedHidden -> candidate.foundation
                 is CandidatePrivacy.Obfuscated -> privacy.foundation
                 is CandidatePrivacy.Redacted -> privacy.foundation
             }
@@ -127,7 +128,7 @@ public object IceCandidateLine {
         if (isMdnsName(t[4])) {
             if (type != CandidateType.Host) return CandidateParse.Reject // only host candidates are obfuscated
             val port = t[5].toIntOrNull() ?: return CandidateParse.Reject
-            if (port !in 0..MAX_PORT) return CandidateParse.Reject
+            if (port !in 0..UShort.MAX_VALUE.toInt()) return CandidateParse.Reject
             return CandidateParse.MdnsHost(
                 hostname = t[4],
                 port = port,
@@ -232,31 +233,12 @@ public object IceCandidateLine {
         ip: String,
         port: String,
     ): TransportAddress? {
-        val p = port.toIntOrNull() ?: return null
-        if (p !in 0..MAX_PORT) return null
-        // A v6 connection-address is the only form carrying ':'; a v4 dotted-quad never does.
-        if (':' in ip) {
-            val v6 = IpAddress.V6.parse(ip) ?: return null
-            return TransportAddress(v6, p.toUShort())
-        }
-        val octets = ip.split('.')
-        if (octets.size != IPV4_OCTETS) return null
-        var bits = 0u
-        for (octet in octets) {
-            val v = octet.toUIntOrNull() ?: return null
-            if (v > MAX_OCTET) return null
-            bits = (bits shl Byte.SIZE_BITS) or v
-        }
-        return TransportAddress(IpAddress.V4(bits), p.toUShort())
+        return transportAddressOrNull(ip, port.toIntOrNull() ?: return null)
     }
 
     // "raddr <addr> rport <port>" — the four tokens that sit between the fixed part and the extension
     // attributes when a reflexive/relayed candidate carries a related address (RFC 8839 §5.1).
     private const val RELATED_TOKENS = 4
-
-    private const val IPV4_OCTETS = 4
-    private const val MAX_OCTET = 255u
-    private const val MAX_PORT = 65535
 }
 
 /**
@@ -274,9 +256,15 @@ public object IceCandidateLine {
  * [Obfuscated] for a host candidate an [MdnsAdvertiser] has named, [Redacted] for the reflexive and relayed
  * candidates of that same session, [Disclosed] for everything a session that does not obfuscate emits.
  */
+@InternalIceApi
 public sealed interface CandidatePrivacy {
     /** Address, related address and foundation exactly as gathered — the behaviour before #88, and the default. */
+    @InternalIceApi
     public data object Disclosed : CandidatePrivacy
+
+    /** The candidate as gathered, but for its related address, which is written as the unspecified address and port 0 (RFC 8839 section 5.1). */
+    @InternalIceApi
+    public data object RelatedHidden : CandidatePrivacy
 
     /**
      * Publish [name] in place of the connection address, [foundation] in place of the gathered one, and
@@ -284,6 +272,7 @@ public sealed interface CandidatePrivacy {
      * it behaves as [Redacted], because a reflexive or relayed address hides nothing and no peer could
      * resolve a `.local` for one.
      */
+    @InternalIceApi
     public data class Obfuscated(
         public val name: MdnsHostName,
         public val foundation: Foundation,
@@ -294,6 +283,7 @@ public sealed interface CandidatePrivacy {
      * gathered one and the `raddr` redacted to the unspecified address of its family — what a reflexive or
      * relayed candidate publishes in a session that obfuscates, and what Chrome emits unconditionally.
      */
+    @InternalIceApi
     public data class Redacted(
         public val foundation: Foundation,
     ) : CandidatePrivacy
@@ -306,12 +296,14 @@ public sealed interface CandidatePrivacy {
  * A caller `when`s over it exhaustively: [Parsed] is added directly, [MdnsHost] is resolved first, and
  * [Reject] is a malformed or unsupported line (a typed reject, never a throw — T0 discipline).
  */
+@InternalIceApi
 public sealed interface CandidateParse {
     /**
      * A fully-parsed candidate carrying a concrete IP address (host with a real IP, or srflx/relay), and
      * the ICE generation the line claimed it belongs to (RFC 8838 §3.1) — [CandidateGeneration.Untagged]
      * for the great majority of lines, which carry no `ufrag` attribute at all.
      */
+    @InternalIceApi
     public data class Parsed(
         public val candidate: IceCandidate,
         public val generation: CandidateGeneration = CandidateGeneration.Untagged,
@@ -323,6 +315,7 @@ public sealed interface CandidateParse {
      * candidate line unobfuscated — only the address is hidden — so the resolved IP is combined with this
      * [port] and these RFC 8445 fields to form the eventual host candidate.
      */
+    @InternalIceApi
     public data class MdnsHost(
         public val hostname: String,
         public val port: Int,
@@ -333,5 +326,25 @@ public sealed interface CandidateParse {
     ) : CandidateParse
 
     /** The line was malformed, or an unsupported/illegal candidate (e.g. non-UDP, or a `.local` non-host). */
+    @InternalIceApi
     public data object Reject : CandidateParse
+}
+
+/** [ip] (an IPv4 or IPv6 address without brackets) and [port] as an address, or null when either cannot be read. */
+@InternalIceApi
+public fun transportAddressOrNull(
+    ip: String,
+    port: Int,
+): TransportAddress? {
+    if (port !in 0..UShort.MAX_VALUE.toInt()) return null
+    if (':' in ip) return IpAddress.V6.parse(ip)?.let { TransportAddress(it, port.toUShort()) }
+    val octets = ip.split('.')
+    if (octets.size != IpAddress.V4.SIZE_BYTES) return null
+    var bits = 0u
+    for (octet in octets) {
+        val v = octet.toUIntOrNull() ?: return null
+        if (v > UByte.MAX_VALUE) return null
+        bits = (bits shl Byte.SIZE_BITS) or v
+    }
+    return TransportAddress(IpAddress.V4(bits), port.toUShort())
 }

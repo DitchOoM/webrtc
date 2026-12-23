@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -23,7 +24,7 @@ class PoolDrainedProbeTest {
     @Test
     fun a_run_that_releases_everything_passes() {
         val factory = LeakTrackingFactory()
-        repeat(4) { factory.allocate(64, ByteOrder.BIG_ENDIAN).freeIfNeeded() }
+        repeat(4) { factory.allocate(64.bytes, ByteOrder.BIG_ENDIAN).freeIfNeeded() }
         factory.assertPoolDrained("a fully-released run")
     }
 
@@ -31,7 +32,7 @@ class PoolDrainedProbeTest {
     @Test
     fun a_plainly_leaked_buffer_is_caught_by_the_leak_probe() {
         val factory = LeakTrackingFactory()
-        val buffer = factory.allocate(64, ByteOrder.BIG_ENDIAN)
+        val buffer = factory.allocate(64.bytes, ByteOrder.BIG_ENDIAN)
         buffer.slice(ByteOrder.BIG_ENDIAN).freeIfNeeded() // slices balance…
         // …but the buffer itself is never freed.
         val e = assertFailsWith<AssertionError> { factory.assertNoLeaks("a run with one leak") }
@@ -50,7 +51,7 @@ class PoolDrainedProbeTest {
     @Test
     fun a_buffer_freed_while_a_slice_still_holds_a_reference_is_caught_only_by_the_slice_probe() {
         val factory = LeakTrackingFactory()
-        val buffer = factory.allocate(64, ByteOrder.BIG_ENDIAN)
+        val buffer = factory.allocate(64.bytes, ByteOrder.BIG_ENDIAN)
         buffer.slice(ByteOrder.BIG_ENDIAN) // +1 ref, dropped on the floor exactly as decode does
         buffer.freeIfNeeded() // the owner does its part; the refcount still never reaches zero
 
@@ -77,7 +78,7 @@ class PoolDrainedProbeTest {
     @Test
     fun releasing_every_slice_returns_the_chunk_even_with_many_outstanding_views() {
         val factory = LeakTrackingFactory()
-        val buffer = factory.allocate(256, ByteOrder.BIG_ENDIAN)
+        val buffer = factory.allocate(256.bytes, ByteOrder.BIG_ENDIAN)
         // Ten sub-views, exactly as decoding ten attributes off one datagram would take.
         val slices = List(10) { buffer.slice(ByteOrder.BIG_ENDIAN) }
         slices.forEach { it.freeIfNeeded() }

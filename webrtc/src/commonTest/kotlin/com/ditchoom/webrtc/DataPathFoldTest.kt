@@ -9,6 +9,7 @@ import com.ditchoom.webrtc.ice.IceTransport
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
+import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.test.Test
@@ -82,8 +83,7 @@ class DataPathFoldTest {
     fun the_first_path_is_adopted_without_a_migration() {
         val fold = DataPathFold()
         val observed = fold.observe(riding(host(alice), host(bob)))
-        val adopted = assertIs<PathObservation.Adopted>(observed)
-        assertEquals(PathIdentity(0u), adopted.profile.identity)
+        assertEquals(PathObservation.Adopted, observed)
     }
 
     @Test
@@ -126,14 +126,12 @@ class DataPathFoldTest {
     }
 
     @Test
-    fun a_new_socket_is_a_migration_and_mints_a_new_identity() {
+    fun a_new_socket_is_a_migration_and_names_both_ends() {
         val fold = DataPathFold()
-        val first = assertIs<PathObservation.Adopted>(fold.observe(riding(host(alice), host(bob))))
+        assertEquals(PathObservation.Adopted, fold.observe(riding(host(alice), host(bob))))
         val moved = TransportAddress(IpAddress.V4(0x0A000009u), 4100u)
         val second = assertIs<PathObservation.Migrated>(fold.observe(riding(host(moved), host(bob))))
 
-        assertEquals(first.profile.identity, PathIdentity(0u))
-        assertEquals(PathIdentity(1u), second.profile.identity, "a migration must carry an identity the association has not seen")
         assertEquals(alice, second.from.fromBase)
         assertEquals(moved, second.to.fromBase)
     }
@@ -149,18 +147,20 @@ class DataPathFoldTest {
 
     @Test
     fun a_direct_ipv4_path_pays_ip_udp_and_a_dtls_record() {
-        val adopted = assertIs<PathObservation.Adopted>(DataPathFold().observe(riding(host(alice), host(bob))))
-        assertEquals(PathAddressFamily.Ipv4, adopted.profile.family)
-        assertEquals(PathOverheadBytes(20 + 8 + 37), adopted.profile.overhead)
+        val shape = pathShapeOf(riding(host(alice), host(bob)).pair)
+        assertEquals(PathAddressFamily.Ipv4, shape.family)
+        assertEquals(PathOverheadBytes(20 + 8 + 37), shape.overhead)
     }
 
     @Test
     fun a_direct_ipv6_path_pays_the_larger_header_and_takes_the_1280_ceiling() {
-        val adopted = assertIs<PathObservation.Adopted>(DataPathFold().observe(riding(host(aliceV6), host(bobV6))))
-        assertEquals(PathAddressFamily.Ipv6, adopted.profile.family)
-        assertEquals(PathOverheadBytes(40 + 8 + 37), adopted.profile.overhead)
+        val shape = pathShapeOf(riding(host(aliceV6), host(bobV6)).pair)
+        assertEquals(PathAddressFamily.Ipv6, shape.family)
+        assertEquals(PathOverheadBytes(40 + 8 + 37), shape.overhead)
         assertTrue(
-            adopted.profile.unprobedFragmentCeiling.value + 28 + adopted.profile.overhead.value <= 1280,
+            SctpPathProfile.Assessed(PathIdentity(0u), shape.family, shape.overhead).unprobedFragmentCeiling.value + 28 +
+                shape.overhead.value <=
+                1280,
             "a full fragment plus every header must fit RFC 8200 §5's guaranteed minimum",
         )
     }
@@ -174,10 +174,10 @@ class DataPathFoldTest {
     @Test
     fun a_relayed_path_is_sized_from_the_local_bind_address_not_the_relay() {
         val overV6Socket = riding(relayed(relayed = relay, localBind = aliceV6), host(bob))
-        val adopted = assertIs<PathObservation.Adopted>(DataPathFold().observe(overV6Socket))
+        val shape = pathShapeOf(overV6Socket.pair)
         assertEquals(
             PathOverheadBytes(40 + 8 + 37 + 36),
-            adopted.profile.overhead,
+            shape.overhead,
             "IPv6 header + UDP + DTLS 1.2 record + a TURN Send indication carrying an IPv4 peer address",
         )
     }
@@ -186,10 +186,10 @@ class DataPathFoldTest {
     @Test
     fun the_worst_case_relayed_ipv6_path_stays_inside_the_overhead_bound() {
         val worst = riding(relayed(relayed = relay, localBind = aliceV6), host(bobV6))
-        val adopted = assertIs<PathObservation.Adopted>(DataPathFold().observe(worst))
-        assertEquals(PathOverheadBytes(40 + 8 + 37 + 48), adopted.profile.overhead)
-        assertEquals(133, adopted.profile.overhead.value)
-        assertEquals(PathAddressFamily.Ipv6, adopted.profile.family)
+        val shape = pathShapeOf(worst.pair)
+        assertEquals(PathOverheadBytes(40 + 8 + 37 + 48), shape.overhead)
+        assertEquals(133, shape.overhead.value)
+        assertEquals(PathAddressFamily.Ipv6, shape.family)
     }
 
     /**
@@ -200,9 +200,9 @@ class DataPathFoldTest {
     @Test
     fun a_relayed_path_whose_legs_differ_takes_the_more_constrained_family() {
         val v4SocketV6Peer = riding(relayed(relayed = relay, localBind = alice), host(bobV6))
-        val adopted = assertIs<PathObservation.Adopted>(DataPathFold().observe(v4SocketV6Peer))
-        assertEquals(PathAddressFamily.Ipv6, adopted.profile.family, "the IPv6 leg is the one that will not fragment")
-        assertEquals(PathOverheadBytes(20 + 8 + 37 + 48), adopted.profile.overhead, "…while our own leg still writes an IPv4 header")
+        val shape = pathShapeOf(v4SocketV6Peer.pair)
+        assertEquals(PathAddressFamily.Ipv6, shape.family, "the IPv6 leg is the one that will not fragment")
+        assertEquals(PathOverheadBytes(20 + 8 + 37 + 48), shape.overhead, "…while our own leg still writes an IPv4 header")
     }
 
     private companion object {

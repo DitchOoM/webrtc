@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
@@ -13,25 +14,37 @@ import kotlin.time.ExperimentalTime
  * the illegal "both set" (RFC 8831 forbids setting both) — makes that combination unrepresentable
  * (DESIGN_PRINCIPLES §4).
  */
-public sealed interface SctpReliability {
+public sealed interface Reliability {
     /** Every fragment is retransmitted until acknowledged (a `DATA_CHANNEL_RELIABLE` channel). */
-    public data object Reliable : SctpReliability
+    public data object Reliable : Reliability
 
     /**
      * The message is abandoned once any of its fragments has been retransmitted [maxRetransmits] times
      * without being acknowledged (RFC 3758; `DATA_CHANNEL_PARTIAL_RELIABLE_REXMIT`).
      */
-    public data class MaxRetransmits(
+    public class MaxRetransmits(
         public val maxRetransmits: Int,
-    ) : SctpReliability
+    ) : Reliability {
+        override fun equals(other: Any?): Boolean = other is MaxRetransmits && other.maxRetransmits == maxRetransmits
+
+        override fun hashCode(): Int = maxRetransmits.hashCode()
+
+        override fun toString(): String = "MaxRetransmits(maxRetransmits=$maxRetransmits)"
+    }
 
     /**
      * The message is abandoned once [maxLifetime] has elapsed since it was first handed to the
      * association, regardless of retransmission count (RFC 3758; `DATA_CHANNEL_PARTIAL_RELIABLE_TIMED`).
      */
-    public data class MaxLifetime(
+    public class MaxLifetime(
         public val maxLifetime: Duration,
-    ) : SctpReliability
+    ) : Reliability {
+        override fun equals(other: Any?): Boolean = other is MaxLifetime && other.maxLifetime == maxLifetime
+
+        override fun hashCode(): Int = maxLifetime.hashCode()
+
+        override fun toString(): String = "MaxLifetime(maxLifetime=$maxLifetime)"
+    }
 }
 
 /**
@@ -46,6 +59,7 @@ public sealed interface SctpReliability {
  * An enum rather than a sealed hierarchy: neither case carries data, the set is closed by what can put a
  * chunk on a data channel at all, and the discriminant IS the whole fact (DESIGN_PRINCIPLES §3).
  */
+@InternalSctpApi
 public enum class SendOrigin {
     /** A message the application handed to `send()`. Counted by `bufferedAmount`. */
     Application,
@@ -60,11 +74,12 @@ public enum class SendOrigin {
  * whose message it is ([origin]). The message bytes ride the [SctpEvent.SendMessage] event; this is the
  * metadata.
  */
+@InternalSctpApi
 public data class SctpSendOptions(
     public val streamId: com.ditchoom.webrtc.sctp.StreamId,
     public val payloadProtocolId: com.ditchoom.webrtc.sctp.PayloadProtocolId,
     public val delivery: com.ditchoom.webrtc.sctp.DeliveryOrder = com.ditchoom.webrtc.sctp.DeliveryOrder.Ordered,
-    public val reliability: SctpReliability = SctpReliability.Reliable,
+    public val reliability: Reliability = Reliability.Reliable,
     /**
      * Defaults to [SendOrigin.Application], so a caller driving this module directly gets its sends counted
      * — which is what a caller who has not heard of this parameter means. Only the DCEP path opts out, and

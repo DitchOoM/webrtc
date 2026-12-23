@@ -28,9 +28,8 @@ here the protocol cores are **ours**, which is what buys §5.1.
 ### 1.1 The browser exception
 
 A browser page has no raw UDP. That is physics, not an API gap, so it is the one place we wrap rather
-than reimplement: `peerConnectionSupport()` returns a `BrowserDelegated` value whose `create()` is
-backed by the platform's own `RTCPeerConnection`. The result implements the same `RtcPeerConnection`
-interface as the native stack, so everything above the branch is shared code.
+than reimplement: there `webRtc()` makes connections that are the page's own `RTCPeerConnection`s. They
+implement the same `PeerConnection` interface as the native stack, so there is no branch in an application.
 
 The same constraint shapes the dependency graph: the sans-io cores are `commonMain` with no socket
 dependency at all, so `webrtc-stun`, `webrtc-sdp`, and the ICE/SCTP/DTLS cores compile and run
@@ -39,8 +38,7 @@ everywhere — browsers included — and only the platform-edge actuals (§4) ar
 ## 2. Scope
 
 Data channels: ICE + DTLS + SCTP + DCEP + JSEP/SDP. That is the part of WebRTC with no codec or
-hardware dependency, and it slots into the existing `StreamMux`/`MultiplexingTransport` world, so
-MQTT/RPC/codec consumers ride a peer-to-peer data channel with no new API.
+hardware dependency.
 
 Media (RTP/RTCP/SRTP) is a later phase: packetization and crypto would be pure common Kotlin over
 `buffer-crypto`, while codec encode/decode stays platform-native and outside this library permanently.
@@ -70,21 +68,19 @@ change-trigger halves of `systemNetworkMonitor()`.
 
 ### 3.1 The consumer API surface
 
-- `RtcPeerConnection` is a **Layer-2 session**: `establish` is signaling-shaped, not host:port-shaped,
+- `PeerConnection` is a **Layer-2 session**: `establish` is signaling-shaped, not host:port-shaped,
   so WebRTC is only ever a session type and never pretends to be a `Transport.connect(host, port)` —
   that would lie about addressing.
-- A data channel **is** a buffer-flow `Connection<DataChannelPayload>`. Anything written against
-  `StreamMux`-style mux code runs over WebRTC unchanged, once it names the message kind: a payload is
-  `Text` or `Binary`, which is the distinction RFC 8831 §6.6 draws on the wire (PPID 51 vs 53) and the
-  one a browser peer sees as `String` vs `ArrayBuffer` on `event.data`. `Binary` carries the buffer
-  itself and is never copied; `Text` carries characters, so a message claiming to be a string cannot
-  hold bytes that are not valid UTF-8.
-- Capability by type, no stubs: `peerConnectionSupport()` is sealed, so the browser/native branch is
-  exhaustive at compile time and there is no runtime "unsupported operation" for a statically
-  impossible call.
-- **One thrown vocabulary.** Everything maps into socket's `SocketException` hierarchy with exhaustive
-  sealed causes — `IceFailureReason.NoCandidatePairs`, `.ConsentExpired`, and so on. Strings are
-  diagnostics, never discriminants.
+- A data channel is one type on every platform, `DataChannel`, before the connection is up, while it is and after. A message
+  is `Text` or `Binary`, the distinction RFC 8831 §6.6 draws on the wire (PPID 51 vs 53) and the one a browser peer sees as
+  `String` vs `ArrayBuffer` on `event.data`. A received one is lent for the length of a block; `copy()` keeps it.
+- Capability by type, no stubs: `webRtc()` answers `Available` or `Unavailable(why)`, so a platform without WebRTC is known
+  before anything is built on it, and there is no runtime "unsupported operation".
+- What an application uses has no marker. What the modules share is marked (`InternalIceApi` and its like), takes an opt-in and
+  is in no ABI dump; `webrtc-samples` opts in to nothing, so it fails to compile when something an application needs is marked.
+- **One thrown vocabulary.** `WebRtcException`, whose sealed `kind` says whose matter it is: used wrongly, the network, the
+  peer, closed here, or a fault of this library. The typed reasons (`IceFailureReason.NoCandidatePairs` and so on) are in it.
+  Strings are diagnostics, never discriminants.
 - Non-fatal observations that are not lifecycle states get their own stream, `diagnostics`, rather than
   being folded into `PeerConnectionState` — a session that dropped a peer's malformed candidate is
   still genuinely `Connected`, and making "connected" mean two things would cost more than it saves.
@@ -99,8 +95,8 @@ load-bearing, because it is also what decides where the stack runs.
 | Zero-copy buffers, slices, pools, native handles | `buffer` | The slice-lifetime contract is what makes view-based parsing safe over pooled datagrams (§6) |
 | Wire codecs | `buffer-codec` | KSP-generated from `@ProtocolMessage` schemas for STUN and SCTP chunks; SDP is text, so it gets a hand parser held to the same rigor |
 | Crypto primitives | `buffer-crypto` | AEAD, HKDF (`extractInto`/`expandInto` separately — the TLS 1.3 key-schedule shape), X25519/P-256, ECDSA, streaming SHA-2, constant-time compare, `secureFixedPool` |
-| The datagram seam | `buffer-flow` `AddressedDatagramChannel` | The interface both the vnet and real UDP implement. The cores target **this**, never a socket |
-| Real UDP + multicast | `socket-udp` | Only at the platform edge — `udpDatagramBinder()`, `MulticastMdnsEndpoint`. Ships jvm/android/linux and **all eleven** Apple targets since 4.1.6 (tvOS/watchOS included); **not** wasm, which is the browser delegation of §1.1 |
+| The datagram seam | socket's `io`: `DatagramLink`, `DatagramMachine`, `DatagramHost` | Every layer is a machine over links; the virtual network and real UDP implement the same link |
+| Real UDP | socket's `udp` | Only at the platform edge, behind `UdpIceNetwork`. JVM, Android, Linux and Apple; **not** wasm, which is the browser delegation of §1.1 |
 | Network reactivity | `com.ditchoom:network-monitor` | *When* did the network change. We do not hand-roll it. One artifact on every leaf — jvm, android **and** the K/N ones: socket#275 gave `:network-monitor` its own netlink and Apple cinterops, so `com.ditchoom:socket` core is no longer a dependency of this repo at all |
 | Interface enumeration | ours (`java.net.NetworkInterface` / `getifaddrs(3)`) | *Which local addresses exist* — socket's monitor reports link identity and carries no addresses, while ICE compares the selected pair's local IP. The two answer different questions and both are needed |
 
@@ -219,10 +215,9 @@ than incidental — worth stating plainly, because "it compiles" is not the same
 - **jvm, android, linux ×2, macOS ×2, iOS ×3, tvOS ×3, watchOS ×2** — real UDP and a real handshake.
   The full thing.
 - **Browsers (js, wasmJs)** — the delegation path of §1.1. Nothing of ours runs on the wire there.
-- **Node (js)** — no `RTCPeerConnection` to delegate to, and the native path cannot handshake: DTLS
-  needs a *blocking* raw-ECDH premaster, and `buffer-crypto`'s js key agreement is WebCrypto, which is
-  async only. It fails with a typed `DtlsFailureReason.BackendUnavailable` rather than hanging. Node's
-  own `crypto.createECDH()` **is** synchronous, so this is closable upstream, not a wall.
+- **Node (js, wasmJs)** — the DTLS and SCTP engines run there, handshake included, since buffer 7.0.0-alpha12 has blocking ECDSA, AES-GCM
+  and key agreement on Node; their whole test suites pass. `webRtc()` still answers `Unavailable`: nothing binds a session to Node's
+  sockets yet.
 - **watchOS, on a real watch** — not a target at all, and the one place the "publishes but cannot
   establish" shape survives in weaker form. The five tvOS/watchOS targets used to sit here, blocked on
   `socket-udp` publishing no artifact for them; **socket 4.1.6 published all six**, so they establish
@@ -230,9 +225,9 @@ than incidental — worth stating plainly, because "it compiles" is not the same
   32-bit `arm64_32` *device*. `buffer-crypto` publishes no klib for it and our matrix omits it to match,
   so both watchOS artifacts we ship are simulator ones. Simulator coverage is real coverage (the tvOS
   simulator lane runs the whole suite on the same `appleMain` sources), but a watch app cannot link this
-  library until that klib exists upstream. Also unproven on tvOS/watchOS specifically: mDNS, because no
-  test anywhere binds real multicast — every mDNS fixture substitutes an in-memory binder, so the
-  multicast entitlement those platforms require has never been exercised.
+  library until that klib exists upstream. Also unproven on tvOS/watchOS specifically: mDNS. The group tests
+  (`MdnsOverRealUdpTest`) run over loopback on hosts and simulators, where the multicast entitlement those
+  platforms require of a device is not asked for.
 - **Windows** — through the JVM. There is no Kotlin/Native Windows target in the matrix.
 
 ## 10. Non-goals
@@ -278,22 +273,31 @@ else is already detecting errors.
 
 ### 11.4 mDNS candidate privacy goes both ways
 
-A browser hides its LAN address behind a `<uuid>.local` precisely so the signaling server learns nothing
-about the private network. We resolve a peer's names **and** publish our own, because publishing ours in
-the clear would make a page using this library strictly less private than the same page using
-`RTCPeerConnection`.
+A browser hides its LAN address behind a `<uuid>.local`, because any page can open a connection and nobody asked its user. An application that
+brings this library is installed and trusted by its user, so it tells its addresses, and a phone needs no permission to connect. We can do both
+directions: look a peer's names up, and publish our own.
 
-The default therefore depends on **who can see a socket**, and the two answers differ on purpose:
+What a session does is a choice with three names, `HostNames` in `ownStack { }`:
 
-- **`nativePeerConnection(…)` advertises by default** (`mdns = true`, issues #100 / #135). It is in
-  `socketMain`, so it can construct the `MulticastMdnsEndpoint` that makes the promise good, and a
-  browser does this unconditionally — a page using this library should not be strictly less private
-  than the same page using `RTCPeerConnection`.
-- **A hand-built `PeerConnectionConfig` is opt-in** (`MdnsAdvertisePolicy`, wired through
-  `withMulticastMdns(…)`), and that is structural rather than conservative: `PeerConnectionConfig` is
-  `commonMain` and cannot construct a multicast responder, so a default of "advertise" *there* would
-  mean "advertise with nobody answering" — which costs the peer the candidate outright and is worse
-  than publishing the address.
+- **`ResolvedOnly`, the default**: the peer is told this host's addresses; its own names are looked up, beside everything else. A name that is not
+  found costs a diagnostic (`NameUnresolved`): the peer's checks come to the addresses it was told, and their source becomes a candidate. The
+  endpoint for names is made when the first one arrives, so a session without one opens no multicast socket and joins no group.
+- **`Published`**: names in place of the addresses, as in a browser, and the peer's names are looked up. An address
+  without a name is left out and reported, never told instead; a session that failed with none told says that (`HostAddressesWithheld`).
+- **`Off`**: the peer is told this host's addresses, and nothing of mDNS is sent.
+
+A hand-built `PeerConnectionConfig` sets the two halves itself (`mdnsResolver`, `mdnsAdvertising`), or both from one endpoint with
+`withMulticastMdns(…)`. Over real sockets an endpoint has one end per family on port 5353, shared with the system's own responder, and
+is a member of the group on every interface with an address of that family. A question leaves once by each of them; an answer leaves by
+the interface its question came in on. An application on Android holds a `WifiManager.MulticastLock`, and one on iOS, tvOS or watchOS
+has the multicast networking entitlement: the system says nothing when they are missing, and the group is silent.
+
+So a session that publishes names asks for each of them, beside everything else, and reports `HostNameDoubtful` when that fails (`MdnsEndpoint.check`,
+two seconds on the session's clock). The candidate is out by then and stays as it is: telling the address instead is the application's
+decision. The check proves the way out of this host and back into it. It cannot prove that the network carries multicast between hosts
+(an access point may keep it from its stations), and on Android the system hands a host its own multicast before the Wi-Fi driver drops
+everybody else's, so there the check also wants to hear any other host. When it hears none, either the lock is missing or nobody else here speaks mDNS
+(`NoMulticastLockOrNoNeighbour`).
 
 Everything but the socket is `commonMain`: the codec, the RFC 6762 §6 policy and the dispatch loop run
 over the vnet, with only the 5353 bind-and-join at the edge.
@@ -315,9 +319,8 @@ pure-Kotlin against it in both directions is the best available validation of a 
 
 ### 11.6 One UDP socket, shared with QUIC-P2P
 
-**The cores never open a socket.** They take an injected `DatagramBinder`, and the library does not
-depend on `socket` in `commonMain` or in the root consumer module. `socket-udp` is one production
-*default* a driver may inject — `udpDatagramBinder()` — not a coupling.
+**The cores never open a socket.** They run over an injected `IceNetwork`, and the library does not depend on socket's `udp` in
+`commonMain` or in the root consumer module. `UdpIceNetwork`, in `webrtc-ice`, is one implementation and not a coupling.
 
 That injection is what preserves a single demultiplexed UDP socket. On one port, inbound datagrams split
 by first byte (RFC 7983 already specifies this for STUN/DTLS/RTP; the table extends to QUIC's long and
@@ -332,14 +335,6 @@ Running that *and* WebRTC data channels over one socket and one candidate set ne
 connectivity substrate — gather once, punch once, demux the established path. A socket-owning factory
 cannot participate.
 
-**So there is no batteries-included factory that opens its own socket, and there must not be.** A
-convenience helper has to accept an externally owned channel so it can be handed the very socket QUIC is
-using. `udpDatagramBinder()` is deliberately the smaller thing: it binds when asked, owns no lifecycle
-and holds no state.
-
-That helper now exists, and it obeys the rule structurally rather than by promise: `nativePeerConnection`
-(and the `systemIceGathering()` policy beneath it, issue #136 / #135) takes the `DatagramBinder` as a
-**required parameter with no default**, so there is no code path in either that can bind something the
-caller did not hand over. Pass `udpDatagramBinder()` for a session that owns its sockets, or a demuxed
-view of an existing one to share it with QUIC-P2P. This is why the factory was deferred twice before it
-was written: the constraint had to be expressible in the signature, not in a comment above it.
+Sockets are therefore a parameter everywhere: a session opens its ends through an `IceNetwork` and names no socket type. `UdpIceNetwork`
+is the operating system's, one for all sessions of a `WebRtc`; the tests use a virtual one; one that hands out ends of a socket
+shared with QUIC-P2P is a third implementation of the same interface.

@@ -5,11 +5,6 @@ import kotlin.test.assertEquals
 
 class StunTest {
     @Test
-    fun moduleMarkerIsWired() {
-        assertEquals("webrtc-stun", Stun.MODULE)
-    }
-
-    @Test
     fun stunClassOrdinalsAreTheWireClassValues() {
         // StunMessageType relies on these ordinals being the on-wire 2-bit class values.
         assertEquals(0, StunClass.Request.ordinal)

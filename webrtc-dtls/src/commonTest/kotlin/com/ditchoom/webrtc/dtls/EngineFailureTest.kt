@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
@@ -25,8 +26,10 @@ class EngineFailureTest {
     ) : BufferFactory {
         var remaining = Int.MAX_VALUE
 
+        override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
+
         override fun allocate(
-            size: Int,
+            size: ByteCount,
             byteOrder: ByteOrder,
         ): PlatformBuffer {
             check(remaining-- > 0) { "allocator exhausted" }

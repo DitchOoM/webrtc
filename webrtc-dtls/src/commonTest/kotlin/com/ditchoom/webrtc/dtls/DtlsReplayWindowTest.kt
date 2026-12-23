@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.dtls
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.random.Random
 import kotlin.test.Test
@@ -24,7 +25,7 @@ class DtlsReplayWindowTest {
     private fun bytesOf(buffer: ReadBuffer): ByteArray = ByteArray(buffer.remaining()) { buffer.readByte() }
 
     private fun copy(bytes: ByteArray): ReadBuffer {
-        val b = BufferFactory.managed().allocate(bytes.size, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate(bytes.size.bytes, ByteOrder.BIG_ENDIAN)
         bytes.forEach { b.writeByte(it) }
         b.resetForRead()
         return b

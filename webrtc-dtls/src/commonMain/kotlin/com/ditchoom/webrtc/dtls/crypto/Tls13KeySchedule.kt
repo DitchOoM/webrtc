@@ -4,13 +4,14 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.Hkdf
 import com.ditchoom.buffer.crypto.HmacSha256Mac
 import com.ditchoom.buffer.crypto.Info
 import com.ditchoom.buffer.crypto.Salt
 import com.ditchoom.buffer.crypto.Sha256Digest
-import com.ditchoom.buffer.crypto.secure
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.secure
 
 /**
  * The DTLS 1.3 key schedule for `TLS_AES_128_GCM_SHA256` (RFC 9147 §5 over RFC 8446 §7.1). The suite's
@@ -59,7 +60,7 @@ internal class Tls13KeySchedule(
     private val lazyEmptyTranscriptHash =
         lazy {
             val digest = Sha256Digest()
-            val out = factory.allocate(HASH_LEN, ByteOrder.BIG_ENDIAN)
+            val out = factory.allocate(HASH_LEN.bytes, ByteOrder.BIG_ENDIAN)
             digest.digestInto(out)
             digest.close()
             out.resetForRead()
@@ -71,7 +72,7 @@ internal class Tls13KeySchedule(
 
     private val lazyZeros =
         lazy {
-            val b = factory.allocate(HASH_LEN, ByteOrder.BIG_ENDIAN)
+            val b = factory.allocate(HASH_LEN.bytes, ByteOrder.BIG_ENDIAN)
             repeat(HASH_LEN) { b.writeByte(0) }
             b.resetForRead()
             b as ReadBuffer
@@ -90,7 +91,7 @@ internal class Tls13KeySchedule(
         length: Int,
     ): ReadBuffer {
         val fullLabelLen = LABEL_PREFIX.length + label.length
-        val info = factory.allocate(2 + 1 + fullLabelLen + 1 + context.remaining(), ByteOrder.BIG_ENDIAN)
+        val info = factory.allocate((2 + 1 + fullLabelLen + 1 + context.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         info.writeByte(((length ushr 8) and 0xFF).toByte())
         info.writeByte((length and 0xFF).toByte())
         info.writeByte((fullLabelLen and 0xFF).toByte())
@@ -100,7 +101,7 @@ internal class Tls13KeySchedule(
         writeView(info, context)
         info.resetForRead()
 
-        val out = factory.allocate(length, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(length.bytes, ByteOrder.BIG_ENDIAN)
         val prkPos = secret.position()
         Hkdf.expandInto(secret, Info.Of(info), length, out)
         secret.position(prkPos)
@@ -163,7 +164,7 @@ internal class Tls13KeySchedule(
         val tp = transcriptHash.position()
         mac.update(transcriptHash)
         transcriptHash.position(tp)
-        val out = factory.allocate(HASH_LEN, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HASH_LEN.bytes, ByteOrder.BIG_ENDIAN)
         mac.doFinalInto(out)
         mac.close()
         // The finished key is derived per Finished message and consumed by the MAC above — never retained,
@@ -216,7 +217,7 @@ internal class Tls13KeySchedule(
         val p = data.position()
         digest.update(data)
         data.position(p)
-        val out = factory.allocate(HASH_LEN, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HASH_LEN.bytes, ByteOrder.BIG_ENDIAN)
         digest.digestInto(out)
         digest.close()
         out.resetForRead()
@@ -231,7 +232,7 @@ internal class Tls13KeySchedule(
         salt: ReadBuffer?,
         ikm: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(HASH_LEN, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(HASH_LEN.bytes, ByteOrder.BIG_ENDIAN)
         val ip = ikm.position()
         if (salt == null) {
             Hkdf.extractInto(Salt.None, ikm, out)

@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.sdp
 
+import kotlin.time.Duration
+
 /**
  * Assembles a [SessionDescription] programmatically (the write side of the codec). It is a thin,
  * order-preserving line builder — every convenience method appends a verbatim [SdpLine], so what you
@@ -11,6 +13,7 @@ package com.ditchoom.webrtc.sdp
  * DTLS parameters it stamps (ufrag, pwd, fingerprint, setup) are supplied by those layers — SDP only
  * lays them out.
  */
+@InternalSdpApi
 public class SessionDescriptionBuilder {
     private val sessionLines = mutableListOf<SdpLine>()
     private val mediaSections = mutableListOf<MediaDescription>()
@@ -45,6 +48,9 @@ public class SessionDescriptionBuilder {
         value: String? = null,
     ): SessionDescriptionBuilder = line('a', if (value == null) name else "$name:$value")
 
+    /** `a=ice-pacing:<ms>` (RFC 8839 section 5.5). */
+    public fun icePacing(interval: Duration): SessionDescriptionBuilder = attribute(ICE_PACING, interval.inWholeMilliseconds.toString())
+
     /** `a=group:BUNDLE <mid>…` (RFC 9143 §7). */
     public fun bundle(mids: List<Mid>): SessionDescriptionBuilder =
         attribute("group", "${Sdp.GROUP_BUNDLE} ${mids.joinToString(" ") { it.value }}")
@@ -62,6 +68,7 @@ public class SessionDescriptionBuilder {
 }
 
 /** Builds one media section for [SessionDescriptionBuilder.media]. Lines are emitted in the order added. */
+@InternalSdpApi
 public class MediaSectionBuilder internal constructor(
     private val mediaValue: String,
 ) {

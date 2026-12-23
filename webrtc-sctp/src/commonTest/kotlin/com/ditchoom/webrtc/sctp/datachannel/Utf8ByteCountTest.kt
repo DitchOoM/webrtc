@@ -7,8 +7,10 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -24,7 +26,7 @@ import kotlin.test.assertEquals
  *   local to point at.
  * - **over-count** → a message the peer would have taken is refused. Visible, and harmless.
  *
- * Since buffer 6.30.0 the count is load-bearing a second way: `SctpDataChannelStack.encodeUtf8` sizes its
+ * Since buffer 6.30.0 the count is load-bearing a second way: `DataChannelMachine.encodeUtf8` sizes its
  * scratch allocation from this exact number, so an **over**-count is no longer merely a spurious refusal
  * — it would leave uninitialised bytes inside the allocation, and an under-count would overflow it.
  *
@@ -35,7 +37,7 @@ import kotlin.test.assertEquals
  * agreed with it.
  *
  * **The unpaired-surrogate fixture asserts equality now, and it used to assert only `>=`.** That was not
- * timidity: the send path wrote through `writeString`, which *threw* `MalformedInputException` on the JVM
+ * timidity: the send path wrote through `writeText`, which *threw* `MalformedInputException` on the JVM
  * where a `TextEncoder`-backed target substituted U+FFFD, so no equality held across targets and "never
  * under-count" was the strongest true statement. The path now writes through [Utf8.Lenient], which
  * substitutes on every target, so the three-byte arm is exactly right rather than merely safe — and the
@@ -62,7 +64,7 @@ class Utf8ByteCountTest {
     // The encoder's own answer. Sized generously: what is under test is what the send path WRITES, and
     // constraining the buffer to the count being verified would make the assertion circular.
     private fun encodedLength(text: String): Long {
-        val scratch = BufferFactory.managed().allocate(text.length * BYTES_PER_CHAR_MAX + 1, ByteOrder.BIG_ENDIAN)
+        val scratch = BufferFactory.managed().allocate((text.length * BYTES_PER_CHAR_MAX + 1).bytes, ByteOrder.BIG_ENDIAN)
         return try {
             scratch.writeText(text, Utf8.Lenient)
             scratch.position().toLong()
@@ -136,7 +138,7 @@ class Utf8ByteCountTest {
 
     @Test
     fun a_binary_payload_reports_its_remaining_bytes() {
-        val buf = BufferFactory.managed().allocate(4, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(4.bytes, ByteOrder.BIG_ENDIAN)
         repeat(4) { buf.writeByte(it.toByte()) }
         buf.resetForRead()
         buf.setLimit(4)

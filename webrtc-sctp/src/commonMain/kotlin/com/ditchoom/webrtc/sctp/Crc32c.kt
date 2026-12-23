@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.sctp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 
 /**
@@ -24,6 +25,7 @@ import com.ditchoom.buffer.managed
  * Appendix B): [SctpPacket] owns that field placement and the "checksum region is zeroed while
  * computing" rule; this file owns only the arithmetic.
  */
+@InternalSctpApi
 public object Crc32c {
     /** Castagnoli polynomial in reversed (LSB-first) bit order — the reflected form the table walk uses. */
     private const val REVERSED_POLYNOMIAL: Int = 0x82F63B78.toInt()
@@ -42,7 +44,7 @@ public object Crc32c {
      * `IntArray` (directive #1). Mirrors buffer's `CRC32_TABLE`, only the polynomial differs.
      */
     private val table: ReadBuffer =
-        BufferFactory.managed().allocate(TABLE_ENTRIES * ENTRY_BYTES, ByteOrder.BIG_ENDIAN).apply {
+        BufferFactory.managed().allocate((TABLE_ENTRIES * ENTRY_BYTES).bytes, ByteOrder.BIG_ENDIAN).apply {
             for (n in 0 until TABLE_ENTRIES) {
                 var c = n
                 repeat(TABLE_BITS) {

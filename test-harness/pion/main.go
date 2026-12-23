@@ -45,6 +45,9 @@ import (
 )
 
 func main() {
+	if strings.ToLower(env("WEBRTC_ROLE", "answerer")) == "offerer" {
+		os.Exit(offer())
+	}
 	os.Exit(run())
 }
 

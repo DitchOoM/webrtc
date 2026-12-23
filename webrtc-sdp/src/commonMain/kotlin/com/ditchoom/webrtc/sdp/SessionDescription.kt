@@ -7,7 +7,9 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.utf8Size
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.readText
+import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.sdp.SdpParseResult.Reject
 import com.ditchoom.webrtc.sdp.SdpParseResult.Success
 
@@ -22,6 +24,7 @@ import com.ditchoom.webrtc.sdp.SdpParseResult.Success
  * from there parsing is index-based over that single [CharSequence] and produces line-value substrings
  * only, never a re-encode or per-token buffer.
  */
+@InternalSdpApi
 public class SessionDescription internal constructor(
     override val lines: List<SdpLine>,
     public val mediaDescriptions: List<MediaDescription>,
@@ -108,12 +111,13 @@ public class SessionDescription internal constructor(
      */
     public fun encode(factory: BufferFactory = BufferFactory.Default): PlatformBuffer {
         val text = toText()
-        val dest = factory.allocate(text.utf8Size(), ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate(Utf8.Lenient.size(text).bytes, ByteOrder.BIG_ENDIAN)
         dest.writeText(text, Utf8.Lenient)
         dest.resetForRead()
         return dest
     }
 
+    @InternalSdpApi
     public companion object {
         /**
          * Parses one SDP document from [source] (from its current position to its limit). Never throws

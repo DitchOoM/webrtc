@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlin.jvm.JvmInline
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -106,7 +107,7 @@ public sealed interface PathMtuPolicy {
      * is both what the association is already emitting and already family-aware — a configured one could
      * be set below the family minimum, which is a state with no meaning and no defence.
      */
-    public data class Discover(
+    public class Discover(
         /** The largest size worth probing for. Above this the search stops even if the path would carry more. */
         public val searchCeiling: PmtuBytes = PmtuBytes(DEFAULT_SEARCH_CEILING),
         /** RFC 8899 §5.1.2 MAX_PROBES — unanswered probes of one size before it is refuted. */
@@ -115,7 +116,19 @@ public sealed interface PathMtuPolicy {
         public val raiseInterval: Duration = PMTU_RAISE_INTERVAL,
         /** How close the search must converge before it stops. */
         public val granularity: PmtuStep = PmtuStep(DEFAULT_GRANULARITY),
-    ) : PathMtuPolicy
+    ) : PathMtuPolicy {
+        override fun equals(other: Any?): Boolean =
+            other is Discover &&
+                other.searchCeiling == searchCeiling &&
+                other.maxProbes == maxProbes &&
+                other.raiseInterval == raiseInterval &&
+                other.granularity == granularity
+
+        override fun hashCode(): Int = listOf(searchCeiling, maxProbes, raiseInterval, granularity).hashCode()
+
+        override fun toString(): String =
+            "Discover(searchCeiling=$searchCeiling, maxProbes=$maxProbes, raiseInterval=$raiseInterval, granularity=$granularity)"
+    }
 }
 
 /**
@@ -126,16 +139,19 @@ public sealed interface PathMtuPolicy {
  * reactions: the first is routine, the second is a path change worth correlating with an ICE restart, and
  * the third means datagrams were being lost until now.
  */
+@InternalSctpApi
 public sealed interface PathMtuChangeCause {
     /**
      * The lower layer named the path (RFC 8261 §6.1), so the ceiling is now derived from its address
      * family rather than from configuration alone. The ordinary first event of a session.
      */
+    @InternalSctpApi
     public data class PathAssessed(
         public val family: PathAddressFamily,
     ) : PathMtuChangeCause
 
     /** A probe of this size was answered: the path demonstrably carries it (RFC 8899 §5.2 SEARCHING). */
+    @InternalSctpApi
     public data object ProbeConfirmed : PathMtuChangeCause
 
     /**
@@ -147,6 +163,7 @@ public sealed interface PathMtuChangeCause {
      * nothing else in the stack could have said so — a black-holed MTU presents as a peer that stopped
      * acknowledging.
      */
+    @InternalSctpApi
     public data object BaseRefuted : PathMtuChangeCause
 }
 
@@ -163,11 +180,14 @@ public sealed interface PathMtuChangeCause {
  * supports it, and where it does not they cannot be skipped at all and will retransmit until the
  * association's error budget runs out.
  */
+@InternalSctpApi
 public sealed interface OversizedBacklog {
     /** Nothing queued or outstanding exceeds the new ceiling. */
+    @InternalSctpApi
     public data object None : OversizedBacklog
 
     /** [chunks] DATA chunks cannot be delivered at the new ceiling. */
+    @InternalSctpApi
     public data class Present(
         public val chunks: Int,
     ) : OversizedBacklog {

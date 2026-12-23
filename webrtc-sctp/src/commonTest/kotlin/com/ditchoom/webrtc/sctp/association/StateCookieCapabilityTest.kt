@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.managed
@@ -45,7 +46,7 @@ class StateCookieCapabilityTest {
     )
 
     private fun roundTrip(value: StateCookie): StateCookie {
-        val buffer = BufferFactory.managed().allocate(StateCookie.SIZE_BYTES, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.managed().allocate(StateCookie.SIZE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         StateCookieCodec.encode(buffer, value, EncodeContext.Empty)
         buffer.resetForRead()
         buffer.setLimit(StateCookie.SIZE_BYTES)

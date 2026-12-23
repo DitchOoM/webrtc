@@ -1,8 +1,10 @@
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.pool.BufferPool
@@ -24,8 +26,10 @@ internal class CountingBackingFactory(
     var created: Int = 0
         private set
 
+    override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
+
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = delegate.allocate(size, byteOrder).also { created++ }
 
@@ -73,14 +77,16 @@ internal class LeakTrackingFactory(
     private val pool: BufferPool =
         BufferPool(
             maxPoolSize = MAX_TRACKED_POOL,
-            defaultBufferSize = TRACKED_BUFFER_SIZE,
+            defaultBufferSize = TRACKED_BUFFER_SIZE.bytes,
             factory = backing,
         ),
 ) : BufferFactory {
     private val handedOut = mutableListOf<PlatformBuffer>()
 
+    override val allocatesNativeMemory: Boolean get() = backing.allocatesNativeMemory
+
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.allocate(size, byteOrder).also { handedOut += it }
 

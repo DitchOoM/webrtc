@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sdp
 
+import com.ditchoom.webrtc.Side
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -201,7 +202,7 @@ class JsepSessionTest {
         val offer = s.createOffer(params(SetupRole.ActPass))
         val applied = s.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, offer), t0)
         assertEquals(
-            listOf(JsepOutput.DescriptionApplied(DescriptionEndpoint.Local, AppliedSdpType.Offer)),
+            listOf(JsepOutput.DescriptionApplied(Side.Here, AppliedSdpType.Offer)),
             applied.filterIsInstance<JsepOutput.DescriptionApplied>(),
             "an apply reports exactly which description was applied, at which endpoint",
         )
@@ -242,6 +243,38 @@ class JsepSessionTest {
             SignalingState.Stable,
         )
         assertNull(s.remoteDescription, "the rolled-back remote offer is gone")
+    }
+
+    @Test
+    fun aRemoteOfferRollsAnUnansweredLocalOneBackAndSaysSo() {
+        val s = offerer()
+        s.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, s.createOffer(params(SetupRole.ActPass))), t0)
+        val theirs = answerer().createOffer(params(SetupRole.ActPass))
+        val out = s.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, theirs), t0)
+        assertEquals(JsepOutput.LocalOfferRolledBack, out.first())
+        assertStateChange(out, SignalingState.HaveLocalOffer, SignalingState.HaveRemoteOffer)
+        assertNull(s.localDescription, "ours is gone")
+        assertEquals(theirs.toText(), s.remoteDescription?.toText())
+    }
+
+    @Test
+    fun aRollbackTakesTheSameOfferBackThroughEitherCallAndNoProvisionalAnswer() {
+        for (rollback in listOf(JsepEvent.SetLocalDescription.Rollback, JsepEvent.SetRemoteDescription.Rollback)) {
+            val local = offerer()
+            local.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.Offer, local.createOffer(params(SetupRole.ActPass))), t0)
+            assertStateChange(local.handle(rollback, t0), SignalingState.HaveLocalOffer, SignalingState.Stable)
+
+            val remote = answerer()
+            val offer = offerer().createOffer(params(SetupRole.ActPass))
+            remote.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, offer), t0)
+            assertStateChange(remote.handle(rollback, t0), SignalingState.HaveRemoteOffer, SignalingState.Stable)
+
+            remote.handle(JsepEvent.SetRemoteDescription.Apply(AppliedSdpType.Offer, offer), t0)
+            val answer = remote.createAnswer(params(SetupRole.Active))
+            remote.handle(JsepEvent.SetLocalDescription.Apply(AppliedSdpType.PrAnswer, answer), t0)
+            assertIs<JsepError.InvalidTransition>(assertIs<JsepOutput.Rejected>(remote.handle(rollback, t0).single()).error)
+            assertEquals(SignalingState.HaveLocalPrAnswer, remote.signalingState)
+        }
     }
 
     @Test

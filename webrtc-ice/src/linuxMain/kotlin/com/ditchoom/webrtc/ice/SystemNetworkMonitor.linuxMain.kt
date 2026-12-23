@@ -37,6 +37,7 @@ import platform.posix.sockaddr_in6
  * Zero-copy discipline holds at this edge: the `inet_ntop` scratch is a `CPointer<ByteVar>` from
  * `allocArray` inside a `memScoped`, never a `ByteArray` round-trip.
  */
+@InternalIceApi
 public actual fun systemInterfaceEnumerator(): InterfaceEnumerator = PosixInterfaceEnumerator
 
 internal object PosixInterfaceEnumerator : InterfaceEnumerator {

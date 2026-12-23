@@ -14,10 +14,16 @@ public sealed interface IceServerCredentials {
     public data object None : IceServerCredentials
 
     /** An RFC 8656 long-term credential. Both halves, or neither — never one. */
-    public data class LongTerm(
+    public class LongTerm(
         public val username: String,
         public val credential: String,
-    ) : IceServerCredentials
+    ) : IceServerCredentials {
+        override fun equals(other: Any?): Boolean = other is LongTerm && other.username == username && other.credential == credential
+
+        override fun hashCode(): Int = listOf(username, credential).hashCode()
+
+        override fun toString(): String = "LongTerm(username=$username, credential=$credential)"
+    }
 }
 
 /**
@@ -40,7 +46,7 @@ public sealed interface IceServerCredentials {
  * consumes it ([IceGatheringPolicy]) is built here; `com.ditchoom.webrtc.IceServer` remains as a
  * typealias, so existing call sites are unaffected.
  */
-public data class IceServer(
+public class IceServer(
     public val urls: List<String>,
     public val credentials: IceServerCredentials = IceServerCredentials.None,
 ) {
@@ -56,4 +62,10 @@ public data class IceServer(
         username: String,
         credential: String,
     ) : this(listOf(url), IceServerCredentials.LongTerm(username, credential))
+
+    override fun equals(other: Any?): Boolean = other is IceServer && other.urls == urls && other.credentials == credentials
+
+    override fun hashCode(): Int = listOf(urls, credentials).hashCode()
+
+    override fun toString(): String = "IceServer(urls=$urls, credentials=$credentials)"
 }

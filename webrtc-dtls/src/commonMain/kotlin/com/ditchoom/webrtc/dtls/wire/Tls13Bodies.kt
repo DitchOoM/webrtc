@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 
 /**
@@ -64,11 +65,14 @@ internal object Tls13Bodies {
 
     /** A fresh 32-byte HelloRetryRequest `Random` (the fixed RFC 8446 sentinel), read-ready. */
     fun helloRetryRandom(factory: BufferFactory): ReadBuffer {
-        val b = factory.allocate(32, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         for (v in helloRetryRandomBytes) b.writeByte(v.toByte())
         b.resetForRead()
         return b
     }
+
+    /** What a hello that offers DTLS 1.3 has beside the extensions of one for 1.2. */
+    val OFFERED_EXTENSIONS = setOf(ExtensionType.SupportedVersions, ExtensionType.KeyShare)
 
     /** True if [random] (a 32-byte ServerHello `Random` view) is the HelloRetryRequest sentinel. */
     fun isHelloRetryRandom(random: ReadBuffer): Boolean {
@@ -105,7 +109,7 @@ internal object Tls13Bodies {
         factory: BufferFactory,
     ): Extension {
         val listLen = groups.size * 2
-        val body = factory.allocate(2 + listLen, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + listLen).bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(listLen.toShort())
         for (g in groups) body.writeShort(g.value.toShort())
         body.resetForRead()
@@ -136,7 +140,7 @@ internal object Tls13Bodies {
         group: NamedGroup,
         factory: BufferFactory,
     ): Extension {
-        val body = factory.allocate(2, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(2.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(group.value.toShort())
         body.resetForRead()
         return Extension(ExtensionType.KeyShare, body)
@@ -152,7 +156,7 @@ internal object Tls13Bodies {
         factory: BufferFactory,
     ): Extension {
         val entryLen = 2 + 2 + point.remaining()
-        val body = factory.allocate(2 + entryLen, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + entryLen).bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(entryLen.toShort()) // client_shares list length
         writeKeyShareEntry(body, group, point)
         body.resetForRead()
@@ -165,7 +169,7 @@ internal object Tls13Bodies {
         point: ReadBuffer,
         factory: BufferFactory,
     ): Extension {
-        val body = factory.allocate(2 + 2 + point.remaining(), ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((2 + 2 + point.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeKeyShareEntry(body, group, point)
         body.resetForRead()
         return Extension(ExtensionType.KeyShare, body)
@@ -214,7 +218,7 @@ internal object Tls13Bodies {
 
     /** ClientHello `supported_versions`: offer DTLS 1.3 then DTLS 1.2 (preference order). */
     fun supportedVersionsClientHello(factory: BufferFactory): Extension {
-        val body = factory.allocate(1 + 4, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((1 + 4).bytes, ByteOrder.BIG_ENDIAN)
         body.writeByte(4) // list length (two uint16 versions)
         body.writeShort(ProtocolVersion.Dtls13.value.toShort())
         body.writeShort(ProtocolVersion.Dtls12.value.toShort())
@@ -224,7 +228,7 @@ internal object Tls13Bodies {
 
     /** ServerHello `supported_versions`: the single selected version (DTLS 1.3). */
     fun supportedVersionsServerHello(factory: BufferFactory): Extension {
-        val body = factory.allocate(2, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate(2.bytes, ByteOrder.BIG_ENDIAN)
         body.writeShort(ProtocolVersion.Dtls13.value.toShort())
         body.resetForRead()
         return Extension(ExtensionType.SupportedVersions, body)
@@ -251,7 +255,7 @@ internal object Tls13Bodies {
 
     /** An empty EncryptedExtensions body — we negotiate no extensions; SRTP arrives with media. */
     fun encryptedExtensionsEmpty(factory: BufferFactory): ReadBuffer {
-        val b = factory.allocate(2, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(2.bytes, ByteOrder.BIG_ENDIAN)
         b.writeShort(0) // extensions<0..2^16-1> = empty
         b.resetForRead()
         return b
@@ -293,7 +297,7 @@ internal object Tls13Bodies {
 
     /** A CertificateRequest body: empty context + a `signature_algorithms` extension (ecdsa_secp256r1_sha256). */
     fun certificateRequest13Body(factory: BufferFactory): ReadBuffer {
-        val b = factory.allocate(16, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(16.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(0) // certificate_request_context<0..255> = empty
         // extensions<2..2^16-1>: one signature_algorithms extension.
         val sigAlgExtBody = 4 // uint16 list_len ‖ uint16 scheme

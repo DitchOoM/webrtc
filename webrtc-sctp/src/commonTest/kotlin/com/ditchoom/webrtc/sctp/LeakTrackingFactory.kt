@@ -1,8 +1,10 @@
 package com.ditchoom.webrtc.sctp
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.pool.BufferPool
@@ -32,9 +34,11 @@ internal class CountingBackingFactory(
         private set
 
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = delegate.allocate(size, byteOrder).also { created++ }
+
+    override val allocatesNativeMemory: Boolean get() = delegate.allocatesNativeMemory
 
     override fun wrap(
         array: ByteArray,
@@ -80,14 +84,16 @@ internal class LeakTrackingFactory(
     private val pool: BufferPool =
         BufferPool(
             maxPoolSize = MAX_TRACKED_POOL,
-            defaultBufferSize = TRACKED_BUFFER_SIZE,
+            defaultBufferSize = TRACKED_BUFFER_SIZE.bytes,
             factory = backing,
         ),
 ) : BufferFactory {
     private val handedOut = mutableListOf<PlatformBuffer>()
 
+    override val allocatesNativeMemory: Boolean get() = backing.allocatesNativeMemory
+
     override fun allocate(
-        size: Int,
+        size: ByteCount,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.allocate(size, byteOrder).also { handedOut += it }
 
@@ -95,6 +101,9 @@ internal class LeakTrackingFactory(
         array: ByteArray,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.wrap(array, byteOrder).also { handedOut += it }
+
+    /** Frees the idle chunks, which are native memory: a test that makes many trackers must not wait for a collection. */
+    fun free() = pool.trim(0.bytes)
 
     /** How many buffers this factory has handed out — the denominator an assertion should report. */
     val allocations: Int get() = handedOut.size

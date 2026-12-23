@@ -4,13 +4,14 @@ package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.dtls.DtlsStep
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
  * The sans-io surface shared by the per-version handshake state machines ([Dtls12Handshake],
- * [Dtls13Handshake]). [com.ditchoom.webrtc.dtls.DtlsEngine] selects one at [start] time (the client from
- * its configured max version, the server by peeking the ClientHello) and then drives it through this one
+ * [Dtls13Handshake]), and by [EitherVersion], which is a client's while the server has not chosen between them.
+ * [com.ditchoom.webrtc.dtls.DtlsEngine] drives them through this one
  * interface — so the engine holds no version-specific branching past the initial choice.
  *
  * Every method is caller-clocked ([now], the driver's injected [Instant]); there is no coroutine, no wall
@@ -53,6 +54,28 @@ internal interface DtlsHandshakeFsm {
         context: ReadBuffer?,
         length: Int,
     ): ReadBuffer?
+
+    /** Whether the peer has shown keys that fit what was said, whoever it is. */
+    val hasOpenedKeys: Boolean
+
+    /** How sure this handshake is of its peer. */
+    val standing: Standing
+
+    sealed interface Standing {
+        /** What came may be damaged or somebody else's. [lastRefusal] is why the last message did not fit. */
+        class Unproven(
+            val lastRefusal: Refusal,
+        ) : Standing
+
+        /** The peer has proven who it is and all it said. */
+        data object Proven : Standing
+
+        /** It has ended. That says nothing about another handshake with the same peer. */
+        data object Over : Standing
+    }
+
+    /** The round trip of the path, measured by the layer below and nobody else. */
+    fun pathMeasured(roundTrip: Duration)
 
     /** Free key material held by the handshake. Idempotent. */
     fun close()

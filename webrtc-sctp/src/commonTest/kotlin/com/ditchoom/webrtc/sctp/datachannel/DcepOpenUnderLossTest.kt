@@ -22,7 +22,7 @@ import kotlin.time.Instant
  *
  * The OPEN and its ACK are ordinary SCTP DATA chunks, so they ride the association's reliable retransmission
  * path; when either is dropped, the channel must still open on retransmission rather than the acceptor
- * hanging in `acceptBidirectional()` forever. The observable is exactly that: the server-side channel
+ * hanging in `accept()` forever. The observable is exactly that: the server-side channel
  * materializes (carrying the label the OPEN advertised). Loss is seeded per datagram (directive #2) so each
  * seed is a replayable scenario; the watchdog is `runTest` virtual time, never a wall-clock budget
  * (directive #4).
@@ -47,21 +47,19 @@ class DcepOpenUnderLossTest {
         val clock: () -> Instant = { epoch + testScheduler.currentTime.milliseconds }
         // Delay so the retransmission path is actually exercised (not collapsed into one instant), seeded so
         // the whole scenario replays bit-for-bit.
-        val pair = MemoryTransportPair(backgroundScope, lossRate = loss, delay = 10.milliseconds, seed = seed)
+        val pair = MachinePair(backgroundScope, lossRate = loss, delay = 10.milliseconds, seed = seed)
         val config = SctpConfig()
-        val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock, SctpRole.Client, config, Random(seed xor 0x0111))
-        val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock, SctpRole.Server, config, Random(seed xor 0x0222))
-        client.start()
-        server.start()
+        val client = pair.client(config, Random(seed xor 0x0111))
+        val server = pair.server(config, Random(seed xor 0x0222))
 
         val diag = "loss=$loss seed=$seed"
-        // open() completing means the client's OPEN was ACKed through the loss; acceptBidirectional()
+        // open() completing means the client's OPEN was ACKed through the loss; accept()
         // returning means the server saw the OPEN — together, the full DCEP handshake survived.
         val channel = withTimeoutOrNull(timeout) { client.open(DataChannelConfig(label = "dcep-$seed")) }
         assertNotNull(channel, "client DCEP open completed under loss ($diag)")
-        val incoming = withTimeoutOrNull(timeout) { server.acceptBidirectional() }
+        val incoming = withTimeoutOrNull(timeout) { server.accept() }
         assertNotNull(incoming, "server accepted the channel — DCEP OPEN/ACK survived loss ($diag)")
-        assertEquals("dcep-$seed", (incoming as DataChannelConnection).config.label, "label survived the lossy OPEN ($diag)")
+        assertEquals("dcep-$seed", incoming.config.label, "label survived the lossy OPEN ($diag)")
 
         client.shutdown()
     }

@@ -2,9 +2,10 @@ package com.ditchoom.webrtc.stun
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -179,8 +180,8 @@ class StunEncodeRoundTripTest {
     }
 
     private fun ascii(text: String): ReadBuffer {
-        val b = BufferFactory.Default.allocate(text.length, ByteOrder.BIG_ENDIAN)
-        b.writeString(text, Charset.UTF8)
+        val b = BufferFactory.Default.allocate(text.length.bytes, ByteOrder.BIG_ENDIAN)
+        b.writeText(text)
         b.resetForRead()
         return b
     }

@@ -5,10 +5,12 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.sctp.SctpDecodeResult.Reject
 import com.ditchoom.webrtc.sctp.SctpDecodeResult.Success
 
@@ -24,6 +26,7 @@ import com.ditchoom.webrtc.sctp.SctpDecodeResult.Success
  * [validateChecksum] reads those same bytes in place, via the span [PacketOrigin.Decoded] retains. Build
  * outgoing packets with [SctpPacketBuilder].
  */
+@InternalSctpApi
 public class SctpPacket internal constructor(
     public val header: SctpCommonHeader,
     public val chunks: List<SctpChunk>,
@@ -170,7 +173,7 @@ public class SctpPacket internal constructor(
         outbound: OutboundChecksum,
     ): PlatformBuffer {
         val chunkBytes = chunks.sumOf { paddedLength(TLV_HEADER_BYTES + it.valueSize) }
-        val dest = factory.allocate(SctpCommonHeader.SIZE_BYTES + chunkBytes, ByteOrder.BIG_ENDIAN)
+        val dest = factory.allocate((SctpCommonHeader.SIZE_BYTES + chunkBytes).bytes, ByteOrder.BIG_ENDIAN)
         // Encode with a zero checksum first, then compute CRC32c over the whole buffer and patch it in.
         writeInto(dest, header.copy(checksum = 0u), chunks)
         dest.resetForRead()
@@ -192,6 +195,7 @@ public class SctpPacket internal constructor(
         return dest
     }
 
+    @InternalSctpApi
     public companion object {
         internal const val CHECKSUM_OFFSET = 8 // byte offset of the checksum field within the common header
 
@@ -286,7 +290,7 @@ public class SctpPacket internal constructor(
 
         private const val CHECKSUM_FIELD_BYTES = 4
         private val ZERO_CHECKSUM: ReadBuffer =
-            BufferFactory.managed().allocate(CHECKSUM_FIELD_BYTES, ByteOrder.BIG_ENDIAN).apply {
+            BufferFactory.managed().allocate(CHECKSUM_FIELD_BYTES.bytes, ByteOrder.BIG_ENDIAN).apply {
                 repeat(CHECKSUM_FIELD_BYTES) { writeByte(0) }
                 resetForRead()
             }

@@ -58,7 +58,15 @@ public value class Foundation(
             baseIp: String,
             serverIp: String?,
             transport: IceTransport,
-        ): Foundation = Foundation("${type.token}:$baseIp:${serverIp ?: "-"}:${transport.token}")
+        ): Foundation {
+            // 1 to 32 letters, digits, "+" and "/" (RFC 8839 section 5.1), so not the four themselves but 64 bits of them (FNV-1a).
+            var hash = FNV_START
+            for (char in "${type.token} $baseIp $serverIp ${transport.token}") hash = (hash xor char.code.toULong()) * FNV_PRIME
+            return Foundation(hash.toString(radix = 16).padStart(length = 16, '0'))
+        }
+
+        private const val FNV_START = 0xCBF29CE484222325uL
+        private const val FNV_PRIME = 0x100000001B3uL
     }
 }
 
@@ -79,7 +87,7 @@ public sealed interface IceCandidate {
     public val type: CandidateType
 
     /** A **host** candidate (RFC 8445 §5.1.1.1): a local interface address; its base is itself. */
-    public data class Host(
+    public class Host(
         override val address: TransportAddress,
         override val component: ComponentId,
         override val transport: IceTransport,
@@ -88,6 +96,19 @@ public sealed interface IceCandidate {
     ) : IceCandidate {
         override val base: TransportAddress get() = address
         override val type: CandidateType get() = CandidateType.Host
+
+        override fun equals(other: Any?): Boolean =
+            other is Host &&
+                other.address == address &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority
+
+        override fun hashCode(): Int = listOf(address, component, transport, foundation, priority).hashCode()
+
+        override fun toString(): String =
+            "Host(address=$address, component=$component, transport=$transport, foundation=$foundation, priority=$priority)"
     }
 
     /**
@@ -95,7 +116,7 @@ public sealed interface IceCandidate {
      * server. [address] is the mapped address, [base] the local host we sent from, and [relatedAddress]
      * (the "raddr", §5.1.1.4) is required — a srflx candidate always has one.
      */
-    public data class ServerReflexive(
+    public class ServerReflexive(
         override val address: TransportAddress,
         override val base: TransportAddress,
         override val component: ComponentId,
@@ -105,6 +126,21 @@ public sealed interface IceCandidate {
         public val relatedAddress: TransportAddress,
     ) : IceCandidate {
         override val type: CandidateType get() = CandidateType.ServerReflexive
+
+        override fun equals(other: Any?): Boolean =
+            other is ServerReflexive &&
+                other.address == address &&
+                other.base == base &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, base, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "ServerReflexive(address=$address, base=$base, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     /**
@@ -112,7 +148,7 @@ public sealed interface IceCandidate {
      * inbound connectivity check rather than a STUN server. Same shape as [ServerReflexive] but a
      * distinct type, because its provenance and priority preference differ.
      */
-    public data class PeerReflexive(
+    public class PeerReflexive(
         override val address: TransportAddress,
         override val base: TransportAddress,
         override val component: ComponentId,
@@ -122,13 +158,28 @@ public sealed interface IceCandidate {
         public val relatedAddress: TransportAddress,
     ) : IceCandidate {
         override val type: CandidateType get() = CandidateType.PeerReflexive
+
+        override fun equals(other: Any?): Boolean =
+            other is PeerReflexive &&
+                other.address == address &&
+                other.base == base &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, base, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "PeerReflexive(address=$address, base=$base, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     /**
      * A **relayed** candidate (RFC 8445 §5.1.1.2, RFC 8656): a TURN relayed transport address. Its base
      * is the relayed address itself; [relatedAddress] is the mapped address the allocation was made from.
      */
-    public data class Relayed(
+    public class Relayed(
         override val address: TransportAddress,
         override val component: ComponentId,
         override val transport: IceTransport,
@@ -138,6 +189,20 @@ public sealed interface IceCandidate {
     ) : IceCandidate {
         override val base: TransportAddress get() = address
         override val type: CandidateType get() = CandidateType.Relayed
+
+        override fun equals(other: Any?): Boolean =
+            other is Relayed &&
+                other.address == address &&
+                other.component == component &&
+                other.transport == transport &&
+                other.foundation == foundation &&
+                other.priority == priority &&
+                other.relatedAddress == relatedAddress
+
+        override fun hashCode(): Int = listOf(address, component, transport, foundation, priority, relatedAddress).hashCode()
+
+        override fun toString(): String =
+            "Relayed(address=$address, component=$component, transport=$transport, foundation=$foundation, priority=$priority, relatedAddress=$relatedAddress)"
     }
 
     public companion object {
@@ -194,12 +259,12 @@ internal fun TransportAddress.ip(): String = ip.toString()
  * for three of the four candidate types would break the fourth silently:
  *
  * - **[localSocket] — which local interface is this candidate standing on.** The question an interface
- *   liveness check asks (`IceAgentDriver.pathRidesOneOf`, against a `NetworkMonitor`'s enumerated
+ *   liveness check asks ([IceAgent.standsOn], against a `NetworkMonitor`'s enumerated
  *   addresses), and the question anything reasoning about the *local link* asks — its address family, and
  *   through that the RFC 8200 §5 / RFC 1122 minimum MTU the path inherits. For a relayed candidate that
  *   is the socket facing the TURN server, which is the interface the datagrams really leave on.
  * - **[IceDataPath.fromBase] — which socket does the driver transmit from.** A key into
- *   `IceAgentDriver.channels`, which is keyed by `candidate.base` for every kind, relayed included: there
+ *   the host's ends, which are keyed by `candidate.base` for every kind, relayed included: there
  *   the allocation itself is the channel bound under the relayed base, and sending "from" the relayed
  *   address is what routes a packet into it.
  *
@@ -212,6 +277,7 @@ internal fun TransportAddress.ip(): String = ip.toString()
  * on and no interface for. There is no type saying which side a candidate came from, so this is the
  * caller's to know: it is `pair.local` that has a local socket, never `pair.remote`.
  */
+@InternalIceApi
 public val IceCandidate.localSocket: TransportAddress
     get() =
         when (this) {
@@ -224,48 +290,49 @@ public val IceCandidate.localSocket: TransportAddress
  * type. §5.1.2.2 says this SHOULD prefer IPv6 and be unique per same-type candidate, deferring the
  * family/scope ordering to RFC 8421 → RFC 6724's precedence table.
  *
- * This is a **seam by design** (injectable-ready, kept `internal` for now — see
- * `docs/IPV6_DUAL_STACK_DESIGN.md`): a future `IceConfig` field can swap in family- or interface-steering
- * without touching the gather sites, but no public candidate-priority knob is exposed today (browsers
- * deliberately don't expose one). [Default] implements the RFC 6724 precedence ladder; the low byte
- * carries an [interfaceIndex] so a multi-homed host's same-family candidates get **distinct** preferences.
+ * A later gathering is above every earlier one, whatever the family. libwebrtc drops a pair as soon as one of a higher priority works on the
+ * same interface of its own (`BasicIceController::PruneConnections`), and after our restart that is the pair it has: when it is the controlling
+ * side, it goes over to new ends only if they are not below the old ones. Equal is enough for it, so the last value may repeat.
  */
 internal fun interface CandidatePreferencePolicy {
-    /** The 0..65535 local preference for a candidate whose base is [ip], gathered on interface [interfaceIndex]. */
+    /** The 0..65535 local preference for the candidate of [ip] that is number [interfaceIndex] of its family in [round]. */
     fun localPreference(
         ip: IpAddress,
         interfaceIndex: Int,
+        round: GatheringRound,
     ): Int
 
     companion object {
         /**
-         * RFC 6724 precedence ordering, IPv6-GUA > IPv4 > IPv6-ULA > IPv6-link-local, classified by pure
-         * [ULong] shifts on the address (no arrays — directive #1). The family rides the high byte
-         * (dominates); the low byte `0xFF − interfaceIndex` keeps same-family multi-homed candidates
-         * distinct and deterministic (first-gathered ranks highest).
+         * From the top: nine bits for the round, two for the family by RFC 6724's precedence (global IPv6, IPv4, unique local, link-local), and five
+         * for the order in the family, the first one highest. Round and order stay at their last value when there are more.
          */
         val Default =
-            CandidatePreferencePolicy { ip, interfaceIndex ->
-                val familyPref =
+            CandidatePreferencePolicy { ip, interfaceIndex, round ->
+                val family =
                     when (ip) {
-                        is IpAddress.V4 -> FAMILY_PREF_V4
+                        is IpAddress.V4 -> FAMILY_V4
                         is IpAddress.V6 ->
                             when {
-                                (ip.hi shr GUA_SHIFT) == GUA_PREFIX -> FAMILY_PREF_V6_GUA // 2000::/3
-                                (ip.hi shr ULA_SHIFT) == ULA_PREFIX -> FAMILY_PREF_V6_ULA // fc00::/7
-                                (ip.hi shr LINK_LOCAL_SHIFT) == LINK_LOCAL_PREFIX -> FAMILY_PREF_V6_LINK_LOCAL // fe80::/10
-                                else -> FAMILY_PREF_V6_GUA // loopback/unspecified/other → treat as globally routable
+                                (ip.hi shr GUA_SHIFT) == GUA_PREFIX -> FAMILY_V6_GUA // 2000::/3
+                                (ip.hi shr ULA_SHIFT) == ULA_PREFIX -> FAMILY_V6_ULA // fc00::/7
+                                (ip.hi shr LINK_LOCAL_SHIFT) == LINK_LOCAL_PREFIX -> FAMILY_V6_LINK_LOCAL // fe80::/10
+                                else -> FAMILY_V6_GUA // loopback/unspecified/other → treat as globally routable
                             }
                     }
-                (familyPref shl INTERFACE_BITS) or (INTERFACE_MASK - (interfaceIndex and INTERFACE_MASK))
+                (round.upTo(LAST_ROUND) shl ROUND_SHIFT) or
+                    (family shl FAMILY_SHIFT) or
+                    (LAST_IN_FAMILY - interfaceIndex.coerceAtMost(LAST_IN_FAMILY))
             }
 
-        private const val FAMILY_PREF_V6_GUA = 40
-        private const val FAMILY_PREF_V4 = 35
-        private const val FAMILY_PREF_V6_ULA = 3
-        private const val FAMILY_PREF_V6_LINK_LOCAL = 1
-        private const val INTERFACE_BITS = 8
-        private const val INTERFACE_MASK = 0xFF
+        private const val FAMILY_V6_GUA = 3
+        private const val FAMILY_V4 = 2
+        private const val FAMILY_V6_ULA = 1
+        private const val FAMILY_V6_LINK_LOCAL = 0
+        private const val ROUND_SHIFT = 7
+        private const val LAST_ROUND = 0x1FF
+        private const val FAMILY_SHIFT = 5
+        private const val LAST_IN_FAMILY = 0x1F
         private const val GUA_SHIFT = 61
         private const val GUA_PREFIX = 1uL // 2000::/3 → top 3 bits == 0b001
         private const val ULA_SHIFT = 57

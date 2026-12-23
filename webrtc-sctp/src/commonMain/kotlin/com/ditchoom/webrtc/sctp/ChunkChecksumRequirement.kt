@@ -15,11 +15,14 @@ package com.ditchoom.webrtc.sctp
  * default. Getting that default wrong in the permissive direction puts a zero checksum on a packet the
  * RFC requires be checksummed, and nothing in a passing test suite would say so.
  */
+@InternalSctpApi
 public sealed interface ChunkChecksumRequirement {
     /** RFC 9653 §5.2 requires a correct CRC32c on any packet containing this chunk. */
+    @InternalSctpApi
     public data object Crc32cRequired : ChunkChecksumRequirement
 
     /** Nothing about this chunk constrains the checksum; the association's permission decides. */
+    @InternalSctpApi
     public data object EitherPermitted : ChunkChecksumRequirement
 }
 
@@ -44,6 +47,7 @@ public sealed interface ChunkChecksumRequirement {
  * demands of a *sender*: a chunk we would never build (an unrecognized one) is included because
  * [SctpPacket.encode] is public and re-encodes decoded packets.
  */
+@InternalSctpApi
 public val SctpChunk.checksumRequirement: ChunkChecksumRequirement
     get() =
         when (this) {

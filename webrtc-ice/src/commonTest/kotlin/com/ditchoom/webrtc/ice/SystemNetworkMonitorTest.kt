@@ -1,9 +1,7 @@
-@file:OptIn(ExperimentalDatagramApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -18,10 +16,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -46,7 +44,7 @@ class SystemNetworkMonitorTest {
             // signalled monitor spends exactly the coalescing window and nothing more. Swap the trigger
             // for Polled and the same edge costs a whole poll interval — 20 ms vs 5 000 ms — so this
             // fails on the difference between reactive and polled, not merely on correctness.
-            val signals = MutableSharedFlow<Unit>(extraBufferCapacity = BURST)
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
             val enumerator = ScriptedEnumerator(enumerated(WIFI))
             val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
             assertEquals(InterfaceChangeDetection.PlatformSignalled, monitor.detection)
@@ -54,7 +52,7 @@ class SystemNetworkMonitorTest {
 
             enumerator.next = enumerated(CELLULAR)
             val before = testScheduler.currentTime
-            signals.emit(Unit)
+            signals.emit(NetworkSignal.Moved)
 
             val emitted = assertNotNull(withTimeoutOrNull(WATCHDOG) { emissions.receive() }, "the signal is acted on")
             val elapsed = testScheduler.currentTime - before
@@ -103,14 +101,14 @@ class SystemNetworkMonitorTest {
             // One physical Wi-Fi→cellular flip surfaces as several callbacks (availability drops, the link
             // id changes, addresses settle). Probing on each would re-enumerate repeatedly and could
             // publish a half-configured interface set as though it were a network change.
-            val signals = MutableSharedFlow<Unit>(extraBufferCapacity = BURST)
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
             val enumerator = ScriptedEnumerator(enumerated(WIFI))
             val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
             val emissions = collectChanges(monitor)
             val readsBefore = enumerator.reads
 
             enumerator.next = enumerated(CELLULAR)
-            repeat(BURST) { signals.emit(Unit) }
+            repeat(BURST) { signals.emit(NetworkSignal.Moved) }
 
             assertNotNull(withTimeoutOrNull(WATCHDOG) { emissions.receive() }, "the burst produces an emission")
             assertNull(withTimeoutOrNull(QUIET) { emissions.receive() }, "…exactly one, not one per callback")
@@ -132,6 +130,59 @@ class SystemNetworkMonitorTest {
             assertNull(withTimeoutOrNull(QUIET) { monitor.changes.first() }, "an unchanged table is not a change")
             assertTrue(enumerator.reads > 1, "…and it stayed quiet by polling and comparing, not by never polling")
         }
+
+    /** Mobile service that goes and returns leaves the address where it was. The table is not read for it, and it is told at once. */
+    @Test
+    fun a_better_network_with_the_same_addresses_is_told_as_an_improvement() =
+        runTest {
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
+            val enumerator = ScriptedEnumerator(enumerated(WIFI))
+            val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
+            val emissions = collectChanges(monitor)
+            val improvedAt = mutableListOf<Long>()
+            backgroundScope.launch { monitor.improvements.collect { improvedAt += testScheduler.currentTime } }
+            runCurrent()
+            val readsBefore = enumerator.reads
+
+            signals.emit(NetworkSignal.Better)
+            runCurrent()
+            assertEquals(listOf(testScheduler.currentTime), improvedAt)
+            assertNull(withTimeoutOrNull(QUIET) { emissions.receive() }, "no address changed")
+            assertEquals(readsBefore, enumerator.reads)
+        }
+
+    /** It is told at once and in order, and no table is read for it. */
+    @Test
+    fun the_default_network_is_told_apart_from_the_addresses() =
+        runTest {
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
+            val enumerator = ScriptedEnumerator(enumerated(WIFI))
+            val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
+            collectChanges(monitor)
+            val told = mutableListOf<DefaultNetwork>()
+            backgroundScope.launch { monitor.defaultNetwork.collect { told += it } }
+            runCurrent()
+            val readsBefore = enumerator.reads
+            val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(checkNotNull(transportAddressOrNull("10.0.0.7", 0)).ip))
+            for (network in listOf(DefaultNetwork.None, wifi, wifi)) {
+                signals.emit(NetworkSignal.Default(network))
+                runCurrent()
+            }
+            assertEquals(listOf(DefaultNetwork.Untold, DefaultNetwork.None, wifi), told)
+            assertEquals(readsBefore, enumerator.reads)
+        }
+
+    /** A phone whose operator has no IPv4 lends 192.0.0.4 to the applications, and names it nowhere (RFC 7335). */
+    @Test
+    fun an_ipv4_address_that_is_lent_stands_on_a_network_without_ipv4() {
+        fun ip(text: String) = checkNotNull(transportAddressOrNull(text, 0)).ip
+        val mobile = DefaultNetwork.Is(NetworkId("mobile"), setOf(ip("2001:db8::1"), ip("fe80::1")))
+        val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(ip("10.0.0.7")))
+        assertTrue(mobile.carries(ip("192.0.0.4")))
+        assertTrue(!mobile.carries(ip("192.0.0.8")))
+        assertTrue(!wifi.carries(ip("192.0.0.4")))
+        assertEquals(setOf(ip("2001:db8::1")), mobile.gatherable)
+    }
 
     @Test
     fun a_failed_probe_neither_emits_nor_reports_an_empty_interface_set() =
@@ -186,15 +237,15 @@ class SystemNetworkMonitorTest {
         val local = assertNotNull(localInterfaceOrNull(NetworkId("eth0"), "fe80::1%eth0"), "a scoped literal is kept")
         assertEquals(NetworkId("eth0"), local.networkId)
         assertEquals(
-            SocketAddress.ofLiteral("fe80::1", 0).toTransportAddressOrNull(),
-            local.address.toTransportAddressOrNull(),
+            transportAddressOrNull("fe80::1", 0),
+            local.address,
             "…as the same address the candidate side would carry, zone removed",
         )
     }
 
     @Test
     fun an_unparseable_literal_is_skipped_rather_than_thrown() {
-        // SocketAddress.ofLiteral throws on a literal it cannot parse. One odd interface must cost that
+        // A literal that cannot be parsed must not throw. One odd interface must cost that
         // interface, not the enumeration of every other one on the host.
         assertNull(localInterfaceOrNull(NetworkId("odd"), "not-an-ip-literal"))
         assertNull(localInterfaceOrNull(NetworkId("odd"), "%eth0"))
@@ -212,7 +263,10 @@ class SystemNetworkMonitorTest {
                 // other one. On an Android host JVM with no App Startup the honest answer is
                 // Degraded(NoAndroidContext) — a real interface table, read on a timer — and demanding
                 // Watching here would fail a target that is behaving exactly as designed.
-                is NetworkMonitorSupport.Available -> assertRealInterfaceTable(support.monitor.lastSnapshot.value)
+                is NetworkMonitorSupport.Available ->
+                    assertRealInterfaceTable(
+                        assertIs<SystemNetworkMonitor>(support.monitor).lastSnapshot.value,
+                    )
                 is NetworkMonitorSupport.Unavailable ->
                     assertEquals(
                         InterfaceEnumerationFailure.NoPlatformApi,
@@ -253,7 +307,7 @@ class SystemNetworkMonitorTest {
         InterfaceSnapshot.Enumerated(
             ids.mapIndexed { index, id ->
                 // Port 0: enumerating interfaces tells you nothing about which ephemeral port ICE bound.
-                LocalInterface(NetworkId(id), SocketAddress.ofLiteral("10.0.0.${index + 1}", 0))
+                LocalInterface(NetworkId(id), checkNotNull(transportAddressOrNull("10.0.0.${index + 1}", 0)))
             },
         )
 
@@ -283,35 +337,5 @@ class SystemNetworkMonitorTest {
 
         const val WIFI = "wifi"
         const val CELLULAR = "cellular"
-    }
-}
-
-/**
- * Assert a snapshot really is this machine's interface table — shared by the common shape test above and
- * by the per-target fixtures that additionally pin down *which* branch their platform must take
- * (`jvmTest` / `nativeTest`), so the strict assertions live once.
- */
-internal fun assertRealInterfaceTable(snapshot: InterfaceSnapshot) {
-    val interfaces =
-        when (snapshot) {
-            is InterfaceSnapshot.Enumerated -> snapshot.interfaces
-            is InterfaceSnapshot.Unavailable -> fail("this platform enumerates interfaces, but reported ${snapshot.reason}")
-        }
-    assertTrue(interfaces.isNotEmpty(), "a running host has at least one up interface")
-    assertTrue(
-        interfaces.any { it.address.host == "127.0.0.1" || it.address.host == "::1" },
-        "loopback is deliberately kept — dropping an address ICE may have bound to invents a network change",
-    )
-    for (local in interfaces) {
-        assertTrue(local.networkId.value.isNotEmpty(), "every interface is identified by its OS name")
-        assertEquals(0, local.address.port, "an enumerated interface carries no meaningful port")
-        assertTrue(
-            '%' !in local.address.host,
-            "an RFC 4007 zone suffix would never match a candidate: ${local.address.host}",
-        )
-        assertNotNull(
-            local.address.toTransportAddressOrNull(),
-            "…and the literal must parse on the ICE side, or pathRidesOneOf could never match it: $local",
-        )
     }
 }

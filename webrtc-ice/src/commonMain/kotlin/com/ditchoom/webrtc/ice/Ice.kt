@@ -2,21 +2,18 @@ package com.ditchoom.webrtc.ice
 
 import kotlin.jvm.JvmInline
 
-/**
- * Module marker. The real module is a sans-io agent core — `handle(event, now): List<Output>` plus
- * `nextDeadline(now): Instant?`, no dispatcher/clock/random/I/O inside it (ARCHITECTURE §5.1). Placeholder only.
- */
-public object Ice {
-    public const val MODULE: String = "webrtc-ice"
-}
-
 /** ICE username fragment, wrapped so it cannot be swapped with a password or any other credential. */
 @JvmInline
 public value class Ufrag(
     public val value: String,
-)
+) {
+    init {
+        require(value.isNotEmpty()) { "a generation without a ufrag is CandidateGeneration.Untagged" }
+    }
+}
 
 /** ICE password, distinct in the type system from [Ufrag] even though both wrap a `String`. */
+@InternalIceApi
 @JvmInline
 public value class IcePassword(
     public val value: String,
@@ -46,9 +43,15 @@ public sealed interface CandidateGeneration {
      * The candidate belongs to the generation whose **sender-side** ufrag is [ufrag] — i.e. the value the
      * sender advertises as its own `a=ice-ufrag`, which is the receiver's *remote* ufrag.
      */
-    public data class Tagged(
+    public class Tagged(
         public val ufrag: Ufrag,
-    ) : CandidateGeneration
+    ) : CandidateGeneration {
+        override fun equals(other: Any?): Boolean = other is Tagged && other.ufrag == ufrag
+
+        override fun hashCode(): Int = ufrag.hashCode()
+
+        override fun toString(): String = "Tagged(ufrag=$ufrag)"
+    }
 }
 
 /**
@@ -66,9 +69,15 @@ public sealed interface CandidateDiscardReason {
      * whose generation no longer authenticates, which is how a late candidate turns into a check that can
      * only fail.
      */
-    public data class SupersededGeneration(
+    public class SupersededGeneration(
         public val ufrag: Ufrag,
-    ) : CandidateDiscardReason
+    ) : CandidateDiscardReason {
+        override fun equals(other: Any?): Boolean = other is SupersededGeneration && other.ufrag == ufrag
+
+        override fun hashCode(): Int = ufrag.hashCode()
+
+        override fun toString(): String = "SupersededGeneration(ufrag=$ufrag)"
+    }
 
     /**
      * The candidate names a generation that has not been applied yet, and the bounded hold buffer was
@@ -76,9 +85,22 @@ public sealed interface CandidateDiscardReason {
      * [IceAgent][com.ditchoom.webrtc.ice.IceAgent]'s hold bound). A peer that trickles candidates for
      * generations it never signals is either broken or hostile; either way the hold must not grow.
      */
-    public data class UnappliedGenerationOverflow(
-        public val ufrag: Ufrag,
-    ) : CandidateDiscardReason
+    public class UnappliedGenerationOverflow(
+        /** Which generation it is for; [CandidateGeneration.Untagged] when it came before any description and does not say. */
+        public val generation: CandidateGeneration,
+    ) : CandidateDiscardReason {
+        override fun equals(other: Any?): Boolean = other is UnappliedGenerationOverflow && other.generation == generation
+
+        override fun hashCode(): Int = generation.hashCode()
+
+        override fun toString(): String = "UnappliedGenerationOverflow(generation=$generation)"
+    }
+
+    /** It names a section of the peer's description that is not carried by the data channel's transport, or that is not there. */
+    public data object OtherTransport : CandidateDiscardReason
+
+    /** The peer has signaled a hundred for this generation already, more than a host with many interfaces and relays has. */
+    public data object TooMany : CandidateDiscardReason
 }
 
 /**
@@ -87,11 +109,34 @@ public sealed interface CandidateDiscardReason {
  * `when` over this with no `else`; adding a reason is a compile error at every call site until handled.
  */
 public sealed interface IceFailureReason {
-    public object NoCandidatePairs : IceFailureReason
+    public data object NoCandidatePairs : IceFailureReason
 
-    public object ConsentExpired : IceFailureReason
+    /**
+     * [workingPairs] pairs were there whose checks were answered, and none came into use: the controlling agent, which chooses one (RFC 8445
+     * section 8.1.1), got no answer to any of its nominations, or did not nominate.
+     */
+    public class NoPairNominated(
+        public val workingPairs: Int,
+    ) : IceFailureReason {
+        override fun equals(other: Any?): Boolean = other is NoPairNominated && other.workingPairs == workingPairs
 
-    public data class AllPairsFailed(
-        val pairsTried: Int,
-    ) : IceFailureReason
+        override fun hashCode(): Int = workingPairs
+
+        override fun toString(): String = "NoPairNominated(workingPairs=$workingPairs)"
+    }
+
+    /** This side has no local candidate and none is coming: nothing could be opened, or everything that was is gone. */
+    public data object NoLocalCandidates : IceFailureReason
+
+    public data object ConsentExpired : IceFailureReason
+
+    public class AllPairsFailed(
+        public val pairsTried: Int,
+    ) : IceFailureReason {
+        override fun equals(other: Any?): Boolean = other is AllPairsFailed && other.pairsTried == pairsTried
+
+        override fun hashCode(): Int = pairsTried.hashCode()
+
+        override fun toString(): String = "AllPairsFailed(pairsTried=$pairsTried)"
+    }
 }

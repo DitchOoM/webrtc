@@ -1,6 +1,6 @@
 name: "L2 Interop Harness"
 
-# W7 L2 (Integration): two native peers establish a full WebRTC data channel (ICE → pure-Kotlin DTLS 1.3
+# W7 L2 (Integration): two native peers establish a full WebRTC data channel (ICE → pure-Kotlin DTLS
 # → SCTP → data channel) across REAL Linux NAT kernels, over each RFC 4787 NAT profile + a relay-only and
 # an impaired lane. Separate from the fast deterministic PR lanes (review.yaml) — Docker + real kernels.
 #
@@ -16,7 +16,7 @@ name: "L2 Interop Harness"
 #   * `l2-browser` — a per-{arch × engine × offerer} matrix of parallel jobs [Phase 2(b) + JVM]: our
 #     offerer (native peer OR JVM peer) ⇄ a real headless **Chrome** (Chromium libwebrtc), **Firefox**
 #     (NSS/nICEr/usrsctp — a fully independent stack), and **WebKit** (Safari's engine — a third oracle),
-#     each over DTLS 1.3 (our default). A browser has no raw UDP, so it signals over the rendezvous HTTP
+#     each in the DTLS version it comes to with us (run-interop.sh checks it). A browser has no raw UDP, so it signals over the rendezvous HTTP
 #     face; WebKit emits `.local` mDNS host candidates (no disable pref), so it connects via srflx/relay.
 # The JVM offerer runs the SAME pure-Kotlin engine on the JVM (socket-udp's NIO datapath), proving it on
 # the real wire from a managed runtime; its jar is arch-independent (built once in build-peer, run on both
@@ -48,6 +48,7 @@ on:
       # `gradle/libs.versions.toml` gets build + fuzz + standing-directives and NO interop lane at
       # all -- the coverage such a PR needs most is the coverage it silently loses.
       - 'gradle/libs.versions.toml'
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -67,10 +68,53 @@ jobs:
     # running when the budget expired (a CDN stall, fixed in #94) — expensive to diagnose and misleading
     # while undiagnosed. 90 leaves room for the cold path to be slow without being wrong.
     timeout-minutes: 90
+    env:
+      SOCKET_COMMIT: a608b3dbe16f134d593c4f81a28f23601cc4bc73
+      SOCKET_VERSION: 5.0.0-a12freeze2-SNAPSHOT
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      # ── This block goes when the pin in gradle/libs.versions.toml is a version from Maven Central ──
+      # The pinned socket is on no repository. Its source is public, so the modules the peer needs are built from it once for each commit.
+      - name: Socket modules of the pinned commit
+        id: socket
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/repository/com/ditchoom
+          key: socket-modules-${{ env.SOCKET_COMMIT }}-${{ env.SOCKET_VERSION }}-1
+
+      - name: Check out the pinned socket commit
+        if: steps.socket.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: DitchOoM/socket
+          ref: ${{ env.SOCKET_COMMIT }}
+          path: socket-source
+          persist-credentials: false
+
+      - name: Set up JDK 25 for it
+        if: steps.socket.outputs.cache-hit != 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Build the socket modules
+        if: steps.socket.outputs.cache-hit != 'true'
+        working-directory: socket-source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libclang-dev
+          tasks=()
+          for module in "" address: outcome: io: io-loop: sans-io: sans-io-call: network-monitor: udp: udp-natives:; do
+            for kind in KotlinMultiplatform Jvm; do tasks+=(":${module}publish${kind}PublicationToMavenLocal"); done
+            [ "$module" = "udp-natives:" ] && continue # its C code is in :udp for Kotlin/Native
+            for kind in LinuxX64 LinuxArm64; do tasks+=(":${module}publish${kind}PublicationToMavenLocal"); done
+          done
+          ./gradlew --no-configuration-cache --no-daemon -Pversion="$SOCKET_VERSION" "${tasks[@]}"
+          rm -rf "$GITHUB_WORKSPACE/socket-source"
 
       # temurin, not zulu — see the note in build-linux.yaml (tool-cache hit, no CDN fetch).
       - name: Set up JDK 21
@@ -207,7 +251,7 @@ jobs:
         env:
           PEER_KEXE: "webrtc-harness-endpoint/build/bin/${{ matrix.arch.konan }}/peerReleaseExecutable/peer.kexe"
           PEER_JAR: "webrtc-harness-endpoint/build/libs/webrtc-harness-peer-all.jar"
-          HARNESS_SKIP: "chrome-interop firefox-interop webkit-interop jvm-chrome jvm-firefox jvm-webkit restart-chrome restart-firefox restart-webkit foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox"
+          HARNESS_SKIP: "chrome-interop firefox-interop webkit-interop jvm-chrome jvm-firefox jvm-webkit chrome-offers firefox-offers webkit-offers chrome-offers-dead-preferred firefox-offers-dead-preferred webkit-offers-dead-preferred restart-chrome restart-firefox restart-webkit foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox"
           # No HARNESS_NON_GATING here any more: node-interop + jvm-node landed informational-first (per the
           # impaired/v6 precedent) and are now PROMOTED to GATING — the werift lanes proved out across every
           # family/arch once #43 was fixed (we picked the SCTP role off the DTLS role while werift picks it
@@ -240,7 +284,7 @@ jobs:
           if-no-files-found: ignore
 
   # Browser interop as a per-{arch × engine} matrix of PARALLEL jobs — Chrome (Chromium libwebrtc) and
-  # Firefox (NSS/nICEr/usrsctp, a fully independent oracle), each over DTLS 1.3 (our default). Each job
+  # Firefox (NSS/nICEr/usrsctp, a fully independent oracle). Each job
   # runs ONLY its `<browser>-interop` scenario (run-interop.sh single-scenario allowlist). The browser
   # image is built natively for the job's arch (no cross-compile, no QEMU) BUT with a persistent buildx +
   # gha layer cache: the expensive `npm install` + `playwright install` (engine download) layers are
@@ -370,12 +414,14 @@ jobs:
       # already built and loaded by this point. Both are v4-only (nat_a2 is a v4 NAT — see
       # V4_ONLY_SCENARIOS), so the v6/dual jobs skip them by themselves and are left running exactly the one
       # scenario they ran before.
+      #
+      # The JVM jobs also run `<browser>-offers`: the browser makes the offer, and we are the DTLS client.
       - name: "Interop: our ${{ matrix.peer }} peer ⇄ ${{ matrix.browser }}"
         env:
           PEER_KEXE: "webrtc-harness-endpoint/build/bin/${{ matrix.arch.konan }}/peerReleaseExecutable/peer.kexe"
           PEER_JAR: "webrtc-harness-endpoint/build/libs/webrtc-harness-peer-all.jar"
           HARNESS_NO_BROWSER_BUILD: "1"  # reuse the gha-cached image built above
-          SCENARIO: "${{ matrix.peer == 'jvm' && format('jvm-{0}', matrix.browser) || format('{0}-interop restart-{0} foreign-restart-{0}', matrix.browser) }}"
+          SCENARIO: "${{ matrix.peer == 'jvm' && format('jvm-{0} {0}-offers {0}-offers-dead-preferred', matrix.browser) || format('{0}-interop restart-{0} foreign-restart-{0}', matrix.browser) }}"
           IP_FAMILY: "${{ matrix.ipfamily }}"
           FAMILY_GATING: "1"  # all families gating (v4+dual+v6); see the l2 job's note
         run: |

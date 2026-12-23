@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.EcdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.KeyAgreementCurve
@@ -32,6 +33,7 @@ import com.ditchoom.webrtc.dtls.wire.ExtensionType
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
 import com.ditchoom.webrtc.dtls.wire.HandshakeType
+import com.ditchoom.webrtc.dtls.wire.HelloVerifyRequest
 import com.ditchoom.webrtc.dtls.wire.NamedGroup
 import com.ditchoom.webrtc.dtls.wire.ProtocolVersion
 import com.ditchoom.webrtc.dtls.wire.ServerHello
@@ -51,7 +53,7 @@ internal abstract class ScriptedPeer(
 ) {
     protected val factory: BufferFactory = BufferFactory.managed()
     protected val transcript = TranscriptHash(factory, dtls13)
-    private var messageSeq = 0
+    protected var messageSeq = 0
     private var epoch0Seq = 0L
 
     protected fun next(
@@ -60,7 +62,7 @@ internal abstract class ScriptedPeer(
     ): ReadBuffer {
         val message = HandshakeMessage(type, messageSeq++, body)
         transcript.append(message)
-        val wire = factory.allocate(message.wireSize, ByteOrder.BIG_ENDIAN)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         message.encodeInto(wire)
         wire.resetForRead()
         return wire
@@ -73,7 +75,7 @@ internal abstract class ScriptedPeer(
         seq: Long = epoch0Seq++,
     ): ReadBuffer {
         val record = DtlsRecord(type, ProtocolVersion.Dtls12, epoch, seq, fragment)
-        val out = factory.allocate(record.wireSize, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(record.wireSize.bytes, ByteOrder.BIG_ENDIAN)
         record.encodeInto(out)
         out.resetForRead()
         return out
@@ -85,7 +87,7 @@ internal abstract class ScriptedPeer(
     ): ReadBuffer = plainRecord(ContentType.Handshake, next(type, body))
 
     protected fun body(block: (WriteBuffer) -> Unit): ReadBuffer {
-        val b = factory.allocate(4096, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(4096.bytes, ByteOrder.BIG_ENDIAN)
         block(b)
         b.resetForRead()
         return b
@@ -150,7 +152,10 @@ internal class ScriptedPeer13(
             },
         )
 
-    fun serverHello(point: ReadBuffer = ecdhe.localPublicPoint): ReadBuffer =
+    fun serverHello(
+        point: ReadBuffer = ecdhe.localPublicPoint,
+        suite: CipherSuiteId = CipherSuiteId.TlsAes128GcmSha256,
+    ): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
             body {
@@ -158,7 +163,7 @@ internal class ScriptedPeer13(
                     ProtocolVersion.Dtls12,
                     random(2),
                     bytes(),
-                    CipherSuiteId.TlsAes128GcmSha256,
+                    suite,
                     listOf(
                         Tls13Bodies.supportedVersionsServerHello(factory),
                         Tls13Bodies.keyShareServerHello(NamedGroup.Secp256r1, point, factory),
@@ -166,6 +171,27 @@ internal class ScriptedPeer13(
                 ).bodyInto(it)
             },
         )
+
+    /** Asks for a cookie and nothing else when [extensions] has one, after [receiveClientHello]. */
+    fun helloRetryRequest(
+        vararg extensions: Extension,
+        suite: CipherSuiteId = CipherSuiteId.TlsAes128GcmSha256,
+        sessionId: ReadBuffer = bytes(),
+    ): ReadBuffer {
+        transcript.collapseToMessageHash()
+        return plain(
+            HandshakeType.ServerHello,
+            body {
+                ServerHello(
+                    ProtocolVersion.Dtls12,
+                    Tls13Bodies.helloRetryRandom(factory),
+                    sessionId,
+                    suite,
+                    listOf(Tls13Bodies.supportedVersionsServerHello(factory)) + extensions,
+                ).bodyInto(it)
+            },
+        )
+    }
 
     /** Take the endpoint's ClientHello into the transcript; answer with [serverHello], then call [deriveFrom]. */
     fun receiveClientHello(datagram: ReadBuffer): ReadBuffer {
@@ -233,7 +259,7 @@ internal class ScriptedPeer13(
         fragmentBytes: Int,
     ): List<ReadBuffer> {
         val der = identity.derEncoded
-        val body = factory.allocate(der.remaining() + extraBytes + 20, ByteOrder.BIG_ENDIAN)
+        val body = factory.allocate((der.remaining() + extraBytes + 20).bytes, ByteOrder.BIG_ENDIAN)
         body.writeByte(0)
         body.writeU24(5 + der.remaining() + 5 + extraBytes)
         body.writeU24(der.remaining())
@@ -248,7 +274,7 @@ internal class ScriptedPeer13(
         return (0 until length step fragmentBytes)
             .map { offset ->
                 val size = minOf(fragmentBytes, length - offset)
-                val fragment = factory.allocate(HandshakeMessage.HEADER_BYTES + size, ByteOrder.BIG_ENDIAN)
+                val fragment = factory.allocate((HandshakeMessage.HEADER_BYTES + size).bytes, ByteOrder.BIG_ENDIAN)
                 for (i in 0 until 6) fragment.writeByte(message.get(i))
                 fragment.writeU24(offset)
                 fragment.writeU24(size)
@@ -291,9 +317,10 @@ internal class ScriptedPeer13(
 internal class ScriptedPeer12(
     private val role: DtlsRole,
     identity: SelfSignedCertificate,
+    private val group: NamedGroup = NamedGroup.Secp256r1,
 ) : ScriptedPeer(dtls13 = false, identity) {
     private val schedule = Tls12KeySchedule(factory)
-    private val ecdhe = EcdheKeyExchange.generate(KeyAgreementCurve.P256)
+    private val ecdhe = EcdheKeyExchange.generate(if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256)
     private var epoch1Seq = 0L
     private var clientRandom = random(1)
     private var serverRandom = random(2)
@@ -356,7 +383,7 @@ internal class ScriptedPeer12(
     }
 
     fun derive() {
-        master = schedule.masterSecret(ecdhe.premasterSecret(peerPoint), clientRandom, serverRandom, transcript.currentSha256())
+        master = schedule.masterSecret(ecdhe.premasterSecret(peerPoint), transcript.currentSha256())
         protection = protectionFrom(master)
     }
 
@@ -367,7 +394,33 @@ internal class ScriptedPeer12(
             factory,
         )
 
-    fun serverHello(): ReadBuffer =
+    /** Asks for [cookie]. It takes the number 0, and is no part of the transcript (RFC 6347 section 4.2.1). */
+    fun helloVerifyRequest(
+        cookie: ReadBuffer,
+        bytesBehind: Int = 0,
+    ): ReadBuffer {
+        val body =
+            body {
+                HelloVerifyRequest(ProtocolVersion(0xFEFF), cookie).bodyInto(it)
+                repeat(bytesBehind) { _ -> it.writeByte(0) }
+            }
+        val message = HandshakeMessage(HandshakeType.HelloVerifyRequest, 0, body)
+        val wire = factory.allocate(message.wireSize.bytes, ByteOrder.BIG_ENDIAN)
+        message.encodeInto(wire)
+        wire.resetForRead()
+        messageSeq = 1
+        return plainRecord(ContentType.Handshake, wire)
+    }
+
+    /** As a server that speaks DTLS 1.3 has to do it in 1.2 (RFC 8446 section 4.1.3). */
+    fun stampRandom() {
+        serverRandom = bytes(*IntArray(24) { it }, 0x44, 0x4F, 0x57, 0x4E, 0x47, 0x52, 0x44, 0x01)
+    }
+
+    fun serverHello(
+        vararg more: Extension,
+        extendedMasterSecret: Boolean = true,
+    ): ReadBuffer =
         plain(
             HandshakeType.ServerHello,
             body {
@@ -376,7 +429,7 @@ internal class ScriptedPeer12(
                     serverRandom,
                     bytes(),
                     CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256,
-                    listOf(emsExtension),
+                    (if (extendedMasterSecret) listOf(emsExtension) else emptyList()) + more,
                 ).bodyInto(it)
             },
         )
@@ -386,7 +439,7 @@ internal class ScriptedPeer12(
 
     fun serverKeyExchange(): ReadBuffer {
         val unsigned =
-            ServerKeyExchange(NamedGroup.Secp256r1, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, bytes())
+            ServerKeyExchange(group, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, bytes())
         val signed =
             body {
                 it.write(copyOf(clientRandom))
@@ -394,7 +447,7 @@ internal class ScriptedPeer12(
                 unsigned.serverEcdhParamsInto(it)
             }
         val signedExchange =
-            ServerKeyExchange(NamedGroup.Secp256r1, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, sign(signed))
+            ServerKeyExchange(group, ecdhe.localPublicPoint, SignatureSchemeId.EcdsaSecp256r1Sha256, sign(signed))
         return plain(HandshakeType.ServerKeyExchange, body(signedExchange::bodyInto))
     }
 

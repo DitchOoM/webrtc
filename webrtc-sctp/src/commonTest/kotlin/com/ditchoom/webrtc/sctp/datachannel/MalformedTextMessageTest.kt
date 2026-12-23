@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
@@ -26,7 +27,7 @@ private val EPOCH = Instant.fromEpochSeconds(0)
  * `0xFF` is not a legal lead byte at all. No decoder on any target accepts this.
  */
 private fun invalidUtf8(): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(4, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(4.bytes, ByteOrder.BIG_ENDIAN)
     buf.writeByte(0xC3.toByte())
     buf.writeByte(0x28.toByte())
     buf.writeByte(0xFF.toByte())
@@ -38,7 +39,7 @@ private fun invalidUtf8(): ReadBuffer {
 
 /** `héllo` in UTF-8 — the same shape as [invalidUtf8], multi-byte, but legal. */
 private fun validUtf8(): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(6, ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(6.bytes, ByteOrder.BIG_ENDIAN)
     for (b in listOf(0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F)) buf.writeByte(b.toByte())
     buf.resetForRead()
     buf.setLimit(6)
@@ -58,11 +59,11 @@ private fun validUtf8(): ReadBuffer {
  *
  * Neither can be written through the public API — [DataChannelPayload.Text] holds characters precisely so
  * that an invalid string message is unconstructible — so both go through
- * [SctpDataChannelStack.sendUnencoded], which exists for this and nothing else.
+ * [DataChannelMachine.sendUnencoded], which exists for this and nothing else.
  *
- * Worth stating because it was measured rather than assumed: `readString` throws on all four targets
+ * Worth stating because it was measured rather than assumed: `readText` throws on all four targets
  * checked (JVM `MalformedInputException`, Apple and wasmJs `CharacterCodingException`, JS a `TypeError`
- * with no Kotlin class name), which is why [SctpDataChannelStack.payloadFor] catches `Throwable` rather
+ * with no Kotlin class name), which is why [DataChannelMachine.payloadFor] catches `Throwable` rather
  * than any named type. A target that instead substituted U+FFFD would deliver the message and leave
  * `discardedInbound` at zero — which is exactly what the first fixture below would catch.
  */
@@ -72,18 +73,16 @@ class MalformedTextMessageTest {
     @Test
     fun a_string_message_with_invalid_utf8_is_discarded_and_never_delivered() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(71))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(72))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(71))
+            val server = pair.server(random = Random(72))
 
-            val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.acceptBidirectional() as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "text"))
+            val incoming = server.accept()
 
             val bad = invalidUtf8()
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, bad)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, bad)
             } finally {
                 bad.freeIfNeeded()
             }
@@ -101,18 +100,16 @@ class MalformedTextMessageTest {
     @Test
     fun the_same_timeline_with_valid_utf8_delivers_a_text_message() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(73))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(74))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(73))
+            val server = pair.server(random = Random(74))
 
-            val channel = client.open(DataChannelConfig(label = "text")) as DataChannelConnection
-            val incoming = server.acceptBidirectional() as DataChannelConnection
+            val channel = client.open(DataChannelConfig(label = "text"))
+            val incoming = server.accept()
 
             val good = validUtf8()
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, good)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, good)
             } finally {
                 good.freeIfNeeded()
             }
@@ -136,7 +133,7 @@ class MalformedTextMessageTest {
 
     /** ASCII bytes as a buffer, for the binary sentinel — deliberately not a `DataChannelPayload.Text`. */
     private fun textBytes(s: String): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(s.length, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(s.length.bytes, ByteOrder.BIG_ENDIAN)
         for (c in s) buf.writeByte(c.code.toByte())
         buf.resetForRead()
         buf.setLimit(s.length)

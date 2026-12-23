@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.dtls.crypto
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 
 /**
  * A minimal DER *reader* — only enough to walk a certificate's SEQUENCE structure and lift out the
@@ -90,7 +91,7 @@ internal object DerReader {
         if (spki.tag != 0x30) return null
 
         val len = spki.contentEnd - spki.elementStart
-        val out = factory.allocate(len, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
         val save = certificateDer.position()
         certificateDer.position(spki.elementStart)
         var i = 0

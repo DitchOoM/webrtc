@@ -6,10 +6,11 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.utf8Size
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.ice.IceAttributes.asPriority
 import com.ditchoom.webrtc.ice.IceAttributes.asTieBreaker
+import com.ditchoom.webrtc.stun.EntropyRandom
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunAttributeType
@@ -38,37 +39,76 @@ import kotlin.time.Instant
  * Timing and buffer seams for an [IceAgent] (all RFC defaults). Injected so a test can compress or
  * stretch the schedule and assert observable state, never a wall-clock budget (directive #4).
  */
-public data class IceConfig(
-    /** Pacing interval Ta (RFC 8445 §14.2) — one new connectivity check is started per tick. */
-    public val ta: Duration = 50.milliseconds,
-    /**
-     * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
-     *
-     * Consent checks deliberately do **not** use it: RFC 7675 §4.1 transmits each consent request once
-     * and paces the next independently, rather than retransmitting one request into a backoff chain.
-     */
-    public val checkPolicy: StunRetransmitPolicy = StunRetransmitPolicy(),
-    /**
-     * The base period between consent checks on the selected pair (RFC 7675 §4.1). Each actual interval is
-     * randomized to 0.8–1.2× this, so the RFC's own default of 5 s yields the 4–6 s spacing it specifies.
-     *
-     * §4.1 also says an implementation MUST NOT configure a period below 4 s. That is a *deployment*
-     * bound, not one this core can enforce: it is a caller-injected seam precisely so a fixture can
-     * compress the whole schedule and still assert observable state under virtual time (directive #4).
-     * The production default is the RFC's.
-     */
-    public val consentInterval: Duration = 5.seconds,
-    /** How long without a consent response before the pair is declared dead (RFC 7675 §4.1). */
-    public val consentTimeout: Duration = 30.seconds,
-    /**
-     * The global establishment failsafe: once checking has begun, if no pair is nominated within this
-     * budget the agent gives up with a typed failure rather than hanging. This is the liveness backstop
-     * (ARCHITECTURE §5.3 #5) that guarantees a terminal state even when the peer wedges nomination, never
-     * nominates, or offers no compatible candidate.
-     */
-    public val establishmentTimeout: Duration = 30.seconds,
-    public val bufferFactory: BufferFactory = networkBuffer(),
-)
+public class IceConfig
+    @InternalIceApi
+    constructor(
+        /**
+         * How often we propose to start a new connectivity check (Ta, RFC 8445 section 14.2). Both peers use the longer of the two
+         * proposals, and one that proposes nothing means [UNSAID_TA].
+         */
+        public val ta: Duration = 20.milliseconds,
+        /**
+         * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
+         *
+         * Consent checks deliberately do **not** use it: RFC 7675 §4.1 transmits each consent request once
+         * and paces the next independently, rather than retransmitting one request into a backoff chain.
+         */
+        @InternalIceApi
+        public val checkPolicy: StunRetransmitPolicy = StunRetransmitPolicy(),
+        /**
+         * The base period between consent checks on the selected pair (RFC 7675 §4.1). Each actual interval is
+         * randomized to 0.8–1.2× this, so the RFC's own default of 5 s yields the 4–6 s spacing it specifies.
+         *
+         * §4.1 also says an implementation MUST NOT configure a period below 4 s. That is a *deployment*
+         * bound, not one this core can enforce: it is a caller-injected seam precisely so a fixture can
+         * compress the whole schedule and still assert observable state under virtual time (directive #4).
+         * The production default is the RFC's.
+         */
+        public val consentInterval: Duration = 5.seconds,
+        /** How long without a consent response before the pair is declared dead (RFC 7675 §4.1). */
+        public val consentTimeout: Duration = 30.seconds,
+        /**
+         * The global establishment failsafe: once checking has begun, if no pair is nominated within this
+         * budget the agent gives up with a typed failure rather than hanging. This is the liveness backstop
+         * (ARCHITECTURE §5.3 #5) that guarantees a terminal state even when the peer wedges nomination, never
+         * nominates, or offers no compatible candidate.
+         */
+        public val establishmentTimeout: Duration = 30.seconds,
+        public val bufferFactory: BufferFactory = networkBuffer(),
+    ) {
+        /** What an application may set. Each option is explained at its property. */
+        public class Builder
+            @InternalIceApi
+            constructor() {
+                private val default = IceConfig()
+                public var consentInterval: Duration = default.consentInterval
+                public var consentTimeout: Duration = default.consentTimeout
+                public var establishmentTimeout: Duration = default.establishmentTimeout
+
+                @InternalIceApi
+                public fun build(bufferFactory: BufferFactory): IceConfig =
+                    IceConfig(
+                        consentInterval = consentInterval,
+                        consentTimeout = consentTimeout,
+                        establishmentTimeout = establishmentTimeout,
+                        bufferFactory = bufferFactory,
+                    )
+            }
+
+        @InternalIceApi
+        public companion object {
+            /** The interval of a peer whose description has no `a=ice-pacing` (RFC 8839 section 5.5). */
+            public val UNSAID_TA: Duration = 50.milliseconds
+        }
+    }
+
+/**
+ * How many candidates that came before their description (RFC 8838 section 3.1) are kept before the oldest is dropped. A browser trickles
+ * on the order of ten per generation, so this holds a whole one more than twice, and a peer that never sends the description costs a small
+ * fixed amount of memory.
+ */
+@InternalIceApi
+public const val MAX_HELD_CANDIDATES: Int = 32
 
 /**
  * The **sans-io ICE agent** (RFC 8445 + trickle 8838 + consent 7675) — a pure
@@ -80,13 +120,12 @@ public data class IceConfig(
  * every platform, and a 90-second field saga replays in milliseconds.
  *
  * **Generations.** All checklist state lives in one [Generation] object, and an ICE restart (RFC 8445
- * §9) *swaps* it rather than clearing fields: the outgoing generation is **retained** — credentials,
- * checklist, nominated pair — until the new one nominates. Making the generation an object rather than
- * a dozen fields is what makes retention correct by construction; a hand-written snapshot that forgets
- * one field is exactly the bug that survives review. Retention buys §9's three guarantees at once:
- * data continues on the old pair ([IcePath.Restarting]), a rolled-back restart offer restores real
- * credentials ([IceEvent.RollbackRestart]), and the peer's checks against the old credentials are still
- * answered so its consent (RFC 7675) does not expire mid-restart.
+ * §9) *swaps* it rather than clearing fields. It does so in two steps. [IceEvent.Restart] only **proposes** a
+ * generation beside the current one, which goes on unchanged, so [IceEvent.RollbackRestart] has nothing to
+ * restore. The peer's answer ([IceEvent.SetRemoteCredentials]) puts it in place, and the outgoing one is
+ * **retained** — credentials, checklist, nominated pair — until the new one nominates: data continues on
+ * the old pair ([IcePath.Restarting]), and the peer's checks against the old credentials are still answered
+ * so its consent (RFC 7675) does not expire mid-restart.
  *
  * **Trickle generations.** A trickled candidate may name the generation it was gathered in (RFC 8838
  * §3.1, [CandidateGeneration]), and if it does it is routed to that generation rather than to whichever
@@ -97,17 +136,46 @@ public data class IceConfig(
  * An **untagged** candidate — every peer that carries no ufrag, which is most of them — is applied to
  * the current generation exactly as it always was.
  *
- * Entropy is injected once (the [random] seam, directive #2): it seeds the tie-breaker, the local
- * credentials, and every STUN transaction id, so a scenario replays bit-for-bit — the precondition a
- * timeline shrinker needs. Production wires `CryptoRandom`; tests wire a seeded [Random].
+ * The tie-breaker, the credentials and every transaction id come from the platform's cryptographic source ([EntropyRandom]). Only
+ * this module's tests can put a seeded one in its place, so that a scenario replays bit for bit.
+ *
+ * @param limit shared by all agents of a program that check at the same time.
+ * @param jitter of the time between checks.
  */
-public class IceAgent(
+@InternalIceApi
+public class IceAgent internal constructor(
     initialRole: IceRole,
     private val random: Random,
-    private val config: IceConfig = IceConfig(),
+    internal val config: IceConfig = IceConfig(),
+    first: IceGeneration = IceGeneration.random(random),
+    private val limit: CheckLimit = CheckLimit(),
+    private val jitter: Jitter = Jitter(random::nextDouble),
 ) {
-    private var current: Generation = newGeneration(initialRole)
+    /** [first] is the generation the session begins with, when a description has announced it already. */
+    public constructor(
+        initialRole: IceRole,
+        config: IceConfig = IceConfig(),
+        first: IceGeneration = IceGeneration.fresh(),
+        limit: CheckLimit = CheckLimit(),
+        jitter: Jitter = Jitter.fresh(),
+    ) : this(initialRole, EntropyRandom(), config, first, limit, jitter)
+
+    private var current: Generation = newGeneration(initialRole, first)
+    private var proposal: Proposal = Proposal.None
     private var retained: RetainedGeneration = RetainedGeneration.None
+
+    private val left = ArrayList<Left>()
+
+    private val newRelayPairs = ArrayList<CandidatePair>()
+
+    /**
+     * The pairs over a relay of ours formed since the last call. The relay lets the peer in from the moment it has a permission for it, and
+     * the peer's first check may come before ours goes out.
+     */
+    internal fun takeNewRelayPairs(): List<CandidatePair> {
+        if (newRelayPairs.isEmpty()) return emptyList()
+        return newRelayPairs.toList().also { newRelayPairs.clear() }
+    }
 
     // ---- the PEER's generation timeline (RFC 8838 §3.1) ---------------------------------------------
     //
@@ -130,21 +198,88 @@ public class IceAgent(
      *  never redetermines it (§9 → §6.1.1) — the new generation inherits it by construction. */
     public val role: IceRole get() = current.role
 
-    /** The credentials this agent advertises in its SDP (regenerated on [IceEvent.Restart]). */
-    public val localCredentials: IceCredentials get() = current.localCredentials
+    /** The credentials of the newest generation: the proposed one, or the current one. */
+    public val localCredentials: IceCredentials get() = newest.localCredentials
 
-    /** The current connection state (RFC 8445 §6.1.2.6). */
-    public val state: IceConnectionState get() = current.state
+    /** A generation from this agent's own random source. */
+    internal fun drawGeneration(): IceGeneration = IceGeneration.random(random)
+
+    internal val hasProposal: Boolean get() = proposal != Proposal.None
+
+    private val newest: Generation
+        get() =
+            when (val p = proposal) {
+                Proposal.None -> current
+                is Proposal.Made -> p.generation
+            }
+
+    /** Of the pair that carries the data. */
+    public val roundTrip: RoundTrip get() = (inUse?.entry ?: beforeNomination())?.roundTrip ?: RoundTrip.NotMeasured
+
+    /**
+     * The nominated pair the data goes over, with the clock of its consent: the current generation's, and until that has one the pair a restart is to
+     * replace. Null when there is none. Read for every datagram.
+     */
+    private val inUse: Selection.Nominated?
+        get() = current.selection as? Selection.Nominated ?: (retained as? RetainedGeneration.Retained)?.pair
+
+    /**
+     * Where data goes now. Before a pair is nominated that is the first one that has answered a check of ours: "An ICE agent MAY send data on any
+     * valid pair before selected pairs have been produced" (RFC 8445 section 12.1). It stays that one until it fails, has answered nothing for
+     * [IceConfig.consentTimeout] (RFC 7675 section 5.1), or a pair is nominated. The connection state and [IcePath] do not speak of it.
+     */
+    internal fun carrier(): DataCarrier {
+        val path = pathNow().carrier
+        return if (path == DataCarrier.None) beforeNomination()?.let { DataCarrier.Riding(it.pair) } ?: DataCarrier.None else path
+    }
+
+    /** Whether the peer may still send to an end of a generation the data has left ([Left]). */
+    internal fun mayBeSentTo(end: TransportAddress): Boolean = left.any { l -> l.generation.localCandidates.any { it.base == end } }
+
+    /** Whether it is of interest that the peer sends data over the pair in use ([onPeerFollowed]). Read for every datagram. */
+    internal val awaitsPeer: Boolean get() = left.isNotEmpty()
+
+    /** Data has come over the pair in use, so the peer has gone over to it. */
+    internal fun onPeerFollowed(now: Instant) {
+        for (l in left) l.until = minOf(l.until, now + IN_FLIGHT)
+    }
+
+    private fun beforeNomination(): PairEntry? {
+        val generation = current
+        if (generation.selection != Selection.None || generation.state is IceConnectionState.Failed) return null
+        return (generation.first as? FirstPair.On)?.entry
+    }
+
+    /** The connection state (RFC 8445 §6.1.2.6): the current generation's, and [IceConnectionState.New] while a restart is proposed. */
+    public val state: IceConnectionState get() = stateNow()
 
     /** Where application traffic rides right now (RFC 8445 §9 — see [IcePath]). */
     public val path: IcePath get() = pathNow()
 
     /**
+     * Whether one of [interfaces] is left of what this agent stands on: the pair in use, or, before one is nominated and while a restart is in
+     * flight, any end of the newest generation. One that is still being gathered stands on what it will find. Compares addresses without their
+     * ports, and by the local socket ([localSocket]), which for a relay is the end that faces its server.
+     */
+    public fun standsOn(interfaces: List<LocalInterface>): Boolean {
+        fun IceCandidate.isLeft() = interfaces.any { it.address.ip == localSocket.ip }
+        val newest = (proposal as? Proposal.Made)?.generation ?: current
+        newest.selected?.let { return it.pair.local.isLeft() }
+        return if (newest.localCandidates.isEmpty()) newest.supply == LocalSupply.Open else newest.localCandidates.any { it.isLeft() }
+    }
+
+    /** Whether the newest generation still looks for its pair. */
+    public val isSearching: Boolean get() = newest.selected == null
+
+    /** Whether the newest generation is still on its way to the addresses it is to move the data to ([IceEvent.Prefer]). */
+    public val isOnItsWay: Boolean get() = isSearching && newest.start.let { it is HeadStart.Promised || it is HeadStart.Running }
+
+    /**
      * The earliest instant the driver must call `handle(TimerFired)` — the min of the pacing tick, every
      * in-flight check's retransmit deadline, and the consent refresh/expiry. Null means no timer armed.
      *
-     * Only the *current* generation is clocked: a retained generation is frozen for the restart window
-     * (it carries data, it does not run checks), so it contributes no deadline.
+     * Of a retained generation only the consent of its pair is clocked: that carries data, which needs consent (RFC 7675 section 5.1). It runs no
+     * other checks.
      */
     public fun nextDeadline(now: Instant): Instant? {
         // Revocation is terminal, so it short-circuits before anything else is even considered — a late
@@ -158,28 +293,38 @@ public class IceAgent(
             if (instant != null && (earliest == null || instant < earliest!!)) earliest = instant
         }
         when (val selection = current.selection) {
-            is Selection.Revoked -> return null
-            Selection.None ->
+            is Selection.Revoked -> return left.minOfOrNull { it.until }
+            Selection.None -> {
                 // The liveness backstop keeps a deadline armed even when nothing else is (a wedged
                 // nomination, a peer that never nominates, or an empty checklist), so the driver always
                 // reaches a terminal.
                 if (current.state !is IceConnectionState.Failed) consider(current.establishmentDeadline)
-            is Selection.Nominated -> {
-                // Consent has two independent deadlines and neither gates the other (RFC 7675 §4.1): the
-                // next check goes out on its own cadence whether or not an earlier one is still
-                // unanswered, and revocation is measured from the last *response*. Gating the cadence on
-                // an in-flight check — which is what modelling consent as a retransmitting transaction
-                // forced — is what let one backoff chain span the whole window and leave it undefended.
-                consider(selection.consent.nextCheckAt)
-                consider(selection.consent.lastResponseAt + config.consentTimeout)
+                if (current.nextToNominate(now) != null) consider(current.nominationOverdueAt())
+                for (entry in current.checklist) consider((entry.nomination as? OurNomination.PutOff)?.until?.takeIf { it > now })
+                ((current.first as? FirstPair.On)?.entry?.answered as? Answered.Yes)?.let { consider(it.at + config.consentTimeout) }
             }
+            is Selection.Nominated -> consider((selection.consent.doubt as? Doubt.Until)?.time)
         }
-        if (current.remote is RemotePeer.Signaled &&
-            current.checklist.any { it.state == CheckState.Waiting }
-        ) {
+        inUse?.consent?.let {
+            // Consent has two independent deadlines and neither gates the other (RFC 7675 §4.1): the
+            // next check goes out on its own cadence whether or not an earlier one is still
+            // unanswered, and revocation is measured from the last *response*. Gating the cadence on
+            // an in-flight check — which is what modelling consent as a retransmitting transaction
+            // forced — is what let one backoff chain span the whole window and leave it undefended.
+            consider(it.nextCheckAt)
+            consider(it.lastResponseAt + config.consentTimeout)
+            consider(it.questions.nextAt())
+        }
+        for (generation in left) consider(generation.until)
+        ((current.start as? HeadStart.Running)?.until)?.let { consider(it) }
+        if (current.remote is RemotePeer.Signaled && current.hasWaiting()) {
             consider(current.nextPacingAt)
         }
-        for (entry in current.checklist) consider(entry.transaction?.nextDeadline())
+        for (entry in current.checklist) {
+            val check = (entry.state as? CheckState.InProgress)?.check ?: continue
+            consider(check.transaction.nextDeadline())
+            consider((check.refusal as? SendRefusal.AgainAt)?.time)
+        }
         return earliest
     }
 
@@ -189,39 +334,199 @@ public class IceAgent(
     ): List<IceOutput> {
         val out = mutableListOf<IceOutput>()
         when (event) {
-            is IceEvent.AddLocalCandidate -> onAddLocalCandidate(event.candidate, now, out)
+            is IceEvent.AddLocalCandidate -> onAddLocalCandidate(event, now, out)
             is IceEvent.AddRemoteCandidate -> onTrickledCandidate(event, now, out)
-            is IceEvent.SetRemoteCredentials -> onSetRemoteCredentials(event.credentials, now, out)
+            is IceEvent.SetRemoteCredentials -> onSetRemoteCredentials(event, now, out)
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
-            IceEvent.Restart -> onRestart(out)
-            IceEvent.RollbackRestart -> onRollbackRestart(now, out)
+            IceEvent.PathHint -> onPathHint(now, out)
+            is IceEvent.Sign -> onSign(event.of, now, out)
+            is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
+            is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, now, out)
+            is IceEvent.Prefer -> onPrefer(event, now)
+            is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
+            is IceEvent.Restart -> onRestart(event.generation, out)
+            IceEvent.RollbackRestart -> onRollbackRestart(out)
         }
         return out
     }
 
+    /** The generation of ours that [tag] names, or null when it is gone. */
+    private fun ours(tag: CandidateGeneration): Generation? =
+        when (tag) {
+            CandidateGeneration.Untagged -> newest
+            is CandidateGeneration.Tagged -> listOf(newest, current).firstOrNull { it.localCredentials.ufrag == tag.ufrag }
+        }
+
+    private fun onPrefer(
+        event: IceEvent.Prefer,
+        now: Instant,
+    ) {
+        val generation = ours(event.generation) ?: return
+        if (generation.selection != Selection.None) return
+        generation.start = HeadStart.Promised(event.addresses)
+        if (generation === current) beginHeadStart(now)
+    }
+
+    /** It lasts until a check of the preferred addresses has had the time for two repetitions. The pair a restart is to replace carries the data meanwhile. */
+    private fun beginHeadStart(now: Instant) {
+        val promised = current.start as? HeadStart.Promised ?: return
+        current.start = HeadStart.Running(promised.addresses, now + nominationPatience)
+    }
+
+    private fun endHeadStart(now: Instant) {
+        val running = current.start as? HeadStart.Running ?: return
+        if (now < running.until) return
+        current.start = HeadStart.None
+        if (current.checklist.any { it.state == CheckState.Waiting }) armPacing(now)
+    }
+
+    private fun onNoLocalEnds(
+        tag: CandidateGeneration,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        when (val generation = ours(tag)) {
+            null -> Unit
+            current -> endWithoutLocalEnds(now, out)
+            else -> {
+                generation.localCandidates.clear()
+                generation.supply = LocalSupply.Ended
+                publishState(out)
+            }
+        }
+    }
+
+    private fun endWithoutLocalEnds(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        if (generation.selection !is Selection.None || generation.state is IceConnectionState.Failed) return
+        generation.localCandidates.clear()
+        for (entry in generation.checklist) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.clear()
+        findFirstPairAgain(now)
+        if (retained is RetainedGeneration.Retained) {
+            if (generation.establishmentDeadline == null) generation.establishmentDeadline = now + config.establishmentTimeout
+        } else {
+            generation.establishmentDeadline = null
+            transition(IceConnectionState.Failed(IceFailureReason.NoLocalCandidates), out)
+        }
+    }
+
     /**
-     * Whether [address] belongs to the peer: a candidate it signaled, or the source of a check that carried our password
-     * (RFC 8445 section 7.3.1.3), in this generation or in the one a restart keeps alive.
+     * What is left to do with the ends of the current generation (RFC 8445 section 8.3). It has settled when the selected pair has answered a
+     * consent check [SETTLING] after it was selected. Then only that pair's end is needed, and that of every other pair that was ever nominated:
+     * while both agents may still go over to it, it has to answer.
+     */
+    public fun neededEnds(): NeededEnds {
+        val nominated = current.selection as? Selection.Nominated ?: return NeededEnds.All
+        if (!nominated.consent.settled) return NeededEnds.All
+        val mayStillBeUsed = current.checklist.filter { (it.nominatedByPeer || it.nominatedByUs) && it.state != CheckState.Failed }
+        return NeededEnds.Only((mayStillBeUsed + nominated.entry).mapTo(HashSet()) { it.pair.local.base })
+    }
+
+    private fun onLocalEndsFreed(
+        kept: Set<TransportAddress>,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        generation.localCandidates.removeAll { it.base !in kept }
+        for (entry in generation.checklist.toList()) {
+            if (entry.pair.local.base in kept) continue
+            clearTransaction(entry, becomes = CheckState.Failed)
+            generation.checklist.remove(entry)
+        }
+        findFirstPairAgain(now)
+        maybeComplete(out)
+    }
+
+    private fun onCheckNotPermitted(
+        event: IceEvent.CheckNotPermitted,
+        now: Instant,
+    ) {
+        val peer = current.remote as? RemotePeer.Signaled ?: return
+        val entry = current.checklist.firstOrNull { it.pair.local.base == event.localBase && it.pair.remote.address == event.remote }
+        val check = (entry?.state as? CheckState.InProgress)?.check ?: return
+        if (check.refusal == SendRefusal.None) check.refusal = SendRefusal.AgainAt(now + peer.ta)
+    }
+
+    /**
+     * A hint only has the pair in use asked ([Questions]); there is nothing to revoke or fail here. Consent checks keep their distance: the
+     * period between them must not be less than four seconds (RFC 7675 section 5.1).
+     */
+    private fun onPathHint(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val nominated = inUse ?: return
+        nominated.consent.questions.doubt(now)
+        driveQuestions(nominated, now, out)
+    }
+
+    private fun onSign(
+        sign: PathSign,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val nominated = inUse ?: return
+        val questions = nominated.consent.questions
+        when (sign) {
+            PathSign.NetworkMoved -> questions.sign(now)
+            PathSign.NetworkBetter, PathSign.SendWorks -> if (awaitsAnswer) questions.sign(now)
+            PathSign.PeerHeard -> questions.peerHeard(now)
+            PathSign.DataUnanswered -> questions.doubt(now)
+            PathSign.AppSends -> questions.appSends(now)
+        }
+        driveQuestions(nominated, now, out)
+    }
+
+    private fun driveQuestions(
+        nominated: Selection.Nominated,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val questions = nominated.consent.questions
+        if (!questions.isDue(now)) return
+        val remote = nominated.of.signaledCredentials ?: return
+        val entry = nominated.entry
+        val id = transactionId(random)
+        questions.ask(id, now)
+        out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(nominated.of, entry, id, nominate = false, remote))
+    }
+
+    /**
+     * Whether the peer is at [address]: a check that carries our password came from there, or an answer with its own. That a description names
+     * it says nothing about who is there. In this generation, in a proposed one or in the one a restart keeps alive.
      */
     internal fun isPeerAddress(address: TransportAddress): Boolean =
-        current.remoteCandidates.any { it.address == address } ||
-            (retained as? RetainedGeneration.Retained)
-                ?.generation
-                ?.remoteCandidates
-                .orEmpty()
-                .any { it.address == address }
+        address in current.verified ||
+            (proposal as? Proposal.Made)?.generation?.verified?.contains(address) == true ||
+            (retained as? RetainedGeneration.Retained)?.generation?.verified?.contains(address) == true ||
+            left.any { address in it.generation.verified }
+
+    /** Whether the peer's signalling names [address], in any generation there is. */
+    internal fun isSignaled(address: TransportAddress): Boolean =
+        listOfNotNull(
+            current,
+            (proposal as? Proposal.Made)?.generation,
+            (retained as? RetainedGeneration.Retained)?.generation,
+        ).any { it.names(address) }
 
     // ---- candidate + credential intake --------------------------------------------------------------
 
     private fun onAddLocalCandidate(
-        candidate: IceCandidate,
+        event: IceEvent.AddLocalCandidate,
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        if (current.localCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
-        current.localCandidates += candidate
-        formPairs(now, out)
+        val generation = ours(event.generation) ?: return
+        val candidate = event.candidate
+        if (generation.localCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
+        generation.localCandidates += candidate
+        if (generation === current) formPairs(now, out) // a proposed one has no one to check yet
     }
 
     private fun onAddRemoteCandidate(
@@ -229,17 +534,51 @@ public class IceAgent(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        if (current.remoteCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
-        current.remoteCandidates += candidate
-        formPairs(now, out)
+        val learned = current.remoteCandidates.indexOfFirst { it.address == candidate.address && it is IceCandidate.PeerReflexive }
+        if (learned >= 0) return nameLearned(learned, candidate, out)
+        if (current.isFull) {
+            out += IceOutput.RemoteCandidateDiscarded(candidate, CandidateDiscardReason.TooMany)
+            return
+        }
+        if (current.hear(candidate)) formPairs(now, out)
+    }
+
+    /**
+     * The peer signals a candidate whose address its check has shown already (RFC 8838 section 11): the pairs with it take its type and
+     * priority, and keep their state. Nothing is checked again and the path does not move; who asks what the pair is gets the right answer.
+     */
+    private fun nameLearned(
+        index: Int,
+        candidate: IceCandidate,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        val learned = generation.remoteCandidates[index]
+        generation.remoteCandidates[index] = candidate
+        for (entry in generation.checklist) {
+            if (entry.pair.remote == learned) entry.pair = CandidatePair(entry.pair.local, candidate)
+        }
+        sortChecklist()
+        val chosen = generation.selected
+        when (generation.state) {
+            is IceConnectionState.Connected -> if (chosen != null) transition(IceConnectionState.Connected(chosen.pair), out)
+            is IceConnectionState.Completed -> if (chosen != null) transition(IceConnectionState.Completed(chosen.pair), out)
+            else -> Unit
+        }
+        publishPath(out)
     }
 
     private fun onSetRemoteCredentials(
-        credentials: IceCredentials,
+        event: IceEvent.SetRemoteCredentials,
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        current.remote = RemotePeer.Signaled(credentials)
+        val credentials = event.credentials
+        adoptProposal(now, out)
+        val before = current.remote as? RemotePeer.Signaled
+        // The interval belongs to the generation: only a restart may change it (RFC 8839 section 4.4.1.1.1).
+        if (before?.credentials != credentials) current.remote = RemotePeer.Signaled(credentials, maxOf(config.ta, event.ta))
+        if (before != null && before.credentials != credentials) checkAnew(out)
         val released = adoptRemoteGeneration(credentials.ufrag)
         formPairs(now, out)
         // Whatever was waiting for these credentials was waiting for exactly this (RFC 8838 §3.1), and
@@ -247,6 +586,28 @@ public class IceAgent(
         // pairing and its pacing. Released AFTER the credentials are installed, so the pairs it forms are
         // checkable immediately rather than sitting until the next intake happens to run formPairs again.
         for (candidate in released) onAddRemoteCandidate(candidate, now, out)
+    }
+
+    /**
+     * The peer has other credentials now and we have not restarted: the checklist and what came of it were another agent's, and are
+     * discarded (RFC 9429 section 5.10). Only the nominations of pairs that were never valid stay, because a check can overtake the
+     * description it belongs to.
+     */
+    private fun checkAnew(out: MutableList<IceOutput>) {
+        val generation = current
+        for (entry in generation.checklist) {
+            if (entry.state == CheckState.Succeeded) entry.nominatedByPeer = false
+            clearTransaction(entry, becomes = CheckState.Waiting)
+            entry.state = CheckState.Waiting
+            entry.answered = Answered.NotYet
+        }
+        generation.first = FirstPair.None
+        generation.selection = Selection.None
+        generation.roleConflictResolved = false
+        generation.nextPacingAt = null
+        generation.establishmentDeadline = null
+        if (generation.checklist.isNotEmpty()) transition(IceConnectionState.Checking, out)
+        publishPath(out)
     }
 
     // ---- trickle generations (RFC 8838 §3.1) --------------------------------------------------------
@@ -265,8 +626,11 @@ public class IceAgent(
         out: MutableList<IceOutput>,
     ) {
         when (val route = routeOf(event.generation)) {
-            // Pre-tag behaviour, preserved exactly: no generation was named, so the current one is meant.
-            CandidateRoute.Untagged -> onAddRemoteCandidate(event.candidate, now, out)
+            // No generation was named. While a restart is proposed it may be the peer's current one or its answer's, so both get it.
+            CandidateRoute.Untagged -> {
+                (proposal as? Proposal.Made)?.generation?.hear(event.candidate)
+                onAddRemoteCandidate(event.candidate, now, out)
+            }
             CandidateRoute.AppliedGeneration -> onAddRemoteCandidate(event.candidate, now, out)
             is CandidateRoute.SupersededGeneration ->
                 out += IceOutput.RemoteCandidateDiscarded(event.candidate, CandidateDiscardReason.SupersededGeneration(route.ufrag))
@@ -364,7 +728,7 @@ public class IceAgent(
             out +=
                 IceOutput.RemoteCandidateDiscarded(
                     evicted.candidate,
-                    CandidateDiscardReason.UnappliedGenerationOverflow(evicted.ufrag),
+                    CandidateDiscardReason.UnappliedGenerationOverflow(CandidateGeneration.Tagged(evicted.ufrag)),
                 )
         }
         heldCandidates += HeldCandidate(ufrag, candidate)
@@ -378,11 +742,15 @@ public class IceAgent(
     ) {
         val generation = current
         if (generation.remote !is RemotePeer.Signaled) return
+        val known = generation.checklist.mapTo(HashSet()) { it.pair.local to it.pair.remote }
         for (local in generation.localCandidates) {
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
-                if (generation.checklist.any { it.pair.local == local && it.pair.remote == remote }) continue
-                generation.checklist += PairEntry(CandidatePair(local, remote))
+                if (!known.add(local to remote)) continue
+                val entry = PairEntry(CandidatePair(local, remote), CheckBudget(config.checkPolicy.rto))
+                if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
+                generation.checklist += entry
+                if (local is IceCandidate.Relayed) newRelayPairs += entry.pair
             }
         }
         pruneRedundant()
@@ -406,14 +774,18 @@ public class IceAgent(
         val generation = current
         val keptKeys = HashSet<Pair<TransportAddress, TransportAddress>>()
         val kept = mutableListOf<PairEntry>()
+        val unstarted = mutableListOf<PairEntry>()
         for (entry in generation.checklist) {
             val started = entry.state != CheckState.Waiting && entry.state != CheckState.Frozen
             if (entry === generation.selected || started) {
                 kept += entry
                 keptKeys += entry.pair.local.base to entry.pair.remote.address
+            } else {
+                unstarted += entry
             }
         }
-        for (entry in generation.checklist.filter { it !in kept }.sortedByDescending { it.pair.priority(generation.role) }) {
+        unstarted.sortByDescending { it.pair.priority(generation.role) }
+        for (entry in unstarted) {
             if (keptKeys.add(entry.pair.local.base to entry.pair.remote.address)) kept += entry
         }
         generation.checklist.clear()
@@ -439,6 +811,8 @@ public class IceAgent(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
+        endHeadStart(now)
+        left.removeAll { it.until <= now }
         val generation = current
         // 0. RFC 7675 §5.1: a revoked generation is terminal. It retransmits nothing, paces nothing,
         // nominates nothing and refreshes nothing — recovery is an ICE restart, which installs a *new*
@@ -451,29 +825,20 @@ public class IceAgent(
             val deadline = txn.nextDeadline() ?: continue
             if (deadline <= now) driveTransaction(entry, txn.handle(StunTransactionEvent.TimerExpired, now), now, out)
         }
-        // 2. Pace one new ordinary check per Ta, highest priority first (RFC 8445 §6.1.4.2).
+        for (entry in generation.checklist.toList()) {
+            val check = (entry.state as? CheckState.InProgress)?.check ?: continue
+            val again = check.refusal as? SendRefusal.AgainAt ?: continue
+            if (again.time > now) continue
+            check.refusal = SendRefusal.SentAgain
+            sendAgain(entry, check, now, out)
+        }
+        // 2. Pace one new ordinary check per Ta (RFC 8445 §6.1.4.2).
         val pacingAt = generation.nextPacingAt
-        if (generation.remote is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) {
-            val next = generation.checklist.firstOrNull { it.state == CheckState.Waiting }
-            if (next != null) startCheck(next, CheckPurpose.Connectivity, now, out)
-            generation.nextPacingAt =
-                if (generation.checklist.any { it.state == CheckState.Waiting }) now + config.ta else null
-        }
-        // 3. Nomination retry (controlling): if a nominating check failed and left no nomination in flight,
-        // nominate the best remaining valid pair — otherwise a valid-but-unnominated pair would hang.
-        // `is None`, not "selected == null": a revoked generation also has no selected pair, and this is
-        // the controlling-side door the resurrection came through — re-nominating some other Succeeded
-        // pair under credentials RFC 7675 §5.1 has already retired.
-        if (generation.role == IceRole.Controlling &&
-            generation.selection is Selection.None &&
-            !generation.nominationInFlight
-        ) {
-            val best =
-                generation.checklist
-                    .filter { it.state == CheckState.Succeeded }
-                    .maxByOrNull { it.pair.priority(generation.role) }
-            if (best != null) startCheck(best, CheckPurpose.Nomination, now, out)
-        }
+        val peer = generation.remote
+        if (peer is RemotePeer.Signaled && pacingAt != null && now >= pacingAt) startNextCheck(peer.ta, now, out)
+        findFirstPairAgain(now)
+        // 3. Nomination (controlling): the best valid pair, and the next one when that does not answer in time.
+        nominate(now, out)
         // 4. Consent freshness on the selected pair (RFC 7675).
         driveConsent(now, out)
         // 5. Liveness backstop: never hang — fail with a typed reason if unselected by the deadline.
@@ -481,10 +846,11 @@ public class IceAgent(
         if (generation.selected == null && backstop != null && now >= backstop && generation.state !is IceConnectionState.Failed) {
             generation.establishmentDeadline = null
             val reason =
-                if (generation.checklist.isEmpty()) {
-                    IceFailureReason.NoCandidatePairs
-                } else {
-                    IceFailureReason.AllPairsFailed(generation.checklist.size)
+                when {
+                    generation.localCandidates.isEmpty() -> IceFailureReason.NoLocalCandidates
+                    generation.checklist.isEmpty() -> IceFailureReason.NoCandidatePairs
+                    generation.workingPairs > 0 -> IceFailureReason.NoPairNominated(generation.workingPairs)
+                    else -> IceFailureReason.AllPairsFailed(generation.checklist.size)
                 }
             transition(IceConnectionState.Failed(reason), out)
         }
@@ -495,8 +861,8 @@ public class IceAgent(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        val generation = current
-        val nominated = generation.selection as? Selection.Nominated ?: return
+        val nominated = inUse ?: return
+        val generation = nominated.of
         val consent = nominated.consent
         // `>=`, not `>`: nextDeadline arms exactly `lastResponseAt + consentTimeout`, so at that instant
         // the check must fire — a strict `>` would leave the deadline in the past and spin the driver.
@@ -507,14 +873,92 @@ public class IceAgent(
             // anywhere, and one left armed would leave a deadline on a generation nothing will service.
             for (entry in generation.checklist) clearTransaction(entry, becomes = CheckState.Failed)
             generation.selection = Selection.Revoked(nominated.entry)
-            transition(IceConnectionState.Failed(IceFailureReason.ConsentExpired), out)
+            if (generation === current) {
+                transition(IceConnectionState.Failed(IceFailureReason.ConsentExpired), out)
+            } else {
+                retained = RetainedGeneration.None // the restart goes on, and only it can bring a pair now
+            }
             publishPath(out) // the pair is dead: app data has nowhere to go, and must not keep flowing there
             return
         }
+        val doubt = consent.doubt
+        if (doubt is Doubt.Until && now >= doubt.time && leaveSilentPair(nominated, now, out)) return
         if (now >= consent.nextCheckAt) {
-            sendConsentCheck(nominated, out)
+            sendConsentCheck(nominated, now, out)
             consent.nextCheckAt = now + nextConsentDelay()
+            // After a sleep both are overdue, and one asks what both would.
+            if (consent.questions.isDue(now)) consent.questions.asked(now)
+            consent.questions.askedForConsent(now, nominated.entry.answerDue)
         }
+        driveQuestions(nominated, now, out)
+    }
+
+    /**
+     * The controlling agent's choice (RFC 8445 section 8.1.1): the best valid pair, with one nominating check at a time.
+     *
+     * A pair that answered its first check may fall silent before the check that nominates it, and that one takes 39.5 s to give up. So it
+     * has [nominationPatience], and then the best of the other valid pairs is nominated beside it, one that shares neither address with a
+     * silent one if there is any. The first to answer is used; when a better one answers after all, both agents go over to that
+     * ([selectPair]).
+     */
+    private fun nominate(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        // `is None`, not "selected == null": a revoked generation also has no selected pair, and re-nominating some other Succeeded pair
+        // of it would be under credentials RFC 7675 §5.1 has already retired.
+        if (generation.role != IceRole.Controlling || generation.selection !is Selection.None) return
+        val overdueAt = generation.nominationOverdueAt()
+        if (overdueAt != null && now < overdueAt) return
+        generation.nextToNominate(now)?.let { startCheck(it, CheckPurpose.Nomination, now, out) }
+    }
+
+    /** How long a nominating check may go unanswered before another pair is tried: until it goes out for the third time. */
+    private val nominationPatience: Duration = config.checkPolicy.rto * 3
+
+    /** When the last nominating check has had its time, or null when none is in flight. */
+    private fun Generation.nominationOverdueAt(): Instant? =
+        checklist
+            .mapNotNull { (it.state as? CheckState.InProgress)?.check }
+            .filter { it.purpose == CheckPurpose.Nomination }
+            .maxOfOrNull { it.startedAt + nominationPatience }
+
+    private fun Generation.nextToNominate(now: Instant): PairEntry? {
+        if (role != IceRole.Controlling) return null
+        val silent = checklist.filter { it.inFlightPurpose == CheckPurpose.Nomination }.map { it.pair }
+        val apart =
+            compareBy<PairEntry> { e ->
+                silent.none {
+                    it.local.base == e.pair.local.base ||
+                        it.remote.address == e.pair.remote.address
+                }
+            }
+        return checklist
+            .filter { it.state == CheckState.Succeeded && (it.nomination as? OurNomination.PutOff)?.let { off -> off.until > now } != true }
+            .maxWithOrNull(apart.then(bestLast(role)))
+    }
+
+    /**
+     * The peer has nominated another pair beside the selected one, which it does when that one does not answer it. If the selected one is
+     * silent for us too, the best other one the peer nominated takes its place. It comes back when it answers after all and the peer, which
+     * goes on asking for a while, nominates it again: then the peer goes back to it as well. Whether another one was there.
+     */
+    private fun leaveSilentPair(
+        nominated: Selection.Nominated,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ): Boolean {
+        val generation = current
+        nominated.consent.doubt = Doubt.None
+        val other =
+            generation.checklist
+                .filter { it !== nominated.entry && it.nominatedByPeer && it.state == CheckState.Succeeded }
+                .maxWithOrNull(bestLast(generation.role)) ?: return false
+        nominated.entry.nominatedByPeer = false
+        startCheck(nominated.entry, CheckPurpose.Connectivity, now, out)
+        use(other, now, out)
+        return true
     }
 
     /**
@@ -533,29 +977,47 @@ public class IceAgent(
      */
     private fun sendConsentCheck(
         nominated: Selection.Nominated,
+        now: Instant,
         out: MutableList<IceOutput>,
     ) {
         val entry = nominated.entry
-        val remote = current.signaledCredentials ?: return
-        val txid = TransactionId.random(random)
+        val remote = nominated.of.signaledCredentials ?: return
+        val txid = transactionId(random)
         val outstanding = nominated.consent.outstanding
         // An unanswered check older than the revocation window can never refresh consent — the pair is
         // revoked by then — so the set is bounded by how many checks fit in that window. Evicting the
         // oldest keeps it from being an unbounded ledger on a peer that never answers.
         val ceiling = maxOutstandingConsentChecks()
-        while (outstanding.size >= ceiling) outstanding.remove(outstanding.first())
-        outstanding += txid
-        out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, txid, nominate = false, remote))
+        while (outstanding.size >= ceiling) outstanding.remove(outstanding.keys.first())
+        outstanding[txid] = now
+        out +=
+            transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(nominated.of, entry, txid, nominate = false, remote))
     }
 
     /**
      * The delay to the next consent check. RFC 7675 §4.1: *"each interval MUST be randomized from between
      * 0.8 and 1.2 times the basic period"*, so a fleet of agents does not synchronize its probes into a
-     * thundering herd against a shared relay. The jitter is drawn from the injected [random] seam
+     * thundering herd against a shared relay. The jitter is drawn from the injected [jitter] seam
      * (directive #2), so a scenario still replays bit-for-bit.
      */
     private fun nextConsentDelay(): Duration =
-        config.consentInterval * (MIN_CONSENT_JITTER + random.nextDouble() * (MAX_CONSENT_JITTER - MIN_CONSENT_JITTER))
+        config.consentInterval * (MIN_CONSENT_JITTER + jitter.next() * (MAX_CONSENT_JITTER - MIN_CONSENT_JITTER))
+
+    /** Whether the pair in use was asked something it has not answered. */
+    private val awaitsAnswer: Boolean
+        get() {
+            val consent = inUse?.consent ?: return false
+            return consent.outstanding.isNotEmpty() || consent.questions.hasOpen
+        }
+
+    /** Whether the pair in use owes an answer that is overdue. Read for every datagram, and costs nothing. */
+    internal val isSilent: Boolean get() = inUse?.consent?.questions?.isSilent == true
+
+    /** From when on the pair in use counts as silent, unless something is heard before; [heard] is when that was last ([Questions.silentFrom]). */
+    internal fun silentFrom(heard: Instant): Unanswered {
+        val consent = inUse?.consent ?: return Unanswered.None
+        return consent.questions.silentFrom(heard)?.let(Unanswered::Since) ?: Unanswered.None
+    }
 
     private fun maxOutstandingConsentChecks(): Int {
         val closestSpacing = config.consentInterval * MIN_CONSENT_JITTER
@@ -577,20 +1039,24 @@ public class IceAgent(
         source: TransportAddress,
         now: Instant,
     ): Boolean {
-        val nominated = current.selection as? Selection.Nominated ?: return false
+        val nominated = inUse ?: return false
         val consent = nominated.consent
-        if (message.transactionId !in consent.outstanding) return false
+        val sentAt = consent.outstanding[message.transactionId] ?: consent.questions.sentAt(message.transactionId) ?: return false
         // It is ours; from here the only question is whether it proves the peer is still there. An error
         // response does not (a 487 is a role statement, not liveness), and neither does one that fails to
         // authenticate or arrives from somewhere other than the pair's remote address (RFC 8445 §7.2.5.2.1).
         if (message.messageType.stunClass != StunClass.SuccessResponse) return true
-        val remote = current.signaledCredentials ?: return true
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) return true
+        val remote = nominated.of.signaledCredentials ?: return true
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return true
         if (source != nominated.entry.pair.remote.address) return true
         // This response proves the path, so every check it overtook is moot — including ones still
         // outstanding, whose answers would tell us nothing this one has not already.
+        if (consent.questions.wasMissed(now)) nominated.entry.answeredAfterASleep() else nominated.entry.answeredAfter(now - sentAt)
+        consent.questions.answered()
         consent.outstanding.clear()
         consent.lastResponseAt = now
+        consent.doubt = Doubt.None
+        if (now - consent.since >= SETTLING) consent.settled = true
         return true
     }
 
@@ -631,6 +1097,7 @@ public class IceAgent(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
+        if (answerProposedGenerationCheck(request, localBase, source, out)) return
         val generation = current
         // RFC 7675 §5.1: once consent is revoked, nothing arriving on this generation may revive it — and
         // §5.1's "MUST cease transmission on that 5-tuple" means we do not even answer. A *retained*
@@ -638,21 +1105,22 @@ public class IceAgent(
         // and its consent checks must still be answered. Delegating rather than returning outright keeps
         // that true without relying on an argument about which combinations are reachable.
         if (generation.consentRevoked) {
-            answerRetainedGenerationCheck(request, localBase, source, out)
+            answerReplacedGenerationCheck(request, localBase, source, now, out)
             return
         }
         // Authenticate with our own password (RFC 8445 §7.3): USERNAME `<ourUfrag>:<theirUfrag>` + MI.
         // Then read attributes ONLY from the MI-covered prefix (RFC 8489 §14.5): a MITM who does not know
         // the password can splice attributes (e.g. USE-CANDIDATE) after a valid MI and fix the unkeyed
         // FINGERPRINT — both checks still pass — so trusting the tail would let it hijack nomination/role.
-        if (!withKey(generation.localCredentials.password) { request.verifyMessageIntegrity(it) }) {
-            answerRetainedGenerationCheck(request, localBase, source, out)
+        if (!withKey(generation.localCredentials.password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) {
+            answerReplacedGenerationCheck(request, localBase, source, now, out)
             return
         }
         val covered = request.attributesCoveredByMessageIntegrity() ?: return
         val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return
         if (username.substringBefore(':') != generation.localCredentials.ufrag.value) return
         val localCandidate = generation.localCandidates.firstOrNull { it.base == localBase } ?: return
+        generation.verify(source)
 
         // Role-conflict resolution (RFC 8445 §7.3.1.1): the agent with the larger tie-breaker ends up
         // CONTROLLING in both directions — the controlling agent keeps its role (487s the peer) or switches
@@ -687,22 +1155,108 @@ public class IceAgent(
                     out,
                 )
 
+        val nominatedByPeer = covered.firstOrNull { it.type == IceAttributes.USE_CANDIDATE } != null
+        if (generation.holdsBack(localCandidate)) {
+            answerHeldBack(generation, request.transactionId, localBase, source, nominatedByPeer, out)
+            return
+        }
+
         // Reply with a success response echoing the mapped (source) address (RFC 8445 §7.3.1.2).
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, generation.localCredentials.password))
+        if (inUse?.isBetween(localBase, source) == true) onSign(PathSign.PeerHeard, now, out)
 
-        val entry = generation.checklist.firstOrNull { it.pair.local == localCandidate && it.pair.remote == remoteCandidate }
-        val nominatedByPeer = covered.firstOrNull { it.type == IceAttributes.USE_CANDIDATE } != null
-        if (entry == null) return
+        // By address, not by candidate: a check that overtook the peer's description made its address known as peer-reflexive, and the
+        // pair that is checked is the one with the host candidate the description then named for the same address.
+        val entry =
+            generation.checklist.firstOrNull { it.pair.local.base == localBase && it.pair.remote.address == remoteCandidate.address }
+        if (entry == null) {
+            // Without the peer's credentials there is no pair to check yet, but its nomination holds for the one that is to come: the
+            // peer has its answer and does not nominate again.
+            if (nominatedByPeer && generation.role == IceRole.Controlled) generation.nominatedEarly += localBase to source
+            return
+        }
 
         // A triggered check (RFC 8445 §7.3.1.4): (re)schedule this pair, promptly.
         if (nominatedByPeer && generation.role == IceRole.Controlled) entry.nominatedByPeer = true
-        when (entry.state) {
-            CheckState.Succeeded -> if (entry.nominatedByPeer) selectPair(entry, now, out)
-            is CheckState.InProgress -> Unit
+        when (val state = entry.state) {
+            CheckState.Succeeded -> {
+                if (entry.nominatedByPeer) selectPair(entry, now, out)
+                if (entry.nomination is OurNomination.PutOff) {
+                    entry.nomination = OurNomination.Free // the peer asks there itself now, so it wants the pair
+                    nominate(now, out)
+                }
+            }
+            // The peer just reached us, so the path works now, while a check of ours that got no answer may be seconds away from its next
+            // try. The same request goes out once more; its transaction, and an answer still on its way, stay.
+            is CheckState.InProgress -> repeatCheck(entry, state.check, now, out)
             CheckState.Waiting, CheckState.Frozen, CheckState.Failed ->
                 startCheck(entry, CheckPurpose.Connectivity, now, out)
         }
         maybeComplete(out)
+    }
+
+    /**
+     * A check to an end that [Generation.holdsBack]. The peer was told of that end, so it is answered (RFC 8445 section 7.3), and we do not ask back.
+     * What we do not accept is a nomination there, and that is said with an error (section 7.3.1.5): one that asks to try again while the head start
+     * lasts, and one that is final when the data has gone to a preferred end.
+     *
+     * A peer that nominates with its first check of a pair (section 5 of RFC 5245 calls it aggressive) gets no answer before the head start is over. It does
+     * not know yet whether the pair works, and an error may say that it does not: Firefox gives the pair up for any but 487. Its repetitions are answered
+     * once we know. For libwebrtc, which nominates so where the pair is better than the one it uses, 500 and no answer are the same: it asks again.
+     */
+    private fun answerHeldBack(
+        generation: Generation,
+        id: TransactionId,
+        localBase: TransportAddress,
+        source: TransportAddress,
+        nominates: Boolean,
+        out: MutableList<IceOutput>,
+    ) {
+        val password = generation.localCredentials.password
+        val pair = localBase to source
+        if (!nominates) generation.answeredWhileHeld += pair
+        val response =
+            when {
+                !nominates -> bindingSuccess(id, source, password)
+                generation.start is HeadStart.Won -> bindingError(id, StunErrorCode(BAD_REQUEST, "Bad Request"), password)
+                pair in generation.answeredWhileHeld -> bindingError(id, StunErrorCode(SERVER_ERROR, "Server Error"), password)
+                else -> return
+            }
+        out += transmit(localBase, source, response)
+    }
+
+    /**
+     * A check for the proposed generation: the peer has our offer and its answer is still on the way. It is answered, its source is
+     * the peer's (RFC 8445 section 7.3.1.3), and a nomination in it holds for the pair that is to come; no check of ours can go out
+     * before the answer brings the peer's credentials. A role conflict waits for our own checks to meet it.
+     */
+    private fun answerProposedGenerationCheck(
+        request: StunMessage,
+        localBase: TransportAddress,
+        source: TransportAddress,
+        out: MutableList<IceOutput>,
+    ): Boolean {
+        val proposed = (proposal as? Proposal.Made)?.generation ?: return false
+        val password = proposed.localCredentials.password
+        if (!withKey(password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) return false
+        val covered = request.attributesCoveredByMessageIntegrity() ?: return true
+        val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return true
+        if (username.substringBefore(':') != proposed.localCredentials.ufrag.value) return true
+        val local = proposed.localCandidates.firstOrNull { it.base == localBase } ?: return true
+        proposed.verify(source)
+        if (proposed.remoteCandidates.none { it.address == source }) {
+            forgetOldestLearned(proposed)
+            proposed.remoteCandidates +=
+                peerReflexive(source, covered.firstOrNull { it.type == IceAttributes.PRIORITY }?.asPriority(), local.component)
+        }
+        val nominates = covered.any { it.type == IceAttributes.USE_CANDIDATE }
+        if (proposed.holdsBack(local)) {
+            answerHeldBack(proposed, request.transactionId, localBase, source, nominates, out)
+            return true
+        }
+        if (nominates && proposed.role == IceRole.Controlled) proposed.nominatedEarly += localBase to source
+        out += transmit(localBase, source, bindingSuccess(request.transactionId, source, password))
+        return true
     }
 
     /**
@@ -711,22 +1265,43 @@ public class IceAgent(
      * signaling) and is refreshing consent on the pair we are deliberately still carrying data over. Its
      * consent clock (RFC 7675 §5.1) would otherwise expire mid-restart and tear down exactly the session
      * RFC 8445 §9 promises to keep alive, so we answer it — and *only* answer it. No checklist entry, no
-     * peer-reflexive learning, no role conflict: the retained generation is frozen, not running checks.
+     * peer-reflexive learning, no role conflict: it is told that we hear, and that is a sign that the pair in use works.
+     *
+     * The same holds for a generation our data has [left]: the peer may go over later than we did.
      */
-    private fun answerRetainedGenerationCheck(
+    private fun answerReplacedGenerationCheck(
+        request: StunMessage,
+        localBase: TransportAddress,
+        source: TransportAddress,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val kept = (retained as? RetainedGeneration.Retained)?.generation
+        for (previous in listOfNotNull(kept) + left.map { it.generation }) {
+            if (answerReplacedGenerationCheck(previous, request, localBase, source, out)) {
+                if (inUse?.isBetween(localBase, source) == true) onSign(PathSign.PeerHeard, now, out)
+                return
+            }
+        }
+    }
+
+    /** Whether [request] was for [previous] and is answered. */
+    private fun answerReplacedGenerationCheck(
+        previous: Generation,
         request: StunMessage,
         localBase: TransportAddress,
         source: TransportAddress,
         out: MutableList<IceOutput>,
-    ) {
-        val previous = (retained as? RetainedGeneration.Retained)?.generation ?: return
+    ): Boolean {
         val password = previous.localCredentials.password
-        if (!withKey(password) { request.verifyMessageIntegrity(it) }) return
-        val covered = request.attributesCoveredByMessageIntegrity() ?: return
-        val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return
-        if (username.substringBefore(':') != previous.localCredentials.ufrag.value) return
-        if (previous.localCandidates.none { it.base == localBase }) return
+        if (!withKey(password) { request.verifyMessageIntegrity(it, config.bufferFactory) }) return false
+        val covered = request.attributesCoveredByMessageIntegrity() ?: return false
+        val username = covered.firstOrNull { it.type == StunAttributeType.Username }?.asText() ?: return false
+        if (username.substringBefore(':') != previous.localCredentials.ufrag.value) return false
+        if (previous.localCandidates.none { it.base == localBase }) return false
+        previous.verify(source)
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, password))
+        return true
     }
 
     private fun onInboundResponse(
@@ -742,16 +1317,37 @@ public class IceAgent(
         if (onConsentResponse(message, source, now)) return
         val entry = generation.byTransaction[message.transactionId] ?: return
         val txn = entry.transaction ?: return
+        // What does not authenticate counts "as if it had never been received" (RFC 8489 section 9.1.4), and the check goes on: the answer may
+        // still come, or already be behind a damaged one. An answer from another address than was asked is the same: RFC 8445 section
+        // 7.2.5.2.1 has the pair fail, and it does when the check runs out without a better one.
+        val remote = generation.signaledCredentials ?: return
+        if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
+        if (source != entry.pair.remote.address) return
+        generation.verify(source)
+        val covered = message.attributesCoveredByMessageIntegrity() ?: return
+        (entry.state as? CheckState.InProgress)?.check?.let { check ->
+            val wasSentOnce = check.sentAgainAt == check.startedAt && now - check.startedAt < config.checkPolicy.rto
+            if (wasSentOnce) entry.answeredAfter(now - check.startedAt) else entry.answeredWithin(now - check.startedAt)
+        }
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
         if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
 
         // The nomination "latch" is derived from the checklist, and driveTransaction already cleared this
-        // pair's in-flight check — so on any nominating-check outcome nominationInFlight is already false.
+        // pair's in-flight check — so on any nominating-check outcome it is not in flight any more.
         val wasNominating = purpose == CheckPurpose.Nomination
 
         if (message.messageType.stunClass == StunClass.ErrorResponse) {
-            if (message.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode()?.code == ROLE_CONFLICT) {
+            val code = covered.firstOrNull { it.type == StunAttributeType.ErrorCode }?.asErrorCode()?.code
+            if (wasNominating && code == SERVER_ERROR) {
+                // The pair answers, and the peer does not want it now. What is asked again after such an error is asked a limited number of times (RFC
+                // 8489 section 6.3.4): each waits as long as a nomination without an answer does, and the generation's own time ends it.
+                entry.state = CheckState.Succeeded
+                entry.answered = Answered.Yes(now)
+                entry.nominatedByUs = false
+                entry.nomination = OurNomination.PutOff(now + nominationPatience)
+                nominate(now, out)
+            } else if (code == ROLE_CONFLICT) {
                 // Switch only if this conflict hasn't already been resolved by the inbound-check path
                 // (else we'd flip back and oscillate); either way, retry the pair under the settled role.
                 if (!generation.roleConflictResolved) {
@@ -759,23 +1355,16 @@ public class IceAgent(
                     switchRole(generation.role.opposite)
                 }
                 entry.state = CheckState.Waiting
+                generation.turns.giveBack(entry) // the check was refused for our role and says nothing about the path
                 armPacing(now) // re-arm pacing so the retry is actually scheduled (it may have gone idle)
             } else {
-                failCheck(entry, out)
+                failCheck(entry, now, out)
             }
             return
         }
-        // Success. Authenticate with the remote's password and require a symmetric transport address.
-        val remote = generation.signaledCredentials ?: return
-        if (!withKey(remote.password) { message.verifyMessageIntegrity(it) }) {
-            failCheck(entry, out)
-            return
-        }
-        if (source != entry.pair.remote.address) {
-            failCheck(entry, out)
-            return
-        }
         entry.state = CheckState.Succeeded
+        entry.answered = Answered.Yes(now)
+        if (generation.first == FirstPair.None) generation.first = FirstPair.On(entry)
 
         if (wasNominating && generation.role == IceRole.Controlling) {
             selectPair(entry, now, out)
@@ -785,15 +1374,46 @@ public class IceAgent(
             selectPair(entry, now, out)
             return
         }
-        if (generation.role == IceRole.Controlling && generation.selected == null && !generation.nominationInFlight) {
-            startCheck(entry, CheckPurpose.Nomination, now, out)
-        }
+        nominate(now, out)
         maybeComplete(out)
     }
 
     // ---- check + response construction --------------------------------------------------------------
 
+    /** The next check of the list, or the wait for its turn among all agents. */
+    private fun startNextCheck(
+        ta: Duration,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        val next = generation.nextToCheck()
+        val taken = generation.turn
+        generation.turn = CheckTurn.None
+        if (next != null) {
+            val turn = if (taken is CheckTurn.At) taken.time else limit.take(now)
+            if (turn > now) {
+                generation.turn = CheckTurn.At(turn)
+                generation.nextPacingAt = turn
+                return
+            }
+            send(next, CheckPurpose.Connectivity, now, out)
+        }
+        generation.nextPacingAt = if (generation.hasWaiting()) now + ta else null
+    }
+
+    /** A check that does not wait for its turn: see [CheckLimit]. */
     private fun startCheck(
+        entry: PairEntry,
+        purpose: CheckPurpose,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        limit.take(now)
+        send(entry, purpose, now, out)
+    }
+
+    private fun send(
         entry: PairEntry,
         purpose: CheckPurpose,
         now: Instant,
@@ -801,12 +1421,38 @@ public class IceAgent(
     ) {
         val generation = current
         val remote = generation.signaledCredentials ?: return
-        val txid = TransactionId.random(random)
+        val txid = transactionId(random)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
-        val transaction = StunTransaction(txid, bindingRequest(entry, txid, nominate, remote), config.checkPolicy)
-        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose))
+        if (nominate) entry.nominatedByUs = true
+        val transaction = StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), config.checkPolicy)
+        entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
+        generation.turns.take(entry)
         generation.byTransaction[txid] = entry
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
+    }
+
+    /** At most once per RTO, so two agents cannot keep triggering each other. */
+    private fun repeatCheck(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        if (now - check.sentAgainAt < config.checkPolicy.rto) return
+        sendAgain(entry, check, now, out)
+    }
+
+    private fun sendAgain(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val remote = current.signaledCredentials ?: return
+        check.sentAgainAt = now
+        val nominate = check.purpose == CheckPurpose.Nomination && current.role == IceRole.Controlling
+        val request = bindingRequest(current, entry, check.transaction.transactionId, nominate, remote)
+        out += transmit(entry.pair.local.base, entry.pair.remote.address, request)
     }
 
     /**
@@ -821,32 +1467,24 @@ public class IceAgent(
      * asserted away with a `!!` on a reachability argument, which is what #84 removed.
      */
     private fun bindingRequest(
+        generation: Generation,
         entry: PairEntry,
         txid: TransactionId,
         nominate: Boolean,
         remote: IceCredentials,
     ): ReadBuffer {
-        val generation = current
         val prflxPriority = IceCandidate.computePriority(CandidateType.PeerReflexive, entry.pair.local.component)
         val builder =
             StunMessageBuilder
                 .of(StunClass.Request, StunMethod.Binding, txid, config.bufferFactory)
-                .add(
-                    RawAttribute.ofText(
-                        StunAttributeType.Username,
-                        "${remote.ufrag.value}:${generation.localCredentials.ufrag.value}",
-                        config.bufferFactory,
-                    ),
-                ).add(IceAttributes.priority(prflxPriority, config.bufferFactory))
-                .add(
-                    if (generation.role == IceRole.Controlling) {
-                        IceAttributes.controlling(generation.tieBreaker, config.bufferFactory)
-                    } else {
-                        IceAttributes.controlled(generation.tieBreaker, config.bufferFactory)
-                    },
+                .addText(StunAttributeType.Username, "${remote.ufrag.value}:${generation.localCredentials.ufrag.value}")
+                .addUInt(IceAttributes.PRIORITY, prflxPriority.toUInt()) // a 32-bit field
+                .addULong(
+                    if (generation.role == IceRole.Controlling) IceAttributes.ICE_CONTROLLING else IceAttributes.ICE_CONTROLLED,
+                    generation.tieBreaker.value.toULong(),
                 )
-        if (nominate) builder.add(IceAttributes.useCandidate(config.bufferFactory))
-        return withKey(remote.password) { builder.addMessageIntegrity(it).addFingerprint().encode(config.bufferFactory) }
+        if (nominate) builder.addFlag(IceAttributes.USE_CANDIDATE)
+        return withKey(remote.password) { builder.addMessageIntegrity(it).addFingerprint().encode() }
     }
 
     private fun driveTransaction(
@@ -859,15 +1497,14 @@ public class IceAgent(
             when (output) {
                 is StunTransactionOutput.SendRequest ->
                     out += transmit(entry.pair.local.base, entry.pair.remote.address, output.datagram)
-                // The transaction is over, but the *outcome* is [onInboundResponse]'s to set — it still has
-                // to authenticate the response and check the address is symmetric. Waiting is the honest
+                // The transaction is over, but the *outcome* is [onInboundResponse]'s to set. Waiting is the honest
                 // interim, and deliberately the state the machine makes progress from: an edit that ever
                 // forgot to set the outcome would leave a pair that gets re-checked, not one parked
                 // forever, which is exactly how the old InProgress-with-no-transaction bug behaved.
                 is StunTransactionOutput.Completed -> clearTransaction(entry, becomes = CheckState.Waiting)
                 is StunTransactionOutput.Failed -> {
                     clearTransaction(entry, becomes = CheckState.Failed)
-                    failCheck(entry, out)
+                    failCheck(entry, now, out)
                 }
             }
         }
@@ -900,12 +1537,29 @@ public class IceAgent(
         entry.state = becomes
     }
 
+    /** The first pair carries data as long as it is on the checklist, valid, and has answered in the time of a consent. Else the best such pair does. */
+    private fun findFirstPairAgain(now: Instant) {
+        val generation = current
+        val usable =
+            generation.checklist.filter {
+                (it.answered as? Answered.Yes)?.let { yes -> now < yes.at + config.consentTimeout } ==
+                    true
+            }
+        val first = (generation.first as? FirstPair.On)?.entry ?: return
+        if (first in usable) return
+        val other = usable.maxWithOrNull(bestLast(generation.role))
+        generation.first = if (other == null) FirstPair.None else FirstPair.On(other)
+    }
+
     private fun failCheck(
         entry: PairEntry,
+        now: Instant,
         out: MutableList<IceOutput>,
     ) {
         val generation = current
         entry.state = CheckState.Failed
+        entry.answered = Answered.NotYet
+        findFirstPairAgain(now)
         val allDone =
             generation.checklist.none {
                 it.state == CheckState.Waiting ||
@@ -931,22 +1585,86 @@ public class IceAgent(
         out: MutableList<IceOutput>,
     ) {
         val generation = current
-        // First nomination wins, and a revoked one is not a vacancy. Testing `is None` rather than
-        // `selected == null` is the whole of #75: expiry used to null the selected pair, which unlatched
-        // this guard and let the next inbound check re-nominate the pair whose consent had just died —
-        // and because the resurrection republished `path` as Nominated it erased its own evidence.
-        if (generation.selection !is Selection.None) return
+        when (val before = generation.selection) {
+            Selection.None -> use(entry, now, out)
+            // More than one can be nominated, when the controlling agent got no answer in time. Both agents then take the best of those
+            // that answer (as RFC 5245 section 8.1.1.2 has it), whatever order they come in.
+            is Selection.Nominated ->
+                when {
+                    entry === before.entry -> Unit
+                    bestLast(generation.role).compare(entry, before.entry) > 0 -> use(entry, now, out)
+                    generation.role == IceRole.Controlled && before.weigh(entry) -> before.consent.ask(now)
+                }
+            // A revoked nomination is not a vacancy. That is the whole of #75: expiry used to null the selected pair, which unlatched this
+            // guard and let the next inbound check re-nominate the pair whose consent had just died — and because the resurrection
+            // republished `path` as Nominated it erased its own evidence.
+            is Selection.Revoked -> Unit
+        }
+    }
+
+    /**
+     * By priority, and by their addresses where that is the same, the controlling agent's first: so the two agents, which both compare, never
+     * come to different pairs.
+     */
+    private fun bestLast(role: IceRole): Comparator<PairEntry> {
+        fun PairEntry.end(of: IceRole) = if (of == role) pair.local.address else pair.remote.address
+        return compareBy(
+            { it.pair.priority(role) },
+            { it.end(IceRole.Controlling).toString() },
+            { it.end(IceRole.Controlled).toString() },
+        )
+    }
+
+    /** Has the pair in use checked now, and gives it [nominationPatience] to answer. */
+    private fun Consent.ask(now: Instant) {
+        questions.doubt(now)
+        doubt = Doubt.Until(now + nominationPatience)
+    }
+
+    /** [entry] carries the data from now on. */
+    private fun use(
+        entry: PairEntry,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
         // The check that nominated this pair was answered, so the consent clock starts here with a real
         // round trip behind it (RFC 7675 §4.1) — which is why [Consent.lastResponseAt] need not be nullable.
         generation.selection =
-            Selection.Nominated(entry, Consent(lastResponseAt = now, nextCheckAt = now + nextConsentDelay()))
+            Selection.Nominated(
+                entry,
+                Consent(
+                    since = now,
+                    lastResponseAt = now,
+                    nextCheckAt = now + nextConsentDelay(),
+                    questions = Questions(entry.budget, jitter),
+                ),
+                of = generation,
+            )
         generation.establishmentDeadline = null
-        // The new generation has converged, so the retained one has no job left: its sockets are the
-        // driver's to retire, which it does off this very transition (Restarting → Nominated).
+        settleHeadStart(entry)
+        (retained as? RetainedGeneration.Retained)?.pair?.let { left += Left(it.of, it.consent.lastResponseAt + config.consentTimeout) }
         retained = RetainedGeneration.None
         publishPath(out)
         transition(IceConnectionState.Connected(entry.pair), out)
         maybeComplete(out)
+    }
+
+    /** With a pair on a preferred address the other ends are out of use for good: a peer that nominates several must not take the data back to one of them. */
+    private fun settleHeadStart(chosen: PairEntry) {
+        val generation = current
+        val preferred = generation.start.preferred
+        if (preferred.isEmpty()) return
+        if (!preferred.holds(chosen.pair.local)) {
+            generation.start = HeadStart.None
+            return
+        }
+        generation.start = HeadStart.Won(preferred)
+        for (entry in generation.checklist) {
+            if (!generation.holdsBack(entry.pair.local)) continue
+            clearTransaction(entry, becomes = CheckState.Failed)
+            entry.state = CheckState.Failed
+        }
     }
 
     private fun maybeComplete(out: MutableList<IceOutput>) {
@@ -966,20 +1684,54 @@ public class IceAgent(
         now: Instant,
         out: MutableList<IceOutput>,
     ): IceCandidate {
-        val prflx =
-            IceCandidate.PeerReflexive(
-                address = source,
-                base = source, // a learned remote candidate: the peer's base is unknown, so the source stands in
-                component = component,
-                transport = IceTransport.Udp,
-                foundation = Foundation.of(CandidateType.PeerReflexive, source.ip(), serverIp = null, transport = IceTransport.Udp),
-                priority = priorityHint ?: IceCandidate.computePriority(CandidateType.PeerReflexive, component),
-                relatedAddress = source,
-            )
+        val prflx = peerReflexive(source, priorityHint, component)
+        forgetOldestLearned(current)
+        findFirstPairAgain(now)
         current.remoteCandidates += prflx
         formPairs(now, out)
         return prflx
     }
+
+    /**
+     * A NAT may give the peer a new address again and again, so the oldest learned one makes room. Never the one in use; one the peer has
+     * nominated, which it does once, only when there is no other, and one with a check under way only before that.
+     */
+    private fun forgetOldestLearned(generation: Generation) {
+        val learned = generation.remoteCandidates.filterIsInstance<IceCandidate.PeerReflexive>()
+        if (learned.size < MAX_LEARNED_CANDIDATES) return
+        val carrying = (generation.first as? FirstPair.On)?.entry?.takeIf { generation.selection == Selection.None }
+        val spare = learned.filter { it != generation.selected?.pair?.remote && it != carrying?.pair?.remote }
+        val nominated =
+            generation.nominatedEarly.mapTo(HashSet()) { it.second } +
+                generation.checklist.filter { it.nominatedByPeer }.map { it.pair.remote.address }
+        val underWay = generation.checklist.filter { it.state is CheckState.InProgress }.mapTo(HashSet()) { it.pair.remote.address }
+        val oldest =
+            spare.firstOrNull { it.address !in nominated && it.address !in underWay }
+                ?: spare.firstOrNull { it.address !in nominated }
+                ?: spare.first()
+        for (entry in generation.checklist) if (entry.pair.remote == oldest) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.removeAll { it.pair.remote == oldest }
+        generation.nominatedEarly.removeAll { it.second == oldest.address }
+        generation.answeredWhileHeld.removeAll { it.second == oldest.address }
+        generation.remoteCandidates -= oldest
+        if (!generation.names(oldest.address)) generation.verified -= oldest.address
+        generation.turns.forget(oldest.address)
+    }
+
+    private fun peerReflexive(
+        source: TransportAddress,
+        priorityHint: Long?,
+        component: ComponentId,
+    ): IceCandidate =
+        IceCandidate.PeerReflexive(
+            address = source,
+            base = source, // a learned remote candidate: the peer's base is unknown, so the source stands in
+            component = component,
+            transport = IceTransport.Udp,
+            foundation = Foundation.of(CandidateType.PeerReflexive, source.ip(), serverIp = null, transport = IceTransport.Udp),
+            priority = priorityHint ?: IceCandidate.computePriority(CandidateType.PeerReflexive, component),
+            relatedAddress = source,
+        )
 
     // ---- role, restart, state -----------------------------------------------------------------------
 
@@ -990,68 +1742,73 @@ public class IceAgent(
     }
 
     /**
-     * RFC 8445 §9. Installs a fresh generation and retains the outgoing one; nothing is cleared. The new
-     * generation **inherits the role** — §9 forbids redetermining it, and inheriting by construction is
-     * stronger than asserting it afterwards.
+     * RFC 8445 §9. The proposed generation **inherits the role**: §9 forbids redetermining it, and inheriting by construction is
+     * stronger than asserting it afterwards. The role is taken again when the proposal is adopted, as a conflict may have settled it since.
      */
-    private fun onRestart(out: MutableList<IceOutput>) {
-        val outgoing = current
-        // Whatever happens to `outgoing` below — retained, or dropped — its in-flight checks are over:
-        // the new generation has its own credentials, so no answer to them can ever be matched. Their
-        // request buffers are released here because nothing else will deliver those transactions an end.
-        outgoing.abandonInFlight()
-        // A restart on top of an in-flight restart keeps the ORIGINAL retained generation: that is the one
-        // still carrying application data. The intermediate generation never nominated, so it owns nothing
-        // to preserve, and overwriting the retention with it would drop the live pair on the floor.
-        //
-        // A generation whose consent was revoked is likewise not retained. Retention exists to do two
-        // things §9 promises — keep data flowing on the old pair and keep answering the peer's consent
-        // checks on it — and RFC 7675 §5.1 forbids both on a 5-tuple whose consent is gone. Retaining it
-        // would republish `path` as Restarting over a dead pair: continuity claimed over a closed door.
-        if (retained is RetainedGeneration.None && outgoing.selection is Selection.Nominated) {
-            retained = RetainedGeneration.Retained(outgoing)
-        }
-        current = newGeneration(outgoing.role)
-        transition(IceConnectionState.New, out)
-        publishPath(out)
-    }
-
-    /** The ICE half of `setLocalDescription(rollback)` — see [IceEvent.RollbackRestart]. */
-    private fun onRollbackRestart(
-        now: Instant,
+    private fun onRestart(
+        generation: IceGeneration,
         out: MutableList<IceOutput>,
     ) {
-        val previous = (retained as? RetainedGeneration.Retained)?.generation ?: return
-        // The generation being rolled back OUT of is discarded here and will never be answered.
-        current.abandonInFlight()
-        retained = RetainedGeneration.None
-        current = previous
-        // The retained generation was frozen for the restart window — it carried data but ran no consent
-        // checks, so its RFC 7675 clock stopped with it. Give it a *fresh* clock rather than resetting the
-        // old one field by field: the frozen interval must not count against a pair we are about to probe
-        // again, and answers to checks sent before the freeze prove nothing now. Building a new [Consent]
-        // states both at once — and cannot forget a field the way a list of assignments can.
-        val nominated = previous.selection as? Selection.Nominated
-        if (nominated != null) {
-            previous.selection =
-                Selection.Nominated(nominated.entry, Consent(lastResponseAt = now, nextCheckAt = now + nextConsentDelay()))
-        }
+        proposal = Proposal.Made(newGeneration(current.role, generation))
         publishState(out)
         publishPath(out)
     }
 
-    private fun newGeneration(role: IceRole): Generation =
+    /** The ICE half of a rolled back restart offer — see [IceEvent.RollbackRestart]. */
+    private fun onRollbackRestart(out: MutableList<IceOutput>) {
+        proposal = Proposal.None
+        publishState(out)
+        publishPath(out)
+    }
+
+    /** The peer has answered the proposed restart, if there is one: it takes the current generation's place. */
+    private fun adoptProposal(
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val adopted = (proposal as? Proposal.Made)?.generation ?: return
+        val outgoing = current
+        // Its in-flight checks are over: the new generation has its own credentials, so no answer to them can ever be matched. Their
+        // request buffers are released here because nothing else will deliver those transactions an end.
+        outgoing.abandonInFlight()
+        // A restart on top of one that has not nominated keeps the ORIGINAL retained generation: that is the one still carrying
+        // application data, and the one in between owns nothing to preserve.
+        //
+        // A generation whose consent was revoked is not retained. Retention exists to do two things §9 promises — keep data flowing on
+        // the old pair and keep answering the peer's consent checks on it — and RFC 7675 §5.1 forbids both on a 5-tuple whose consent is
+        // gone. Retaining it would republish `path` as Restarting over a dead pair: continuity claimed over a closed door.
+        (outgoing.selection as? Selection.Nominated)?.let { retained = RetainedGeneration.Retained(it) }
+        adopted.role = outgoing.role
+        current = adopted
+        proposal = Proposal.None
+        publishState(out)
+        publishPath(out)
+        beginHeadStart(now)
+        if (adopted.supply == LocalSupply.Ended) endWithoutLocalEnds(now, out)
+    }
+
+    private fun newGeneration(
+        role: IceRole,
+        generation: IceGeneration,
+    ): Generation =
         Generation(
             role = role,
-            localCredentials = IceCredentials.random(random),
+            localCredentials = generation.credentials,
             tieBreaker = TieBreaker.random(random),
         )
 
     private fun pathNow(): IcePath {
         val chosen = current.selected
-        if (chosen != null) return IcePath.Nominated(chosen.pair)
+        if (chosen != null) return if (proposal == Proposal.None) IcePath.Nominated(chosen.pair) else IcePath.Restarting(chosen.pair)
         val previous = (retained as? RetainedGeneration.Retained)?.generation?.selected ?: return IcePath.Unnominated
         return IcePath.Restarting(previous.pair)
+    }
+
+    private fun stateNow(): IceConnectionState {
+        val proposed = (proposal as? Proposal.Made)?.generation ?: return current.state
+        // Nothing to answer from, and nothing that still carries data: waiting for the peer's answer would be waiting for nothing.
+        val hopeless = proposed.supply == LocalSupply.Ended && pathNow() == IcePath.Unnominated
+        return if (hopeless) IceConnectionState.Failed(IceFailureReason.NoLocalCandidates) else IceConnectionState.New
     }
 
     private fun publishPath(out: MutableList<IceOutput>) {
@@ -1070,7 +1827,7 @@ public class IceAgent(
     }
 
     private fun publishState(out: MutableList<IceOutput>) {
-        val newState = current.state
+        val newState = stateNow()
         if (publishedState == newState) return
         publishedState = newState
         out += IceOutput.ConnectionStateChanged(newState)
@@ -1086,20 +1843,27 @@ public class IceAgent(
         withKey(password) { key ->
             StunMessageBuilder
                 .of(StunClass.SuccessResponse, StunMethod.Binding, transactionId, config.bufferFactory)
-                .add(RawAttribute.ofXorMappedAddress(mapped, transactionId, config.bufferFactory))
+                .addXorAddress(StunAttributeType.XorMappedAddress, mapped, transactionId)
                 .addMessageIntegrity(key)
                 .addFingerprint()
-                .encode(config.bufferFactory)
+                .encode()
         }
 
     private fun roleConflictResponse(transactionId: TransactionId): ReadBuffer =
-        withKey(current.localCredentials.password) { key ->
+        bindingError(transactionId, StunErrorCode(ROLE_CONFLICT, "Role Conflict"), current.localCredentials.password)
+
+    private fun bindingError(
+        transactionId: TransactionId,
+        error: StunErrorCode,
+        password: IcePassword,
+    ): ReadBuffer =
+        withKey(password) { key ->
             StunMessageBuilder
                 .of(StunClass.ErrorResponse, StunMethod.Binding, transactionId, config.bufferFactory)
-                .add(RawAttribute.ofErrorCode(StunErrorCode(ROLE_CONFLICT, "Role Conflict"), config.bufferFactory))
+                .add(RawAttribute.ofErrorCode(error, config.bufferFactory))
                 .addMessageIntegrity(key)
                 .addFingerprint()
-                .encode(config.bufferFactory)
+                .encode()
         }
 
     private fun transmit(
@@ -1130,7 +1894,7 @@ public class IceAgent(
         // `ice-char` (RFC 8445 §5.3, ASCII) in every implementation, so the bound only ever
         // over-allocated, and this buffer comes from the injected factory — on a pooled one, a
         // three-times-oversized request can take a larger chunk class for the whole call.
-        val buffer = config.bufferFactory.allocate(maxOf(1, text.utf8Size()), ByteOrder.BIG_ENDIAN)
+        val buffer = config.bufferFactory.allocate(maxOf(1, Utf8.Lenient.size(text)).bytes, ByteOrder.BIG_ENDIAN)
         buffer.writeText(text, Utf8.Lenient)
         buffer.resetForRead()
         try {
@@ -1162,7 +1926,51 @@ public class IceAgent(
         /** The peer's [credentials] arrived from signaling; pairing and checks can proceed. */
         class Signaled(
             val credentials: IceCredentials,
+            /** The interval the two of us agreed on. */
+            val ta: Duration,
         ) : RemotePeer
+    }
+
+    /**
+     * Some local addresses are tried before the others in a generation that is to move the data to them, while the pair it replaces still carries it.
+     * Whoever chooses, we or the peer, chooses among the pairs that answer, and the first of those is often the one there was. So the others ask
+     * nothing and answer nothing until the time is up.
+     */
+    private sealed interface HeadStart {
+        data object None : HeadStart
+
+        /** It begins with the peer's answer. */
+        class Promised(
+            val addresses: Set<IpAddress>,
+        ) : HeadStart
+
+        class Running(
+            val addresses: Set<IpAddress>,
+            val until: Instant,
+        ) : HeadStart
+
+        /** The pair in use stands on one of [addresses]. */
+        class Won(
+            val addresses: Set<IpAddress>,
+        ) : HeadStart
+
+        val preferred: Set<IpAddress>
+            get() =
+                when (this) {
+                    None -> emptySet()
+                    is Promised -> addresses
+                    is Running -> addresses
+                    is Won -> addresses
+                }
+    }
+
+    /** The turn among all agents that the next check of the list has taken and waits for. */
+    private sealed interface CheckTurn {
+        data object None : CheckTurn
+
+        class At(
+            val time: Instant,
+        ) : CheckTurn
     }
 
     /** Why the single in-flight check on a pair is being sent (RFC 8445 §7). RFC 7675 consent is *not* a
@@ -1175,7 +1983,23 @@ public class IceAgent(
     private class InFlightCheck(
         val transaction: StunTransaction,
         val purpose: CheckPurpose,
+        val startedAt: Instant,
+        /** When the peer last made us repeat it out of turn; its start before that. */
+        var sentAgainAt: Instant,
+        var refusal: SendRefusal = SendRefusal.None,
     )
+
+    /** What became of a check the system did not let out. */
+    private sealed interface SendRefusal {
+        data object None : SendRefusal
+
+        class AgainAt(
+            val time: Instant,
+        ) : SendRefusal
+
+        /** Refused again, it waits for its transaction, whose own repetitions were never touched (RFC 8489 section 6.2.1). */
+        data object SentAgain : SendRefusal
+    }
 
     /**
      * Where a pair stands on the checklist (RFC 8445 §6.1.2.6).
@@ -1207,22 +2031,80 @@ public class IceAgent(
         data object Failed : CheckState
     }
 
+    /** Whether a pair has answered a check of ours, which makes it valid; it stays so while it is asked again for the nomination. */
+    private sealed interface Answered {
+        data object NotYet : Answered
+
+        /** Last at [at]: what may go to the peer without a further answer is counted from there (RFC 7675 section 5.1). */
+        class Yes(
+            val at: Instant,
+        ) : Answered
+    }
+
+    /** Whether we may nominate a pair. */
+    private sealed interface OurNomination {
+        data object Free : OurNomination
+
+        /** The peer has asked to try again, and not before [until]. */
+        class PutOff(
+            val until: Instant,
+        ) : OurNomination
+    }
+
+    /** The pair that carries data until one is nominated. */
+    private sealed interface FirstPair {
+        data object None : FirstPair
+
+        class On(
+            val entry: PairEntry,
+        ) : FirstPair
+    }
+
     /**
      * Mutable checklist state for a pair. Kept separate from the immutable [CandidatePair] identity so the
      * identity stays a clean map key and a diffable fixture value.
      *
-     * [nominatedByPeer] is the one genuine boolean here — the peer sent USE-CANDIDATE, a fact orthogonal
-     * to where the pair sits on the checklist. A second `valid` flag used to sit alongside it and has been
-     * deleted: it was written only in lockstep with [state] and read only from [failCheck] under
-     * `allDone`, where every pair is by definition [CheckState.Succeeded] or [CheckState.Failed] — so it
-     * could never disagree with the state at the one place it was consulted, while still having to be
-     * kept in sync by hand.
+     * [nominatedByPeer] is the one genuine boolean here: the peer sent USE-CANDIDATE, a fact orthogonal
+     * to where the pair sits on the checklist. So is [answered], which [state] cannot say: a valid pair that is asked again for the
+     * nomination is [CheckState.InProgress].
      */
     private class PairEntry(
-        val pair: CandidatePair,
+        var pair: CandidatePair,
+        val budget: CheckBudget,
     ) {
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false
+        var answered: Answered = Answered.NotYet
+
+        var roundTrip: RoundTrip = RoundTrip.NotMeasured
+            private set
+
+        /**
+         * How long an answer may take before it is overdue: what RFC 6298 section 2.2 makes of the first measured round trip, not less than the time to a
+         * retransmission, and no more than a second, or half as much again as the round trip where that is longer.
+         */
+        var answerDue: Duration = budget.space
+            private set
+
+        fun answeredAfter(time: Duration) {
+            roundTrip = RoundTrip.Measured(time)
+            answeredWithin(time)
+        }
+
+        /** Which of several is answered is not known, so it took no longer than [time]. */
+        fun answeredWithin(time: Duration) {
+            answerDue = maxOf(budget.space, minOf(time * 3, maxOf(1.seconds, time * 1.5)))
+        }
+
+        /** Nobody was there when the answer came, so how long it took is not known, and it is told again how long one took before. */
+        fun answeredAfterASleep() {
+            (roundTrip as? RoundTrip.Measured)?.let { roundTrip = RoundTrip.Measured(it.time) }
+        }
+
+        var nomination: OurNomination = OurNomination.Free
+
+        /** We have sent a nominating check on it, so the peer may use it whether we got its answer or not. */
+        var nominatedByUs: Boolean = false
 
         val transaction: StunTransaction? get() = (state as? CheckState.InProgress)?.check?.transaction
         val inFlightPurpose: CheckPurpose? get() = (state as? CheckState.InProgress)?.check?.purpose
@@ -1234,7 +2116,7 @@ public class IceAgent(
      *
      * The agent is sans-io and owns no sockets, so this is not a lifecycle in the usual sense; it exists
      * because `StunTransaction` releases its request only when it *finishes*, and a session that closes
-     * mid-check finishes nothing. `IceAgentDriver.close` calls it, which is the one place that knows the
+     * mid-check finishes nothing. [IceMachine.release] calls it, which is the one place that knows the
      * session is over. Idempotent: `abandon()` is.
      */
     public fun close() {
@@ -1266,9 +2148,63 @@ public class IceAgent(
          */
         val signaledCredentials: IceCredentials? get() = (remote as? RemotePeer.Signaled)?.credentials
         val localCandidates: MutableList<IceCandidate> = mutableListOf()
+        var supply: LocalSupply = LocalSupply.Open
         val remoteCandidates: MutableList<IceCandidate> = mutableListOf()
         val checklist: MutableList<PairEntry> = mutableListOf()
         val byTransaction: HashMap<TransactionId, PairEntry> = HashMap()
+
+        var start: HeadStart = HeadStart.None
+
+        /** Whether [local] waits for the others' head start, or has lost by it. */
+        fun holdsBack(local: IceCandidate): Boolean {
+            val preferred = start.preferred
+            return preferred.isNotEmpty() && !preferred.holds(local)
+        }
+
+        /** Whether a pair waits for its check, and may have it now. */
+        fun hasWaiting(): Boolean = checklist.any { it.state == CheckState.Waiting && !holdsBack(it.pair.local) }
+
+        val turns = Turns()
+
+        /**
+         * The waiting pair to check next ([Turn]), then the one whose addresses have had the fewest turns, and by priority among equals. The
+         * order of RFC 8445 section 6.1.4.2 alone tries the best address with each of the peer's before it comes to the last one, which with 24
+         * on each side takes 26 seconds of the 30 there are.
+         */
+        fun nextToCheck(): PairEntry? =
+            checklist
+                .filter { it.state == CheckState.Waiting && !holdsBack(it.pair.local) }
+                .minWithOrNull(compareBy({ turns.next(it) }, { turns.of(it) })) // the first of equals, and the list is by priority
+
+        /** Where the peer is: the addresses a check or an answer of its came from and verified, the latest last. */
+        val verified = LinkedHashSet<TransportAddress>()
+
+        /** Whether a candidate the peer signaled has [address]; one that was learned from a check does not count. */
+        fun names(address: TransportAddress): Boolean = remoteCandidates.any { it.address == address && it !is IceCandidate.PeerReflexive }
+
+        fun verify(address: TransportAddress) {
+            verified -= address // it becomes the latest
+            verified += address
+            if (verified.size <= MAX_VERIFIED) return
+            verified.first { it != selected?.pair?.remote?.address }.let { verified -= it }
+        }
+
+        /** Takes a signaled candidate of the peer's; whether it is a new one. */
+        fun hear(candidate: IceCandidate): Boolean {
+            if (remoteCandidates.any { it.address == candidate.address && it.type == candidate.type }) return false
+            // Known from an early check already, and now by its name; with a checklist, [nameLearned] does this.
+            if (checklist.isEmpty()) remoteCandidates.removeAll { it.address == candidate.address && it is IceCandidate.PeerReflexive }
+            return !isFull && remoteCandidates.add(candidate)
+        }
+
+        /** Whether the peer has signaled as many as are kept; those learned from its checks do not count. */
+        val isFull: Boolean get() = remoteCandidates.count { it !is IceCandidate.PeerReflexive } >= MAX_SIGNALED_CANDIDATES
+
+        /** Local bases and peer addresses the peer nominated before there was a pair for them. */
+        val nominatedEarly = HashSet<Pair<TransportAddress, TransportAddress>>()
+
+        /** Local bases that waited and peer addresses whose plain check was answered there: the peer knows that the pair works. */
+        val answeredWhileHeld = HashSet<Pair<TransportAddress, TransportAddress>>()
 
         /**
          * Abandon every check still in flight, releasing the request buffer each one holds.
@@ -1286,8 +2222,9 @@ public class IceAgent(
 
         /** What this generation has nominated, and — for [Selection.Nominated] — its consent clock. */
         var selection: Selection = Selection.None
+        var first: FirstPair = FirstPair.None
 
-        /** The pair currently carrying application data, or null when none is — never nominated, or
+        /** The nominated pair application data, or null when none is — never nominated, or
          *  consent revoked. Callers that may still *make* a selection must test [Selection.None]
          *  instead: a null here is also what a revoked generation looks like, and the two must not act
          *  alike (that conflation is precisely the resurrection). */
@@ -1301,12 +2238,57 @@ public class IceAgent(
         // path and the 487-response path must not both flip the role, or a glare oscillates.
         var roleConflictResolved: Boolean = false
         var nextPacingAt: Instant? = null
+        var turn: CheckTurn = CheckTurn.None
         var establishmentDeadline: Instant? = null
 
-        // Derived, not a stored latch: a nominating check is in flight iff some pair currently holds one.
-        // Making it a projection of the checklist means it can never wedge stale (the bug a stored flag hit).
-        val nominationInFlight: Boolean
-            get() = checklist.any { it.inFlightPurpose == CheckPurpose.Nomination }
+        /** How many pairs answered their last check, or answered one and are being asked again for the nomination. */
+        val workingPairs: Int
+            get() = checklist.count { it.state == CheckState.Succeeded || it.inFlightPurpose == CheckPurpose.Nomination }
+    }
+
+    /**
+     * What a check of a pair would tell. Every address has its first turn before any has another one, the relays after those that need none: a check
+     * over a relay is answered at once, and one that has to open a way through a translator is not.
+     */
+    private enum class Turn { BothNew, OneNew, NewByRelay, Again }
+
+    /** How often each address was checked, ours and the peer's. */
+    private class Turns {
+        private val ours = HashMap<TransportAddress, Int>()
+        private val theirs = HashMap<TransportAddress, Int>()
+
+        fun next(entry: PairEntry): Turn {
+            val relays = listOf(entry.pair.local, entry.pair.remote).count { it is IceCandidate.Relayed }
+            val untried = listOf(ofOurs(entry), ofTheirs(entry)).count { it == 0 }
+            return when {
+                relays == 0 && untried == 2 -> Turn.BothNew
+                relays == 0 && untried == 1 -> Turn.OneNew
+                relays == 1 && untried > 0 -> Turn.NewByRelay
+                else -> Turn.Again
+            }
+        }
+
+        fun of(entry: PairEntry): Int = ofOurs(entry) + ofTheirs(entry)
+
+        fun take(entry: PairEntry) = add(entry, 1)
+
+        fun giveBack(entry: PairEntry) = add(entry, -1)
+
+        fun forget(peer: TransportAddress) {
+            theirs -= peer
+        }
+
+        private fun ofOurs(entry: PairEntry): Int = ours[entry.pair.local.base] ?: 0
+
+        private fun ofTheirs(entry: PairEntry): Int = theirs[entry.pair.remote.address] ?: 0
+
+        private fun add(
+            entry: PairEntry,
+            count: Int,
+        ) {
+            ours[entry.pair.local.base] = (ofOurs(entry) + count).coerceAtLeast(0)
+            theirs[entry.pair.remote.address] = (ofTheirs(entry) + count).coerceAtLeast(0) // forgotten meanwhile
+        }
     }
 
     /**
@@ -1329,7 +2311,19 @@ public class IceAgent(
         class Nominated(
             val entry: PairEntry,
             val consent: Consent,
-        ) : Selection
+            /** The generation it is of. */
+            val of: Generation,
+        ) : Selection {
+            fun isBetween(
+                localBase: TransportAddress,
+                remote: TransportAddress,
+            ): Boolean = entry.pair.local.base == localBase && entry.pair.remote.address == remote
+
+            private val weighed = HashSet<PairEntry>()
+
+            /** Whether the peer nominated [other] beside [entry] for the first time: each is a reason to ask once whether [entry] still answers. */
+            fun weigh(other: PairEntry): Boolean = weighed.add(other)
+        }
 
         /**
          * Consent on [entry] expired (RFC 7675 §4.1) — **terminal for the generation**. §5.1: *"After
@@ -1359,29 +2353,81 @@ public class IceAgent(
      * is complete.
      */
     private class Consent(
+        /** When the pair was selected. */
+        val since: Instant,
         /** When the peer last proved it is still there. Never null: [selectPair] starts it at nomination. */
         var lastResponseAt: Instant,
         /** When the next check goes out — paced independently of any still-outstanding one (§4.1). */
         var nextCheckAt: Instant,
-        /** Transaction ids sent but not yet answered; insertion-ordered, bounded by the revocation window. */
-        val outstanding: LinkedHashSet<TransactionId> = LinkedHashSet(),
+        /** What is asked beside the checks for consent. */
+        val questions: Questions,
+        /** Transaction ids sent but not yet answered, and when; insertion-ordered, bounded by the revocation window. */
+        val outstanding: LinkedHashMap<TransactionId, Instant> = LinkedHashMap(),
+        /** Whether an answer is due before the clock itself asks for one. */
+        var doubt: Doubt = Doubt.None,
+        /** The peer has answered on this pair when any other nomination would long have come. */
+        var settled: Boolean = false,
     )
+
+    /** From when on the pair in use counts as silent. */
+    internal sealed interface Unanswered {
+        data object None : Unanswered
+
+        class Since(
+            val time: Instant,
+        ) : Unanswered
+    }
+
+    private sealed interface Doubt {
+        data object None : Doubt
+
+        /** Another pair takes over when none has come by [time]. */
+        class Until(
+            val time: Instant,
+        ) : Doubt
+    }
+
+    /** Whether a generation may still get local candidates ([IceEvent.NoLocalEnds]). */
+    private enum class LocalSupply { Open, Ended }
+
+    /** Whether a restart waits for the peer's answer (see [IceEvent.Restart]). */
+    private sealed interface Proposal {
+        data object None : Proposal
+
+        /** [generation] has no remote credentials, so it checks nobody and nothing is ever in flight in it. */
+        class Made(
+            val generation: Generation,
+        ) : Proposal
+    }
 
     /**
      * Whether an ICE restart is in flight, and if so the generation still carrying application data. A
-     * sealed pair rather than a nullable field because the two cases drive different behaviour on three
-     * separate paths (path publication, rollback, and answering the peer's old-credential checks) — the
+     * sealed pair rather than a nullable field because the two cases drive different behaviour on two
+     * separate paths (path publication and answering the peer's old-credential checks) — the
      * situation where a null would be read as "nothing to do" on one of them and mean the opposite.
      */
     private sealed interface RetainedGeneration {
         /** No restart in flight — the current generation is the only one. */
         data object None : RetainedGeneration
 
-        /** A restart is in flight; [generation] is the outgoing one, frozen but still carrying data. */
-        data class Retained(
-            val generation: Generation,
-        ) : RetainedGeneration
+        /** A restart is in flight, and [pair] of the outgoing generation carries the data and keeps its consent. */
+        class Retained(
+            val pair: Selection.Nominated,
+        ) : RetainedGeneration {
+            val generation: Generation get() = pair.of
+        }
     }
+
+    /**
+     * A generation our data has left for the next one. The peer goes over when it has the nomination, which may take it seconds, and sends to the old
+     * ends until then: they stay open and answer, but send nothing else. The first data over the new pair says that it has gone over
+     * ([onPeerFollowed]), and what is on its way then has [IN_FLIGHT]. A peer that sends no data says nothing, so it ends at [until] in any case:
+     * when the consent of the old pair would, which nobody asks for any more.
+     */
+    private class Left(
+        val generation: Generation,
+        var until: Instant,
+    )
 
     /**
      * Which of the peer's generations a trickled candidate names (RFC 8838 §3.1) — the routing decision,
@@ -1432,7 +2478,24 @@ public class IceAgent(
     )
 
     private companion object {
+        /** What was sent before the peer went over has arrived by then: an agent keeps its other ends as long (RFC 8445 section 8.3.1). */
+        val IN_FLIGHT: Duration = 3.seconds
+
+        /** How long after its selection a pair must still answer before the others are given up (RFC 8445 section 8.3.1). */
+        val SETTLING: Duration = 3.seconds
+
+        const val BAD_REQUEST = 400
         const val ROLE_CONFLICT = 487
+        const val SERVER_ERROR = 500
+
+        /** Signaled candidates kept for a generation. They bound the pairs as well: the other side of each is ours. */
+        const val MAX_SIGNALED_CANDIDATES = 100
+
+        /** Addresses learned from the peer's checks, kept for a generation. */
+        const val MAX_LEARNED_CANDIDATES = 100
+
+        /** Each verified address is a signaled or a learned one, unless a restart has ended the learning. */
+        const val MAX_VERIFIED = MAX_SIGNALED_CANDIDATES + MAX_LEARNED_CANDIDATES
 
         // RFC 7675 §4.1: "each interval MUST be randomized from between 0.8 and 1.2 times the basic period".
         // Deliberately not `const`: a const in a private companion is still emitted as a public static
@@ -1445,15 +2508,6 @@ public class IceAgent(
         val CONSENT_OUTSTANDING_CEILING = 64
 
         /**
-         * The hold bound (RFC 8838 §3.1): how many candidates for not-yet-applied generations are parked
-         * before the oldest is evicted. Sized for one full gather of a real endpoint — a browser trickles
-         * on the order of ten candidates per generation over a couple of interfaces, so 32 holds a whole
-         * generation's worth twice over with room to spare, while a peer that never signals the generation
-         * it keeps tagging costs a fixed, small amount of memory instead of an unbounded one.
-         */
-        val MAX_HELD_CANDIDATES = 32
-
-        /**
          * How many superseded remote ufrags stay nameable, so a late candidate for one is discarded
          * *deliberately* rather than mistaken for a future generation and held. Bounded for the same
          * reason: a peer that restarts in a loop must not turn this into a ledger. A ufrag that falls off
@@ -1462,3 +2516,5 @@ public class IceAgent(
         val MAX_RETIRED_REMOTE_GENERATIONS = 8
     }
 }
+
+private fun Set<IpAddress>.holds(local: IceCandidate): Boolean = local.localSocket.ip in this

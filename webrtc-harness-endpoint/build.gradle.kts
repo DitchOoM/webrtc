@@ -6,7 +6,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 // stack over REAL UDP and establishes a full WebRTC data channel against real independent engines
 // (another of our peers, Pion, Chrome, Firefox):
 //   :webrtc  NativePeerConnection + PureKotlinDtls   (the actual production session machine)
-//   socket-udp  UdpSocket → buffer-flow DatagramChannel   (the real-UDP DatagramBinder + signaling)
+//   UdpIceNetwork over socket's udp                  (the same sockets an application gets; signaling uses udp directly)
 //
 // It targets BOTH Kotlin/Native (linuxX64 + linuxArm64) AND the JVM. Since the W4b flip, DTLS is
 // pure-Kotlin `commonMain` on every target (BoringSSL demoted to a linuxTest oracle) — so the JVM now
@@ -22,26 +22,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 // the PRODUCTION engine is pure Kotlin, so the native binary needs only the system libs the C TUs drag in
 // (pthread + libstdc++), re-added on the executable below.
 //
-// CORRECTION (#69): this comment used to say we depend only on socket-udp and "never socket core /
-// socket-quic (they vendor a SECOND BoringSSL → the duplicate-symbol link break)". That is **obsolete**.
-// Since socket 3.15.1, socket core's LinuxSockets cinterop klib embeds only liburing.a — the libssl.a /
-// libcrypto.a it carried in 3.9.5 are gone — and socket:4.0.0 and buffer-crypto:6.23.0 both resolve to
-// the SAME com.ditchoom.boringssl:boringssl-canonical:0.0.6, which Gradle dedupes. There is one BoringSSL
-// on the link line, not two. Proven, not assumed: this very executable was linked on linuxX64 AND
-// linuxArm64 with socket core present, and socket's netlink monitor was constructed and read at runtime
-// under linuxX64Test.
-//
-// SECOND CORRECTION: the sentence that used to end this paragraph — ":webrtc-ice now depends on socket
-// core at its native leaf for exactly that monitor" — is itself obsolete as of socket#275, which closed
-// socket#269 by giving :network-monitor its own netlink and Apple cinterops. `:webrtc-ice` takes
-// :network-monitor on every leaf now, and **socket core is no longer a dependency of this repo at all**.
-// The paragraph above is kept because the BoringSSL premise it corrects is still worth not re-deriving,
-// not because anything here still links socket core.
-//
-// Signaling still rides UDP, and that is left alone deliberately. It no longer *has* to — but it works,
-// it keeps this peer's dependency surface to socket-udp, and re-plumbing it on the strength of a
-// corrected premise would be scope creep. The design now stands on its own merits rather than on an
-// expired constraint; anyone changing it should do so for reasons of its own.
+// Signaling rides UDP too: it needs nothing the peer does not have already.
 //
 // Source layout: KSP 2.3.10 has no common-metadata processing here, so it runs per compilation. Per-target
 // generated codecs land in `<target>Main`, invisible to a shared metadata source set — so all shared
@@ -56,6 +37,8 @@ plugins {
     // KSP generates the buffer-codec signaling wire codecs (SignalingWire.kt) — same as STUN/SDP/SCTP.
     id("webrtc.native-executable")
 }
+
+val withLinuxTargets = providers.gradleProperty("webrtc.linux").orNull != "false"
 
 kotlin {
     fun KotlinNativeTarget.configurePeerBinary() {
@@ -72,14 +55,23 @@ kotlin {
         compilations.getByName("test").defaultSourceSet.kotlin.srcDir("src/commonSharedTest/kotlin")
     }
 
+    compilerOptions {
+        // It drives the parts of the stack one by one, as no application does.
+        optIn.addAll(listOf("Stun", "Sdp", "Dtls", "Ice", "Sctp").map { "com.ditchoom.webrtc.${it.lowercase()}.Internal${it}Api" })
+        optIn.addAll("com.ditchoom.webrtc.InternalWebRtcApi", "com.ditchoom.webrtc.testsuite.InternalTestsuiteApi")
+    }
+
     jvm {
         // The shared harness code is compiled into the jvm main/test compilations too (per-target KSP, as
         // for the native targets), so the JVM peer sees its own kspJvm-generated codecs.
         compilations.getByName("main").defaultSourceSet.kotlin.srcDir("src/commonSharedMain/kotlin")
         compilations.getByName("test").defaultSourceSet.kotlin.srcDir("src/commonSharedTest/kotlin")
     }
-    linuxX64 { configurePeerBinary() }
-    linuxArm64 { configurePeerBinary() }
+    // As in the library convention: a socket snapshot published on a Mac has no Linux variants.
+    if (withLinuxTargets) {
+        linuxX64 { configurePeerBinary() }
+        linuxArm64 { configurePeerBinary() }
+    }
 
     sourceSets {
         // Deps live in commonMain (they propagate to every target compilation); the CODE lives in the
@@ -92,7 +84,6 @@ kotlin {
             implementation(project(":webrtc-sdp"))
             implementation(libs.socket.udp)
             implementation(libs.buffer)
-            implementation(libs.buffer.flow)
             // buffer-codec: the signaling rendezvous wire schema (SignalingWire.kt) is KSP-generated.
             implementation(libs.buffer.codec)
             implementation(libs.kotlinx.coroutines.core)
@@ -114,8 +105,10 @@ kotlin {
 // resolves per target. Identical codec on every target (generated, not hand-duplicated → no divergence).
 dependencies {
     add("kspJvm", libs.buffer.codec.processor)
-    add("kspLinuxX64", libs.buffer.codec.processor)
-    add("kspLinuxArm64", libs.buffer.codec.processor)
+    if (withLinuxTargets) {
+        add("kspLinuxX64", libs.buffer.codec.processor)
+        add("kspLinuxArm64", libs.buffer.codec.processor)
+    }
 }
 
 // ── JVM peer fat jar ──

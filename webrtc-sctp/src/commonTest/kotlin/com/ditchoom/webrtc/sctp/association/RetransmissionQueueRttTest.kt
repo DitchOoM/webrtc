@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.DataChunkFlags
 import com.ditchoom.webrtc.sctp.StreamId
@@ -39,14 +40,14 @@ class RetransmissionQueueRttTest {
     private fun chunk(
         tsn: Tsn,
         enqueuedAt: Instant,
-        reliability: SctpReliability = SctpReliability.Reliable,
+        reliability: Reliability = Reliability.Reliable,
     ) = OutstandingData(
         tsn = tsn,
         streamId = StreamId(0),
         ssn = StreamSequenceNumber(0u),
         flags = DataChunkFlags(0x03u), // B|E — one complete message
         bytes = 100,
-        packet = BufferFactory.managed().allocate(16, ByteOrder.BIG_ENDIAN),
+        packet = BufferFactory.managed().allocate(16.bytes, ByteOrder.BIG_ENDIAN),
         reliability = reliability,
         enqueuedAt = enqueuedAt,
         origin = SendOrigin.Application,
@@ -67,6 +68,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = transmittedAt + pathRtt,
                 epoch = epoch,
+                recovering = false,
             )
 
         assertEquals(pathRtt, outcome.rttSample, "RTT must be measured from transmission, not from enqueue")
@@ -87,6 +89,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = epoch,
+                recovering = false,
             )
 
         assertNull(outcome.rttSample, "a retransmitted chunk cannot be attributed to one transmission")
@@ -112,7 +115,7 @@ class RetransmissionQueueRttTest {
     fun lifetime_abandonment_still_counts_from_enqueue() {
         val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
         val budget = 500.milliseconds
-        val data = chunk(Tsn(1u), enqueuedAt = t0, reliability = SctpReliability.MaxLifetime(budget))
+        val data = chunk(Tsn(1u), enqueuedAt = t0, reliability = Reliability.MaxLifetime(budget))
 
         // Transmitted late — after the lifetime budget already expired while it sat queued.
         queue.onSent(data, t0 + queueDelay, epoch)
@@ -148,6 +151,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = epoch.next(),
+                recovering = false,
             )
 
         assertNull(
@@ -176,6 +180,7 @@ class RetransmissionQueueRttTest {
                 gapAckBlocks = emptyList(),
                 now = t0 + pathRtt,
                 epoch = later,
+                recovering = false,
             )
 
         assertEquals(pathRtt, outcome.rttSample, "a chunk sent and acked on one path must still sample it")

@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  *
  * Each rule used to live in a different container — a reuse queue, a half-close map, a parity predicate,
  * a bare cursor — and none of them could see the others, so the invariants *between* them were held by
- * the order of a few lines in `SctpDataChannelStack` and by nothing else. `checkInvariants` is the
+ * the order of a few lines in `DataChannelMachine` and by nothing else. `checkInvariants` is the
  * executable form of the one that matters (plan residue R5): the reuse queue is exactly the set of
  * locally-opened ids released in both directions. It is asserted after every mutation below, because a
  * queue that drifts from the ledger hands one id to two channels, and that presents as a peer's messages

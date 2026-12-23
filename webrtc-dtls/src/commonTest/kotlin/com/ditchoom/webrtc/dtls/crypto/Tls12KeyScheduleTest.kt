@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.dtls.crypto
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +38,7 @@ class Tls12KeyScheduleTest {
         val pms = hex("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
         val cr = hex("01".repeat(32))
         val sr = hex("02".repeat(32))
-        val ms = schedule.masterSecret(pms, cr, sr, sessionHash = null)
+        val ms = schedule.masterSecret(pms, sessionHash = hex("03".repeat(32)))
         assertEquals(48, ms.remaining())
         // AES-128-GCM key block: 2×16 keys + 2×4 IVs = 40 bytes.
         val kb = schedule.keyBlock(ms, sr, cr, 40)
@@ -47,7 +48,7 @@ class Tls12KeyScheduleTest {
     }
 
     private fun hex(s: String): ReadBuffer {
-        val b = BufferFactory.managed().allocate(s.length / 2, ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate((s.length / 2).bytes, ByteOrder.BIG_ENDIAN)
         var i = 0
         while (i < s.length) {
             b.writeByte(s.substring(i, i + 2).toInt(16).toByte())

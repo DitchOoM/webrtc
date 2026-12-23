@@ -8,7 +8,7 @@
 //   * `webkit`   — Safari's engine (Playwright's cross-platform WebKit) — a third oracle; emits `.local`
 //                  mDNS host candidates (no disable pref), so it connects via coturn srflx/relay.
 //
-// All negotiate **DTLS 1.3**, so the native offerer runs these lanes at its DEFAULT (WEBRTC_DTLS13 unset).
+// Which DTLS version an engine comes to with us is measured in the lane; the expected one is in run-interop.sh (dtls_of_peer).
 //
 // It runs as the ANSWERER behind a NAT gateway (drop-in for the native answerer `peer_b`): the native
 // offerer creates the offer + the "harness" data channel and sends "ping"; this side answers, accepts
@@ -93,6 +93,9 @@ const cfg = {
   // offerer's explicit DONE instead of exiting a few seconds after the ping echo, which would tear the
   // association down mid-sequence. Set by run-interop.sh for every lane; off leaves the historical
   // establish-and-echo behaviour byte-identical.
+  role: env('WEBRTC_ROLE', 'answerer').toLowerCase(),
+  // The offering page also answers a restart of our side (run-interop.sh, the *-offers-dead-preferred lanes).
+  answersRestart: env('WEBRTC_RESTART_INITIATOR', '') === 'default-network',
   semantics: env('WEBRTC_SEMANTICS', '0') === '1' || env('WEBRTC_SEMANTICS', '').toLowerCase() === 'true',
   semanticsTimeoutMs: envInt('WEBRTC_SEMANTICS_TIMEOUT_MS', 120000),
 };
@@ -135,7 +138,7 @@ async function answererInPage(cfg) {
   });
   const pcCfg = { iceServers };
   if (cfg.icePolicy === 'relay') pcCfg.iceTransportPolicy = 'relay';
-  log(`role=answerer session=${cfg.session} policy=${cfg.icePolicy} local=${cfg.localIP} dtls=1.3`);
+  log(`role=answerer session=${cfg.session} policy=${cfg.icePolicy} local=${cfg.localIP}`);
 
   const pc = new RTCPeerConnection(pcCfg);
   // In semantics mode the watchdog additionally has to cover the offerer's whole phase sequence, which
@@ -541,6 +544,125 @@ async function answererInPage(cfg) {
   return { ok: false, reason: 'no ping/echo before deadline', state: pc.connectionState, stats: statsSummary };
 }
 
+// This page as the OFFERER: it makes the channel and the offer, sends one "ping" and waits for the "pong". The far side is then the DTLS client and
+// the controlled ICE agent (RFC 8842 section 5.2, RFC 8445 section 6.1.1), which it is in no other lane. Serialized into the page like the answerer.
+async function offererInPage(cfg) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (...a) => console.log(`[${cfg.browser}]`, ...a);
+  const keyFor = (slot) => `${cfg.session}/${slot}`;
+  const put = (slot, id, payload) =>
+    fetch(cfg.base + '/put', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: keyFor(slot), id, payload }),
+    }).catch((e) => log('put error', slot, e.message));
+  const poll = async (slot, since) => {
+    try {
+      const r = await fetch(cfg.base + `/poll?key=${encodeURIComponent(keyFor(slot))}&since=${since}`);
+      return (await r.json()).records || [];
+    } catch (e) {
+      log('poll error', slot, e.message);
+      return [];
+    }
+  };
+  log(`role=offerer session=${cfg.session} policy=${cfg.icePolicy} local=${cfg.localIP}`);
+
+  const pc = new RTCPeerConnection({
+    iceServers: [
+      { urls: `stun:${cfg.stunHost}:${cfg.stunPort}` },
+      { urls: `turn:${cfg.turnHost}:${cfg.turnPort}?transport=udp`, username: cfg.turnUser, credential: cfg.turnPass },
+    ],
+    iceTransportPolicy: cfg.icePolicy === 'relay' ? 'relay' : 'all',
+  });
+  const deadline = Date.now() + cfg.timeoutMs;
+  let ponged = false;
+  const echoes = new Set();
+  let failed = false;
+  pc.onconnectionstatechange = () => {
+    log('connection state:', pc.connectionState);
+    if (pc.connectionState === 'failed') failed = true;
+  };
+  pc.oniceconnectionstatechange = () => log('ice state:', pc.iceConnectionState);
+  const dc = pc.createDataChannel('harness');
+  dc.onopen = () => dc.send('ping');
+  dc.binaryType = 'arraybuffer';
+  dc.onmessage = (m) => {
+    const text = typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data);
+    log('received:', JSON.stringify(text));
+    if (text.trim() === 'pong') ponged = true; else echoes.add(text);
+  };
+  let sent = 0;
+  pc.onicecandidate = (ev) => { if (ev.candidate && ev.candidate.candidate) put('cand/offerer', sent++, ev.candidate.candidate); };
+  await pc.setLocalDescription();
+  await put('offer', 0, pc.localDescription.sdp);
+
+  let answered = false;
+  let seen = 0;
+  while (Date.now() < deadline && !ponged) {
+    if (!answered) {
+      const answers = await poll('answer', 0);
+      if (answers.length) {
+        await pc.setRemoteDescription({ type: 'answer', sdp: answers[0] });
+        answered = true;
+      }
+    } else {
+      const candidates = await poll('cand/answerer', seen);
+      seen += candidates.length;
+      for (const candidate of candidates) {
+        await pc.addIceCandidate({ candidate, sdpMLineIndex: 0 }).catch((e) => log('addIceCandidate rejected:', e.message));
+      }
+    }
+    await sleep(100);
+  }
+  // Our side restarts to prefer an address that is dead, and we, who made the first offer, choose the pair. A connection that says 'failed' on the way
+  // has lost it, even if it comes back.
+  if (ponged && cfg.answersRestart) {
+    const until = async (what, ready) => {
+      while (Date.now() < deadline && !failed) {
+        if (await ready()) return true;
+        await sleep(100);
+      }
+      log(failed ? 'the connection failed before:' : 'timeout waiting for:', what);
+      return false;
+    };
+    let offers = [];
+    if (!(await until('the restart offer', async () => (offers = await poll('peer-offer', 0)).length > 0))) {
+      return { ok: false, reason: 'no restart offer', state: pc.connectionState };
+    }
+    await pc.setRemoteDescription({ type: 'offer', sdp: offers[0] });
+    await pc.setLocalDescription();
+    await put('peer-answer', 0, pc.localDescription.sdp);
+    log('answered the restart offer');
+    let restarted = 0;
+    const moved = await until('the new pair', async () => {
+      const candidates = await poll('cand/restart', restarted);
+      restarted += candidates.length;
+      for (const candidate of candidates) {
+        log('restart candidate:', candidate);
+        await pc.addIceCandidate({ candidate, sdpMLineIndex: 0 }).catch((e) => log('addIceCandidate rejected:', e.message));
+      }
+      return (await poll('moved', 0)).length > 0;
+    });
+    const echoed = async (text) => {
+      dc.send(text);
+      return until('the echo of ' + text, async () => echoes.has(text));
+    };
+    let ok = moved && (await echoed('after the move'));
+    if (ok) {
+      await sleep(5000); // our side closes its old ends three seconds after the first data
+      ok = await echoed('without the old ends');
+    }
+    for (const s of (await pc.getStats()).values()) if (s.type === 'candidate-pair') log('pair:', JSON.stringify(s));
+    const state = pc.connectionState;
+    pc.close();
+    return ok ? { ok, state } : { ok, reason: 'the connection did not come through the restart', state };
+  }
+  if (ponged) await sleep(2000); // our side still reads what was negotiated
+  const state = pc.connectionState;
+  pc.close();
+  return ponged ? { ok: true, state } : { ok: false, reason: 'no pong before deadline', state };
+}
+
 // Per-engine launch config. The in-page answerer is identical; only how we start the browser differs.
 function launcher() {
   if (cfg.browser === 'firefox') {
@@ -600,7 +722,7 @@ async function main() {
     await page.goto(`http://127.0.0.1:${port}/`);
     // Node-side hard guard: the in-page deadline should resolve first; this only fires if the page hangs.
     result = await Promise.race([
-      page.evaluate(answererInPage, cfg),
+      page.evaluate(cfg.role === 'offerer' ? offererInPage : answererInPage, cfg),
       new Promise((res) =>
         setTimeout(
           () => res({ ok: false, reason: 'node watchdog: page hung' }),

@@ -5,10 +5,10 @@ import com.ditchoom.webrtc.stun.TransportAddress
 
 /**
  * A TURN server **answered** a CreatePermission (RFC 8656 §9) and refused it — the payload of
- * [TurnAllocation.permissionRefused].
+ * [TurnMachine.refusals].
  *
  * Distinct from silence, and the distinction is the whole point: an unanswered CreatePermission is a lost
- * datagram that [TurnAllocation]'s retransmit loop is built to absorb, whereas a refusal is the server
+ * datagram that [TurnMachine]'s retransmit loop is built to absorb, whereas a refusal is the server
  * stating that this permission will never exist. Without one of these the two present identically — as a
  * relay path that carries nothing — and the session ends at [IceFailureReason.NoCandidatePairs], which
  * names the symptom while pointing away from the cause.
@@ -31,6 +31,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
  * diagnostics, which cross an API boundary and are only ever read to diagnose. Branch on
  * [StunErrorCode.code]; [StunErrorCode.reason] is the server's own text and is diagnostic only.
  */
+@InternalIceApi
 public data class TurnPermissionRefusal(
     /**
      * The allocation whose permission was refused — its relayed transport address, i.e. the base of the

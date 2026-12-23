@@ -164,7 +164,7 @@ exchange is scripted — interop runs are reproducible, not flaky live-network t
   peer. Interop with Pion ⇒ our wire format is correct.
 - **our stack ⇄ Chrome, Firefox and WebKit**, driven through Playwright against real
   `RTCPeerConnection`s — interop with every shipping browser engine, and simultaneously the check on our
-  own browser delegation (`peerConnectionSupport()`).
+  own browser delegation (`webRtc()` in a page).
 - **our stack ⇄ werift** (TypeScript/Node WebRTC) — a fourth independent implementation.
 
 Note the browser-reachability constraints socket already documented apply: a browser can drive

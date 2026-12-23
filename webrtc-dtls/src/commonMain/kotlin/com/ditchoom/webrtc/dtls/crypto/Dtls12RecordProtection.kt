@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.Aad
 import com.ditchoom.buffer.crypto.Aead
 import com.ditchoom.buffer.crypto.AesGcmKey
@@ -11,8 +12,8 @@ import com.ditchoom.buffer.crypto.CryptoCapabilities
 import com.ditchoom.buffer.crypto.SyncCapableAesGcmKey
 import com.ditchoom.buffer.crypto.VerificationFailed
 import com.ditchoom.buffer.crypto.aesGcm
-import com.ditchoom.buffer.crypto.secure
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.buffer.secure
 
 /**
  * DTLS 1.2 AEAD record protection for `AES_128_GCM` (RFC 5246 §6.2.3.3, RFC 5288, RFC 6347 §4.1.2). The
@@ -52,7 +53,7 @@ internal class Dtls12RecordProtection private constructor(
         val nonce = concat(sealIv, explicit)
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintext.remaining())
         val ctTag = ops.sealWithNonceBlocking(sealKey, nonce, plaintext, Aad.Of(aad), factory)
-        val fragment = factory.allocate(EXPLICIT_NONCE_BYTES + ctTag.remaining(), ByteOrder.BIG_ENDIAN)
+        val fragment = factory.allocate((EXPLICIT_NONCE_BYTES + ctTag.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(fragment, explicit)
         ctTag.position(0)
         fragment.write(ctTag)
@@ -89,7 +90,12 @@ internal class Dtls12RecordProtection private constructor(
         val plaintextLen = ctTag.remaining() - TAG_BYTES
         val aad = additionalData(epoch, sequenceNumber, contentType, version, plaintextLen)
         return try {
-            val plaintext = ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+            val plaintext =
+                try {
+                    ops.openWithNonceBlocking(nonce, ctTag, openKey, Aad.Of(aad), factory)
+                } catch (_: VerificationFailed) {
+                    return null
+                }
             // Only an authenticated record may move the window (RFC 6347 section 4.1.2.6); a replay is dropped like a bad tag.
             if (replay.accept(sequenceNumber)) {
                 plaintext
@@ -97,8 +103,6 @@ internal class Dtls12RecordProtection private constructor(
                 plaintext.freeIfNeeded()
                 null
             }
-        } catch (_: VerificationFailed) {
-            null
         } finally {
             // **The failure path too**: a peer that can make one tag fail can otherwise cost a chunk per
             // datagram, remote-triggered. `explicit`/`ctTag` are borrows over the caller's fragment and
@@ -123,7 +127,7 @@ internal class Dtls12RecordProtection private constructor(
         epoch: Int,
         sequenceNumber: Long,
     ): ReadBuffer {
-        val b = factory.allocate(EXPLICIT_NONCE_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(EXPLICIT_NONCE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(((epoch ushr 8) and 0xFF).toByte())
         b.writeByte((epoch and 0xFF).toByte())
         writeU48(b, sequenceNumber)
@@ -138,7 +142,7 @@ internal class Dtls12RecordProtection private constructor(
         version: Int,
         plaintextLen: Int,
     ): ReadBuffer {
-        val b = factory.allocate(AAD_BYTES, ByteOrder.BIG_ENDIAN)
+        val b = factory.allocate(AAD_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         b.writeByte(((epoch ushr 8) and 0xFF).toByte())
         b.writeByte((epoch and 0xFF).toByte())
         writeU48(b, sequenceNumber)
@@ -167,7 +171,7 @@ internal class Dtls12RecordProtection private constructor(
         a: ReadBuffer,
         b: ReadBuffer,
     ): ReadBuffer {
-        val out = factory.allocate(a.remaining() + b.remaining(), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate((a.remaining() + b.remaining()).bytes, ByteOrder.BIG_ENDIAN)
         writeView(out, a)
         writeView(out, b)
         out.resetForRead()
@@ -235,7 +239,7 @@ internal class Dtls12RecordProtection private constructor(
                 off: Int,
                 len: Int,
             ): ReadBuffer {
-                val out = secrets.allocate(len, ByteOrder.BIG_ENDIAN)
+                val out = secrets.allocate(len.bytes, ByteOrder.BIG_ENDIAN)
                 for (i in 0 until len) out.writeByte(keyBlock.get(base + off + i))
                 out.resetForRead()
                 return out

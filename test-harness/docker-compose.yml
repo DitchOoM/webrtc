@@ -251,7 +251,6 @@ services:
       # the live interface table at all. See harness.env's PEER_A2_IP.
       WEBRTC_LOCAL_IP_ALT: "${PEER_A_IP_ALT:-}"
       WEBRTC_LOCAL_PORT: "${ICE_PORT}"
-      WEBRTC_RELAY_PORT: "${RELAY_BIND_PORT}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
       WEBRTC_STUN_PORT: "${STUN_PORT}"
       WEBRTC_TURN_HOST: "${COTURN_IP}"
@@ -290,11 +289,8 @@ services:
       # has to detect that from the offer alone and answer it. Anything else — including absent — is s8, the
       # direction every restart lane ran before. Both peers read it: the answerer to know a cue may arrive.
       WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
-      # Default 1.3-on (production). The Pion interop lane sets PEER_DTLS13=false (run-interop.sh) so this
-      # offerer pins DTLS 1.2 — Pion's released v3 is 1.2-only.
+      # Offers DTLS 1.3 and 1.2, as an application does; false offers 1.2 alone.
       WEBRTC_DTLS13: "${PEER_DTLS13:-true}"
-      # Distinct per-lane, per-role seed (run-interop.sh derives SEED_A/SEED_B per scenario+family). Drives
-      # EVERY entropy source, so the logged seed reproduces this lane as a seeded vnet fixture. Offerer=SEED_A.
       # ── RFC 7675 consent freshness (s9/idle, issue #80) ──
       # Consent timing is a PeerConnectionConfig.iceConfig seam, so a lane can outlive a whole revocation
       # window in seconds instead of the RFC's 30. Unset = the library's production defaults (5 s / 30 s).
@@ -303,7 +299,6 @@ services:
       WEBRTC_CONSENT_INTERVAL_MS: "${PEER_CONSENT_INTERVAL_MS:-}"
       WEBRTC_CONSENT_TIMEOUT_MS: "${PEER_CONSENT_TIMEOUT_MS:-}"
       WEBRTC_IDLE_MS: "${PEER_IDLE_MS:-}"
-      WEBRTC_SEED: "${SEED_A:-}"
     networks:
       lan_a: { ipv4_address: "${PEER_A_IP}" }
     depends_on:
@@ -324,7 +319,6 @@ services:
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_LOCAL_PORT: "${ICE_PORT}"
-      WEBRTC_RELAY_PORT: "${RELAY_BIND_PORT}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
       WEBRTC_STUN_PORT: "${STUN_PORT}"
       WEBRTC_TURN_HOST: "${COTURN_IP}"
@@ -360,7 +354,6 @@ services:
       WEBRTC_CONSENT_INTERVAL_MS: "${PEER_CONSENT_INTERVAL_MS:-}"
       WEBRTC_CONSENT_TIMEOUT_MS: "${PEER_CONSENT_TIMEOUT_MS:-}"
       WEBRTC_IDLE_MS: "${PEER_IDLE_MS:-}"
-      WEBRTC_SEED: "${SEED_B:-}"             # answerer=SEED_B (see peer_a)
     networks:
       lan_b: { ipv4_address: "${PEER_B_IP}" }
     depends_on:
@@ -387,11 +380,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       GATEWAY_IP: "${NAT_A_LAN_IP}"
-      WEBRTC_ROLE: offerer
+      WEBRTC_ROLE: "${PEER_A_ROLE:-offerer}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_A_IP}"
+      WEBRTC_LOCAL_IP_ALT: "${PEER_A_IP_ALT:-}"
       WEBRTC_LOCAL_PORT: "${ICE_PORT}"
-      WEBRTC_RELAY_PORT: "${RELAY_BIND_PORT}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
       WEBRTC_STUN_PORT: "${STUN_PORT}"
       WEBRTC_TURN_HOST: "${COTURN_IP}"
@@ -422,11 +415,8 @@ services:
       WEBRTC_ICE_RESTART: "${PEER_ICE_RESTART:-0}"          # see peer_a — the s8 ICE-restart phase
       WEBRTC_RESTART_CARRIER: "${PEER_RESTART_CARRIER:-}"   # the carrier the restart must land on
       WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"  # see peer_a — s8 (us) vs s10 (peer)
-      # Default 1.3-on (production). The jvm-pion lane sets PEER_DTLS13=false (run-interop.sh) so this
-      # offerer pins DTLS 1.2 — Pion's released v3 is 1.2-only.
+      # See peer_a.
       WEBRTC_DTLS13: "${PEER_DTLS13:-true}"
-      # Distinct per-lane, per-role seed (run-interop.sh derives SEED_A/SEED_B per scenario+family). Drives
-      # EVERY entropy source, so the logged seed reproduces this lane as a seeded vnet fixture. Offerer=SEED_A.
       # ── RFC 7675 consent freshness (s9/idle, issue #80) ──
       # Consent timing is a PeerConnectionConfig.iceConfig seam, so a lane can outlive a whole revocation
       # window in seconds instead of the RFC's 30. Unset = the library's production defaults (5 s / 30 s).
@@ -435,7 +425,6 @@ services:
       WEBRTC_CONSENT_INTERVAL_MS: "${PEER_CONSENT_INTERVAL_MS:-}"
       WEBRTC_CONSENT_TIMEOUT_MS: "${PEER_CONSENT_TIMEOUT_MS:-}"
       WEBRTC_IDLE_MS: "${PEER_IDLE_MS:-}"
-      WEBRTC_SEED: "${SEED_A:-}"
     networks:
       lan_a: { ipv4_address: "${PEER_A_IP}" }
     depends_on:
@@ -458,7 +447,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
-      WEBRTC_ROLE: answerer  # the Go peer is answerer-only; informational
+      WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
       # pion/webrtc's default logger honors these — set PION_LOG_TRACE=all (or PION_LOG_DEBUG=dtls) to make
       # pion/dtls log the exact handshake flights + any alert, for interop debugging. Empty = pion default.
       PION_LOG_TRACE: "${PION_LOG_TRACE:-}"
@@ -497,7 +486,7 @@ services:
   # only starts for the node-interop / jvm-node scenarios (run-interop.sh activates it via
   # COMPOSE_PROFILES=node); peer_b, pion, node, and the browsers all share PEER_B_IP but never run at the
   # same time. No io_uring (Node engine, not socket-udp), so no seccomp=unconfined; NET_ADMIN for the
-  # default-route rewrite. Like Pion, werift is DTLS 1.2-only, so run-interop.sh pins PEER_DTLS13=false.
+  # default-route rewrite. Like Pion, werift has only DTLS 1.2.
   node:
     profiles: ["node"]
     build:
@@ -507,7 +496,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
-      WEBRTC_ROLE: answerer  # the werift peer is answerer-only (a reflector, never an offerer)
+      WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
@@ -544,8 +533,7 @@ services:
   # establishes against a real BROWSER WebRTC engine and echoes ping/pong. Two engines, one image
   # (test-harness/browser, selected by the BROWSER build-arg + env): `chrome` runs Chromium's libwebrtc,
   # `firefox` runs Firefox's fully-independent stack (NSS DTLS, nICEr ICE, usrsctp) — a distinct oracle.
-  # Both negotiate DTLS 1.3, so these lanes leave PEER_DTLS13 at its true default (unlike the Pion 1.2
-  # lane). Each is gated behind its own compose profile (run-interop.sh sets COMPOSE_PROFILES); peer_b,
+  # Each is gated behind its own compose profile (run-interop.sh sets COMPOSE_PROFILES); peer_b,
   # pion, chrome, and firefox all share PEER_B_IP but never run together. A browser has no raw UDP, so it
   # signals over the rendezvous HTTP face (WEBRTC_RENDEZVOUS_HTTP_PORT) — the same mailbox the UDP peers
   # use. No io_uring (browser engine, not socket-udp), so no seccomp=unconfined; NET_ADMIN for the
@@ -562,7 +550,8 @@ services:
     environment:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
       BROWSER: chromium
-      WEBRTC_ROLE: answerer  # the browser peer is answerer-only; informational
+      WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
@@ -607,7 +596,8 @@ services:
       # 464XLAT/CLAT and needs NO other config. Set FIREFOX_V4_SHIM=0 to disable it and observe the raw
       # Firefox v6-only failure. No effect off the v6-only lane (the entrypoint guards on GATEWAY_IP unset).
       FIREFOX_V4_SHIM: "${FIREFOX_V4_SHIM:-1}"
-      WEBRTC_ROLE: answerer  # the browser peer is answerer-only; informational
+      WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
@@ -637,7 +627,7 @@ services:
   # WebKit (Safari's engine, via Playwright's cross-platform build) — a THIRD independent browser oracle
   # (Apple's libwebrtc fork + its own build). Same drop-in-for-peer_b shape as chrome/firefox, `webkit`
   # profile. Unlike them it emits `.local` mDNS host candidates (no disable pref), so it connects via the
-  # coturn srflx/relay path — our ICE agent skips the unresolvable hosts. DTLS 1.3 (peer stays at default).
+  # coturn srflx/relay path — our ICE agent skips the unresolvable hosts. 
   webkit:
     profiles: ["webkit"]
     build:
@@ -650,7 +640,8 @@ services:
     environment:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
       BROWSER: webkit
-      WEBRTC_ROLE: answerer  # the browser peer is answerer-only; informational
+      WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"

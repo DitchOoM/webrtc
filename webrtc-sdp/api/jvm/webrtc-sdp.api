@@ -1,3 +1,11 @@
+public final class com/ditchoom/webrtc/Side : java/lang/Enum {
+	public static final field Here Lcom/ditchoom/webrtc/Side;
+	public static final field Peer Lcom/ditchoom/webrtc/Side;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/Side;
+	public static fun values ()[Lcom/ditchoom/webrtc/Side;
+}
+
 public final class com/ditchoom/webrtc/sdp/AppliedSdpType : java/lang/Enum {
 	public static final field Answer Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
 	public static final field Companion Lcom/ditchoom/webrtc/sdp/AppliedSdpType$Companion;
@@ -13,125 +21,32 @@ public final class com/ditchoom/webrtc/sdp/AppliedSdpType$Companion {
 	public final fun of (Lcom/ditchoom/webrtc/sdp/SdpType;)Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
 }
 
-public final class com/ditchoom/webrtc/sdp/Attribute {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/Attribute;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/Attribute;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/Attribute;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getName ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelDescriptionKt {
-	public static final fun dataChannelDescription (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;Ljava/lang/String;J)Lcom/ditchoom/webrtc/sdp/SessionDescription;
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelParameters {
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/DataChannelParameters$Companion;
-	public static final field DEFAULT_CONNECTION Ljava/lang/String;
-	public static final field DEFAULT_MAX_MESSAGE_SIZE J
-	public static final field DEFAULT_SCTP_PORT I
-	public static final field DISCARD_PORT Ljava/lang/String;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sdp/Fingerprint;Lcom/ditchoom/webrtc/sdp/SetupRole;Ljava/lang/String;IJZLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sdp/Fingerprint;Lcom/ditchoom/webrtc/sdp/SetupRole;Ljava/lang/String;IJZLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component10 ()Ljava/lang/String;
-	public final fun component11 ()Z
-	public final fun component12-PXjIoRY ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Lcom/ditchoom/webrtc/sdp/Fingerprint;
-	public final fun component4 ()Lcom/ditchoom/webrtc/sdp/SetupRole;
-	public final fun component5-QcrJwnM ()Ljava/lang/String;
-	public final fun component6 ()I
-	public final fun component7 ()J
-	public final fun component8 ()Z
-	public final fun component9 ()Ljava/lang/String;
-	public final fun copy-9aR57_8 (Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sdp/Fingerprint;Lcom/ditchoom/webrtc/sdp/SetupRole;Ljava/lang/String;IJZLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;)Lcom/ditchoom/webrtc/sdp/DataChannelParameters;
-	public static synthetic fun copy-9aR57_8$default (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;Ljava/lang/String;Ljava/lang/String;Lcom/ditchoom/webrtc/sdp/Fingerprint;Lcom/ditchoom/webrtc/sdp/SetupRole;Ljava/lang/String;IJZLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/DataChannelParameters;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBundle ()Z
-	public final fun getConnection ()Ljava/lang/String;
-	public final fun getFingerprint ()Lcom/ditchoom/webrtc/sdp/Fingerprint;
-	public final fun getIcePwd ()Ljava/lang/String;
-	public final fun getIceUfrag ()Ljava/lang/String;
-	public final fun getMaxMessageSize ()J
-	public final fun getMid-QcrJwnM ()Ljava/lang/String;
-	public final fun getPort ()Ljava/lang/String;
-	public final fun getSctpPort ()I
-	public final fun getSetup ()Lcom/ditchoom/webrtc/sdp/SetupRole;
-	public final fun getTlsId-PXjIoRY ()Ljava/lang/String;
-	public final fun getTrickle ()Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelParameters$Companion {
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/DataChannelSection {
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelSection$Absent : com/ditchoom/webrtc/sdp/DataChannelSection {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/DataChannelSection$Absent;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelSection$Present : com/ditchoom/webrtc/sdp/DataChannelSection {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/MediaDescription;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/MediaDescription;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/MediaDescription;)Lcom/ditchoom/webrtc/sdp/DataChannelSection$Present;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/DataChannelSection$Present;Lcom/ditchoom/webrtc/sdp/MediaDescription;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/DataChannelSection$Present;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getMedia ()Lcom/ditchoom/webrtc/sdp/MediaDescription;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/DataChannelSectionKt {
-	public static final fun dataChannelSection (Lcom/ditchoom/webrtc/sdp/SessionDescription;)Lcom/ditchoom/webrtc/sdp/DataChannelSection;
-}
-
-public final class com/ditchoom/webrtc/sdp/DescriptionEndpoint : java/lang/Enum {
-	public static final field Local Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static final field Remote Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public static fun values ()[Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-}
-
-public final class com/ditchoom/webrtc/sdp/Fingerprint {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/Fingerprint;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/Fingerprint;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/Fingerprint;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getHashFunction ()Ljava/lang/String;
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
+public abstract interface annotation class com/ditchoom/webrtc/sdp/InternalSdpApi : java/lang/annotation/Annotation {
 }
 
 public abstract interface class com/ditchoom/webrtc/sdp/JsepError {
 }
 
-public final class com/ditchoom/webrtc/sdp/JsepError$InvalidTransition : com/ditchoom/webrtc/sdp/JsepError {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/SdpType;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public final fun component3 ()Lcom/ditchoom/webrtc/sdp/SdpType;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/SdpType;)Lcom/ditchoom/webrtc/sdp/JsepError$InvalidTransition;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepError$InvalidTransition;Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/SdpType;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepError$InvalidTransition;
+public final class com/ditchoom/webrtc/sdp/JsepError$AssociationEnding : com/ditchoom/webrtc/sdp/JsepError {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepError$AssociationEnding;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getEndpoint ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/JsepError$InvalidTransition : com/ditchoom/webrtc/sdp/JsepError {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/Side;Lcom/ditchoom/webrtc/sdp/SdpType;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndpoint ()Lcom/ditchoom/webrtc/Side;
 	public final fun getFrom ()Lcom/ditchoom/webrtc/sdp/SignalingState;
 	public final fun getType ()Lcom/ditchoom/webrtc/sdp/SdpType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/JsepError$NotOurDescription : com/ditchoom/webrtc/sdp/JsepError {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepError$NotOurDescription;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -141,215 +56,6 @@ public final class com/ditchoom/webrtc/sdp/JsepError$SessionClosed : com/ditchoo
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/JsepEvent {
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepEvent$Close : com/ditchoom/webrtc/sdp/JsepEvent {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepEvent$Close;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription : com/ditchoom/webrtc/sdp/JsepEvent {
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Apply : com/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;)Lcom/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Apply;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Apply;Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Apply;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Rollback : com/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepEvent$SetLocalDescription$Rollback;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription : com/ditchoom/webrtc/sdp/JsepEvent {
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Apply : com/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;)Lcom/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Apply;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Apply;Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Lcom/ditchoom/webrtc/sdp/SessionDescription;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Apply;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Rollback : com/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/JsepEvent$SetRemoteDescription$Rollback;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/JsepOutput {
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepOutput$DescriptionApplied : com/ditchoom/webrtc/sdp/JsepOutput {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/AppliedSdpType;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/AppliedSdpType;)Lcom/ditchoom/webrtc/sdp/JsepOutput$DescriptionApplied;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepOutput$DescriptionApplied;Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;Lcom/ditchoom/webrtc/sdp/AppliedSdpType;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepOutput$DescriptionApplied;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getEndpoint ()Lcom/ditchoom/webrtc/sdp/DescriptionEndpoint;
-	public final fun getType ()Lcom/ditchoom/webrtc/sdp/AppliedSdpType;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepOutput$Rejected : com/ditchoom/webrtc/sdp/JsepOutput {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/JsepError;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/JsepError;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/JsepError;)Lcom/ditchoom/webrtc/sdp/JsepOutput$Rejected;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepOutput$Rejected;Lcom/ditchoom/webrtc/sdp/JsepError;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepOutput$Rejected;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getError ()Lcom/ditchoom/webrtc/sdp/JsepError;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepOutput$SignalingStateChanged : com/ditchoom/webrtc/sdp/JsepOutput {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/SignalingState;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public final fun component2 ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/SignalingState;)Lcom/ditchoom/webrtc/sdp/JsepOutput$SignalingStateChanged;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/JsepOutput$SignalingStateChanged;Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/SignalingState;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/JsepOutput$SignalingStateChanged;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFrom ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public final fun getTo ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/JsepSession {
-	public fun <init> (Lkotlin/random/Random;Lcom/ditchoom/webrtc/sdp/SignalingState;)V
-	public synthetic fun <init> (Lkotlin/random/Random;Lcom/ditchoom/webrtc/sdp/SignalingState;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun createAnswer (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;)Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun createOffer (Lcom/ditchoom/webrtc/sdp/DataChannelParameters;)Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun getLocalDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun getRemoteDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun getSessionId ()Ljava/lang/String;
-	public final fun getSignalingState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
-	public final fun handle (Lcom/ditchoom/webrtc/sdp/JsepEvent;Lkotlin/time/Instant;)Ljava/util/List;
-	public final fun nextDeadline ()Lkotlin/time/Instant;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute {
-}
-
-public final class com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Absent : com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Absent;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Bytes : com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute {
-	public static final synthetic fun box-impl (J)Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Bytes;
-	public static fun constructor-impl (J)J
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (JLjava/lang/Object;)Z
-	public static final fun equals-impl0 (JJ)Z
-	public final fun getValue ()J
-	public fun hashCode ()I
-	public static fun hashCode-impl (J)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (J)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()J
-}
-
-public final class com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Malformed : com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Malformed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Malformed;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Malformed;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Unlimited : com/ditchoom/webrtc/sdp/MaxMessageSizeAttribute {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute$Unlimited;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/MaxMessageSizeAttributeKt {
-	public static final fun maxMessageSizeAttribute (Lcom/ditchoom/webrtc/sdp/MediaDescription;)Lcom/ditchoom/webrtc/sdp/MaxMessageSizeAttribute;
-}
-
-public final class com/ditchoom/webrtc/sdp/MediaDescription : com/ditchoom/webrtc/sdp/SdpSection {
-	public final fun candidates ()Ljava/util/List;
-	public fun getLines ()Ljava/util/List;
-	public final fun getMedia ()Lcom/ditchoom/webrtc/sdp/SdpLine;
-	public final fun hasEndOfCandidates ()Z
-	public final fun isBundleOnly ()Z
-	public final fun maxMessageSize ()Ljava/lang/Long;
-	public final fun mediaLine ()Lcom/ditchoom/webrtc/sdp/MediaLine;
-	public final fun mid-NqQ9KUs ()Ljava/lang/String;
-	public final fun sctpPort ()Ljava/lang/Integer;
-}
-
-public final class com/ditchoom/webrtc/sdp/MediaLine {
-	public static final field APPLICATION_MEDIA Ljava/lang/String;
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/MediaLine$Companion;
-	public static final field LEGACY_DTLS_SCTP Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lcom/ditchoom/webrtc/sdp/MediaLine;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/MediaLine;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/MediaLine;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getFormats ()Ljava/util/List;
-	public final fun getMedia ()Ljava/lang/String;
-	public final fun getPort ()Ljava/lang/String;
-	public final fun getProto ()Ljava/lang/String;
-	public fun hashCode ()I
-	public final fun isDataChannel ()Z
-	public fun toString ()Ljava/lang/String;
-	public final fun toValue ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/MediaLine$Companion {
-	public final fun parse (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaLine;
-}
-
-public final class com/ditchoom/webrtc/sdp/MediaSectionBuilder {
-	public final fun attribute (Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public static synthetic fun attribute$default (Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun connection (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public static synthetic fun connection$default (Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun fingerprint (Lcom/ditchoom/webrtc/sdp/Fingerprint;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun icePwd (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun iceUfrag (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun line (CLjava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun maxMessageSize (J)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun mid-mAWPnDw (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun sctpPort (I)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun setup (Lcom/ditchoom/webrtc/sdp/SetupRole;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
-	public final fun tlsId-DxxEdoI (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaSectionBuilder;
 }
 
 public final class com/ditchoom/webrtc/sdp/Mid {
@@ -366,87 +72,6 @@ public final class com/ditchoom/webrtc/sdp/Mid {
 	public final synthetic fun unbox-impl ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/sdp/Origin {
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/Origin$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun component5 ()Ljava/lang/String;
-	public final fun component6 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/Origin;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/Origin;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/Origin;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddrType ()Ljava/lang/String;
-	public final fun getNetType ()Ljava/lang/String;
-	public final fun getSessionId ()Ljava/lang/String;
-	public final fun getSessionVersion ()Ljava/lang/String;
-	public final fun getUnicastAddress ()Ljava/lang/String;
-	public final fun getUsername ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-	public final fun toValue ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/Origin$Companion {
-	public final fun parse (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/Origin;
-}
-
-public final class com/ditchoom/webrtc/sdp/Sdp {
-	public static final field CRLF Ljava/lang/String;
-	public static final field DATA_CHANNEL_FMT Ljava/lang/String;
-	public static final field GROUP_BUNDLE Ljava/lang/String;
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/Sdp;
-	public static final field MODULE Ljava/lang/String;
-	public static final field PROTO_UDP_DTLS_SCTP Ljava/lang/String;
-	public static final field SUPPORTED_VERSION Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/SdpLine {
-	public static final field ATTRIBUTE_TYPE C
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/SdpLine$Companion;
-	public fun <init> (CLjava/lang/String;)V
-	public final fun attribute ()Lcom/ditchoom/webrtc/sdp/Attribute;
-	public final fun component1 ()C
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (CLjava/lang/String;)Lcom/ditchoom/webrtc/sdp/SdpLine;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/SdpLine;CLjava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SdpLine;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getType ()C
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/SdpLine$Companion {
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/SdpParseResult {
-}
-
-public final class com/ditchoom/webrtc/sdp/SdpParseResult$Reject : com/ditchoom/webrtc/sdp/SdpParseResult {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/SdpRejectReason;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/SdpRejectReason;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/SdpRejectReason;)Lcom/ditchoom/webrtc/sdp/SdpParseResult$Reject;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/SdpParseResult$Reject;Lcom/ditchoom/webrtc/sdp/SdpRejectReason;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SdpParseResult$Reject;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Lcom/ditchoom/webrtc/sdp/SdpRejectReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/SdpParseResult$Success : com/ditchoom/webrtc/sdp/SdpParseResult {
-	public fun <init> (Lcom/ditchoom/webrtc/sdp/SessionDescription;)V
-	public final fun component1 ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun copy (Lcom/ditchoom/webrtc/sdp/SessionDescription;)Lcom/ditchoom/webrtc/sdp/SdpParseResult$Success;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/SdpParseResult$Success;Lcom/ditchoom/webrtc/sdp/SessionDescription;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SdpParseResult$Success;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDescription ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public abstract interface class com/ditchoom/webrtc/sdp/SdpRejectReason {
 }
 
@@ -457,12 +82,22 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$Empty : com/ditchoom/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotAnswered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotAnswered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotOffered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$IceRestartNotOffered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public fun <init> (ILjava/lang/String;)V
-	public final fun component1 ()I
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (ILjava/lang/String;)Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine;ILjava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getLine ()Ljava/lang/String;
 	public final fun getLineIndex ()I
@@ -470,8 +105,22 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MalformedLine : com/d
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MissingIceCredentials : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MissingIceCredentials;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/sdp/SdpRejectReason$MissingVersion : com/ditchoom/webrtc/sdp/SdpRejectReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$MissingVersion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NoUsableFingerprint : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$NoUsableFingerprint;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -484,30 +133,44 @@ public final class com/ditchoom/webrtc/sdp/SdpRejectReason$NotText : com/ditchoo
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/sdp/SdpRejectReason$UnsupportedVersion : com/ditchoom/webrtc/sdp/SdpRejectReason {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/SdpRejectReason$UnsupportedVersion;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/SdpRejectReason$UnsupportedVersion;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SdpRejectReason$UnsupportedVersion;
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$OutOfTurn : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SignalingState;Lcom/ditchoom/webrtc/sdp/SdpType;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getVersion ()Ljava/lang/String;
+	public final fun getState ()Lcom/ditchoom/webrtc/sdp/SignalingState;
+	public final fun getType ()Lcom/ditchoom/webrtc/sdp/SdpType;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/sdp/SdpSection {
-	public abstract fun getLines ()Ljava/util/List;
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$RefusedByBrowser : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SdpRejectReason$RefusedByBrowser;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/sdp/SdpSectionKt {
-	public static final fun attributeValues (Lcom/ditchoom/webrtc/sdp/SdpSection;Ljava/lang/String;)Ljava/util/List;
-	public static final fun fingerprints (Lcom/ditchoom/webrtc/sdp/SdpSection;)Ljava/util/List;
-	public static final fun firstAttributeValue (Lcom/ditchoom/webrtc/sdp/SdpSection;Ljava/lang/String;)Ljava/lang/String;
-	public static final fun hasFlag (Lcom/ditchoom/webrtc/sdp/SdpSection;Ljava/lang/String;)Z
-	public static final fun icePwd (Lcom/ditchoom/webrtc/sdp/SdpSection;)Ljava/lang/String;
-	public static final fun iceUfrag (Lcom/ditchoom/webrtc/sdp/SdpSection;)Ljava/lang/String;
-	public static final fun setup (Lcom/ditchoom/webrtc/sdp/SdpSection;)Lcom/ditchoom/webrtc/sdp/SetupRole;
-	public static final fun tlsId (Lcom/ditchoom/webrtc/sdp/SdpSection;)Lcom/ditchoom/webrtc/sdp/TlsIdAttribute;
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$SetupNotAnswered : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SetupRole;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSetup ()Lcom/ditchoom/webrtc/sdp/SetupRole;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$UnknownDescriptionType : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWord ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/sdp/SdpRejectReason$UnsupportedVersion : com/ditchoom/webrtc/sdp/SdpRejectReason {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/sdp/SdpType : java/lang/Enum {
@@ -524,41 +187,6 @@ public final class com/ditchoom/webrtc/sdp/SdpType : java/lang/Enum {
 
 public final class com/ditchoom/webrtc/sdp/SdpType$Companion {
 	public final fun fromToken (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/SdpType;
-}
-
-public final class com/ditchoom/webrtc/sdp/SessionDescription : com/ditchoom/webrtc/sdp/SdpSection {
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/SessionDescription$Companion;
-	public final fun bundleGroups ()Ljava/util/List;
-	public final fun encode (Lcom/ditchoom/buffer/BufferFactory;)Lcom/ditchoom/buffer/PlatformBuffer;
-	public static synthetic fun encode$default (Lcom/ditchoom/webrtc/sdp/SessionDescription;Lcom/ditchoom/buffer/BufferFactory;ILjava/lang/Object;)Lcom/ditchoom/buffer/PlatformBuffer;
-	public fun getLines ()Ljava/util/List;
-	public final fun getMediaDescriptions ()Ljava/util/List;
-	public final fun getSessionLines ()Ljava/util/List;
-	public final fun mediaFor-mAWPnDw (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/MediaDescription;
-	public final fun origin ()Lcom/ditchoom/webrtc/sdp/Origin;
-	public final fun sessionName ()Ljava/lang/String;
-	public final fun toText ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/SessionDescription$Companion {
-	public final fun parse (Lcom/ditchoom/buffer/ReadBuffer;)Lcom/ditchoom/webrtc/sdp/SdpParseResult;
-	public final fun parseText (Ljava/lang/CharSequence;)Lcom/ditchoom/webrtc/sdp/SdpParseResult;
-}
-
-public final class com/ditchoom/webrtc/sdp/SessionDescriptionBuilder {
-	public fun <init> ()V
-	public final fun attribute (Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public static synthetic fun attribute$default (Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun build ()Lcom/ditchoom/webrtc/sdp/SessionDescription;
-	public final fun bundle (Ljava/util/List;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun line (CLjava/lang/String;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun media (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun origin (Lcom/ditchoom/webrtc/sdp/Origin;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun sessionName (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public static synthetic fun sessionName$default (Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun timing (JJ)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public static synthetic fun timing$default (Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;JJILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
-	public final fun version ()Lcom/ditchoom/webrtc/sdp/SessionDescriptionBuilder;
 }
 
 public final class com/ditchoom/webrtc/sdp/SetupRole : java/lang/Enum {
@@ -618,59 +246,6 @@ public final class com/ditchoom/webrtc/sdp/SignalingState$HaveRemotePrAnswer : c
 public final class com/ditchoom/webrtc/sdp/SignalingState$Stable : com/ditchoom/webrtc/sdp/SignalingState {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/SignalingState$Stable;
 	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/TlsId {
-	public static final field Companion Lcom/ditchoom/webrtc/sdp/TlsId$Companion;
-	public static final field MIN_LENGTH I
-	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/TlsId;
-	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
-	public fun equals (Ljava/lang/Object;)Z
-	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
-	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static fun hashCode-impl (Ljava/lang/String;)I
-	public fun toString ()Ljava/lang/String;
-	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
-	public final synthetic fun unbox-impl ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/TlsId$Companion {
-	public final fun fromValue-RogrKlM (Ljava/lang/String;)Ljava/lang/String;
-	public final fun random-pVdPgm0 (Lkotlin/random/Random;)Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/sdp/TlsIdAttribute {
-}
-
-public final class com/ditchoom/webrtc/sdp/TlsIdAttribute$Absent : com/ditchoom/webrtc/sdp/TlsIdAttribute {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Absent;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/TlsIdAttribute$Malformed : com/ditchoom/webrtc/sdp/TlsIdAttribute {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Malformed;
-	public static synthetic fun copy$default (Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Malformed;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Malformed;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getValue ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/sdp/TlsIdAttribute$Present : com/ditchoom/webrtc/sdp/TlsIdAttribute {
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-uB5pn60 ()Ljava/lang/String;
-	public final fun copy-DxxEdoI (Ljava/lang/String;)Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Present;
-	public static synthetic fun copy-DxxEdoI$default (Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Present;Ljava/lang/String;ILjava/lang/Object;)Lcom/ditchoom/webrtc/sdp/TlsIdAttribute$Present;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getTlsId-uB5pn60 ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

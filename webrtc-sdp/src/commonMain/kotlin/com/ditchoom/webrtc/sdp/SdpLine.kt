@@ -8,6 +8,7 @@ package com.ditchoom.webrtc.sdp
  * unrecognized attributes intact). Typed meaning is layered on top by the field interpreters
  * ([Origin], [MediaLine], [attribute]); the line itself makes no semantic claim.
  */
+@InternalSdpApi
 public data class SdpLine(
     public val type: Char,
     public val value: String,
@@ -27,6 +28,7 @@ public data class SdpLine(
         }
     }
 
+    @InternalSdpApi
     public companion object {
         /** The `a=` attribute line type (RFC 8866 §5.13). */
         public const val ATTRIBUTE_TYPE: Char = 'a'
@@ -37,6 +39,7 @@ public data class SdpLine(
  * A parsed `a=` attribute (RFC 8866 §5.13). [name] is the attribute name; [value] is the text after
  * the first `:`, or null for a property (flag) attribute with no value.
  */
+@InternalSdpApi
 public data class Attribute(
     public val name: String,
     public val value: String?,

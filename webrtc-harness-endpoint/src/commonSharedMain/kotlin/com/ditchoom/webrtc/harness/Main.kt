@@ -1,36 +1,45 @@
-@file:OptIn(ExperimentalDatagramApi::class, ExperimentalTime::class)
+@file:OptIn(ExperimentalTime::class)
 
 package com.ditchoom.webrtc.harness
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.deterministic
-import com.ditchoom.buffer.flow.AddressFamily
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
 import com.ditchoom.webrtc.PureKotlinDtls
-import com.ditchoom.webrtc.IceGatheringPolicy
 import com.ditchoom.webrtc.IceRestartPolicy
+import com.ditchoom.webrtc.ice.CandidateGeneration
+import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.MdnsAdvertisePolicy
+import com.ditchoom.webrtc.Description
+import com.ditchoom.webrtc.IceTrickle
+import com.ditchoom.webrtc.MediaSection
+import com.ditchoom.webrtc.HandshakeResult
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
+import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.SelectedPath
+import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
 import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsVersion
+import com.ditchoom.webrtc.ice.CandidateOffer
+import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
+import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.MdnsEndpoint
+import com.ditchoom.webrtc.ice.TurnServer
+import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.MdnsResponse
-import com.ditchoom.webrtc.ice.MulticastMdnsEndpoint
-import com.ditchoom.webrtc.ice.MulticastMdnsResolver
-import com.ditchoom.webrtc.ice.RelayGatheringResult
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import com.ditchoom.webrtc.sctp.datachannel.send
 import com.ditchoom.webrtc.sdp.DataChannelSection
 import com.ditchoom.webrtc.sdp.SdpParseResult
-import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SessionDescription
 import com.ditchoom.webrtc.sdp.dataChannelSection
 import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
@@ -43,12 +52,16 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 import kotlin.system.exitProcess
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -56,24 +69,21 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The L2/L3 interop **peer** — the "our side" endpoint the container harness runs behind real NAT kernels
  * (webrtc HANDOFF: the interop endpoint MUST be the native binary, the only one with a real DTLS
  * handshake). It composes the exact production stack — [NativePeerConnection] + [PureKotlinDtls] over the
- * real-UDP [realUdpBinder] — gathers host/srflx(coturn)/relay(coturn TURN) candidates, exchanges
+ * real UDP of [UdpIceNetwork] — gathers host/srflx(coturn)/relay(coturn TURN) candidates, exchanges
  * offer/answer/candidates over the UDP [UdpSignaling] rendezvous, and proves the data path with a
  * ping/pong over a data channel. Exit 0 = established + echoed; non-zero = a typed failure or timeout.
  */
 fun main() {
     val cfg = HarnessConfig.fromEnv()
-    // `seed=` is load-bearing for deterministic replay: cfg.seed drives EVERY entropy source (ICE ufrag /
-    // tie-breaker / STUN txn-ids / SCTP init-tag via Random(cfg.seed) below, AND the DTLS handshake randoms
-    // + ephemeral keys via the derived DtlsConfig.random). Logging it is what lets a real-UDP CI flake be
-    // reconstructed as a seeded virtual-time vnet fixture (standing directive #5) — see
-    // docs/HARNESS_IPV6_DIAGNOSTICS_DESIGN.md. Without this line the seed that drove a failure is in no artifact.
     val binds = cfg.bindings.joinToString(", ") { "${it.family}=${it.localIp}" }
-    println("[harness] role=${cfg.role} session=${cfg.session} policy=${cfg.icePolicy} local=[$binds]:${cfg.localPort} dtls13=${cfg.enableDtls13} seed=${cfg.seed}")
+    println("[harness] role=${cfg.role} session=${cfg.session} policy=${cfg.icePolicy} local=[$binds]:${cfg.localPort} dtls13=${cfg.enableDtls13}")
     // The consent schedule this run actually installed. s9's whole verdict is "we outlived a revocation
     // window", so the window it outlived has to be in the artifact — otherwise a lane that silently ran on
     // the RFC defaults would report the same PASS while proving nothing (see phaseConsentIdle).
@@ -84,7 +94,7 @@ fun main() {
 }
 
 // Wrap the mDNS resolver so every `.local` resolution is observable in the peer log — the same-LAN mDNS
-// interop lane greps this to prove our MulticastMdnsResolver actually fired on the browser's obfuscated
+// interop lane greps this to prove our resolver actually fired on the browser's obfuscated
 // `<uuid>.local` candidate (as opposed to the connection winning via a peer-reflexive pair, which on a
 // no-NAT shared segment can short-circuit resolution). Harness-only; the library resolver stays silent.
 // [onResolved] fires once per successful resolution so [runPeer] can gate the require-mDNS lane on it.
@@ -96,7 +106,7 @@ private fun MdnsResolver.logged(onResolved: () -> Unit): MdnsResolver =
                     println("[harness] mdns resolved $hostname -> ${res.address}")
                     onResolved()
                 }
-                is MdnsResolution.Unresolved -> println("[harness] mdns UNRESOLVED $hostname")
+                is MdnsResolution.Unresolved -> println("[harness] mdns UNRESOLVED $hostname (${res.reason})")
             }
         }
     }
@@ -135,15 +145,10 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // native allocation is acceptable here — pooled release is a deferred production refactor.)
         val net = BufferFactory.deterministic()
 
-        // Seed the DTLS entropy off the SAME cfg.seed (a fixed derivation, xor 0xD715) so the handshake
-        // randoms + ephemeral X25519 keys are byte-reproducible from the one logged seed — otherwise
-        // DtlsConfig.random defaults to CryptoRandom and a DTLS-layer flake (e.g. the post-Established
-        // handshake-record storm) can't be replayed even given the seed. This is a driver, not a core, so a
-        // seeded default is correct (the whole peer is deterministic-by-seed for replay).
-        @Suppress("UnseamedEntropy") val dtlsRandom = Random(cfg.seed xor 0xD715L)
-        val dtls = PureKotlinDtls(bg, clock, DtlsConfig(bufferFactory = net, enableDtls13 = cfg.enableDtls13, random = dtlsRandom))
+        val dtls = PureKotlinDtls(DtlsConfig(bufferFactory = net, enableDtls13 = cfg.enableDtls13))
+        val network = UdpIceNetwork(net)
 
-        // Completes the first time our MulticastMdnsResolver resolves a browser `.local` (via the `.logged`
+        // Completes the first time our resolver resolves a browser `.local` (via the `.logged`
         // wrapper). The require-mDNS lane awaits it after echo (watchdog-bounded) so a rc=0 there PROVES
         // resolution fired; every other lane leaves it uncompleted and never waits on it. See issue #48.
         val mdnsResolved = CompletableDeferred<Unit>()
@@ -153,52 +158,37 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // a rc=0 there proves a browser could resolve OUR `.local` — not merely that it tolerated one.
         val mdnsAnswered = CompletableDeferred<Unit>()
 
-        // The mDNS actual. Advertising off (every NAT lane, and production until a consumer asks for it):
-        // the resolve-only [MulticastMdnsResolver], holding a socket only while a query is in flight.
-        // Advertising on (the same-LAN lane): ONE [MulticastMdnsEndpoint] serving both halves over one
-        // socket per family, because a responder must hold 5353 and a second socket on it would take a
-        // hash-chosen share of the unicast replies to our own queries.
+        // One endpoint for both directions. Only the lanes of one shared network hear each other's groups.
         val families =
             cfg.bindings
-                .map { if (it.family == IpFamily.V4) AddressFamily.IPv4 else AddressFamily.IPv6 }
+                .map { if (it.family == IpFamily.V4) com.ditchoom.webrtc.ice.IpFamily.V4 else com.ditchoom.webrtc.ice.IpFamily.V6 }
                 .distinct()
-        @Suppress("UnseamedEntropy") val mdnsRandom = Random(cfg.seed xor MDNS_SEED_DERIVATION)
-        val mdnsEndpoint =
-            if (!cfg.advertiseMdns) {
-                null
-            } else {
-                MulticastMdnsEndpoint(
-                    scope = bg,
-                    families = families,
-                    bufferFactory = net,
-                    random = mdnsRandom,
-                    onResponse = { response ->
-                        // Every responder decision, answers AND typed silences, in the peer's own log. The
-                        // silences matter as much: on a shared group most traffic is somebody else's, and a
-                        // lane that saw only "answered" could not tell "nobody asked" from "we were mute".
-                        when (response) {
-                            is MdnsResponse.Answer -> {
-                                println("[harness] mdns answered ${response.names.joinToString(",") { it.value }} (${response.destination})")
-                                mdnsAnswered.complete(Unit)
-                            }
-                            is MdnsResponse.Silent -> println("[harness] mdns silent: ${response.reason}")
-                        }
-                    },
-                )
+        val names =
+            MdnsEndpoint(bg, network, families, net) { response ->
+                // Answers and silences: on a shared group most traffic is somebody else's, and a lane that saw only answers could not tell
+                // "nobody asked" from "we were mute".
+                when (response) {
+                    is MdnsResponse.Answer -> {
+                        println("[harness] mdns answered ${response.names.joinToString(",") { it.value }} (${response.destination})")
+                        mdnsAnswered.complete(Unit)
+                    }
+                    is MdnsResponse.Silent -> println("[harness] mdns silent: ${response.reason}")
+                }
             }
-        val mdnsResolver: MdnsResolver =
-            (mdnsEndpoint ?: MulticastMdnsResolver(families = families, bufferFactory = net))
-                .logged(onResolved = { mdnsResolved.complete(Unit) })
-        val mdnsAdvertising =
-            if (mdnsEndpoint == null) MdnsAdvertisePolicy.Disabled else MdnsAdvertisePolicy.Advertise(mdnsEndpoint)
+        val mdnsResolver = names.logged(onResolved = { mdnsResolved.complete(Unit) })
+        val mdnsAdvertising = if (cfg.advertiseMdns) MdnsAdvertisePolicy.Advertise(names) else MdnsAdvertisePolicy.Disabled
 
         // ── s11 (issue #102): the automatic-restart lane's two halves ────────────────────────────────
         // Built ONLY for that lane, so every other lane's behaviour is byte-identical to what it has
         // always been — an automatic restart is a renegotiation the app must carry, and turning it on
         // where no phase expects it would be a silent behaviour change, not a test improvement.
         val automaticRestart = cfg.iceRestart is IceRestartPhase.Automatic
+        val prefersDead = cfg.iceRestart as? IceRestartPhase.PrefersDeadAddress
+        val toldNetwork = prefersDead?.let { ToldDefaultNetwork(cfg.bindings.map { b -> addressOf(b.localIp, 0).ip }.toSet(), addressOf(it.to, 0).ip) }
         val networkMonitor =
-            if (!automaticRestart) {
+            if (toldNetwork != null) {
+                toldNetwork
+            } else if (!automaticRestart) {
                 null
             } else {
                 // The PRODUCTION monitor, not a double. On Linux native that is socket's AF_NETLINK
@@ -207,105 +197,80 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
                 // anything. A platform that cannot watch says so in the type, and we refuse rather than
                 // run a lane that would pass by never restarting.
                 when (val support = systemNetworkMonitor()) {
-                    is NetworkMonitorSupport.Available -> support.monitor
+                    is NetworkMonitorSupport.Available -> {
+                        println("[harness] s11: automatic restart armed on the production monitor ($support)")
+                        support.monitor
+                    }
                     is NetworkMonitorSupport.Unavailable ->
                         error("s11 needs a working NetworkMonitor and this platform has none: ${support.reason}")
                 }
             }
-        networkMonitor?.let { println("[harness] s11: automatic restart armed on the production monitor (detection=${it.detection})") }
         val iceRestartPolicy =
             networkMonitor?.let { IceRestartPolicy.OnNetworkChange(it) } ?: IceRestartPolicy.Manual
 
-        // Which ICE generation the next gather belongs to. The stack re-invokes this policy once per
-        // RFC 8445 §9 restart (s8), and the OUTGOING generation's sockets deliberately stay bound until the
-        // new one nominates — that is the continuity guarantee — so re-gathering onto the same pinned port
-        // would be asking the kernel to re-bind an address that is still open. A real stack takes a fresh
-        // ephemeral port per generation; the harness pins its ports so the NAT rules can name them, so it
-        // STEPS them instead: generation g binds localPort + g*stride, keeping every lane's first
-        // generation byte-identical to what it has always used and every later one readable in a pcap.
-        var iceGeneration = 0
+        // Asked once per ICE generation (RFC 8445 section 9). The outgoing generation's ends stay open until the new one nominates, so each
+        // generation has a port of its own: `localPort` and then every [GENERATION_PORT_STRIDE]th after it. They are fixed so that the NAT
+        // rules can name them, and below the ephemeral range, which the relays' and the signaling's own sockets draw from.
+        var generation = 0
         val gathering =
-            IceGatheringPolicy { driver ->
-                val portStep = iceGeneration++ * GENERATION_PORT_STRIDE
-                // One host(+srflx)+relay per configured family. A dual-stack lane advertises BOTH v4 and v6
-                // candidates, exercising the RFC 6724 candidate-priority ordering (webrtc-ice, PR #37); a
-                // single-stack lane advertises exactly one. Real WebRTC stacks (pion, the browsers) gather
-                // per family by enumerating interfaces — our explicit-bind peer mirrors that by looping the
-                // injected per-family [FamilyBinding]s, each with its own coturn address for that family.
-                // On the interface-swap lane the configured primary address may no longer EXIST — the
-                // harness has deleted it, which is the network event the lane is built around — so
-                // gathering consults the live interface table and binds whichever address this host
-                // currently holds. That is what pion and the browsers do anyway; the harness pins an
-                // address only so the NAT rules can name it. Off this lane the table is never read and
-                // the configured bindings are used exactly as before.
-                val live = networkMonitor?.interfaces()?.map { it.address.host }?.toSet()
-                for (b in cfg.bindingsPresentIn(live)) {
-                    val stun = resolveAddress(b.stunHost, cfg.stunPort)
-                    val turn = resolveAddress(b.turnHost, cfg.turnPort)
-                    if (cfg.icePolicy != IcePolicy.RelayOnly) {
-                        driver.gatherHost(b.localIp, cfg.localPort + portStep, stunServer = stun)
-                    }
-                    // Relay is always gathered — the fallback path, and the only path under relayOnly.
-                    //
-                    // The result was being computed, typed, and dropped, exactly as `pc.diagnostics` was
-                    // before it: `gatherRelay` answers a sealed `RelayGatheringResult` carrying the
-                    // allocation's own typed cause, and a lane that never prints it cannot tell a relay
-                    // the server REFUSED (486 quota, 401 credentials) from one that simply never answered
-                    // — both present as "no relay candidate". The `turn-quota` lane asserts on this line.
-                    when (val relay = driver.gatherRelay(turn, cfg.turnUser, cfg.turnPass, b.localIp, cfg.relayPort + portStep)) {
-                        is RelayGatheringResult.Gathered ->
-                            println("[harness] relay ${b.family}: gathered ${relay.candidate.address}")
-                        is RelayGatheringResult.Unavailable ->
-                            println("[harness] relay ${b.family}: unavailable ${relay.cause}")
-                    }
-                }
+            IceGatheringPolicy {
+                val port = cfg.localPort + generation++ * GENERATION_PORT_STRIDE
+                // The interface-swap lanes delete the configured address in the middle of a run, so there the interface table says which ones
+                // are left. On every other lane it is not read.
+                val live = networkMonitor?.interfaces()?.map { it.address.ip.toString() }?.toSet()
+                val bindings = cfg.bindingsPresentIn(live)
+                GatherPlan(
+                    hosts = bindings.map { addressOf(it.localIp, port) },
+                    stunServers = bindings.map { resolveAddress(it.stunHost, cfg.stunPort) },
+                    turnServers = bindings.map { TurnServer(resolveAddress(it.turnHost, cfg.turnPort), cfg.turnUser, cfg.turnPass) },
+                    offer = if (cfg.icePolicy == IcePolicy.RelayOnly) CandidateOffer.RelayedOnly else CandidateOffer.All,
+                )
             }
 
         val pc =
             NativePeerConnection(
                 scope = bg,
-                clock = clock,
-                random = Random(cfg.seed),
-                binder = realUdpBinder(),
+                network = network,
                 gathering = gathering,
                 dtls = dtls,
                 config =
-                    PeerConnectionConfig(
+                    PeerConnectionConfig.Default
                         // RFC 7675 consent timing rides the same injected seam production uses. Left at the
                         // RFC's own defaults unless a lane compresses them (s9 — issue #80): revocation
                         // takes 30 s at the defaults, and no lane used to hold a session open even that
                         // long, which is exactly how a consent bug shipped and stayed invisible.
-                        iceConfig =
+                        .withIce(
                             IceConfig(
                                 bufferFactory = net,
                                 consentInterval = cfg.consentInterval,
                                 consentTimeout = cfg.consentTimeout,
                             ),
+                        )
                         // Resolve a peer's `<uuid>.local` host candidate (RFC 8828) over real multicast. Only
                         // fires when a `.local` candidate actually arrives (the same-LAN mDNS lane, where the
                         // browser advertises obfuscated hosts and shares our link); on the NAT'd lanes no
                         // `.local` is ever offered, so this stays dormant. Query only the lane's families.
-                        mdnsResolver = mdnsResolver,
+                        .withMdnsResolver(mdnsResolver)
                         // …and, on that same lane, publish OUR host candidates as `.local` names too, so the
                         // browser has to resolve one of ours (issue #88). Disabled everywhere else.
-                        mdnsAdvertising = mdnsAdvertising,
-                        // Fast SCTP RTO for the harness's low-RTT network: the default 3s initial RTO
+                        .withMdnsAdvertising(mdnsAdvertising)
+                        // Fast SCTP RTO for the harness's low-RTT network: the default 1s initial RTO
                         // (RFC 4960, tuned for the internet) means a single lost DATA chunk — e.g. the
                         // echo pong under the impaired lane's loss — waits 3s before the first retransmit,
                         // which races the answerer's teardown. Sub-second recovery makes loss reliable here.
-                        sctpConfig =
+                        .withSctp(
                             SctpConfig(
                                 bufferFactory = net,
                                 rtoInitial = 500.milliseconds,
                                 rtoMin = 100.milliseconds,
                             ),
+                        )
                         // s11 (issue #102) is the only lane that opts in, and it is the whole point of that
                         // lane: the PRODUCTION monitor — real netlink on Linux, through
                         // systemNetworkMonitor() — decides when to restart, with nothing in this peer
                         // calling restartIce(). Everywhere else the default `Manual` stands, which is also
                         // the library's default and the browser's behaviour.
-                        iceRestartPolicy = iceRestartPolicy,
-                    ),
+                        .withIceRestartPolicy(iceRestartPolicy),
             )
 
         // Two signaling sockets (PUT + poll), owned here so they are closed AFTER bg.cancel() stops the
@@ -343,7 +308,12 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // Timestamped from the same `t0` as the state trace so the two can be read against each other, and
         // against pcap timestamps, without arithmetic.
         bg.launch {
-            pc.diagnostics.collect { d -> println("[harness] diag +${clock() - t0}  $d") }
+            pc.diagnostics.collect { d ->
+                println("[harness] diag +${clock() - t0}  $d")
+                // The turn-quota lane asserts on this line: a relay the server refused is not one that never answered.
+                val notice = (d as? SessionDiagnostic.CandidateUnavailable)?.notice
+                if (notice is IceGatheringNotice.RelayUnavailable) println("[harness] relay ${notice.local}: unavailable ${notice.why}")
+            }
         }
 
         // The replay inputs the seed alone can't reconstruct: the exact SDP this side offered/answered and
@@ -388,7 +358,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
             withTimeoutOrNull(overall) {
                 when (cfg.role) {
                     Role.Offerer -> runOfferer(bg, pc, cfg, sigOut, sigIn, forensics, clock, mdnsGate)
-                    Role.Answerer -> runAnswerer(bg, pc, cfg, sigOut, sigIn, forensics)
+                    Role.Answerer -> runAnswerer(bg, pc, cfg, sigOut, sigIn, forensics, toldNetwork)
                 }
             } ?: run {
                 println("[harness] TIMEOUT after $overall; state=${pc.connectionState.value}")
@@ -409,6 +379,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // vanish. Idempotent, so the offerer's s6 close phase has usually already done this.
         pc.close()
         bg.cancel()
+        network.close()
         sigOut.close()
         sigIn.close()
         if (ok) 0 else 1
@@ -432,9 +403,8 @@ private suspend fun runOfferer(
     val reflector = Reflector(bg)
     // The peer's `a=max-message-size` (RFC 8841 §6), read off its answer — s1 clamps its payload to it.
     val remoteMaxMessageSize = CompletableDeferred<PeerMessageLimit>()
-    val offer = pc.createOffer()
+    val offer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
-    pc.setLocalDescription(SdpType.Offer, offer)
 
     // One PUT socket, single-consumer: the offer first (round 0), then trickled candidates in order.
     val outbox = Channel<OutboundRecord>(Channel.UNLIMITED)
@@ -446,7 +416,7 @@ private suspend fun runOfferer(
     // learned by a generation gathered AFTER the switch, which is what makes seeing it a proof.
     val expectedCarrier =
         when (val restart = cfg.iceRestart) {
-            IceRestartPhase.Off, IceRestartPhase.AnyNewPath -> null
+            IceRestartPhase.Off, IceRestartPhase.AnyNewPath, is IceRestartPhase.PrefersDeadAddress -> null
             is IceRestartPhase.ExpectCarrier -> restart.carrierIp
             // s10 moves us onto the same carrier; only the initiator of the restart differs, so the
             // re-gathered generation has to reach exactly the same public address to prove it followed.
@@ -458,7 +428,7 @@ private suspend fun runOfferer(
 
     bg.launch {
         var i = 0
-        pc.localIceCandidates.collect {
+        pc.candidateLines().collect {
             forensics.recordCandidate(Origin.Local, CandidateLine(it))
             if (expectedCarrier != null && connectionAddressOf(it) == expectedCarrier) publicAddressSeen.complete(Unit)
             outbox.trySend(OutboundRecord(Slot.OffererCandidate, RecordId(i++), it))
@@ -509,7 +479,7 @@ private suspend fun runOfferer(
                         INITIAL_ROUND -> initialAnswerCredentials.complete(credentialsOf(a.first()))
                         RESTART_ROUND -> restartAnswerCredentials.complete(credentialsOf(a.first()))
                     }
-                    pc.setRemoteDescription(SdpType.Answer, a.first())
+                    pc.setRemoteDescription(Description.Answer(a.first()))
                     // s8's restart round renames the peer's generation, so anything trickled in the window
                     // before this answer landed belongs to the new one — see [TrickleBuffer].
                     reattribute(pc, trickle.drain())
@@ -529,10 +499,9 @@ private suspend fun runOfferer(
                     // The role this peer has never played in the harness: answerer. JSEP allows it from
                     // `stable`, and a restart is a renegotiation of the existing session — so this is the
                     // same three calls the answerer makes, in the direction we have never made them.
-                    pc.setRemoteDescription(SdpType.Offer, o.first())
-                    val reanswer = pc.createAnswer()
+                    pc.setRemoteDescription(Description.Offer(o.first()))
+                    val reanswer = pc.setLocalDescription().sdp
                     forensics.recordSdp(Origin.Local, Sdp(reanswer))
-                    pc.setLocalDescription(SdpType.Answer, reanswer)
                     ourReanswerCredentials.complete(credentialsOf(reanswer))
                     outbox.trySend(OutboundRecord(Slot.PeerAnswer, RecordId(peerRounds), reanswer))
                     println("[harness] answered the peer's restart offer (round $peerRounds) — the peer restarted ICE")
@@ -548,7 +517,7 @@ private suspend fun runOfferer(
                 for (c in cands) {
                     forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                     trickle.read(CandidateLine(c))
-                    pc.addIceCandidate(c)
+                    pc.addIceCandidate(candidateOf(c))
                 }
             }
             // The orchestrator's carrier-switch record — polled here, on the ONE consumer of this socket,
@@ -572,9 +541,8 @@ private suspend fun runOfferer(
                 withTimeoutOrNull(CARRIER_SWITCH_WAIT) { carrierSwitched.await() } != null
 
             override suspend fun reoffer() {
-                val restartOffer = pc.createOffer()
+                val restartOffer = pc.setLocalDescription().sdp
                 forensics.recordSdp(Origin.Local, Sdp(restartOffer))
-                pc.setLocalDescription(SdpType.Offer, restartOffer)
                 outbox.trySend(OutboundRecord(Slot.Offer, RecordId(RESTART_ROUND), restartOffer))
             }
 
@@ -700,6 +668,7 @@ private suspend fun runAnswerer(
     sigOut: UdpSignaling,
     sigIn: UdpSignaling,
     forensics: Forensics,
+    toldNetwork: ToldDefaultNetwork?,
 ): Boolean {
     // Await the offer (bounded by the outer watchdog), then answer.
     var offer: String? = null
@@ -711,12 +680,18 @@ private suspend fun runAnswerer(
     bg.launch { for (r in outbox) sigOut.put(r.slot, r.recordId, r.payload) }
     answerRound(pc, forensics, outbox, INITIAL_ROUND, offer)
     bg.launch {
-        var i = 0
-        pc.localIceCandidates.collect {
-            forensics.recordCandidate(Origin.Local, CandidateLine(it))
-            outbox.trySend(OutboundRecord(Slot.AnswererCandidate, RecordId(i++), it))
+        val generations = LinkedHashSet<CandidateGeneration>()
+        val sent = HashMap<Slot, Int>()
+        pc.localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().collect {
+            forensics.recordCandidate(Origin.Local, CandidateLine(it.line))
+            generations += it.generation
+            val slot = if (toldNetwork != null && it.generation != generations.first()) Slot.RestartCandidate else Slot.AnswererCandidate
+            val id = sent[slot] ?: 0
+            sent[slot] = id + 1
+            outbox.trySend(OutboundRecord(slot, RecordId(id), it.line))
         }
     }
+    val restartAnswered = CompletableDeferred<TimeMark>()
 
     // The offer poll above is done, so this launched loop is the only consumer of sigIn (no receive race)
     // — which is also why any LATER round is answered from inside it rather than from a loop of its own.
@@ -731,9 +706,17 @@ private suspend fun runAnswerer(
             // is already polling, which is exactly how `DONE` is read off the control channel: the reflector
             // acts on a lifecycle word without learning why one was sent, so it stays scenario-agnostic and a
             // lane that never writes the slot never reaches this code (cfg.peerNegotiationRounds is 0 there).
-            if (cfg.peerNegotiationRounds > 0 && !cued && sigIn.poll(Slot.PeerRestart, RecordId(0)).isNotEmpty()) {
+            if (toldNetwork != null) {
+                // The library asks for the restart, because the system goes over to the second address.
+                if (!toldNetwork.hasMoved && sigIn.poll(Slot.CarrierSwitch, RecordId(0)).isNotEmpty()) toldNetwork.move()
+                if (!cued && pc.negotiationNeeded.value is NegotiationNeed.Needed) {
+                    cued = true
+                    offerRestart(pc, forensics, outbox, peerRounds)
+                }
+            } else if (cfg.peerNegotiationRounds > 0 && !cued && sigIn.poll(Slot.PeerRestart, RecordId(0)).isNotEmpty()) {
                 cued = true
-                originateRestart(pc, forensics, outbox, peerRounds)
+                pc.restartIce()
+                offerRestart(pc, forensics, outbox, peerRounds)
             }
             // …and the offerer's answer to it, which is what actually tells our agent the peer's new
             // credentials. Without applying it our checklist would keep authenticating against the
@@ -742,7 +725,8 @@ private suspend fun runAnswerer(
                 val a = sigIn.poll(Slot.PeerAnswer, RecordId(peerRounds))
                 if (a.isNotEmpty()) {
                     forensics.recordSdp(Origin.Remote, Sdp(a.first()))
-                    pc.setRemoteDescription(SdpType.Answer, a.first())
+                    pc.setRemoteDescription(Description.Answer(a.first()))
+                    restartAnswered.complete(TimeSource.Monotonic.markNow())
                     println("[harness] answerer: the peer answered our restart offer (round $peerRounds)")
                     // This answer names the peer's new generation, so its candidates read before it landed
                     // were attributed to the one it superseded — see [TrickleBuffer].
@@ -767,7 +751,7 @@ private suspend fun runAnswerer(
             for (c in cands) {
                 forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                 trickle.read(CandidateLine(c))
-                pc.addIceCandidate(c)
+                pc.addIceCandidate(candidateOf(c))
             }
             delay(POLL_INTERVAL)
         }
@@ -785,10 +769,12 @@ private suspend fun runAnswerer(
     val ok = awaitEstablished(pc) && ping != null
     if (!ok) return false
 
+    if (cfg.iceRestart is IceRestartPhase.PrefersDeadAddress) return awaitMoveBack(pc, cfg.iceRestart, outbox, reflector, restartAnswered)
+
     if (!cfg.semantics) {
         // Linger before teardown so SCTP reliably delivers + gets the final "pong" acked. Without this the
         // answerer closes its association the instant after send(), racing delivery, and the offerer's
-        // channel.receive() times out (the pong was queued but never transmitted/retransmitted). The
+        // channel.messages() times out (the pong was queued but never transmitted/retransmitted). The
         // offerer's ECHO_TIMEOUT bounds the wait on the other side; this window is shorter than that.
         delay(FLUSH_LINGER)
         return true
@@ -822,11 +808,17 @@ private suspend fun runAnswerer(
     // nothing at all. Observable state + watchdog (directive #4), never a fixed sleep.
     val terminal =
         withTimeoutOrNull(CLOSE_OBSERVE_WAIT) {
-            pc.connectionState.first { it is PeerConnectionState.Closed || it is PeerConnectionState.Failed }
+            pc.connectionState.first { it is PeerConnectionState.Closed || it is PeerConnectionState.Lost || it is PeerConnectionState.Failed }
         }
     println("[harness] close-summary: observed=${terminal ?: "<nothing within $CLOSE_OBSERVE_WAIT>"} clean=${terminal is PeerConnectionState.Closed}")
     return true
 }
+
+/** The mailbox carries lines and nothing else, and every description here has one section: the data channel's. */
+private fun candidateOf(line: String): IceTrickle = IceTrickle.Candidate(line, MediaSection.ByIndex(0), CandidateGeneration.Untagged)
+
+private fun NativePeerConnection.candidateLines(): Flow<String> =
+    localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
 
 /**
  * Apply one round's [offer] and publish the answer under the SAME record id, so both peers' rounds line up
@@ -842,10 +834,9 @@ private suspend fun answerRound(
     offer: String,
 ) {
     forensics.recordSdp(Origin.Remote, Sdp(offer))
-    pc.setRemoteDescription(SdpType.Offer, offer)
-    val answer = pc.createAnswer()
+    pc.setRemoteDescription(Description.Offer(offer))
+    val answer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(answer))
-    pc.setLocalDescription(SdpType.Answer, answer)
     if (round != INITIAL_ROUND) println("[harness] answerer: re-answered round $round — the peer restarted ICE")
     outbox.trySend(OutboundRecord(Slot.Answer, RecordId(round), answer))
 }
@@ -854,25 +845,82 @@ private suspend fun answerRound(
  * s10 — restart ICE (RFC 8445 §9) and publish the resulting offer on the peer-originated slots, because the
  * offerer asked for a fresh generation with the [Slot.PeerRestart] lifecycle word.
  *
- * The three calls are the ones the OFFERER has always made; only the direction is new. `restartIce()`
+ * The calls are the ones the OFFERER has always made; only the direction is new. `restartIce()`, or the library's own policy,
  * records the intent and the next `createOffer()` carries it out, so the offer this publishes advertises a
  * generation the offerer has never seen — which is the whole of what the lane asks it to detect.
  */
-private suspend fun originateRestart(
+private suspend fun offerRestart(
     pc: NativePeerConnection,
     forensics: Forensics,
     outbox: Channel<OutboundRecord>,
     round: Int,
 ) {
-    pc.restartIce()
-    val offer = pc.createOffer()
+    val offer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
-    pc.setLocalDescription(SdpType.Offer, offer)
     outbox.trySend(OutboundRecord(Slot.PeerOffer, RecordId(round), offer))
     // The token every reflector family prints and `run-interop.sh` greps on the foreign-restart lanes: this
     // peer's OWN report that it restarted, the half of the proof only the restarting side can give.
     println("[harness] $PEER_RESTART_REPORT $round")
 }
+
+/**
+ * The far end of [IceRestartPhase.PrefersDeadAddress]. The restart's preferred address is dead, so the pair comes when its head start of 1.5 seconds is
+ * over: earlier would mean that it had none, and this run nothing to say. Then the peer sends over the new pair, at once and again when the old
+ * ends are closed.
+ */
+private suspend fun awaitMoveBack(
+    pc: NativePeerConnection,
+    phase: IceRestartPhase.PrefersDeadAddress,
+    outbox: Channel<OutboundRecord>,
+    reflector: Reflector,
+    restartAnswered: CompletableDeferred<TimeMark>,
+): Boolean {
+    val before = pairOf(pc.connectionState.value)
+    println("[harness] $CARRIER_SWITCH_CUE (${phase.to} becomes the default one, now on $before)")
+    val answered = withTimeoutOrNull(PEER_REOFFER_WAIT) { restartAnswered.await() }
+    if (answered == null) {
+        println("[harness] FAILED: no answer to the restart that should have gone to ${phase.to}; state=${pc.connectionState.value}")
+        return false
+    }
+    val after =
+        withTimeoutOrNull(MOVE_WAIT) {
+            pc.connectionState.mapNotNull { pairOf(it) }.first { it.local.base != before?.local?.base }
+        }
+    val took = answered.elapsedNow()
+    if (after == null) {
+        println("[harness] FAILED: no pair after the restart; state=${pc.connectionState.value}")
+        return false
+    }
+    println("[harness] $MOVE_REPORT ${phase.to}, and $took after the answer the data is on $after")
+    if (took < HEAD_START) {
+        println("[harness] FAILED: the pair came before ${phase.to} had its head start")
+        return false
+    }
+    outbox.trySend(OutboundRecord(Slot.Moved, RecordId(0), "moved"))
+    for (text in listOf(AFTER_THE_MOVE, WITHOUT_THE_OLD_ENDS)) {
+        if (reflector.awaitText(text, ECHO_TIMEOUT) == null) {
+            println("[harness] FAILED: \"$text\" did not come; state=${pc.connectionState.value}")
+            return false
+        }
+    }
+    delay(FLUSH_LINGER)
+    return true
+}
+
+private fun pairOf(state: PeerConnectionState): CandidatePair? = ((state as? PeerConnectionState.Connected)?.path as? SelectedPath.Known)?.pair
+
+/** `run-interop.sh` looks for it. */
+private const val MOVE_REPORT = "restarted to prefer the dead address"
+
+/** What the browser page sends when [Slot.Moved] is there, and five seconds later (`driver.mjs`). */
+private const val AFTER_THE_MOVE = "after the move"
+private const val WITHOUT_THE_OLD_ENDS = "without the old ends"
+
+/** It is 1.5 seconds; the answer is seen a moment after the session has it. */
+private val HEAD_START = 1.3.seconds
+
+/** The head start, and Firefox's next repetition of a check it had no answer to. */
+private val MOVE_WAIT = 15.seconds
 
 /**
  * s5 — the answerer originates a data channel and asserts the OFFERER reflects it. It is the one phase a
@@ -883,8 +931,8 @@ private suspend fun originateRestart(
 private suspend fun originateReverseChannel(pc: NativePeerConnection): Boolean {
     val channel = pc.createDataChannel(DataChannelConfig(label = REVERSE_LABEL))
     channel.send(textBuffer(REVERSE_PAYLOAD))
-    val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.receive().first() }?.peekText()
-    println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (stream ${channel.id}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
+    val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.messages().first() }?.peekText()
+    println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (${channel.stream}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
     return echo == REVERSE_PAYLOAD
 }
 
@@ -895,13 +943,21 @@ private const val REVERSE_PAYLOAD = "rev#0"
 private suspend fun awaitEstablished(pc: NativePeerConnection): Boolean {
     val terminal =
         pc.connectionState.first {
-            it is PeerConnectionState.Connected || it is PeerConnectionState.Failed
+            it is PeerConnectionState.Connected || it is PeerConnectionState.Lost || it is PeerConnectionState.Failed
         }
-    if (terminal is PeerConnectionState.Failed) {
-        println("[harness] FAILED: ${terminal.reason}")
+    if (terminal !is PeerConnectionState.Connected) {
+        println("[harness] FAILED: $terminal")
         return false
     }
     println("[harness] CONNECTED")
+    // run-interop.sh reads this line and holds it against what the lane is about.
+    val (version, role) =
+        when (val result = pc.handshake()) {
+            is HandshakeResult.Agreed -> result.version to result.ourRole
+            HandshakeResult.NotThere -> return false.also { println("[harness] FAILED: connected without a handshake") }
+        }
+    val suite = if (version == DtlsVersion.Dtls13) "TLS_AES_128_GCM_SHA256" else "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    println("[harness] negotiated: dtls=$version suite=$suite we-are=$role")
     return true
 }
 
@@ -936,6 +992,8 @@ private class Forensics {
 
     fun recordCandidate(origin: Origin, line: CandidateLine) {
         candidates += RecordedCandidate(origin, line)
+        // The turn-quota lane asserts on this line, next to the one about a relay that was refused.
+        if (origin == Origin.Local && " typ relay " in line.text) println("[harness] relay ${connectionAddressOf(line.text)}: gathered")
     }
 
     fun dump(role: Role) {
@@ -1000,7 +1058,7 @@ private suspend fun reattribute(
 ) {
     if (buffered.isEmpty()) return
     println("[harness] re-applying ${buffered.size} candidate(s) recorded under the previous description to the generation the new one named")
-    for (line in buffered) pc.addIceCandidate(line.text)
+    for (line in buffered) pc.addIceCandidate(candidateOf(line.text))
 }
 
 /** One observed [PeerConnectionState] transition and [at] how long after the session started it happened. */

@@ -11,7 +11,7 @@ public sealed interface IpAddress {
     public val family: UByte
 
     /** IPv4, big-endian in [bits] (bits 31..24 are the first dotted octet). */
-    public data class V4(
+    public class V4(
         public val bits: UInt,
     ) : IpAddress {
         override val family: UByte get() = FAMILY
@@ -25,10 +25,14 @@ public sealed interface IpAddress {
             public const val FAMILY: UByte = 0x01u
             public const val SIZE_BYTES: Int = 4
         }
+
+        override fun equals(other: Any?): Boolean = other is V4 && other.bits == bits
+
+        override fun hashCode(): Int = bits.hashCode()
     }
 
     /** IPv6, [hi] the first 8 bytes (network order), [lo] the last 8. */
-    public data class V6(
+    public class V6(
         public val hi: ULong,
         public val lo: ULong,
     ) : IpAddress {
@@ -187,6 +191,10 @@ public sealed interface IpAddress {
             private const val MAX_HEXTET_DIGITS = 4
             private const val MAX_OCTET = 255u
         }
+
+        override fun equals(other: Any?): Boolean = other is V6 && other.hi == hi && other.lo == lo
+
+        override fun hashCode(): Int = listOf(hi, lo).hashCode()
     }
 }
 
@@ -194,7 +202,13 @@ public sealed interface IpAddress {
  * A transport address: an [IpAddress] and a 16-bit [port]. The parsed form of MAPPED-ADDRESS and
  * (after un-XOR) XOR-MAPPED-ADDRESS / the TURN peer & relayed addresses.
  */
-public data class TransportAddress(
+public class TransportAddress(
     public val ip: IpAddress,
     public val port: UShort,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is TransportAddress && other.ip == ip && other.port == port
+
+    override fun hashCode(): Int = listOf(ip, port).hashCode()
+
+    override fun toString(): String = "TransportAddress(ip=$ip, port=$port)"
+}

@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.association.ReceiveMessageLimit
 import com.ditchoom.webrtc.sctp.association.SctpConfig
@@ -41,7 +42,7 @@ class LargeMessageThroughputTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
     private fun payload(size: Int): ReadBuffer {
-        val buffer = BufferFactory.managed().allocate(size, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.managed().allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until size) buffer.writeByte((i and 0xFF).toByte())
         buffer.resetForRead()
         buffer.setLimit(size)
@@ -57,15 +58,13 @@ class LargeMessageThroughputTest {
     @Test
     fun a_192_kib_message_round_trips_and_so_does_the_one_after_it() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
 
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             val channel = client.open(DataChannelConfig(label = "large"))
-            val incoming = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val incoming = withTimeout(30.seconds) { server.accept() }
 
             val size = 192 * 1024
             repeat(2) { round ->
@@ -100,16 +99,14 @@ class LargeMessageThroughputTest {
     @Test
     fun a_large_message_crossing_in_both_directions_does_not_deadlock() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(random = Random(1))
+            val server = pair.server(random = Random(2))
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             server.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val outbound = client.open(DataChannelConfig(label = "echo"))
-            val inbound = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val inbound = withTimeout(30.seconds) { server.accept() }
 
             val size = 256 * 1024
             outbound.send(DataChannelPayload.Binary(payload(size)))
@@ -140,17 +137,15 @@ class LargeMessageThroughputTest {
             val limitBytes = (ceiling as ReceiveMessageLimit.Bytes).value.toInt()
             val config = SctpConfig(receiveMessageLimit = ceiling)
 
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val client =
-                SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, random = Random(1))
+                pair.client(config, random = Random(1))
             val server =
-                SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, random = Random(2))
-            client.start()
-            server.start()
+                pair.server(config, random = Random(2))
             client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
 
             val channel = client.open(DataChannelConfig(label = "boundary"))
-            val incoming = withTimeout(30.seconds) { server.acceptBidirectional() }
+            val incoming = withTimeout(30.seconds) { server.accept() }
 
             channel.send(DataChannelPayload.Binary(payload(limitBytes)))
 

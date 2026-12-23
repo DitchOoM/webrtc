@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.managed
@@ -52,7 +53,7 @@ class StateCookieSizeTest {
         // Deliberately over-allocated: if `encode` writes MORE than SIZE_BYTES, the write must land in
         // spare room and be caught by the assertion below rather than by an out-of-bounds throw, which
         // would report a buffer problem instead of the size disagreement that caused it.
-        val buffer = BufferFactory.managed().allocate(StateCookie.SIZE_BYTES * 2, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.managed().allocate((StateCookie.SIZE_BYTES * 2).bytes, ByteOrder.BIG_ENDIAN)
         StateCookieCodec.encode(buffer, cookie, EncodeContext.Empty)
         assertEquals(
             StateCookie.SIZE_BYTES,
@@ -63,7 +64,7 @@ class StateCookieSizeTest {
 
     @Test
     fun a_cookie_round_trips_through_exactly_that_many_bytes() {
-        val buffer = BufferFactory.managed().allocate(StateCookie.SIZE_BYTES, ByteOrder.BIG_ENDIAN)
+        val buffer = BufferFactory.managed().allocate(StateCookie.SIZE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         StateCookieCodec.encode(buffer, cookie, EncodeContext.Empty)
         buffer.resetForRead()
         buffer.setLimit(StateCookie.SIZE_BYTES)

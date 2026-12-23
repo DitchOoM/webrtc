@@ -1,0 +1,113 @@
+package com.ditchoom.webrtc
+
+import com.ditchoom.webrtc.ice.CandidatePair
+
+/**
+ * The ICE pair a live session's traffic rides, or an honest statement that this backend does not expose
+ * one. It replaces a `CandidatePair?` whose null meant "the browser owns pair selection internally" —
+ * a fact about the *backend*, which read at every call site as the far more alarming "there is no pair".
+ */
+public sealed interface SelectedPath {
+    /** The backend selects and owns the pair internally and does not surface it (the browser delegate). */
+    public data object Opaque : SelectedPath
+
+    /** The typed [pair] traffic rides (the native stack). */
+    public class Known(
+        public val pair: CandidatePair,
+    ) : SelectedPath {
+        override fun equals(other: Any?): Boolean = other is Known && other.pair == pair
+
+        override fun hashCode(): Int = pair.hashCode()
+
+        override fun toString(): String = "Known(pair=$pair)"
+    }
+}
+
+/**
+ * Peer-connection lifecycle (W3C `RTCPeerConnectionState`) as a sealed hierarchy where each state carries
+ * exactly the data that is valid in it — and nothing that isn't. There is no `connected: Boolean` +
+ * nullable `failureReason` soup that could encode "connected AND failed"; the illegal states are simply
+ * unrepresentable (DESIGN §4). [Failed] carries the **typed** [PeerConnectionFailureReason], never a
+ * string (directive #3); [WebRtcException] says it in its kind.
+ */
+public sealed interface PeerConnectionState {
+    /** Constructed, no negotiation started (W3C `new`). */
+    public data object New : PeerConnectionState
+
+    /** ICE/DTLS/SCTP establishment is in progress (W3C `connecting`). */
+    public data object Connecting : PeerConnectionState
+
+    /** The data-channel transport is up over the nominated ICE pair (W3C `connected`), riding [path]. */
+    public class Connected(
+        public val path: SelectedPath,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Connected && other.path == path
+
+        override fun hashCode(): Int = path.hashCode()
+
+        override fun toString(): String = "Connected(path=$path)"
+    }
+
+    /**
+     * An ICE restart (RFC 8445 §9) is in flight and the new generation has not nominated yet. The session
+     * is **still usable**: DTLS and SCTP are untouched, every open data channel stays open, and data keeps
+     * riding [path] — the pair the outgoing generation nominated. It is a distinct state rather than a
+     * flag on [Connected] because "connected, and also mid-restart" is precisely the combination a caller
+     * needs to tell apart: the pair underneath is about to change.
+     */
+    public class Restarting(
+        public val path: SelectedPath,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Restarting && other.path == path
+
+        override fun hashCode(): Int = path.hashCode()
+
+        override fun toString(): String = "Restarting(path=$path)"
+    }
+
+    /**
+     * There is no way to the peer at the moment, for [why]: none was found, or the one there was stopped answering (RFC 7675). The session is
+     * not over: its data channels are still there, a send says that it cannot be sent, and [DataChannel.receiveEach] waits.
+     *
+     * [PeerConnection.restartIce] and an exchange of descriptions bring it back; [IceRestartPolicy] can ask for that by itself. Without
+     * either it is over after [WebRtcConfig.lostPathPatience], as [Failed]. A server that answers clients has nothing to do here: a client that
+     * has gone ends by itself.
+     */
+    public class Lost(
+        public val why: PeerConnectionFailureReason.NoPath,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Lost && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "Lost(why=$why)"
+    }
+
+    /**
+     * The session is over, for [why], and nothing brings it back: what it had is closed, and a new one is needed. A way to the peer that was
+     * not found, or not found again, is here only after it was [Lost] for [WebRtcConfig.lostPathPatience].
+     */
+    public class Failed(
+        public val why: PeerConnectionFailureReason,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Failed && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "Failed(why=$why)"
+    }
+
+    /**
+     * The session was closed in order (W3C `closed`), [by] one of the two sides. When it was the peer, everything it had sent has arrived. It
+     * says nothing of a session that failed first: that one stays [Failed].
+     */
+    public class Closed(
+        public val by: Side,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is Closed && other.by == by
+
+        override fun hashCode(): Int = by.hashCode()
+
+        override fun toString(): String = "Closed(by=$by)"
+    }
+}

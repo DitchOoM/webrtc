@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.ice
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 /**
  * The native half of the production monitor, on both of its axes, for **every** native target — the
@@ -36,7 +37,7 @@ class PosixInterfaceEnumeratorTest {
             }
         assertEquals(
             InterfaceChangeDetection.PlatformSignalled,
-            monitor.detection,
+            assertIs<SystemNetworkMonitor>(monitor).detection,
             "netlink (Linux) / NWPathMonitor (Apple) via socket core — event-driven, so we never poll",
         )
     }

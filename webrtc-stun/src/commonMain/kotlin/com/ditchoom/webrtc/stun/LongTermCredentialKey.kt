@@ -1,8 +1,8 @@
 package com.ditchoom.webrtc.stun
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.Charset
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.buffer.toReadBuffer
 
@@ -35,6 +35,7 @@ private const val FIELD_SEPARATOR = ':'.code.toByte()
  *   cannot leak native memory. Pass a factory only if you own the result's lifetime.
  * @return a read-ready [ReadBuffer] of exactly [Md5Core.MD5_DIGEST_BYTES] bytes.
  */
+@InternalStunApi
 public fun longTermCredentialKey(
     username: String,
     realm: String,
@@ -42,14 +43,14 @@ public fun longTermCredentialKey(
     factory: BufferFactory = BufferFactory.managed(),
 ): ReadBuffer {
     val md5 = Md5Core()
-    md5.update(username.toReadBuffer(Charset.UTF8))
+    md5.update(username.toReadBuffer())
     md5.absorbByte(FIELD_SEPARATOR)
-    md5.update(realm.toReadBuffer(Charset.UTF8))
+    md5.update(realm.toReadBuffer())
     md5.absorbByte(FIELD_SEPARATOR)
-    md5.update(password.toReadBuffer(Charset.UTF8))
+    md5.update(password.toReadBuffer())
     md5.finish()
 
-    val key = factory.allocate(Md5Core.MD5_DIGEST_BYTES)
+    val key = factory.allocate(Md5Core.MD5_DIGEST_BYTES.bytes)
     for (i in 0 until Md5Core.MD5_DIGEST_BYTES) key.writeByte(md5.digestByte(i))
     key.resetForRead()
     return key

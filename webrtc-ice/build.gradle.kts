@@ -13,7 +13,8 @@ kotlin {
             // core targets it, NOT socket-udp — socket-udp is real-socket only (no wasm/browser, ARCHITECTURE §1.1)
             // and is consumed at the platform-edge gathering driver, keeping the core all-platform.
             api(project(":webrtc-stun"))
-            api(libs.buffer.flow)
+            api(libs.socket.io)
+            api(libs.socket.sans.io)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
@@ -25,154 +26,45 @@ kotlin {
             // vnet here, where the tested vnet + IceDriver already live. The full ICE+DTLS+SCTP stack is
             // W6's job; this is the ICE⇄SCTP seam check (HANDOFF W5). Drop when W6 owns the composition.
             implementation(project(":webrtc-sctp"))
+            implementation(project(":webrtc-dtls")) // the whole-stack test on the virtual network (machines only)
         }
-        // The real-socket resolution smoke test (RealUdpSocketSeamTest) binds two `socket-udp` UdpSockets
-        // on loopback and echoes over the SAME buffer-flow DatagramChannel the vnet implements — proving
-        // socket-udp resolves (from Central) and its actual honors the seam. JVM-only: socket-udp has no
-        // wasm/browser target, and real UDP is not virtual-time (real dispatcher).
         jvmTest.dependencies {
             implementation(libs.socket.udp)
+            implementation(libs.lincheck)
         }
 
-        // ── Real-socket tests that must run on MORE THAN ONE platform (`socketTest`) ──────────────
-        // `UdpDatagramBinderTest` establishes ICE between two agents over sockets the shipped
-        // `udpDatagramBinder()` bound. It has to compile into both the JVM and a Kotlin/Native leaf, and
-        // that is not a nicety: the two receive paths are *different implementations* — NIO on the JVM,
-        // io_uring on Linux, `NWConnection` on Apple — with different allocation requirements, and a
-        // JVM-only version of this test passes while the native one is broken. It did exactly that, once.
+        // ── Real sockets ────────────────────────────────────────────────────────────────────────
+        // `socketMain` holds what binds a UDP socket: UdpIceNetwork and systemIceGathering(). It compiles into every target that has
+        // one, through two halves that differ in how a loop waits: `javaMain` (JVM and Android, a Selector) and `nativeMain` (Linux
+        // and Apple, poll). js and wasm have no part in it: a browser has no UDP and delegates to its own RTCPeerConnection.
         //
-        // Same shared-source-set shape as `monitorReplayTest` below, and for the same Dokka-adjacent
-        // reason: one physical file, one owning source set, compiled per leaf.
-        //
-        // linuxTest, not nativeTest: the leaves are named explicitly, exactly as `socketMain` names its
-        // own, because `nativeTest` is broader than the set of targets that ship a socket-udp actual.
-        // (It used to read "nativeTest also covers watchOS/tvOS, for which socket-udp publishes no
-        // artifact at all". That expired with socket 4.1.6 / socket#297 — see socketMain below.)
+        // A shared source set and not a source directory repeated in each leaf: Dokka wants every file in one source set only.
+        val socketMain by creating {
+            dependsOn(commonMain.get())
+            dependencies { implementation(libs.socket.udp) }
+        }
+        named("nativeMain") { dependsOn(socketMain) }
+
+        // Tests of it, run by every platform whose sockets differ. `androidDeviceTest` and not `androidHostTest`: a unit test runs on
+        // the host's JVM and would prove the JVM's sockets a second time.
         val socketTest by creating {
             dependsOn(commonTest.get())
             dependencies { implementation(libs.socket.udp) }
         }
-        // `androidDeviceTest`, NOT `androidHostTest`, and that distinction is the whole reason Android
-        // was missing from this list. An Android *unit* test is a host-JVM test: it would exercise the
-        // JVM's NIO path a second time and prove nothing about the device. The instrumented compilation
-        // runs on ART against the real network stack, which is the only place `udpDatagramBinder()` and
-        // `systemIceGathering()` are exercised as an Android app would reach them.
-        val socketTestLeaves = mutableListOf("jvmTest", "linuxTest", "androidDeviceTest")
-        if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
-            socketTestLeaves += listOf("macosTest", "iosTest", "tvosTest", "watchosTest")
-        }
-        for (leaf in socketTestLeaves) {
+        for (leaf in listOf("jvmTest", "androidDeviceTest", "nativeTest")) {
             named(leaf) { dependsOn(socketTest) }
         }
 
-        // ── The real-socket edge: udpDatagramBinder() + the mDNS multicast resolver ──────────────
-        // Two things that bind a socket-udp channel, so they compile ONLY into the non-browser targets
-        // that ship a socket-udp actual: jvm, android, linux, and — on a macOS host — every Apple
-        // target we declare (macOS, iOS, tvOS, watchOS).
-        //
-        //  · `udpDatagramBinder()` — the production DatagramBinder every real session passes to
-        //    NativePeerConnection. It is the ONE substitution between a vnet run and a real-kernel run,
-        //    which is exactly why it belongs beside the seam it implements rather than in each consumer.
-        //  · `MulticastMdnsResolver` — RFC 6762 `.local` resolution over a MulticastDatagramChannel.
-        //
-        // Their absence on the remaining targets is the design, not a gap to paper over: a browser has no
-        // raw UDP and delegates to its own RTCPeerConnection, so a call site that reaches for a binder
-        // there should not compile.
-        //
-        // Modeled as a REAL shared `socketMain` source set (its files live once in src/socketMain/kotlin,
-        // the default root for a source set of that name) that those leaves `dependsOn` — NOT a srcDir
-        // replicated across each leaf. Both keep the sans-io commonMain core socket-free, but replicating
-        // one physical file across several leaf source sets makes Dokka reject it: its pre-generation check
-        // ("every Kotlin source file belongs to only one source set") fails with `Source sets 'android' and
-        // 'jvm' … have the common source roots: …/MulticastMdnsResolver.kt`, breaking
-        // :webrtc-ice:dokkaGeneratePublicationHtml (build-linux). A shared source set is one module → one
-        // owner. EXCLUDED on purpose: js/wasm, both `browser()`, no raw UDP.
-        //
-        // tvOS and watchOS used to be excluded here too, on the grounds that socket-udp published no
-        // artifact for them — which is why those five targets published yet could not establish a session
-        // (webrtc#127). **socket 4.1.6 / socket#297 published all six tvOS/watchOS socket-udp targets**,
-        // so the exclusion expired and the leaves are hung below. Do not re-derive it from an old comment;
-        // check the module metadata. Note `tvosMain`/`watchosMain` are the default-hierarchy GROUP source
-        // sets, so this covers tvosArm64 + both tvOS simulators, and both watchOS simulators.
-        //
-        // watchosArm64 (the 32-bit arm64_32 device) is NOT in our target matrix at all — buffer-crypto
-        // publishes no klib for it and the convention plugin omits it to match. So every watchOS artifact
-        // we ship is a SIMULATOR one, and socket#297's arm64_32/ILP32 hazard has zero exposure here.
-        // Real watch-app support is a separate, upstream-blocked question.
-        val socketMain by creating {
-            dependsOn(commonMain.get())
-            dependencies {
-                implementation(libs.socket.udp)
-            }
-        }
-        val socketLeaves = mutableListOf("jvmMain", "androidMain", "linuxMain")
-        if (org.jetbrains.kotlin.konan.target.HostManager.hostIsMac) {
-            socketLeaves += listOf("macosMain", "iosMain", "tvosMain", "watchosMain")
-        }
-        for (leaf in socketLeaves) {
-            named(leaf) { dependsOn(socketMain) }
-        }
-
-        // ── The production NetworkMonitor (#69) ──────────────────────────────────────────────────
-        // It has two halves, and they come from different places on purpose.
-        //
-        //  ENUMERATION (which local ADDRESSES exist) is ours: `systemInterfaceEnumerator()`. It has to
-        //  be — `com.ditchoom:network-monitor` answers "is the network up, and what link am I on"
-        //  (one sealed NetworkState carrying a NetworkId of Link(kind, handle)), and carries no addresses,
-        //  while IceAgentDriver.pathRidesOneOf compares the selected pair's local IP against the set.
-        //  jvm and android read the SAME API for it (`java.net.NetworkInterface`), so that actual is one
-        //  physical file in a REAL shared source set both leaves `dependsOn`, exactly as `socketMain`
-        //  above and for the same Dokka reason (one source file, one owning source set, or
-        //  dokkaGeneratePublicationHtml rejects it).
-        //
-        //  REACTIVITY (WHEN did it change) is socket's, so we do not hand-roll a second one:
-        //   · jvm + android → com.ditchoom:network-monitor — cinterop-free, and its only commonMain
-        //     dependency is kotlinx-coroutines-core. Hung on the two leaves rather than commonMain: the
-        //     sans-io core stays dependency-free and all-platform (browsers included).
-        //   · nativeMain    → com.ditchoom:network-monitor, the same artifact as the two leaves above.
-        //
-        //     This used to be `com.ditchoom:socket` core, "the ONLY place we depend on it", because
-        //     socket's netlink and NWPathMonitor monitors reused its LinuxSockets / NWHelpers cinterop
-        //     while :network-monitor deliberately stayed free of cinterops — so on native that artifact
-        //     shipped the contract with no implementation behind it. It was written down as a known
-        //     interim against DitchOoM/socket#269, and socket#275 CLOSED it: :network-monitor now owns
-        //     every monitor, `default()` and `enumerateNetworkInterfaces()`, with its own netlink and
-        //     Apple cinterops.
-        //
-        //     Verified as a differential rather than assumed. Against socket 4.0.0 this same swap does
-        //     not compile — `InterfaceChangeTrigger.nativeMain.kt` fails with `Unresolved reference
-        //     'default'` / `'state'` / `'close'`, which is precisely "the contract with no implementation
-        //     behind it". Against 4.0.1 it compiles and all 9 SystemNetworkMonitorTest cases pass on
-        //     linuxX64. js/wasmJs need neither dependency — they report NoPlatformApi and are moot.
-        //
-        //     With this, `com.ditchoom:socket` core is no longer a dependency of this repo at all; the
-        //     only socket artifact left is socket-udp, in `socketMain` (ARCHITECTURE §11.6). The old
-        //     "socket core vendors a SECOND BoringSSL → duplicate-symbol link break" objection is
-        //     therefore doubly moot, and was already obsolete before that.
-        // network-monitor is declared on the SHARED set rather than per-leaf, so `linkTopology()` — the
-        // projection that decides what counts as "the network moved" — can be written once for jvm and
-        // android instead of once each. It has to be repeated in nativeMain regardless (different
-        // artifact, same type), which is exactly the getifaddrs situation above.
-        val javaMain by creating {
-            dependsOn(commonMain.get())
-            dependencies { implementation(libs.network.monitor) }
-        }
+        // The network monitor has two halves. Which ADDRESSES exist is read here, by `systemInterfaceEnumerator()`, because the
+        // selected pair is compared with them. WHEN they may have changed is `com.ditchoom:network-monitor`'s, on every platform.
+        socketMain.dependencies { implementation(libs.network.monitor) }
+        val javaMain by creating { dependsOn(socketMain) }
         for (leaf in listOf("jvmMain", "androidMain")) {
             named(leaf) { dependsOn(javaMain) }
         }
-        named("nativeMain") {
-            dependencies { implementation(libs.network.monitor) }
-        }
 
-        // ── The real-device flap replay (#113) ───────────────────────────────────────────────────
-        // `linkTopology()` exists twice — once in javaMain, once in nativeMain — because the two read
-        // the same NetworkState out of different artifacts (socket#269). Two copies of a decision want
-        // ONE test, or the duplication is unguarded: edit one and nothing notices. So the replay lives
-        // in a shared TEST source set that both jvmTest and nativeTest `dependsOn`, and each leaf
-        // compiles it against its own copy.
-        //
-        // socket-testkit is test-only and stays that way: it pulls socket CORE transitively, which
-        // jvmMain deliberately does not depend on, so it must never reach a published POM.
+        // A network flap recorded on a phone, replayed through our trigger. socket-testkit brings socket's core with it, so it stays in
+        // tests and never reaches a published POM.
         val monitorReplayTest by creating {
             dependsOn(commonTest.get())
             dependencies { implementation(libs.socket.testkit) }
@@ -200,3 +92,38 @@ kotlin {
         }
     }
 }
+
+// Datagram machines are written against socket's opt-in seam types and tested on the virtual network with the shared drivers in
+// test-support.
+kotlin {
+    compilerOptions {
+        optIn.addAll(
+            "com.ditchoom.io.InternalIoApi",
+            "com.ditchoom.sansio.ExperimentalSansIoApi",
+            "com.ditchoom.sansio.InternalSansIoApi",
+            "com.ditchoom.webrtc.ice.InternalIceApi",
+        )
+    }
+    sourceSets {
+        commonTest {
+            // The tests run on the virtual network; its test support is shared with the other modules as plain source.
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            kotlin.srcDir(rootProject.file("test-support/ice-net"))
+            kotlin.srcDir(rootProject.file("test-support/leak"))
+            kotlin.srcDir(rootProject.file("test-support/interfaces"))
+            dependencies { implementation(libs.socket.io.testkit) }
+        }
+    }
+}
+
+// Model checking takes most of a minute and wants a JVM without other agents: a task of its own, run by `check`.
+val jvmTestTask = tasks.named<Test>("jvmTest") { filter { excludeTestsMatching("*Lincheck*") } }
+val lincheckTest =
+    tasks.register<Test>("lincheckTest") {
+        description = "Model checks the lock-free parts with Lincheck"
+        group = "verification"
+        testClassesDirs = jvmTestTask.get().testClassesDirs
+        classpath = jvmTestTask.get().classpath
+        filter { includeTestsMatching("*Lincheck*") }
+    }
+tasks.named("check") { dependsOn(lincheckTest) }

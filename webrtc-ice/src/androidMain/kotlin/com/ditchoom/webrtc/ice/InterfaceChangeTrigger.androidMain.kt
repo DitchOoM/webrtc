@@ -1,11 +1,12 @@
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.socket.MonitorMechanism
-import com.ditchoom.socket.androidOrNull
-import com.ditchoom.socket.hasAndroidApplicationContext
+import com.ditchoom.network.MonitorMechanism
+import com.ditchoom.network.androidOrNull
+import com.ditchoom.network.hasAndroidApplicationContext
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
-import com.ditchoom.socket.NetworkMonitor as SocketNetworkMonitor
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * The Android trigger: `ConnectivityManager.NetworkCallback`, through
@@ -83,8 +84,10 @@ private fun triggerFor(
                     // INTERNET-before-VALIDATED window would signal a network change that moved no
                     // address. See [platformMonitorSignals].
                     signals = { monitor ->
-                        if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() })
+                        if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() }, monitor.linkAddresses)
                     },
+                    improvements = { monitor -> monitor?.state?.improvements() ?: emptyFlow() },
+                    defaults = { monitor -> monitor?.defaultNetworks() ?: emptyFlow() },
                     close = close,
                 ),
             )

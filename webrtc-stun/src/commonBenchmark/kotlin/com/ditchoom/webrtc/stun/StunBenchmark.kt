@@ -4,6 +4,9 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 import kotlinx.benchmark.Benchmark
 import kotlinx.benchmark.Scope
 import kotlinx.benchmark.Setup
@@ -31,8 +34,8 @@ class StunBenchmark {
     fun setup() {
         datagram = bufferOfHex(ipv4Response)
         val password = "VOkJxbRl1RmTxUk/WvJxBt"
-        key = BufferFactory.Default.allocate(password.length, ByteOrder.BIG_ENDIAN)
-        key.writeString(password)
+        key = BufferFactory.Default.allocate(password.length.bytes, ByteOrder.BIG_ENDIAN)
+        key.writeText(password, Utf8.Lenient)
         key.resetForRead()
     }
 
@@ -57,7 +60,7 @@ class StunBenchmark {
 
     private fun bufferOfHex(hex: String): PlatformBuffer {
         val n = hex.length / 2
-        val buf = BufferFactory.Default.allocate(n, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.Default.allocate(n.bytes, ByteOrder.BIG_ENDIAN)
         for (i in 0 until n) buf.writeByte(hex.substring(i * 2, i * 2 + 2).toInt(16).toByte())
         buf.resetForRead()
         return buf

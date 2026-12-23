@@ -1,91 +1,153 @@
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
 import com.ditchoom.webrtc.dtls.crypto.Dtls13RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
+import com.ditchoom.webrtc.dtls.wire.DeliveryOrder
+import com.ditchoom.webrtc.dtls.wire.HandshakeReassembler
 
-/**
- * Where a DTLS 1.3 handshake stands. A phase holds exactly what exists at that point and names the one message that may come
- * next, so a message out of order has no phase that takes it. [Established] needs an [AuthenticatedPeer].
- */
+/** Where a DTLS 1.3 handshake stands. [Established] needs an [AuthenticatedPeer]. */
 internal sealed interface Dtls13Phase {
-    /** Free what this phase owns. Called once, when the handshake ends; a transition hands the material on instead. */
-    fun release() = Unit
-
     data object NotStarted : Dtls13Phase
 
-    // ── client ──
+    /** The hellos, and after them until the first protected record of the peer opens. */
+    class InClearText(
+        val candidates: Candidates<Dtls13Step, Flight13>,
+    ) : Dtls13Phase
 
-    /** Our ClientHello is out: a ServerHello, or one HelloRetryRequest while [retry] allows it. */
-    class AwaitServerHello(
-        val offer: KeyOffer,
-        val retry: RetryAllowance,
-    ) : Dtls13Phase {
-        override fun release() = offer.release()
+    /** The peer has proven the hellos. A phase of this kind names the one message that may come next. */
+    sealed interface Protected : Dtls13Phase {
+        val settled: Settled13
     }
 
     class AwaitEncryptedExtensions(
-        val keys: HandshakeKeys,
-    ) : Dtls13Phase {
-        override fun release() = keys.release()
-    }
+        override val settled: Settled13,
+    ) : Protected
 
     /** RFC 8827 authenticates both sides, so the server has to ask for our certificate. */
     class AwaitCertificateRequest(
-        val keys: HandshakeKeys,
-    ) : Dtls13Phase {
-        override fun release() = keys.release()
-    }
+        override val settled: Settled13,
+    ) : Protected
 
     class AuthenticatingServer(
-        val keys: HandshakeKeys,
+        override val settled: Settled13,
         val proof: PeerProof,
-    ) : Dtls13Phase {
-        override fun release() = keys.release()
-    }
-
-    // ── server ──
-
-    data object AwaitClientHello : Dtls13Phase
-
-    /** We sent a HelloRetryRequest: the next ClientHello has to bring a share for [group]. */
-    class AwaitRetriedClientHello(
-        val group: KeyExchangeGroup,
-    ) : Dtls13Phase
+    ) : Protected
 
     class AuthenticatingClient(
-        val keys: HandshakeKeys,
+        override val settled: Settled13,
         val application: ApplicationKeys,
         val proof: PeerProof,
-    ) : Dtls13Phase {
-        override fun release() {
-            application.release()
-            keys.release()
-        }
-    }
+    ) : Protected
 
-    // ── both ──
-
-    /** [keys] stay for the last flight, which is sent again when the peer shows that it lost it. */
+    /** The handshake keys stay for the last flight, which is sent again when the peer shows that it lost it. */
     class Established(
-        val peer: AuthenticatedPeer,
-        val keys: HandshakeKeys,
+        override val settled: Settled13,
         val application: ApplicationKeys,
         val state: DtlsState.Established,
-    ) : Dtls13Phase {
-        override fun release() {
-            application.release()
-            keys.release()
-        }
-    }
+    ) : Protected
 
     /** Terminal: [state] is Failed or Closed, and every key is gone. */
     class Ended(
         val state: DtlsState,
     ) : Dtls13Phase
+}
+
+/** What a candidate waits for, with exactly what exists at that point. */
+internal sealed interface Dtls13Step : CandidateStep {
+    /** Our ClientHello is out: a ServerHello, or one HelloRetryRequest while [retry] allows it. */
+    class AwaitServerHello(
+        val offer: KeyOffer,
+        val retry: RetryAllowance,
+    ) : Dtls13Step {
+        override fun release() = offer.release()
+    }
+
+    data object AwaitClientHello : Dtls13Step
+
+    /** We sent a HelloRetryRequest: the next ClientHello has to bring a share for [group]. */
+    class AwaitRetriedClientHello(
+        val group: KeyExchangeGroup,
+    ) : Dtls13Step
+
+    /** The hellos are said, and the peer's next record is protected: the keys that open it prove them. */
+    sealed interface Keyed : Dtls13Step {
+        val keys: HandshakeKeys
+    }
+
+    class AwaitServerFlight(
+        override val keys: HandshakeKeys,
+    ) : Keyed {
+        override fun release() = keys.release()
+    }
+
+    class AwaitClientFlight(
+        override val keys: HandshakeKeys,
+        val application: ApplicationKeys,
+    ) : Keyed {
+        override fun release() {
+            application.release()
+            keys.release()
+        }
+    }
+}
+
+/** One message of a flight, kept for retransmission; [payload] is the flight's to free. */
+internal sealed interface FlightItem13 {
+    val payload: ReadBuffer
+
+    class Plain(
+        override val payload: ReadBuffer,
+    ) : FlightItem13
+
+    class Protected(
+        override val payload: ReadBuffer,
+        val protection: Dtls13RecordProtection,
+    ) : FlightItem13
+}
+
+/** What one side says in one go, and says again until it is answered. */
+internal class Flight13(
+    val items: List<FlightItem13>,
+) {
+    fun release() {
+        for (item in items) item.payload.freeIfNeeded()
+    }
+}
+
+/** The one way the hellos went, once the peer has proven them. */
+internal class Settled13(
+    val conversation: Conversation,
+    val keys: HandshakeKeys,
+    flights: List<Flight13>,
+    factory: BufferFactory,
+) {
+    /**
+     * What we have said and may have to say again, oldest first. Until the peer is authenticated that is all of it: a server with an answer to each
+     * of two hellos learns from the repeated one which is ours.
+     */
+    var flights: List<Flight13> = flights
+        private set
+
+    val flight: Flight13 get() = flights.last()
+
+    /** The peer has all that came before [last]. */
+    fun answerWith(last: Flight13) {
+        flights = listOf(last)
+    }
+
+    /** What comes protected; a number below its first was taken in clear text. */
+    val messages = HandshakeReassembler(factory, DeliveryOrder.InSequence(conversation.peerNumber))
+
+    fun release() {
+        messages.close()
+        conversation.close()
+        keys.release()
+    }
 }
 
 /** What the peer still has to show, in the one order RFC 8446 section 4.4 allows. */
@@ -108,8 +170,16 @@ internal enum class RetryAllowance { OneLeft, Used }
 internal class KeyOffer(
     val group: KeyExchangeGroup,
     val ecdhe: EcdheKeyExchange,
+    private val ownership: Ownership = Ownership.Own,
 ) {
-    fun release() = ecdhe.close()
+    enum class Ownership { Own, Lent }
+
+    /** The same for a step that comes from the one that has this. That one is released last. */
+    fun lent() = KeyOffer(group, ecdhe, Ownership.Lent)
+
+    fun release() {
+        if (ownership == Ownership.Own) ecdhe.close()
+    }
 }
 
 /** Epoch 2. [master] stays to derive the application secrets, the two traffic secrets for the Finished values. */

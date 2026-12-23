@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
@@ -34,7 +35,7 @@ private const val WINDOW_BYTES = 8_000
 private const val MESSAGE_BYTES = 1_000
 
 private fun payload(size: Int): ReadBuffer {
-    val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
     repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
     buf.resetForRead()
     buf.setLimit(size)
@@ -64,11 +65,9 @@ class ReceiveCreditSeamTest {
             bufferFactory = BufferFactory.managed(),
         )
 
-    private fun TestScope.stacks(pair: MemoryTransportPair): Pair<SctpDataChannelStack, SctpDataChannelStack> {
-        val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config(), Random(1))
-        val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config(), Random(2))
-        client.start()
-        server.start()
+    private fun TestScope.stacks(pair: MachinePair): Pair<DataChannelMachine, DataChannelMachine> {
+        val client = pair.client(config(), Random(1))
+        val server = pair.server(config(), Random(2))
         return client to server
     }
 
@@ -81,10 +80,10 @@ class ReceiveCreditSeamTest {
     @Test
     fun a_collector_that_reads_keeps_the_window_open() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "credit"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             val seen = Channel<Int>(Channel.UNLIMITED)
             backgroundScope.launch {
@@ -118,10 +117,10 @@ class ReceiveCreditSeamTest {
     @Test
     fun an_unread_message_stays_charged_until_the_collector_takes_it() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "hold"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             channel.send(payload(MESSAGE_BYTES))
             settle()
@@ -147,10 +146,10 @@ class ReceiveCreditSeamTest {
     @Test
     fun control_messages_credit_their_own_space() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             repeat(4) { client.open(DataChannelConfig(label = "dcep-$it")) }
-            repeat(4) { server.acceptBidirectional() }
+            repeat(4) { server.accept() }
             settle()
 
             assertEquals(0L, server.outstandingReceiveBytes, "the peer's DCEP OPENs credited their own bytes")
@@ -167,13 +166,13 @@ class ReceiveCreditSeamTest {
     @Test
     fun an_empty_message_credits_its_marker_byte_at_decode() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
             val channel = client.open(DataChannelConfig(label = "empty"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             channel.send(DataChannelPayload.Text(""))
-            channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN)))
+            channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN)))
             settle()
             // Nothing has been collected yet, and yet nothing is charged: both markers were spent at decode.
             assertEquals(0L, server.outstandingReceiveBytes, "an empty message owes nothing once decoded")
@@ -194,19 +193,19 @@ class ReceiveCreditSeamTest {
     @Test
     fun a_discarded_message_credits_its_space() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
-            val channel = client.open(DataChannelConfig(label = "malformed")) as DataChannelConnection
-            server.acceptBidirectional()
+            val channel = client.open(DataChannelConfig(label = "malformed"))
+            server.accept()
             settle()
 
             // A lone 0x80 continuation byte: a `WebRTC String` PPID over bytes that are not UTF-8, which is
             // unconstructible through the public API and is why `sendUnencoded` exists.
-            val bad = BufferFactory.managed().allocate(1, ByteOrder.BIG_ENDIAN)
+            val bad = BufferFactory.managed().allocate(1.bytes, ByteOrder.BIG_ENDIAN)
             bad.writeByte(0x80.toByte())
             bad.resetForRead()
             bad.setLimit(1)
-            client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, bad)
+            client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, bad)
             settle()
 
             assertTrue(server.discardedInbound > 0, "precondition: the message really was discarded")
@@ -223,15 +222,15 @@ class ReceiveCreditSeamTest {
     @Test
     fun data_held_for_an_unopened_stream_is_charged_and_released_with_the_stream() =
         runTest {
-            val pair = MemoryTransportPair(backgroundScope)
+            val pair = MachinePair(backgroundScope)
             val (client, server) = stacks(pair)
-            val channel = client.open(DataChannelConfig(label = "orphan")) as DataChannelConnection
-            server.acceptBidirectional()
+            val channel = client.open(DataChannelConfig(label = "orphan"))
+            server.accept()
             settle()
 
             // A message on a stream id the server has never seen an OPEN for: it lands in pendingInbound.
             val orphanStream = StreamId(channel.streamId.value + 4)
-            client.sendUnencoded(orphanStream, PayloadProtocolId.WebRtcBinary, channel.config, payload(MESSAGE_BYTES))
+            client.sendUnencoded(channel, PayloadProtocolId.WebRtcBinary, payload(MESSAGE_BYTES), orphanStream)
             settle()
             assertEquals(
                 MESSAGE_BYTES.toLong(),

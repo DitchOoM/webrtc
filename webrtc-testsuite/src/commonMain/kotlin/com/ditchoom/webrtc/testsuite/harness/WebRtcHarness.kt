@@ -1,97 +1,102 @@
-@file:OptIn(ExperimentalTime::class, ExperimentalDatagramApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, InternalIoApi::class, ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.testsuite.harness
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
-import com.ditchoom.buffer.readText
-import com.ditchoom.webrtc.DtlsTransportFactory
+import com.ditchoom.datagramsim.ImpairedIceNetwork
+import com.ditchoom.datagramsim.NatSite
+import com.ditchoom.datagramsim.TurnServerMachine
+import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.webrtc.ChannelEnd
+import com.ditchoom.webrtc.DataChannel
+import com.ditchoom.webrtc.ExternalPeerConnectionImplementation
+import com.ditchoom.webrtc.HostNames
+import com.ditchoom.webrtc.IceTrickle
 import com.ditchoom.webrtc.NativePeerConnection
+import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.PeerConnectionFailureReason
-import com.ditchoom.webrtc.PeerConnectionState
-import com.ditchoom.webrtc.PlaintextDtls
-import com.ditchoom.webrtc.RtcPeerConnection
+import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.SelectedPath
+import com.ditchoom.webrtc.WebRtc
+import com.ditchoom.webrtc.WebRtcConfig
 import com.ditchoom.webrtc.WebRtcException
+import com.ditchoom.webrtc.awaitConnected
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidatePair
-import com.ditchoom.webrtc.ice.DatagramBinder
-import com.ditchoom.webrtc.ice.IceAgentDriver
+import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceConfig
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import com.ditchoom.webrtc.sdp.SdpType
-import com.ditchoom.webrtc.testsuite.vnet.Topology
-import com.ditchoom.webrtc.testsuite.vnet.Vnets
+import com.ditchoom.webrtc.send
+import com.ditchoom.webrtc.stun.IpAddress
+import com.ditchoom.webrtc.stun.StunServerMachine
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.testsuite.InternalTestsuiteApi
+import com.ditchoom.webrtc.webRtcOver
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
-import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
-import kotlin.time.Instant
 
 /**
- * The published consumer harness (ARCHITECTURE §7 "Consumer" tier, §8 harness): drive a full two-peer WebRTC
- * establishment — ICE + DTLS + SCTP + a DataChannel — over the deterministic in-memory **vnet**, under
- * `runTest` virtual time, with a typed scenario DSL. It is the Kotlin front-end a downstream project
- * uses to reproduce the scenarios the L2/L3 container harness (`test-harness/`) runs against real
- * kernels — but here everything replays at zero wall-clock on every platform, no docker, no OS sockets:
+ * The published consumer harness: drive a full two-peer WebRTC establishment (ICE, DTLS, SCTP and a data channel) over a virtual
+ * UDP network, on the virtual clock of `runTest`, with a typed scenario DSL. Everything replays at zero wall-clock on every
+ * platform the module builds, with no docker and no OS sockets:
  *
  * ```kotlin
  * runTest {
- *     withWebRtcHarness(scope = backgroundScope, clock = virtualClock) {
+ *     withWebRtcHarness(scope = backgroundScope) {
  *         natType(NatType.Symmetric)      // both peers behind a symmetric NAT (RFC 4787)
- *         relayOnly()                     // force the TURN-relay path
- *         impaired(loss = 0.05)           // 5% packet loss on the link (netem analogue)
+ *         relayOnly()                     // offer only relayed candidates
+ *         impaired(loss = 0.05)           // 5% of the datagrams lost, at numbers the schedule places
  *         val echoed = roundTrip("ping")  // establish, open a data channel, echo a message
  *         assertEquals("ping", echoed)
  *     }
  * }
  * ```
  *
- * **Seams are injected** (directive #2): [scope] owns every coroutine, [clock] every timer (a
- * `runTest` virtual clock), [seed] all entropy (each peer derives a `Random`), [bufferFactory] every
- * allocation (backing a pooled tracker, so the scenario can answer for its buffers as well as count them
- * — [WebRtcHarnessScope.allocationCount], [WebRtcHarnessScope.assertNoBufferLeaks] and [BufferCensus]),
- * and [dtlsFactory] the DTLS backend. The default DTLS is
- * [PlaintextDtls]: a scenario about NAT traversal and data-channel semantics gets nothing from a real
- * handshake but the time it takes, and this is the one backend that exists on **every** platform the
- * harness runs on, browsers included. Pass `{ PureKotlinDtls(scope, clock) }` for the real thing on any
- * non-browser target.
+ * **Seams are injected**: [scope] owns every coroutine and must belong to a `runTest` (the harness reads its scheduler's clock, so
+ * a session waits on the same virtual time the test does); [bufferFactory] backs every allocation of the two sessions through a
+ * pooled tracker, so the scenario can answer for its buffers as well as count them ([WebRtcHarnessScope.allocationCount],
+ * [WebRtcHarnessScope.assertNoBufferLeaks], [BufferCensus]). Entropy is the platform's, as in production; a scenario's
+ * losses are placed by a schedule and never drawn, so the same scenario gives the same trace on every run.
  *
- * **Typed errors, never stringly** (directive #3): an establishment that fails surfaces as a
- * [WebRtcException] carrying the sealed [PeerConnectionFailureReason] (`Ice`/`Dtls`/`Sctp`), exactly as
- * the production `NativePeerConnection` reports it; a scenario that never converges trips the virtual
- * `withTimeout([establishTimeout])` watchdog (observable state + watchdog, never a wall-clock budget).
+ * **Typed errors, never stringly**: an establishment that fails surfaces as a [WebRtcException] with the sealed
+ * [PeerConnectionFailureReason] in its kind, exactly as the production `NativePeerConnection` reports it; a scenario that never converges trips
+ * the virtual `withTimeout([establishTimeout])` watchdog (observable state plus a watchdog, never a wall-clock budget).
  *
  * @param establishTimeout the virtual-time watchdog for reaching `Connected`/`Failed` on both peers.
  */
 public suspend fun withWebRtcHarness(
     scope: CoroutineScope,
-    clock: () -> Instant,
-    seed: Long = 0L,
     bufferFactory: BufferFactory = BufferFactory.Default,
-    dtlsFactory: () -> DtlsTransportFactory = { PlaintextDtls },
     establishTimeout: Duration = 60.seconds,
     block: suspend WebRtcHarnessScope.() -> Unit,
 ) {
+    (webRtcHarnessSupport() as? HarnessSupport.Unavailable)?.let { throw WebRtcHarnessUnavailableException(it.reason) }
     val harnessScope =
         WebRtcHarnessScope(
             scope = scope,
-            clock = clock,
-            seed = seed,
             bufferFactory = bufferFactory,
-            dtlsFactory = dtlsFactory,
             establishTimeout = establishTimeout,
         )
     try {
@@ -114,10 +119,7 @@ public suspend fun withWebRtcHarness(
  */
 public class WebRtcHarnessScope internal constructor(
     private val scope: CoroutineScope,
-    private val clock: () -> Instant,
-    private val seed: Long,
-    bufferFactory: BufferFactory,
-    private val dtlsFactory: () -> DtlsTransportFactory,
+    private val bufferFactory: BufferFactory,
     private val establishTimeout: Duration,
 ) {
     private val counting = TrackingBufferFactory(bufferFactory)
@@ -134,7 +136,7 @@ public class WebRtcHarnessScope internal constructor(
     private var relayOnly: Boolean = false
     private var impairment: NetworkImpairment? = null
     private var connection: WebRtcHarnessConnection? = null
-    private var topology: Topology? = null
+    private var network: VirtualIceNetwork? = null
     private var closed = false
 
     /** Buffers allocated by the vnet + both peers' ICE/SCTP so far — the no-runaway-allocation invariant. */
@@ -179,70 +181,41 @@ public class WebRtcHarnessScope internal constructor(
         check(!closed) { "the harness scenario is closed" }
         connection?.let { return it }
 
-        val topology = Vnets.build(harnessScope, natType.toProfileOrNull(), counting, impairment?.toConfig()).also { this.topology = it }
-        val binder = DatagramBinder { topology.vnet.bind(it) }
+        val site = topology()
         val config =
-            PeerConnectionConfig(iceConfig = IceConfig(bufferFactory = counting), sctpConfig = SctpConfig(bufferFactory = counting))
+            PeerConnectionConfig.Default.withIce(IceConfig(bufferFactory = counting)).withSctp(SctpConfig(bufferFactory = counting))
 
         val offerer =
             NativePeerConnection(
                 scope = harnessScope,
-                clock = clock,
-                random = Random(seed),
-                binder = binder,
-                gathering = gatheringPolicy(topology.aliceHost, topology),
-                dtls = dtlsFactory(),
+                network = site.offerer.network,
+                gathering = site.offerer.policy(),
                 config = config,
             )
         val answerer =
             NativePeerConnection(
                 scope = harnessScope,
-                clock = clock,
-                random = Random(seed + 1),
-                binder = binder,
-                gathering = gatheringPolicy(topology.bobHost, topology),
-                dtls = dtlsFactory(),
+                network = site.answerer.network,
+                gathering = site.answerer.policy(),
                 config = config,
             )
 
-        // Signaling seam: forward each peer's trickled ICE candidates into the other.
-        harnessScope.launch { offerer.localIceCandidates.collect { answerer.addIceCandidate(it) } }
-        harnessScope.launch { answerer.localIceCandidates.collect { offerer.addIceCandidate(it) } }
+        // Signaling seam: each peer's trickled candidates reach the other. The scenario gets a copy to look at.
+        val alice = ScenarioPeer(offerer)
+        val bob = ScenarioPeer(answerer)
+        harnessScope.launch { alice.trickleTo(answerer) }
+        harnessScope.launch { bob.trickleTo(offerer) }
+        harnessScope.launch { alice.handOutChannels() }
+        // The echo behind [roundTrip] answers on its own channels only: every other one the scenario opens is the scenario's.
+        harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { runCatching { echoOn(echo) } } } }
 
-        // Echo responder: the answerer bounces every data-channel message straight back, so a
-        // consumer's roundTrip() sees its own payload return end-to-end through the whole stack.
-        //
-        // An inbound message is TRANSFERRED to its collector (`DataChannelConnection.receive`), so this
-        // responder owes it a release once it has been echoed — `send` reads the message and never takes
-        // it. Skipping that would leak one reassembly buffer per echoed message, in the harness rather
-        // than in the stack, which is precisely the kind of accounting [BufferCensus] must not invent.
-        harnessScope.launch {
-            answerer.incomingDataChannels.collect { incoming ->
-                harnessScope.launch {
-                    incoming.receive().collect { message ->
-                        try {
-                            // Echoed whole: a Text round-trips as Text, so a harness user asserting the
-                            // message KIND survives the wire gets a truthful answer.
-                            incoming.send(message)
-                        } finally {
-                            message.release()
-                        }
-                    }
-                }
-            }
-        }
-
-        val offer = offerer.createOffer()
-        offerer.setLocalDescription(SdpType.Offer, offer)
-        answerer.setRemoteDescription(SdpType.Offer, offer)
-        val answer = answerer.createAnswer()
-        answerer.setLocalDescription(SdpType.Answer, answer)
-        offerer.setRemoteDescription(SdpType.Answer, answer)
+        answerer.setRemoteDescription(offerer.setLocalDescription())
+        offerer.setRemoteDescription(answerer.setLocalDescription())
 
         val selectedPair =
             withTimeout(establishTimeout) {
-                val pair = offerer.awaitConnected()
-                answerer.awaitConnected()
+                val pair = offerer.awaitPair()
+                answerer.awaitPair()
                 pair
             }
 
@@ -251,12 +224,12 @@ public class WebRtcHarnessScope internal constructor(
                 natType = natType,
                 relayOnly = relayOnly,
                 impairment = impairment,
-                offerer = topology.aliceHost.toEndpoint(),
-                answerer = topology.bobHost.toEndpoint(),
-                stun = topology.stunAddress.toEndpoint(),
-                turn = topology.turnAddress.toEndpoint(),
+                offerer = site.offerer.host.toEndpoint(),
+                answerer = site.answerer.host.toEndpoint(),
+                stun = STUN_END.toEndpoint(),
+                turn = TURN_END.toEndpoint(),
             )
-        return WebRtcHarnessConnection(manifest, selectedPair, offerer, answerer).also { connection = it }
+        return WebRtcHarnessConnection(manifest, selectedPair, alice, bob).also { connection = it }
     }
 
     /**
@@ -269,7 +242,7 @@ public class WebRtcHarnessScope internal constructor(
     ): String {
         val conn = establish()
         return withTimeout(establishTimeout) {
-            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label))
+            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label, protocol = ECHO_PROTOCOL))
             // Sent as TEXT: this helper's contract is "send a string, get the string back", and text is
             // what a browser peer sends for that. A Text owns no buffer, so only the echo is ours to
             // release — it arrives as a transfer the collector owes (see the responder in [establish]).
@@ -280,18 +253,25 @@ public class WebRtcHarnessScope internal constructor(
             // message payload. A Text send still allocates one, inside the stack, through the stack's own
             // injected factory. `assertNoBufferLeaks` fails outright on `chunksCreated == 0`, so a census
             // that stopped exercising anything reports that rather than passing.
-            channel.send(DataChannelPayload.Text(message))
-            val echoed = channel.receive().first()
-            try {
-                when (echoed) {
-                    is DataChannelPayload.Text -> echoed.text.toString()
-                    is DataChannelPayload.Binary -> echoed.bytes.decodeUtf8()
-                }
-            } finally {
-                echoed.release()
-            }
+            channel.send(message)
+            channel.messages().first()
         }
     }
+
+    /** What comes, as text. */
+    private fun DataChannel.messages(): Flow<String> =
+        flow {
+            val end =
+                receiveEach {
+                    emit(
+                        when (it) {
+                            is ReceivedMessage.Text -> it.text
+                            is ReceivedMessage.Binary -> it.bytes.readString()
+                        },
+                    )
+                }
+            throw AssertionError("the echo never came, and the channel ended: $end")
+        }
 
     /**
      * Tear the scenario down: close both peers (graceful SCTP shutdown included), stop and **join** every
@@ -310,9 +290,8 @@ public class WebRtcHarnessScope internal constructor(
             live.answerer.close()
         }
         harnessJob.cancelAndJoin()
-        // Last: whatever is still queued at a vnet endpoint was never delivered, so the vnet is its last
-        // reader. Unbinding after the peers are gone is what makes that true rather than a race.
-        topology?.vnet?.close()
+        // Last: whatever is still in flight was never delivered. Closing after the peers are gone is what makes that true.
+        network?.net?.close()
     }
 
     /**
@@ -361,67 +340,191 @@ public class WebRtcHarnessScope internal constructor(
         }
     }
 
-    // Host + srflx (+ relay backup) normally; relay-only when forced. Symmetric NAT needs the relay,
-    // which is why it is always gathered as a fallback unless the topology is flat.
-    private fun gatheringPolicy(
-        host: SocketAddress,
-        topology: Topology,
-    ): com.ditchoom.webrtc.IceGatheringPolicy {
-        val hostIp = host.host
-        val hostPort = host.port
-        val relayPort = hostPort + RELAY_PORT_OFFSET
-        return com.ditchoom.webrtc.IceGatheringPolicy { driver: IceAgentDriver ->
-            if (relayOnly) {
-                driver.gatherRelay(topology.turnAddress, Vnets.TURN_USERNAME, Vnets.TURN_PASSWORD, hostIp, relayPort)
-            } else {
-                driver.gatherHost(hostIp, hostPort, stunServer = if (topology.natted) topology.stunAddress else null)
-                driver.gatherRelay(topology.turnAddress, Vnets.TURN_USERNAME, Vnets.TURN_PASSWORD, hostIp, relayPort)
+    /** Where one of the two peers is: its way into the network, and what it gathers there. */
+    private inner class Place(
+        val network: IceNetwork,
+        val host: TransportAddress,
+        private val natted: Boolean,
+    ) {
+        // Host, server-reflexive (when a NAT is in the way) and relay normally; relayed candidates only when forced.
+        fun policy(offer: CandidateOffer = CandidateOffer.All): IceGatheringPolicy =
+            IceGatheringPolicy {
+                GatherPlan(
+                    hosts = listOf(host),
+                    stunServers = if (natted) listOf(STUN_END) else emptyList(),
+                    turnServers = listOf(TurnServer(TURN_END, TURN_USERNAME, TURN_PASSWORD)),
+                    offer = if (relayOnly) CandidateOffer.RelayedOnly else offer,
+                )
+            }
+
+        /** As many connections as the application makes, so the system chooses the ports. */
+        fun webRtc(configure: WebRtcConfig.Builder.() -> Unit): WebRtc {
+            val anyPort = Place(network, TransportAddress(host.ip, 0u), natted)
+            return webRtcOver(network, harnessScope, { _, offer, _ -> anyPort.policy(offer) }) {
+                ownStack {
+                    bufferFactory = counting
+                    hostNames = HostNames.Off
+                }
+                configure()
             }
         }
+    }
+
+    private inner class Topology(
+        val offerer: Place,
+        val answerer: Place,
+    )
+
+    private var built: Topology? = null
+
+    private fun topology(): Topology = built ?: build().also { built = it }
+
+    private fun build(): Topology {
+        val scheduler =
+            checkNotNull(scope.coroutineContext[TestCoroutineScheduler]) {
+                "the harness runs on the virtual clock of runTest: pass its backgroundScope"
+            }
+        // The network and the two servers are the scenery: their memory comes from the caller's factory and is not counted.
+        // Everything the sessions allocate comes from [counting].
+        val net = VirtualIceNetwork(bufferFactory) { scheduler.currentTime * NANOS_PER_MILLI }.also { network = it }
+        net.serve(harnessScope, StunServerMachine(), bufferFactory, STUN_END)
+        net.serve(
+            harnessScope,
+            TurnServerMachine(
+                TURN_END.toPeerKey(),
+                RELAY_ENDS.map { it.toPeerKey() },
+                bufferFactory,
+                mapOf(TURN_USERNAME to TURN_PASSWORD),
+            ),
+            bufferFactory,
+            TURN_END,
+            *RELAY_ENDS.toTypedArray(),
+        )
+        val profile = natType.toProfileOrNull() ?: return Topology(place(net, null, FLAT_ALICE), place(net, null, FLAT_BOB))
+        return Topology(
+            place(net, NatSite(net, NAT_ALICE_PUBLIC, profile, bufferFactory), NAT_ALICE),
+            place(net, NatSite(net, NAT_BOB_PUBLIC, profile, bufferFactory), NAT_BOB),
+        )
+    }
+
+    private fun place(
+        net: IceNetwork,
+        site: NatSite?,
+        host: TransportAddress,
+    ) = Place(peerNetwork(net, site), host, natted = site != null)
+
+    /**
+     * What [webRtc][com.ditchoom.webrtc.webRtc] gives an application, on this scenario's network, at the place of the one who offers. Code that is
+     * given a [WebRtc] runs on it unchanged; its signalling is its own, and [WebRtcConfig.iceServers] are the scenario's whatever it says.
+     *
+     * ```
+     * withWebRtcHarness(scope = backgroundScope) {
+     *     natType(NatType.Symmetric)
+     *     val (here, there) = Signaling.pair()
+     *     backgroundScope.launch { EchoServer(webRtcOfAnswerer()).serve(there) }
+     *     assertEquals("echo: hi", MyClient(webRtcOfOfferer(), here).ask("hi"))
+     * }
+     * ```
+     */
+    public fun webRtcOfOfferer(configure: WebRtcConfig.Builder.() -> Unit = {}): WebRtc = topology().offerer.webRtc(configure)
+
+    /** As [webRtcOfOfferer], at the place of the one who answers. */
+    public fun webRtcOfAnswerer(configure: WebRtcConfig.Builder.() -> Unit = {}): WebRtc = topology().answerer.webRtc(configure)
+
+    private fun peerNetwork(
+        net: IceNetwork,
+        site: NatSite?,
+    ): IceNetwork {
+        val routed = site ?: net
+        val placed = impairment ?: return routed
+        return ImpairedIceNetwork(routed, bufferFactory, placed.toPlaced())
     }
 
     private fun checkConfigurable() =
-        check(connection == null) { "the harness is already established; configure natType/relayOnly/impaired before establish()" }
+        check(
+            connection == null && built == null,
+        ) { "the harness is already established; configure natType/relayOnly/impaired before establish()" }
 
-    private suspend fun RtcPeerConnection.awaitConnected(): CandidatePair? {
-        val state =
-            connectionState.first {
-                when (it) {
-                    is PeerConnectionState.Connected -> true
-                    is PeerConnectionState.Failed -> throw WebRtcException(it.reason)
-                    else -> false
-                }
+    /** Echoed whole: a text comes back as a text, so a scenario that asserts the message KIND survives the wire gets a truthful answer. */
+    private suspend fun echoOn(channel: DataChannel): ChannelEnd =
+        channel.receiveEach {
+            when (it) {
+                is ReceivedMessage.Text -> channel.send(it.text)
+                is ReceivedMessage.Binary -> channel.send(it.bytes)
             }
-        // The harness surfaces a plain pair-or-null: a scenario asserts on the pair it got, and "the browser
-        // owns selection internally" is not a case a harness scenario can do anything with.
-        return when (val path = (state as PeerConnectionState.Connected).path) {
-            SelectedPath.Opaque -> null
-            is SelectedPath.Known -> path.pair
         }
-    }
 
-    private fun SocketAddress.toEndpoint(): HarnessEndpoint = HarnessEndpoint(host, port)
+    private suspend fun PeerConnection.awaitPair(): CandidatePair =
+        when (val path = awaitConnected().path) {
+            is SelectedPath.Known -> path.pair
+            SelectedPath.Opaque -> error("both peers of a scenario are our own stack, which tells its pair")
+        }
+
+    private fun TransportAddress.toEndpoint(): HarnessEndpoint = HarnessEndpoint(ip.toString(), port.toInt())
 }
 
-/** Relay socket sits [RELAY_PORT_OFFSET] above the host socket on the same private IP. */
-private const val RELAY_PORT_OFFSET = 1000
+/** One of the two peers as the scenario sees it. The kit does its signalling, and takes nothing out of its channels by that. */
+@OptIn(ExternalPeerConnectionImplementation::class)
+private class ScenarioPeer(
+    private val session: NativePeerConnection,
+) : PeerConnection by session {
+    private val candidates = Channel<IceTrickle>(Channel.UNLIMITED)
+    override val localIceCandidates: ReceiveChannel<IceTrickle> get() = candidates
+
+    private val channels = Channel<DataChannel>(Channel.UNLIMITED)
+    override val incomingDataChannels: ReceiveChannel<DataChannel> get() = channels
+
+    suspend fun trickleTo(peer: PeerConnection) {
+        for (candidate in session.localIceCandidates) {
+            candidates.trySend(candidate)
+            peer.addIceCandidate(candidate)
+        }
+        candidates.close()
+    }
+
+    suspend fun handOutChannels(echo: (DataChannel) -> Unit = { channels.trySend(it) }) {
+        for (channel in session.incomingDataChannels) {
+            if (channel.config.protocol == ECHO_PROTOCOL) echo(channel) else channels.trySend(channel)
+        }
+        channels.close()
+    }
+}
+
+/** The `protocol` of the channels [WebRtcHarnessScope.roundTrip] opens. */
+private const val ECHO_PROTOCOL = "webrtc-testsuite.echo"
+
+private const val NANOS_PER_MILLI = 1_000_000L
+private const val TURN_USERNAME = "ice"
+private const val TURN_PASSWORD = "s3cret"
+
+private fun v4(
+    a: Int,
+    b: Int,
+    c: Int,
+    d: Int,
+): IpAddress = IpAddress.V4(((a shl 24) or (b shl 16) or (c shl 8) or d).toUInt())
+
+// The public segment is 203.0.113.0/24 (TEST-NET-3): the servers, the NATs' external addresses, and in the flat topology the hosts
+// too. Each private segment is a distinct 10.x.y.0/24.
+private val STUN_END = TransportAddress(v4(203, 0, 113, 2), 3478u)
+private val TURN_END = TransportAddress(v4(203, 0, 113, 9), 3478u)
+private val RELAY_ENDS = (0 until 4).map { TransportAddress(v4(203, 0, 113, 9), (50_000 + it).toUShort()) }
+private val FLAT_ALICE = TransportAddress(v4(203, 0, 113, 31), 5000u)
+private val FLAT_BOB = TransportAddress(v4(203, 0, 113, 32), 5000u)
+private val NAT_ALICE = TransportAddress(v4(10, 0, 0, 2), 5000u)
+private val NAT_BOB = TransportAddress(v4(10, 0, 1, 2), 5000u)
+private val NAT_ALICE_PUBLIC = v4(203, 0, 113, 10)
+private val NAT_BOB_PUBLIC = v4(203, 0, 113, 20)
 
 /**
  * A live, established two-peer harness scenario: the resolved [manifest], the ICE [selectedPair] (as the
  * offerer sees it — inspect `selectedPair.local.type` to assert `Relayed` under [WebRtcHarnessScope.relayOnly]),
- * and the two [RtcPeerConnection]s for direct data-channel exercise.
+ * and the two [PeerConnection]s for direct data-channel exercise.
  */
 public class WebRtcHarnessConnection internal constructor(
+    @InternalTestsuiteApi
     public val manifest: HarnessManifest,
-    public val selectedPair: CandidatePair?,
-    public val offerer: RtcPeerConnection,
-    public val answerer: RtcPeerConnection,
+    public val selectedPair: CandidatePair,
+    public val offerer: PeerConnection,
+    public val answerer: PeerConnection,
 )
-
-/**
- * Decode a whole [ReadBuffer]'s remaining bytes as UTF-8, buffer-native (no array copy).
- *
- * Lenient: ill-formed bytes substitute U+FFFD rather than throwing, so a scenario that corrupts a payload
- * fails on the assertion that names the expected text instead of on an exception raised inside the decode.
- */
-private fun ReadBuffer.decodeUtf8(): String = readText(remaining())

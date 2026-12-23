@@ -4,6 +4,8 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunDecodeResult
 import com.ditchoom.webrtc.stun.StunMessage
@@ -36,8 +38,8 @@ object StunCodecFuzzer {
 
     // A fixed key so MESSAGE-INTEGRITY verification exercises the HMAC path deterministically.
     private val key: ReadBuffer =
-        factory.allocate(16, ByteOrder.BIG_ENDIAN).apply {
-            writeString("fuzz-integrity-k")
+        factory.allocate(16.bytes, ByteOrder.BIG_ENDIAN).apply {
+            writeText("fuzz-integrity-k")
             resetForRead()
         }
 
@@ -47,7 +49,7 @@ object StunCodecFuzzer {
         if (len == 0) return
         // The single byte[] → buffer conversion at the driver ABI boundary; everything below is buffers.
         val source =
-            factory.allocate(len, ByteOrder.BIG_ENDIAN).apply {
+            factory.allocate(len.bytes, ByteOrder.BIG_ENDIAN).apply {
                 writeBytes(data, 0, len)
                 resetForRead()
             }

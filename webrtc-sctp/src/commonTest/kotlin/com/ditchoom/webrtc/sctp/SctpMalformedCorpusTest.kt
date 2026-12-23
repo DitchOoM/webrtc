@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.sctp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import kotlin.random.Random
 import kotlin.test.Test
@@ -69,7 +70,7 @@ class SctpMalformedCorpusTest {
         val random = Random(0x5C_7C_1D)
         repeat(2_000) {
             val n = random.nextInt(0, 300)
-            val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
             repeat(n) { buf.writeByte(random.nextInt().toByte()) }
             buf.resetForRead()
             buf.setLimit(n)
@@ -90,7 +91,7 @@ class SctpMalformedCorpusTest {
             for (delta in listOf(1, 0x40, 0x80, 0xFF)) {
                 val mutated = valid.toMutableList()
                 mutated[i] = mutated[i] xor delta
-                val buf = BufferFactory.managed().allocate(mutated.size, ByteOrder.BIG_ENDIAN)
+                val buf = BufferFactory.managed().allocate(mutated.size.bytes, ByteOrder.BIG_ENDIAN)
                 for (b in mutated) buf.writeByte(b.toByte())
                 buf.resetForRead()
                 buf.setLimit(mutated.size)

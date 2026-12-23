@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
@@ -48,22 +49,20 @@ class SendMessageLimitTest {
     private fun TestScope.clock(): () -> Instant = { EPOCH + testScheduler.currentTime.milliseconds }
 
     private class Peers(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
     )
 
     private fun TestScope.peers(seed: Long): Peers {
-        val transports = MemoryTransportPair(backgroundScope, seed = seed)
-        val client = SctpDataChannelStack(transports.clientTransport, backgroundScope, clock(), SctpRole.Client, random = Random(seed))
+        val transports = MachinePair(backgroundScope, seed = seed)
+        val client = transports.client(random = Random(seed))
         val server =
-            SctpDataChannelStack(transports.serverTransport, backgroundScope, clock(), SctpRole.Server, random = Random(seed + 1))
-        client.start()
-        server.start()
+            transports.server(random = Random(seed + 1))
         return Peers(client, server)
     }
 
     private fun bytes(size: Int): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
         buf.resetForRead()
         buf.setLimit(size)
@@ -76,7 +75,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 31)
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(CEILING.toLong()))
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            p.server.acceptBidirectional()
+            p.server.accept()
 
             val payload = bytes(CEILING + 1)
             val refused =
@@ -102,7 +101,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 32)
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(CEILING.toLong()))
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
 
             val payload = bytes(CEILING)
             try {
@@ -128,7 +127,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 33)
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(CEILING.toLong()))
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
 
             val tooBig = bytes(CEILING * 4)
             try {
@@ -156,7 +155,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 34)
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(CEILING.toLong()))
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            p.server.acceptBidirectional()
+            p.server.accept()
 
             val text = "é".repeat(CEILING)
             assertEquals(CEILING, text.length, "a length check would see exactly the ceiling and pass it")
@@ -179,7 +178,7 @@ class SendMessageLimitTest {
 
             val notNegotiated = peers(seed = 35)
             val a = notNegotiated.client.open(DataChannelConfig(label = "gate"))
-            notNegotiated.server.acceptBidirectional()
+            notNegotiated.server.accept()
             assertIs<MessageRefusedReason.PeerLimitUnknown>(
                 assertFailsWith<MessageRefusedException> { a.send(DataChannelPayload.Text("x".repeat(overAssumed.toInt()))) }.reason,
             )
@@ -188,7 +187,7 @@ class SendMessageLimitTest {
             val silent = peers(seed = 36)
             silent.client.setPeerMessageLimit(PeerMessageLimit.AssumedDefault)
             val b = silent.client.open(DataChannelConfig(label = "gate"))
-            silent.server.acceptBidirectional()
+            silent.server.accept()
             assertIs<MessageRefusedReason.ExceedsAssumedDefault>(
                 assertFailsWith<MessageRefusedException> { b.send(DataChannelPayload.Text("x".repeat(overAssumed.toInt()))) }.reason,
             )
@@ -197,7 +196,7 @@ class SendMessageLimitTest {
             val promised = peers(seed = 37)
             promised.client.setPeerMessageLimit(PeerMessageLimit.Advertised(PeerMessageLimit.ASSUMED_DEFAULT_BYTES))
             val c = promised.client.open(DataChannelConfig(label = "gate"))
-            promised.server.acceptBidirectional()
+            promised.server.accept()
             assertIs<MessageRefusedReason.ExceedsAdvertisedLimit>(
                 assertFailsWith<MessageRefusedException> { c.send(DataChannelPayload.Text("x".repeat(overAssumed.toInt()))) }.reason,
             )
@@ -216,7 +215,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 38)
             p.client.setPeerMessageLimit(PeerMessageLimit.Unlimited)
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
 
             val huge = (PeerMessageLimit.ASSUMED_DEFAULT_BYTES + 1).toInt()
             val payload = bytes(huge)
@@ -251,8 +250,8 @@ class SendMessageLimitTest {
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(1))
             val label = "a-label-longer-than-the-one-byte-ceiling"
             val channel = p.client.open(DataChannelConfig(label = label))
-            val peer = withTimeout(60.seconds) { p.server.acceptBidirectional() }
-            assertEquals(channel.id, peer.id, "the DCEP OPEN crossed and registered the peer's channel")
+            val peer = withTimeout(60.seconds) { p.server.accept() }
+            assertEquals(channel.streamId, peer.streamId, "the DCEP OPEN crossed and registered the peer's channel")
 
             // …while a one-byte USER message is still refused, which is what makes the above a carve-out
             // for control traffic rather than a gate that was never armed.
@@ -277,7 +276,7 @@ class SendMessageLimitTest {
             val p = peers(seed = 40)
             p.client.setPeerMessageLimit(PeerMessageLimit.Advertised(CEILING.toLong()))
             val channel = p.client.open(DataChannelConfig(label = "gate"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
 
             val payload = bytes(CEILING * 2)
             try {

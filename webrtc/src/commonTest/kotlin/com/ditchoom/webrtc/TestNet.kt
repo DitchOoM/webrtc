@@ -1,192 +1,108 @@
-@file:OptIn(ExperimentalDatagramApi::class, DelicateCoroutinesApi::class)
-
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.buffer.PlatformBuffer
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.AddressedDatagramChannel
-import com.ditchoom.buffer.flow.Datagram
-import com.ditchoom.buffer.flow.DatagramCapabilities
-import com.ditchoom.buffer.flow.DatagramReadResult
-import com.ditchoom.buffer.flow.DatagramSendOptions
-import com.ditchoom.buffer.flow.Ecn
-import com.ditchoom.buffer.flow.ExperimentalDatagramApi
-import com.ditchoom.buffer.flow.SocketAddress
-import com.ditchoom.buffer.freeIfNeeded
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.channels.Channel
+import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.transportAddressOrNull
+import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
+import com.ditchoom.webrtc.sctp.datachannel.ChannelArrivals
+import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
+import com.ditchoom.webrtc.sctp.datachannel.ChannelListener
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
+import com.ditchoom.webrtc.sctp.datachannel.WaitingMessages
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlin.random.Random
 
-/**
- * A minimal **flat** in-memory [AddressedDatagramChannel] network for the `webrtc` module's own tests — the same
- * buffer-flow seam production binds real UDP to, with no OS sockets. It is a deliberately small copy of
- * the essential flat path of `webrtc-ice`'s richer vnet (NAT/TURN/impairment), which lives in that
- * module's test source set and is not visible here. The full-stack fixtures that need NAT topologies stay
- * in `webrtc-ice`; the session round-trip only needs two hosts on one flat link.
- *
- * The link is **lossless by default** (the existing round-trip contract) but can be made **lossy** with a
- * seeded per-datagram [loss] probability drawn from one `Random(seed)` — the same discipline as the ICE
- * vnet's [com.ditchoom.webrtc.ice.vnet.Impairment] and socket's `ImpairedPipe`: a fixed one draw per
- * routed datagram, so the loss stream is independent of any branch and the whole full-stack establishment
- * replays bit-for-bit forever (directive #2). This is what lets [PeerConnectionLossRoundTripTest] stress
- * the *combined* ICE→DTLS→SCTP→DCEP path under loss — the layer-interaction regime the single-layer loss
- * gates cannot see.
- */
-internal class TestNet(
-    private val bufferFactory: BufferFactory = BufferFactory.Default,
-    private val loss: Double = 0.0,
+/** The virtual network on this test's clock. Each datagram is lost with the probability [loss], drawn from [seed] once per datagram. */
+internal fun TestScope.testNet(
+    factory: BufferFactory = BufferFactory.Default,
+    loss: Double = 0.0,
     seed: Long = 0L,
-) {
-    init {
-        require(loss in 0.0..1.0) { "loss must be a probability in [0,1], was $loss" }
+): VirtualIceNetwork =
+    VirtualIceNetwork(factory, outside = backgroundScope) { currentTime * 1_000_000 }.also {
+        val random = Random(seed)
+        if (loss > 0.0) it.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> random.nextDouble() < loss }
     }
 
-    // Seeded so a lossy full-stack scenario is 100% replayable; test-only entropy, the seed IS the seam.
-    @Suppress("UnseamedEntropy")
-    private val lossRng = Random(seed)
-    private val endpoints = HashMap<SocketAddress, Channel<Datagram>>()
-    private val groups = HashMap<SocketAddress, MutableSet<SocketAddress>>()
+internal fun addressOf(
+    ip: String,
+    port: Int,
+): TransportAddress = transportAddressOrNull(ip, port) ?: error("not an address: $ip")
 
-    fun bind(local: SocketAddress): AddressedDatagramChannel {
-        require(local !in endpoints) { "address already bound: $local" }
-        val inbound = Channel<Datagram>(Channel.UNLIMITED)
-        endpoints[local] = inbound
-        return FlatChannel(local, inbound, this)
-    }
+/** One host end, the same in every generation. */
+internal fun hostAt(
+    ip: String,
+    port: Int,
+): IceGatheringPolicy = IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, port))) }
 
-    /** True iff an endpoint is currently bound at [local] — how a fixture observes socket retirement. */
-    fun isBound(local: SocketAddress): Boolean = local in endpoints
+/** One host end on the next port for each ICE generation: the outgoing generation's end is still open when the new one gathers. */
+internal class GenerationalGathering(
+    private val ip: String,
+    firstPort: Int,
+) : IceGatheringPolicy {
+    private var nextPort = firstPort
 
-    /**
-     * Join [member] to the link-local multicast [group] (RFC 6762 §3): a datagram sent *to* the group
-     * address is copied to every joined member but its sender, which is what an L2 segment does. It is the
-     * one datagram behaviour an `<uuid>.local` name depends on — the querier does not know, and must not
-     * need, the responder's address.
-     */
-    fun join(
-        group: SocketAddress,
-        member: SocketAddress,
-    ) {
-        groups.getOrPut(group) { LinkedHashSet() } += member
-    }
+    override suspend fun plan(): GatherPlan = GatherPlan(listOf(addressOf(ip, nextPort++)))
+}
 
-    /** Tear the endpoint at [local] down from *outside* the stack — an interface going away under it. */
-    fun tearDown(local: SocketAddress) = unbind(local)
+/** What the next message says, whichever kind it is, a byte for a character. Reading goes on with the one after it. */
+internal suspend fun DataChannel.nextText(): String = next { it.contentAsString() }
 
-    private fun route(
-        from: SocketAddress,
-        to: SocketAddress,
-        payload: ReadBuffer,
-    ) {
-        // A group address is not an endpoint: it flood-fills to its members, minus the sender (a real
-        // segment does not hand a host back its own multicast unless loopback is asked for).
-        groups[to]?.let { members ->
-            for (member in members) if (member != from) route(from, member, payload)
-            return
-        }
-        val inbound = endpoints[to] ?: return // into the void
-        if (inbound.isClosedForSend) return
-        // Draw one value per routed datagram regardless of outcome — a stable RNG stream (directive #2).
-        if (loss > 0.0 && lossRng.nextDouble() < loss) return // dropped on the wire
-        inbound.trySend(Datagram(payload = copyOf(payload), peer = from, ecn = Ecn.Unknown))
-    }
-
-    private fun unbind(local: SocketAddress) {
-        endpoints.remove(local)?.close()
-    }
-
-    private fun copyOf(payload: ReadBuffer): PlatformBuffer {
-        // The slice reads `payload` without disturbing the sender's cursor and is dead once copied — but
-        // on a pooled buffer `slice()` is `addRef()`, so leaving it pinned the SENDER's chunk. That made
-        // the harness itself look like a production leak: a tracker on `IceConfig.bufferFactory` reported
-        // three unreleased slices, and all three were these. Exactly the hazard `LeakTrackingFactory`
-        // warns about — harness buffers attributed to the code under test — so the harness has to be
-        // clean before its numbers mean anything.
-        val slice = payload.slice()
-        return try {
-            val len = slice.remaining()
-            val copy = bufferFactory.allocate(maxOf(1, len))
-            copy.write(slice)
-            copy.resetForRead()
-            copy.setLimit(len)
-            copy
-        } finally {
-            slice.freeIfNeeded()
-        }
-    }
-
-    private class FlatChannel(
-        override val localAddress: SocketAddress,
-        private val inbound: Channel<Datagram>,
-        private val net: TestNet,
-    ) : AddressedDatagramChannel {
-        private var closed = false
-
-        override val isOpen: Boolean get() = !closed
-        override val maxWritableSize: Int = MAX_UDP_PAYLOAD
-        override val capabilities: DatagramCapabilities = CAPABILITIES
-
-        override suspend fun receive(): DatagramReadResult {
-            val datagram = inbound.receiveCatching().getOrNull()
-            return if (datagram != null) DatagramReadResult.Received(datagram) else DatagramReadResult.Closed()
-        }
-
-        override suspend fun send(
-            payload: ReadBuffer,
-            to: SocketAddress,
-            options: DatagramSendOptions,
-        ) {
-            check(!closed) { "channel is closed" }
-            net.route(localAddress, to, payload)
-        }
-
-        override fun close() {
-            closed = true
-            net.unbind(localAddress)
-        }
-    }
-
-    private companion object {
-        const val MAX_UDP_PAYLOAD = 65507
-
-        val CAPABILITIES =
-            DatagramCapabilities(
-                ecnSend = true,
-                ecnReceive = true,
-                dscpSend = true,
-                dontFragment = true,
-                hopLimitSend = true,
-                hopLimitReceive = true,
-                localAddressReceive = true,
-                sourceAddressSelect = true,
-                multicast = false,
-            )
+/** What [read] makes of the next message. */
+internal suspend fun <T> DataChannel.next(read: (ReceivedMessage) -> T): T {
+    val enough = Enough()
+    val got = ArrayList<T>()
+    try {
+        val end =
+            receiveEach {
+                got += read(it)
+                throw enough
+            }
+        throw AssertionError("no message, and the channel ended: $end")
+    } catch (_: Enough) {
+        return got.single()
     }
 }
 
-/**
- * Receive-side helpers for fixtures that assert on a data-channel message.
- *
- * They assert the **variant** first rather than quietly coercing: a `Text` read as bytes (or the reverse)
- * would let a fixture named for one message kind pass while exercising the other — the class of green
- * test this repo has been bitten by before.
- */
-internal fun DataChannelPayload.expectBytes(): ReadBuffer =
-    when (this) {
-        is DataChannelPayload.Binary -> bytes
-        is DataChannelPayload.Text -> kotlin.test.fail("expected a Binary message, got Text(\"$text\")")
+private class Enough : Exception()
+
+/** Sends back whatever comes, as it came, until the channel is over; how that came about. */
+internal suspend fun DataChannel.echoAll(): ChannelEnd =
+    receiveEach {
+        when (it) {
+            is ReceivedMessage.Text -> send(it.text)
+            is ReceivedMessage.Binary -> send(it.bytes)
+        }
     }
 
-/** The message content as a string, whichever kind it arrived as — for round-trip content assertions. */
-internal fun DataChannelPayload.contentAsString(): String =
+internal fun ReceivedMessage.contentAsString(): String =
     when (this) {
-        is DataChannelPayload.Text -> text.toString()
-        is DataChannelPayload.Binary -> {
+        is ReceivedMessage.Text -> text
+        is ReceivedMessage.Binary -> {
             val out = StringBuilder()
-            for (i in bytes.position() until bytes.limit()) out.append((bytes.get(i).toInt() and 0xFF).toChar())
+            for (i in 0 until bytes.remaining) out.append((bytes[i].toInt() and 0xFF).toChar())
             out.toString()
         }
     }
+
+/** For a machine whose peer opens no channel, or none the test looks at. */
+internal object NoArrivals : ChannelArrivals {
+    override fun onChannel(config: DataChannelConfig): ChannelListener =
+        object : ChannelListener {
+            override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
+            override val waiting = WaitingMessages()
+
+            override fun onOpened(connection: DataChannelConnection) = Unit
+
+            override fun onClosed(ending: ChannelEnding) = Unit
+        }
+
+    override fun onNoMoreChannels() = Unit
+}

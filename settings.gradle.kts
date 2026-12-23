@@ -18,6 +18,7 @@ plugins {
 }
 develocity {
     buildScan {
+        publishing.onlyIf { System.getenv("CI") != null }
         uploadInBackground.set(System.getenv("CI") != null)
         termsOfUseUrl.set("https://gradle.com/help/legal-terms-of-use")
         termsOfUseAgree.set("yes")
@@ -40,3 +41,6 @@ include(":webrtc-testsuite")  // published consumer harness: vnet, timeline engi
 // container endpoint against coturn + real NAT kernels. Deliberately does NOT apply the
 // webrtc.multiplatform-library convention (no publish/apiCheck/apple/js). See test-harness/README.md.
 include(":webrtc-harness-endpoint")
+
+// Programs written against the public API only, which the README quotes. NON-published.
+include(":webrtc-samples")

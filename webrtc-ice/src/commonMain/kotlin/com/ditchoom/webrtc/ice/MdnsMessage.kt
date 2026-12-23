@@ -4,13 +4,20 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.readUByte
+import com.ditchoom.buffer.readUInt
+import com.ditchoom.buffer.readUShort
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.stun.IpAddress
 
 /**
  * The one-shot mDNS query/response **wire codec** (RFC 6762 over the RFC 1035 DNS message format) — pure,
  * sans-io, `commonMain`, so it is exercised deterministically on every target under `runTest`, while the
  * multicast socket that carries these bytes is a platform actual ([MulticastMdnsResolver] /
- * [MulticastMdnsEndpoint], non-browser targets only). A browser advertises an `<uuid>.local` host candidate
+ * [MdnsEndpoint], non-browser targets only). A browser advertises an `<uuid>.local` host candidate
  * to hide its private IP (RFC 8828); to send a connectivity check to it we resolve the name to an address
  * with a single QM/QU query — and, since #88, we obfuscate our own host candidates the same way and must
  * therefore *answer* the peer's query for the names we mint.
@@ -64,27 +71,61 @@ internal object MdnsMessage {
      */
     private const val MAX_QUESTIONS = 16
 
+    private val ADDRESS_TYPES = listOf(TYPE_A, TYPE_AAAA)
+
+    /** The most names one [encodeQuery] asks for: as many as every responder of this library reads the questions of. */
+    private const val MOST_NAMES = MAX_QUESTIONS / 2
+
+    /** What a query for several names may measure, so that no path takes it apart. A name comes from the peer and may be of any length. */
+    private const val MOST_QUERY_BYTES = 1_200
+
+    /** [names] in groups that each fit one [encodeQuery]; a name too long for company is asked for alone. */
+    fun together(names: List<String>): List<List<String>> {
+        val groups = ArrayList<ArrayList<String>>()
+        var room = 0
+        for (name in names) {
+            val bytes = questionBytes(name, ADDRESS_TYPES)
+            if (groups.isEmpty() || groups.last().size == MOST_NAMES || bytes > room) {
+                groups += ArrayList<String>()
+                room = MOST_QUERY_BYTES - HEADER_BYTES
+            }
+            groups.last() += name
+            room -= bytes
+        }
+        return groups
+    }
+
+    private fun questionBytes(
+        name: String,
+        types: List<Int>,
+    ): Int = (nameByteLength(name) + QUESTION_TAIL_BYTES) * types.size
+
     /**
-     * Encode a one-shot mDNS query for [name] (`<uuid>.local`) asking for [qType] (A or AAAA). The
-     * transaction id is 0 (RFC 6762 §18.1: responders ignore it for multicast queries) and the QCLASS
-     * carries the QU bit so a responder MAY unicast the reply straight back to our source port. Returns a
-     * read-positioned [ReadBuffer] ready to hand to `AddressedDatagramChannel.send`.
+     * Encodes one mDNS query for the A and the AAAA record of each of [names]: whoever answers for a name knows which it has, and the one who asks
+     * does not. The transaction id is 0 (RFC 6762 §18.1: responders ignore it for multicast queries), and the QCLASS carries the QU bit so a
+     * responder MAY answer the source port alone. Returns a read-positioned [ReadBuffer]. Tests ask for other [types].
      */
     fun encodeQuery(
-        name: String,
-        qType: Int,
+        names: List<String>,
         bufferFactory: BufferFactory,
+        types: List<Int> = ADDRESS_TYPES,
     ): ReadBuffer {
-        val buffer = bufferFactory.allocate(HEADER_BYTES + nameByteLength(name) + QUESTION_TAIL_BYTES, ByteOrder.BIG_ENDIAN)
+        require(names.size in 1..MOST_NAMES) { "${names.size} names in one query" }
+        val size = HEADER_BYTES + names.sumOf { questionBytes(it, types) }
+        val buffer = bufferFactory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         buffer.writeUShort(0u) // ID — 0 (ignored on multicast, RFC 6762 §18.1)
         buffer.writeUShort(0u) // flags — QR=0 (query), opcode 0, RD=0
-        buffer.writeUShort(1u) // QDCOUNT
+        buffer.writeUShort((names.size * types.size).toUShort()) // QDCOUNT
         buffer.writeUShort(0u) // ANCOUNT
         buffer.writeUShort(0u) // NSCOUNT
         buffer.writeUShort(0u) // ARCOUNT
-        writeName(buffer, name)
-        buffer.writeUShort(qType.toUShort())
-        buffer.writeUShort((CLASS_IN or QU_BIT).toUShort())
+        for (name in names) {
+            for (type in types) {
+                writeName(buffer, name)
+                buffer.writeUShort(type.toUShort())
+                buffer.writeUShort((CLASS_IN or QU_BIT).toUShort())
+            }
+        }
         buffer.resetForRead()
         return buffer
     }
@@ -118,28 +159,28 @@ internal object MdnsMessage {
     fun decodeAnswers(payload: ReadBuffer): List<AnswerRecord> {
         val origin = payload.position()
         if (payload.remaining() < HEADER_BYTES) return emptyList()
-        payload.readUnsignedShort() // ID
-        payload.readUnsignedShort() // flags
-        val questionCount = payload.readUnsignedShort().toInt()
-        val answerCount = payload.readUnsignedShort().toInt()
-        payload.readUnsignedShort() // NSCOUNT
-        payload.readUnsignedShort() // ARCOUNT
+        payload.readUShort() // ID
+        payload.readUShort() // flags
+        val questionCount = payload.readUShort().toInt()
+        val answerCount = payload.readUShort().toInt()
+        payload.readUShort() // NSCOUNT
+        payload.readUShort() // ARCOUNT
 
         val records = mutableListOf<AnswerRecord>()
         repeat(questionCount) {
             readName(payload, origin) ?: return records
             if (payload.remaining() < QUESTION_TAIL_BYTES) return records
-            payload.readUnsignedShort() // QTYPE
-            payload.readUnsignedShort() // QCLASS
+            payload.readUShort() // QTYPE
+            payload.readUShort() // QCLASS
         }
 
         repeat(answerCount) {
             val name = readName(payload, origin) ?: return records
             if (payload.remaining() < RECORD_TAIL_BYTES) return records
-            val type = payload.readUnsignedShort().toInt()
-            payload.readUnsignedShort() // CLASS (top bit = cache-flush, RFC 6762 §10.2 — irrelevant here)
-            val ttl = payload.readUnsignedInt()
-            val rdLength = payload.readUnsignedShort().toInt()
+            val type = payload.readUShort().toInt()
+            payload.readUShort() // CLASS (top bit = cache-flush, RFC 6762 §10.2 — irrelevant here)
+            val ttl = payload.readUInt()
+            val rdLength = payload.readUShort().toInt()
             if (rdLength < 0 || payload.remaining() < rdLength) return records
             when {
                 // RFC 6762 §10.1: TTL 0 is a GOODBYE — "this record is going away". It is the exact
@@ -173,22 +214,22 @@ internal object MdnsMessage {
     fun decodeQuery(payload: ReadBuffer): QueryDecode {
         val origin = payload.position()
         if (payload.remaining() < HEADER_BYTES) return QueryDecode.Malformed
-        val id = payload.readUnsignedShort()
-        val flags = payload.readUnsignedShort().toInt()
+        val id = payload.readUShort()
+        val flags = payload.readUShort().toInt()
         if (flags and QR_BIT != 0) return QueryDecode.NotAQuery // a response, not a question put to us
         if ((flags shr OPCODE_SHIFT) and OPCODE_MASK != 0) return QueryDecode.NotAQuery // not the standard QUERY opcode
-        val questionCount = payload.readUnsignedShort().toInt()
-        payload.readUnsignedShort() // ANCOUNT — known-answer suppression records, read past (see above)
-        payload.readUnsignedShort() // NSCOUNT
-        payload.readUnsignedShort() // ARCOUNT
+        val questionCount = payload.readUShort().toInt()
+        payload.readUShort() // ANCOUNT — known-answer suppression records, read past (see above)
+        payload.readUShort() // NSCOUNT
+        payload.readUShort() // ARCOUNT
         if (questionCount > MAX_QUESTIONS) return QueryDecode.Malformed
 
         val questions = mutableListOf<Question>()
         repeat(questionCount) {
             val name = readName(payload, origin) ?: return QueryDecode.Malformed
             if (payload.remaining() < QUESTION_TAIL_BYTES) return QueryDecode.Malformed
-            val qType = payload.readUnsignedShort().toInt()
-            val qClass = payload.readUnsignedShort().toInt()
+            val qType = payload.readUShort().toInt()
+            val qClass = payload.readUShort().toInt()
             val klass = qClass and CLASS_MASK
             // A question in a class we do not serve is dropped rather than rejecting the whole query: the
             // querier may legitimately be asking several things, only some of them of us.
@@ -227,7 +268,7 @@ internal object MdnsMessage {
             HEADER_BYTES +
                 echoed.sumOf { nameByteLength(it.name) + QUESTION_TAIL_BYTES } +
                 answers.sumOf { nameByteLength(it.name) + RECORD_TAIL_BYTES + rdLengthOf(it.address) }
-        val buffer = bufferFactory.allocate(size, ByteOrder.BIG_ENDIAN)
+        val buffer = bufferFactory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         // A legacy response echoes the query's ID so the one-shot resolver can match it; a shared multicast
         // response carries 0, which every responder ignores (RFC 6762 §18.1).
         buffer.writeUShort(if (shape is ResponseShape.Legacy) shape.query.id else 0u)
@@ -357,15 +398,15 @@ internal object MdnsMessage {
 
     private fun readV4(payload: ReadBuffer): IpAddress.V4 {
         var bits = 0u
-        repeat(V4_RDLENGTH) { bits = (bits shl Byte.SIZE_BITS) or payload.readUnsignedByte().toUInt() }
+        repeat(V4_RDLENGTH) { bits = (bits shl Byte.SIZE_BITS) or payload.readUByte().toUInt() }
         return IpAddress.V4(bits)
     }
 
     private fun readV6(payload: ReadBuffer): IpAddress.V6 {
         var hi = 0uL
-        repeat(V6_RDLENGTH / 2) { hi = (hi shl Byte.SIZE_BITS) or payload.readUnsignedByte().toULong() }
+        repeat(V6_RDLENGTH / 2) { hi = (hi shl Byte.SIZE_BITS) or payload.readUByte().toULong() }
         var lo = 0uL
-        repeat(V6_RDLENGTH / 2) { lo = (lo shl Byte.SIZE_BITS) or payload.readUnsignedByte().toULong() }
+        repeat(V6_RDLENGTH / 2) { lo = (lo shl Byte.SIZE_BITS) or payload.readUByte().toULong() }
         return IpAddress.V6(hi, lo)
     }
 
@@ -395,7 +436,7 @@ internal object MdnsMessage {
         var resumeAt = -1
         while (true) {
             if (payload.remaining() < 1) return truncated(payload, name, resumeAt)
-            val length = payload.readUnsignedByte().toInt()
+            val length = payload.readUByte().toInt()
             when {
                 length == 0 -> {
                     if (resumeAt >= 0) payload.position(resumeAt)
@@ -403,7 +444,7 @@ internal object MdnsMessage {
                 }
                 (length and COMPRESSION_MASK) == COMPRESSION_MASK -> {
                     if (payload.remaining() < 1) return truncated(payload, name, resumeAt)
-                    val low = payload.readUnsignedByte().toInt()
+                    val low = payload.readUByte().toInt()
                     val pointerAt = payload.position() - POINTER_BYTES
                     if (resumeAt < 0) resumeAt = payload.position() // a pointer ends the name ON THE WIRE
                     val target = origin + (((length and POINTER_OFFSET_MASK) shl Byte.SIZE_BITS) or low)
@@ -416,7 +457,7 @@ internal object MdnsMessage {
                 length <= LABEL_MAX -> {
                     if (payload.remaining() < length) return truncated(payload, name, resumeAt)
                     if (name.isNotEmpty()) name.append('.')
-                    repeat(length) { name.append(payload.readUnsignedByte().toInt().toChar()) }
+                    repeat(length) { name.append(payload.readUByte().toInt().toChar()) }
                 }
                 else -> return truncated(payload, name, resumeAt) // reserved 0b10 top bits — malformed
             }

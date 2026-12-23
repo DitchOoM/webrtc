@@ -6,9 +6,8 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceDataPath
 import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
-import com.ditchoom.webrtc.sctp.association.PathIdentity
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
-import com.ditchoom.webrtc.sctp.association.SctpPathProfile
+import com.ditchoom.webrtc.sctp.association.SctpPathShape
 import com.ditchoom.webrtc.stun.IpAddress
 
 // Fixed lower-layer framing, in the order a datagram wears it. File-private rather than a `const val` in
@@ -24,7 +23,7 @@ private const val UDP_HEADER_BYTES = 8
 // half of the negotiation this layer does not get to choose.
 private const val DTLS12_RECORD_BYTES = 37
 
-// A TURN Send indication (RFC 8656 §11.2), which is how `TurnAllocation.send` frames relayed application
+// A TURN Send indication (RFC 8656 §11.2), which is how `TurnMachine` frames relayed application
 // data: the 20-byte STUN header, an XOR-PEER-ADDRESS attribute, and the DATA attribute's own TLV header.
 // The attribute value is 8 bytes for an IPv4 peer and 20 for an IPv6 one (RFC 8489 §14.1/§14.3).
 private const val STUN_HEADER_BYTES = 20
@@ -32,110 +31,52 @@ private const val STUN_ATTRIBUTE_HEADER_BYTES = 4
 private const val XOR_ADDRESS_V4_VALUE_BYTES = 8
 private const val XOR_ADDRESS_V6_VALUE_BYTES = 20
 
-/**
- * Where this session's application data is riding — the session layer's memory between two ICE path
- * signals, and the only thing that can tell a genuine migration from a re-statement.
- *
- * Sealed rather than a nullable [IceDataPath] because [NotYet] is a real state with its own rule: the
- * first path a session rides is **adopted without a diagnostic and without a congestion reset**, since
- * learning where data goes is not the data's route changing. A `null` standing in for it would have made
- * that rule an `if` at the call site rather than an arm of the fold.
- */
-internal sealed interface RidingPath {
-    /** Nothing nominated yet, or nothing has been observed yet. */
-    data object NotYet : RidingPath
-
-    /** Data rides [path]; [profile] is what the association was told about it. */
-    data class On(
-        val path: IceDataPath,
-        val profile: SctpPathProfile.Assessed,
-    ) : RidingPath
-}
-
-/**
- * What one ICE path signal meant for the data path — the fold's output, and a sealed decision rather
- * than a pair of nullables, because the three cases differ in *what the caller must do* and not merely in
- * what changed.
- */
+/** What one look at where data rides showed. */
 internal sealed interface PathObservation {
-    /** Nothing to tell anyone: no carrier, or the same [IceDataPath] as before. */
+    /** No carrier, or the path it was on before. */
     data object Unchanged : PathObservation
 
-    /** The first path this session rides. Tell the association; emit **no** diagnostic. */
-    data class Adopted(
-        val profile: SctpPathProfile.Assessed,
-    ) : PathObservation
+    /** The first path of the session: learning where data goes is not a move. */
+    data object Adopted : PathObservation
 
-    /** Data moved. Tell the association — which resets RFC 8261 §6.1 state — and report it. */
     data class Migrated(
         val from: IceDataPath,
         val to: IceDataPath,
-        val profile: SctpPathProfile.Assessed,
     ) : PathObservation
 }
 
 /**
- * The session's fold from ICE path signals to [SctpPathProfile]s, and the sole minter of this session's
- * [PathIdentity] ordinals.
+ * Tells a move of the session's data from a re-statement of where it is. It lives as long as the session, not as long as an ICE
+ * generation, so the path before a restart is still known when the next one nominates.
  *
- * ## Why it is a session-scoped object rather than local state in the watcher
- *
- * The path watcher is per **ICE generation** — it is started by each establishment attempt and cancelled
- * when that attempt ends — while the SCTP association is per **session** and survives an ICE restart
- * untouched (RFC 8842 §5.5). Folding inside the watcher would reset the memory at exactly the moment the
- * interesting migration happens: the first path of the next attempt would read as a first path rather
- * than as a move, so the one event this whole mechanism exists for would be the one it silently skipped.
- *
- * ## Why the discriminant is [IceDataPath]
- *
- * Because [CandidatePair] equality answers a different question, and answers this one wrongly in two
- * routine cases — an ICE restart re-gathering the same interface at a different gather ordinal, and a
- * host pair superseded by a server-reflexive one over the same socket. Both would cost a path that never
- * moved its congestion window, its RTT estimate and a fresh PMTU search. [DataCarrier.Riding] already
- * defines its own equality on the path for exactly this reason, so the comparison below is the carrier's
- * and not a second one written here.
- *
- * Not thread-safe, and does not need to be: it is read and written only from the path watcher, and the
- * establishment loop runs attempts sequentially.
+ * Compared by [IceDataPath], not by candidate pair: a restart that gathers the same interface again and a host pair replaced by a
+ * server-reflexive one over the same socket change the pair and move nothing. No carrier is no move either; the last path stands.
  */
 internal class DataPathFold {
-    private var riding: RidingPath = RidingPath.NotYet
-    private var nextOrdinal: UInt = 0u
+    private sealed interface Riding {
+        data object NotYet : Riding
 
-    /** Fold one ICE carrier signal. Mutates the memory; returns what the caller must do about it. */
+        class On(
+            val path: IceDataPath,
+        ) : Riding
+    }
+
+    private var riding: Riding = Riding.NotYet
+
     fun observe(carrier: DataCarrier): PathObservation {
-        // No carrier is not a migration to nowhere. RFC 8445 §9 keeps data on the retained pair for the
-        // whole restart window, and an unnominated path means the pair is gone rather than moved — which
-        // the ICE failure terminal owns. Forgetting the current path here would make the next nomination
-        // read as a first path and skip the reset it needs.
-        val riding = carrier as? DataCarrier.Riding ?: return PathObservation.Unchanged
-        val to = riding.path
-        return when (val current = this.riding) {
-            RidingPath.NotYet -> adopt(riding.pair, to).let { PathObservation.Adopted(it) }
-            is RidingPath.On ->
-                if (current.path == to) {
-                    PathObservation.Unchanged
-                } else {
-                    PathObservation.Migrated(from = current.path, to = to, profile = adopt(riding.pair, to))
-                }
+        val to = (carrier as? DataCarrier.Riding ?: return PathObservation.Unchanged).path
+        val from = riding
+        if (from is Riding.On && from.path == to) return PathObservation.Unchanged
+        riding = Riding.On(to)
+        return when (from) {
+            Riding.NotYet -> PathObservation.Adopted
+            is Riding.On -> PathObservation.Migrated(from.path, to)
         }
     }
-
-    private fun adopt(
-        pair: CandidatePair,
-        path: IceDataPath,
-    ): SctpPathProfile.Assessed {
-        val profile =
-            SctpPathProfile.Assessed(
-                identity = PathIdentity(nextOrdinal),
-                family = familyOf(pair),
-                overhead = overheadOf(pair),
-            )
-        nextOrdinal += 1u
-        riding = RidingPath.On(path, profile)
-        return profile
-    }
 }
+
+/** What the association must know of [pair]'s route. */
+internal fun pathShapeOf(pair: CandidatePair): SctpPathShape = SctpPathShape(familyOf(pair), overheadOf(pair))
 
 /**
  * The address family whose MTU rules the path must obey.

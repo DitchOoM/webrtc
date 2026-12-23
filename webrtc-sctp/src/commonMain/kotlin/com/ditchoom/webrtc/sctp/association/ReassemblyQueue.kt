@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.sctp.association
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.sctp.DataChunkFlags
 import com.ditchoom.webrtc.sctp.ForwardTsnStream
@@ -569,6 +570,7 @@ internal class ReassemblyQueue(
         streams: List<ForwardTsnStream>,
     ): List<ReassembledMessage> {
         sackImmediatelyRequested = true
+        val before = cumulativeTsn
         if (cumulativeTsn.sackPrecedes(newCumulativeTsn)) {
             // Consume every TSN up to and including the new cumulative point.
             var t = cumulativeTsn.next()
@@ -580,6 +582,7 @@ internal class ReassemblyQueue(
             }
             cumulativeTsn = newCumulativeTsn
             advanceCumulative()
+            dropMessagesCutShort(before, newCumulativeTsn)
         }
         for (s in streams) {
             val skipTo = s.streamSequenceNumber.value.toInt() + 1
@@ -598,6 +601,33 @@ internal class ReassemblyQueue(
         // keep carrying its bytes — before anything is delivered below, since delivery reads the index.
         rebuildRuns()
         return reassembleDeliverable()
+    }
+
+    /**
+     * A message whose first fragments arrived and whose next TSN the peer then skipped ([oldCumulative], [newCumulative]] can never
+     * be completed: its fragments are dropped here, or they would wait for a TSN that no longer exists. (A sender that takes a
+     * message back sends it again under new TSNs.)
+     */
+    private fun dropMessagesCutShort(
+        oldCumulative: Tsn,
+        newCumulative: Tsn,
+    ) {
+        val tails = ArrayList<UInt>()
+        for ((tsn, fragment) in fragments) {
+            val next = tsn + 1u
+            val skipped = next > oldCumulative.value && next <= newCumulative.value
+            if (skipped && !fragment.flags.ending && !fragments.containsKey(next)) tails += tsn
+        }
+        for (tail in tails) {
+            var at = tail
+            while (true) {
+                val fragment = takeFragment(at) ?: break
+                fragment.payload.freeIfNeeded()
+                if (fragment.flags.beginning) break
+                at -= 1u
+            }
+        }
+        if (tails.isNotEmpty()) rebuildRuns()
     }
 
     /**
@@ -707,10 +737,13 @@ internal class ReassemblyQueue(
                 )
             i++
         }
-        val dups = duplicates.toList()
+        return SctpChunk.Sack(cumulativeTsn, advertisedWindow, gaps, duplicates.toList())
+    }
+
+    /** What [buildSack] made has gone out: the duplicates are reported (RFC 9260 section 6.2). */
+    fun sackSent() {
         duplicates.clear()
         sackImmediatelyRequested = false
-        return SctpChunk.Sack(cumulativeTsn, advertisedWindow, gaps, dups)
     }
 
     // Advance the cumulative TSN over the contiguous prefix of the gap map (RFC 4960 §6.2).
@@ -720,16 +753,31 @@ internal class ReassemblyQueue(
         }
     }
 
+    private enum class Joining { Done, Owed }
+
+    private var joining = Joining.Done
+
+    /** What was complete already when no buffer could be had for it. */
+    fun takeOwed(): List<ReassembledMessage> = if (joining == Joining.Owed) reassembleDeliverable() else emptyList()
+
     // Assemble every complete B..E fragment run present, delivering unordered messages immediately and
-    // stashing ordered ones by SSN, then drain each ordered stream in SSN order.
+    // stashing ordered ones by SSN, then drain each ordered stream in SSN order. All runs are joined before
+    // any is taken out: a buffer factory that fails leaves the fragments here, for the next time.
     private fun reassembleDeliverable(): List<ReassembledMessage> {
+        joining = Joining.Owed
+        val runs = collectCompleteRuns()
+        val joined = joinAll(runs.map { it.second })
+        joining = Joining.Done
         val delivered = ArrayList<ReassembledMessage>()
-        for ((beginTsn, run) in collectCompleteRuns()) {
+        for ((index, entry) in runs.withIndex()) {
+            val (beginTsn, run) = entry
             val head = run.first()
-            val message = ReassembledMessage(head.streamId, head.ppid, head.flags.unordered, run.sumOf { it.bytes }, assemble(run))
+            val message = ReassembledMessage(head.streamId, head.ppid, head.flags.unordered, run.sumOf { it.bytes }, joined[index])
             // Un-charges the fragments as it removes them; the message re-charges the same total the moment
             // it is held, or leaves with it as a [DeliveryReceipt] when it is delivered.
             run.indices.forEach { takeFragment(beginTsn + it.toUInt()) }
+            // The fragment of a message that has only one is the message; of any other, its bytes have been copied.
+            if (run.size > 1) for (fragment in run) fragment.payload.freeIfNeeded()
             // A complete run is exactly one index entry (see [forgetRun]), so this retires it whole
             // rather than needing the rebuild the removal paths above pay for.
             forgetRun(beginTsn)
@@ -741,6 +789,19 @@ internal class ReassemblyQueue(
         }
         drainOrdered(delivered)
         return delivered
+    }
+
+    /** The payload of each of [runs], or nothing of any when a buffer cannot be had for one. */
+    private fun joinAll(runs: List<List<Fragment>>): List<ReadBuffer> {
+        val joined = ArrayList<ReadBuffer>(runs.size)
+        var done = false
+        try {
+            for (run in runs) joined += join(run)
+            done = true
+        } finally {
+            if (!done) for ((index, payload) in joined.withIndex()) if (runs[index].size > 1) payload.freeIfNeeded()
+        }
+        return joined
     }
 
     // Find every contiguous B..E run fully present in [fragments]; returns (beginTsn, fragments-in-order).
@@ -799,15 +860,12 @@ internal class ReassemblyQueue(
     }
 
     /**
-     * Join a complete B..E run into the one buffer the message is delivered as, **consuming the run**:
-     * every fragment copy in it is either transferred (the single-fragment case, where the fragment's own
-     * buffer *is* the message and no copy is made) or released here, once its bytes are in [dest]. The
-     * caller drops the run from [fragments] straight after, so this is the last reader either way.
+     * The one buffer a complete B..E run is delivered as: a copy, or of a single fragment its own buffer. Changes nothing in the run.
      */
-    private fun assemble(run: List<Fragment>): ReadBuffer {
+    private fun join(run: List<Fragment>): ReadBuffer {
         if (run.size == 1) return run.first().payload
         val total = run.sumOf { it.payload.remaining() }
-        val dest = config.bufferFactory.allocate(maxOf(1, total), ByteOrder.BIG_ENDIAN)
+        val dest = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
         for (frag in run) {
             val p = frag.payload.position()
             dest.write(frag.payload)
@@ -815,7 +873,6 @@ internal class ReassemblyQueue(
         }
         dest.resetForRead()
         dest.setLimit(total)
-        for (frag in run) frag.payload.freeIfNeeded()
         return dest
     }
 
@@ -827,7 +884,7 @@ internal class ReassemblyQueue(
         val slice = view.slice()
         return try {
             val len = slice.remaining()
-            val copy = config.bufferFactory.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+            val copy = config.bufferFactory.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
             copy.write(slice)
             copy.resetForRead()
             copy.setLimit(len)

@@ -4,9 +4,9 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.readText
-import com.ditchoom.buffer.utf8Size
 import com.ditchoom.buffer.writeText
 
 // Text↔buffer helpers for the harness peer. Deliberately array-free (no `encodeToByteArray()`): the
@@ -30,7 +30,7 @@ import com.ditchoom.buffer.writeText
  * text.
  */
 internal fun textBuffer(s: String): ReadBuffer {
-    val buf = BufferFactory.Default.allocate(maxOf(1, s.utf8Size()), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.Default.allocate(maxOf(1, Utf8.Lenient.size(s)).bytes, ByteOrder.BIG_ENDIAN)
     buf.writeText(s, Utf8.Lenient)
     buf.resetForRead()
     return buf

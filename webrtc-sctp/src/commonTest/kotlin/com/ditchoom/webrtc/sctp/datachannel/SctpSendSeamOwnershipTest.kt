@@ -5,12 +5,12 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.flow.Connection
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.LeakTrackingFactory
+import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpConfig
-import com.ditchoom.webrtc.sctp.association.SctpReliability
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -68,9 +68,9 @@ class SctpSendSeamOwnershipTest {
     }
 
     private class Peers(
-        val client: SctpDataChannelStack,
-        val server: SctpDataChannelStack,
-        val transports: MemoryTransportPair,
+        val client: DataChannelMachine,
+        val server: DataChannelMachine,
+        val transports: MachinePair,
     )
 
     private fun TestScope.peers(
@@ -80,27 +80,11 @@ class SctpSendSeamOwnershipTest {
         lossRate: Double = 0.0,
         delay: Duration = Duration.ZERO,
     ): Peers {
-        val transports = MemoryTransportPair(backgroundScope, lossRate, delay, seed = seed)
+        val transports = MachinePair(backgroundScope, lossRate, delay, seed = seed)
         val client =
-            SctpDataChannelStack(
-                transports.clientTransport,
-                backgroundScope,
-                clock(),
-                SctpRole.Client,
-                SctpConfig(bufferFactory = clientSctp),
-                Random(seed),
-            )
+            transports.client(SctpConfig(bufferFactory = clientSctp), Random(seed))
         val server =
-            SctpDataChannelStack(
-                transports.serverTransport,
-                backgroundScope,
-                clock(),
-                SctpRole.Server,
-                SctpConfig(bufferFactory = serverSctp),
-                Random(seed + 1),
-            )
-        client.start()
-        server.start()
+            transports.server(SctpConfig(bufferFactory = serverSctp), Random(seed + 1))
         return Peers(client, server, transports)
     }
 
@@ -114,7 +98,7 @@ class SctpSendSeamOwnershipTest {
             val server = p.server
 
             val channel = client.open(DataChannelConfig(label = "seams"))
-            val peer = server.acceptBidirectional()
+            val peer = server.accept()
             channel.send(textBuffer("ping"))
             assertEquals("ping", peer.receive().first().consumeText())
             peer.send(textBuffer("pong"))
@@ -160,10 +144,10 @@ class SctpSendSeamOwnershipTest {
 
             val reliable = p.client.open(DataChannelConfig(label = "reliable"))
             val unreliable =
-                p.client.open(DataChannelConfig(label = "unreliable", reliability = SctpReliability.MaxRetransmits(0)))
+                p.client.open(DataChannelConfig(label = "unreliable", reliability = Reliability.MaxRetransmits(0)))
             val delivered = ArrayList<String>()
-            collectInto(p.server.acceptBidirectional(), delivered)
-            collectInto(p.server.acceptBidirectional(), delivered)
+            collectInto(p.server.accept(), delivered)
+            collectInto(p.server.accept(), delivered)
 
             repeat(MESSAGES) { i ->
                 reliable.send(textBuffer("reliable-$i"))
@@ -203,7 +187,7 @@ class SctpSendSeamOwnershipTest {
             val p = peers(clientSctp, serverSctp, seed = 5)
 
             val channel = p.client.open(DataChannelConfig(label = "midflight"))
-            val peer = p.server.acceptBidirectional()
+            val peer = p.server.accept()
             channel.send(textBuffer("established"))
             assertEquals("established", peer.receive().first().consumeText())
 
@@ -226,9 +210,9 @@ class SctpSendSeamOwnershipTest {
     // the release is deliberately the writer's, so an assertion that ran ahead of it would be measuring a
     // half-finished teardown and blaming the code for it.
     private suspend fun TestScope.shutDown(
-        client: SctpDataChannelStack,
-        server: SctpDataChannelStack,
-        transports: MemoryTransportPair,
+        client: DataChannelMachine,
+        server: DataChannelMachine,
+        transports: MachinePair,
     ) {
         client.shutdown()
         awaitTrue {
@@ -242,7 +226,7 @@ class SctpSendSeamOwnershipTest {
     // A background collector rather than `first()`: the unreliable channel has no message count to wait
     // for, so anything that suspends per message would hang on the ones that were correctly abandoned.
     private fun TestScope.collectInto(
-        connection: Connection<DataChannelPayload>,
+        connection: DataChannelConnection,
         into: MutableList<String>,
     ) {
         backgroundScope.launch { connection.receive().collect { into += it.consumeText() } }
@@ -250,7 +234,7 @@ class SctpSendSeamOwnershipTest {
 
     private fun textBuffer(s: String): ReadBuffer {
         val bytes = s.encodeToByteArray()
-        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, bytes.size).bytes, ByteOrder.BIG_ENDIAN)
         for (b in bytes) buf.writeByte(b)
         buf.resetForRead()
         buf.setLimit(bytes.size)

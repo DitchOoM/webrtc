@@ -2,7 +2,9 @@ package com.ditchoom.webrtc.sctp
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeText
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,8 +22,8 @@ class Crc32cTest {
     @Test
     fun knownAnswerForCheckString() {
         val data = "123456789"
-        val buf = BufferFactory.managed().allocate(data.length, ByteOrder.BIG_ENDIAN)
-        buf.writeString(data)
+        val buf = BufferFactory.managed().allocate(data.length.bytes, ByteOrder.BIG_ENDIAN)
+        buf.writeText(data)
         buf.resetForRead()
         assertEquals(0xE3069283u, Crc32c.of(buf, 0, data.length))
     }
@@ -38,7 +40,7 @@ class Crc32cTest {
         repeat(5000) {
             val n = random.nextInt(0, 300)
             val bytes = List(n) { random.nextInt(0, 256) }
-            val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
             for (b in bytes) buf.writeByte(b.toByte())
             buf.resetForRead()
             buf.setLimit(n)
@@ -52,7 +54,7 @@ class Crc32cTest {
         val random = Random(99)
         for (n in 0..64) {
             val bytes = List(n) { random.nextInt(0, 256) }
-            val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
             for (b in bytes) buf.writeByte(b.toByte())
             buf.resetForRead()
             buf.setLimit(n)
@@ -64,7 +66,7 @@ class Crc32cTest {
     fun offsetRegionIsChecksummedIndependentlyOfSurroundingBytes() {
         // The same 5-byte region at offset 3 must checksum identically regardless of neighbor bytes.
         val region = listOf(0x11, 0x22, 0x33, 0x44, 0x55)
-        val a = BufferFactory.managed().allocate(16, ByteOrder.BIG_ENDIAN)
+        val a = BufferFactory.managed().allocate(16.bytes, ByteOrder.BIG_ENDIAN)
         repeat(3) { a.writeByte(0x00) }
         for (b in region) a.writeByte(b.toByte())
         repeat(8) { a.writeByte(0xAB.toByte()) }

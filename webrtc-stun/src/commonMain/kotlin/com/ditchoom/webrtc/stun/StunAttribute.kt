@@ -6,7 +6,13 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
-import com.ditchoom.buffer.utf8Size
+import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.writeText
+import com.ditchoom.buffer.writeUByte
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
+import com.ditchoom.buffer.writeUShort
 
 /**
  * One STUN attribute as a **type + zero-copy value view** (RFC 8489 §14). The TLV framing (2-byte
@@ -19,6 +25,7 @@ import com.ditchoom.buffer.utf8Size
  * slices over the datagram (ARCHITECTURE §6 — never an array), so a `RawAttribute` must not outlive that
  * buffer's scope; the [companion] builders produce caller-owned buffers with zero padding.
  */
+@InternalStunApi
 public class RawAttribute internal constructor(
     public val type: StunAttributeType,
     public val length: Int,
@@ -41,7 +48,7 @@ public class RawAttribute internal constructor(
     /**
      * Give back **every** buffer reference this attribute took — both the [value] view and, when this
      * attribute owns it, [paddedValue] itself. Idempotent-by-construction: called once, from
-     * [StunMessageBuilder.encode] for a built attribute and from [StunMessage.release] for a decoded one.
+     * [StunMessageBuilder.add] for a built attribute and from [StunMessage.release] for a decoded one.
      *
      * ## Why [value] is released in both cases, and why it used to be released in neither
      *
@@ -74,6 +81,7 @@ public class RawAttribute internal constructor(
 
     override fun toString(): String = "RawAttribute(type=0x${type.value.toString(HEX)}, length=$length)"
 
+    @InternalStunApi
     public companion object {
         private const val HASH_SEED = 31
         private const val HEX = 16
@@ -115,7 +123,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
             val len = declared.remaining()
-            val padded = factory.allocate(StunMessage.paddedLength(len), ByteOrder.BIG_ENDIAN)
+            val padded = factory.allocate(StunMessage.paddedLength(len).bytes, ByteOrder.BIG_ENDIAN)
             val dp = declared.position()
             padded.write(declared)
             declared.position(dp)
@@ -162,7 +170,7 @@ public class RawAttribute internal constructor(
             text: String,
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
-            val bytes = factory.allocate(text.utf8Size(), ByteOrder.BIG_ENDIAN)
+            val bytes = factory.allocate(Utf8.Lenient.size(text).bytes, ByteOrder.BIG_ENDIAN)
             bytes.writeText(text, Utf8.Lenient)
             bytes.resetForRead()
             return ofScratch(type, bytes, factory)
@@ -195,7 +203,7 @@ public class RawAttribute internal constructor(
             factory: BufferFactory = BufferFactory.Default,
         ): RawAttribute {
             val reason = error.reason
-            val body = factory.allocate(ADDR_HEADER_BYTES + reason.utf8Size(), ByteOrder.BIG_ENDIAN)
+            val body = factory.allocate((ADDR_HEADER_BYTES + Utf8.Lenient.size(reason)).bytes, ByteOrder.BIG_ENDIAN)
             body.writeShort(0) // 2 reserved bytes
             body.writeByte((error.code / ERROR_CLASS_DIVISOR).toByte()) // class (3..6)
             body.writeByte((error.code % ERROR_CLASS_DIVISOR).toByte()) // number (0..99)
@@ -216,22 +224,34 @@ public class RawAttribute internal constructor(
             xorWith: TransactionId?,
             factory: BufferFactory = BufferFactory.Default,
         ): ReadBuffer {
-            val ip = address.ip
-            val buf = factory.allocate(ADDR_HEADER_BYTES + ipSize(ip), ByteOrder.BIG_ENDIAN)
-            buf.writeByte(0) // reserved
-            buf.writeUByte(ip.family)
-            val portMask = if (xorWith != null) PORT_XOR else 0
-            buf.writeUShort((address.port.toInt() xor portMask).toUShort())
-            when (ip) {
-                is IpAddress.V4 -> buf.writeUInt(ip.bits xor if (xorWith != null) Stun.MAGIC_COOKIE else 0u)
-                is IpAddress.V6 -> {
-                    val (khi, klo) = ipv6XorKey(xorWith)
-                    buf.writeULong(ip.hi xor khi)
-                    buf.writeULong(ip.lo xor klo)
-                }
-            }
+            val buf = factory.allocate(addressBytes(address).bytes, ByteOrder.BIG_ENDIAN)
+            writeAddress(buf, address, xorWith)
             buf.resetForRead()
             return buf
+        }
+
+        /** The size of an address attribute's value: a multiple of 4 for both families. */
+        internal fun addressBytes(address: TransportAddress): Int = ADDR_HEADER_BYTES + ipSize(address.ip)
+
+        /** Writes an address attribute's value (RFC 8489 section 14.1), obfuscated (section 14.2) with [xorWith] when there is one. */
+        internal fun writeAddress(
+            into: WriteBuffer,
+            address: TransportAddress,
+            xorWith: TransactionId?,
+        ) {
+            val ip = address.ip
+            into.writeByte(0) // reserved
+            into.writeUByte(ip.family)
+            val portMask = if (xorWith != null) PORT_XOR else 0
+            into.writeUShort((address.port.toInt() xor portMask).toUShort())
+            when (ip) {
+                is IpAddress.V4 -> into.writeUInt(ip.bits xor if (xorWith != null) Stun.MAGIC_COOKIE else 0u)
+                is IpAddress.V6 -> {
+                    val (khi, klo) = ipv6XorKey(xorWith)
+                    into.writeULong(ip.hi xor khi)
+                    into.writeULong(ip.lo xor klo)
+                }
+            }
         }
 
         private fun ipSize(ip: IpAddress): Int =
@@ -246,10 +266,16 @@ public class RawAttribute internal constructor(
  * A parsed ERROR-CODE (RFC 8489 §14.8): [code] is the composed value (class×100 + number, e.g. 401),
  * [reason] the UTF-8 phrase.
  */
-public data class StunErrorCode(
+public class StunErrorCode(
     public val code: Int,
     public val reason: String,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is StunErrorCode && other.code == code && other.reason == reason
+
+    override fun hashCode(): Int = listOf(code, reason).hashCode()
+
+    override fun toString(): String = "StunErrorCode(code=$code, reason=$reason)"
+}
 
 /**
  * Return this buffer's memory to whatever allocated it, if it is memory we can return at all.

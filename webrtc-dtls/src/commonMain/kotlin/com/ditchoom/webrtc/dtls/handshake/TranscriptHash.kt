@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.dtls.handshake
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.crypto.Sha256Digest
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
@@ -15,9 +16,7 @@ import com.ditchoom.webrtc.dtls.wire.HandshakeMessage
  *
  * The bytes are retained (not folded into a streaming digest) because the schedule needs the hash at
  * several points — `session_hash` at ClientKeyExchange time, then again for each Finished — and
- * [Sha256Digest] is one-shot. The transcript is small (a few KB), so re-hashing on demand is cheap. A
- * client that receives a HelloVerifyRequest calls [reset] so the transcript restarts at the second
- * ClientHello (RFC 6347 §4.2.6: the initial ClientHello + HVR are excluded).
+ * [Sha256Digest] is one-shot. The transcript is small (a few KB), so re-hashing on demand is cheap.
  */
 internal class TranscriptHash(
     private val factory: BufferFactory,
@@ -28,33 +27,33 @@ internal class TranscriptHash(
 ) {
     private val messages = mutableListOf<ReadBuffer>()
 
+    /** Those of [messages] that are this one's to free; the others belong to the transcript it was forked from. */
+    private val owned = mutableListOf<ReadBuffer>()
+
     /** Appends [message] in its normalized transcript form (12-byte DTLS 1.2 or 4-byte DTLS 1.3 header). */
     fun append(message: HandshakeMessage) {
         val size = if (dtls13) message.transcript13Size else HandshakeMessage.HEADER_BYTES + message.length
-        val buf = factory.allocate(size, ByteOrder.BIG_ENDIAN)
+        val buf = factory.allocate(size.bytes, ByteOrder.BIG_ENDIAN)
         if (dtls13) message.transcript13Into(buf) else message.transcriptInto(buf)
         buf.resetForRead()
         messages += buf
+        owned += buf
     }
 
-    /** Discards everything appended so far (client received a HelloVerifyRequest). */
-    fun reset() {
-        releaseAll()
-        messages.clear()
+    /** A transcript that says the same so far and goes on by itself. It copies nothing, so it must not outlive this one, unless it [inherit]s. */
+    fun fork() = TranscriptHash(factory, dtls13).also { it.messages += messages }
+
+    /** Takes over what [ancestor] owns. */
+    fun inherit(ancestor: TranscriptHash) {
+        owned += ancestor.owned
+        ancestor.owned.clear()
     }
 
-    /**
-     * Drop the retained transcript. The whole point of this class is that it *keeps* every message —
-     * a few KB per handshake — so nothing else can free them, and the FSM's own close is the only place
-     * they stop being needed.
-     */
+    /** Gives back what it owns. The bytes are kept until then because every hash is over all of them. */
     fun close() {
-        releaseAll()
+        for (m in owned) m.freeIfNeeded()
+        owned.clear()
         messages.clear()
-    }
-
-    private fun releaseAll() {
-        for (m in messages) m.freeIfNeeded()
     }
 
     /**
@@ -74,9 +73,8 @@ internal class TranscriptHash(
      */
     fun collapseToMessageHash() {
         val hash = currentSha256()
-        releaseAll()
         messages.clear()
-        val synthetic = factory.allocate(HandshakeMessage.TLS13_HEADER_BYTES + 32, ByteOrder.BIG_ENDIAN)
+        val synthetic = factory.allocate((HandshakeMessage.TLS13_HEADER_BYTES + 32).bytes, ByteOrder.BIG_ENDIAN)
         synthetic.writeByte(MESSAGE_HASH_TYPE.toByte()) // synthetic handshake type 254
         synthetic.writeByte(0) // uint24 length, high byte
         synthetic.writeByte(0)
@@ -87,6 +85,7 @@ internal class TranscriptHash(
         synthetic.resetForRead()
         hash.freeIfNeeded() // copied into `synthetic` above; nothing else holds it
         messages += synthetic
+        owned += synthetic
     }
 
     /**
@@ -96,7 +95,7 @@ internal class TranscriptHash(
      */
     fun currentBytes(): ReadBuffer {
         val total = messages.sumOf { it.remaining() }
-        val out = factory.allocate(maxOf(total, 1), ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(maxOf(total, 1).bytes, ByteOrder.BIG_ENDIAN)
         for (m in messages) {
             val p = m.position()
             out.write(m)
@@ -114,7 +113,7 @@ internal class TranscriptHash(
             digest.update(m)
             m.position(p)
         }
-        val out = factory.allocate(32, ByteOrder.BIG_ENDIAN)
+        val out = factory.allocate(32.bytes, ByteOrder.BIG_ENDIAN)
         digest.digestInto(out)
         digest.close()
         out.resetForRead()

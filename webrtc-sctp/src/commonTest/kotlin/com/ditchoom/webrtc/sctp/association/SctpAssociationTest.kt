@@ -6,6 +6,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
@@ -21,7 +22,7 @@ internal fun payload(
     n: Int,
     seed: Int = 0,
 ): PlatformBuffer {
-    val buf = BufferFactory.managed().allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+    val buf = BufferFactory.managed().allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
     for (i in 0 until n) buf.writeByte(((i + seed) and 0xFF).toByte())
     buf.resetForRead()
     buf.setLimit(n)
@@ -185,7 +186,7 @@ class SctpAssociationTest {
                         STREAM0,
                         PayloadProtocolId.WebRtcBinary,
                         delivery = DeliveryOrder.Unordered,
-                        reliability = SctpReliability.MaxRetransmits(0),
+                        reliability = Reliability.MaxRetransmits(0),
                     ),
                     payload(30, seed = i),
                 ),

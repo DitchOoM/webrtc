@@ -23,6 +23,7 @@ import com.ditchoom.webrtc.sdp.MaxMessageSizeAttribute
  * There is no zero arm because there is no zero: `MaxMessageSizeAttribute.Bytes` requires at least one
  * byte at construction, and the wire's `0` is already [MaxMessageSizeAttribute.Unlimited].
  */
+@InternalWebRtcApi
 public fun MaxMessageSizeAttribute.asPeerMessageLimit(): PeerMessageLimit =
     when (this) {
         MaxMessageSizeAttribute.Absent -> PeerMessageLimit.AssumedDefault

@@ -19,6 +19,7 @@ import java.net.SocketException
  * dropping an address ICE may actually have bound to is how a monitor invents a network change that
  * did not happen.
  */
+@InternalIceApi
 public actual fun systemInterfaceEnumerator(): InterfaceEnumerator = JavaInterfaceEnumerator
 
 internal object JavaInterfaceEnumerator : InterfaceEnumerator {

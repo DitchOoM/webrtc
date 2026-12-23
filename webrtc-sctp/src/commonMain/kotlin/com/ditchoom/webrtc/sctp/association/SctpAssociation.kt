@@ -5,15 +5,18 @@ package com.ditchoom.webrtc.sctp.association
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.codec.DecodeContext
 import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.sctp.ChecksumVerdict
 import com.ditchoom.webrtc.sctp.DataChunkFlags
 import com.ditchoom.webrtc.sctp.DeliveryOrder
+import com.ditchoom.webrtc.sctp.EntropyRandom
 import com.ditchoom.webrtc.sctp.ErrorCauseCode
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.ForwardTsnStream
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.OutboundChecksum
 import com.ditchoom.webrtc.sctp.ReConfigParameter
 import com.ditchoom.webrtc.sctp.ReConfigParameterDecode
@@ -39,12 +42,28 @@ import com.ditchoom.webrtc.sctp.asZeroChecksumAcceptable
 import com.ditchoom.webrtc.sctp.emissionTo
 import com.ditchoom.webrtc.sctp.u32
 import kotlin.random.Random
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 // The RFC 8899 probe nonce carried in the Heartbeat Info parameter. File-private rather than a
 // `const val` in a private companion, which is still emitted as a public static field.
 private const val PROBE_NONCE_BYTES = 4
+
+// Consecutive retransmission timeouts without progress after which a silent path black hole is suspected (RFC 8899 section 5.1.4).
+private const val BLACK_HOLE_SUSPECTED_AFTER = 2
+
+// RFC 9260 section 3.1 common header (12) and section 3.3.1 DATA chunk header (16): what one single-chunk packet spends on framing.
+private const val SCTP_COMMON_HEADER_BYTES = 12
+private const val DATA_CHUNK_HEADER_BYTES = 16
+private const val SCTP_DATA_PACKET_OVERHEAD = SCTP_COMMON_HEADER_BYTES + DATA_CHUNK_HEADER_BYTES
+private const val CHUNK_HEADER_BYTES = 4
+
+/** Chunks begin at multiples of four bytes. */
+private fun padded(bytes: Int): Int = (bytes + 3) / 4 * 4
+
+// Where the payload protocol identifier sits in a single-chunk DATA packet: common header 12, chunk header 4, TSN 4, stream 2, SSN 2.
+private const val PPID_OFFSET = 12 + 4 + 4 + 2 + 2
 
 /**
  * The **sans-io SCTP association** (RFC 4960 subset per RFC 8831 / ARCHITECTURE §11.2 — dcSCTP-style: one path,
@@ -76,13 +95,21 @@ private const val PROBE_NONCE_BYTES = 4
  * to that one purpose. The distinction is worth keeping sharp: a probe answers "how big may a datagram
  * be", never "is the peer alive", and nothing here arms a timer on the second question.
  */
-public class SctpAssociation(
+@InternalSctpApi
+public class SctpAssociation internal constructor(
     private val config: SctpConfig = SctpConfig(),
-    @Suppress("UnseamedEntropy") private val random: Random = Random.Default,
+    private val random: Random,
     private val localPort: UShort = SCTP_DATA_CHANNEL_PORT,
     private val remotePort: UShort = SCTP_DATA_CHANNEL_PORT,
     private val errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
 ) {
+    public constructor(
+        config: SctpConfig = SctpConfig(),
+        localPort: UShort = SCTP_DATA_CHANNEL_PORT,
+        remotePort: UShort = SCTP_DATA_CHANNEL_PORT,
+        errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
+    ) : this(config, EntropyRandom(), localPort, remotePort, errorDetection)
+
     private var _state: SctpAssociationState = SctpAssociationState.Closed
 
     /** The current lifecycle phase (RFC 4960 §4). */
@@ -186,7 +213,7 @@ public class SctpAssociation(
     // walking the deque there would make a full send buffer quadratic in the number of queued fragments.
     //
     // INTERNAL, deliberately. This is the association-wide depth the *driver* uses to park and release
-    // senders (see SctpDataChannelStack), and it is NOT what a consumer sees: W3C's `bufferedAmount` is
+    // senders (see DataChannelMachine), and it is NOT what a consumer sees: W3C's `bufferedAmount` is
     // per channel and counts application bytes only, which is [bufferedAmount] below. Two different
     // questions over the same queue, and conflating them would report DCEP traffic to an application that
     // did not send it.
@@ -288,6 +315,19 @@ public class SctpAssociation(
      *   caller asked for by choosing [PathMtuPolicy.Discover].
      */
     internal val fragmentCeiling: Int
+        get() = minOf(pathCeiling, packetLimitCeiling)
+
+    /** What the layer below said it takes ([SctpEvent.PacketLimit]), as user bytes in one DATA chunk; no bound until it says. */
+    private var packetLimit: SctpPacketLimit = SctpPacketLimit.Unknown
+
+    private val packetLimitCeiling: Int
+        get() =
+            when (val limit = packetLimit) {
+                SctpPacketLimit.Unknown -> Int.MAX_VALUE
+                is SctpPacketLimit.Bytes -> maxOf(4, (limit.bytes - SCTP_DATA_PACKET_OVERHEAD) / 4 * 4) // chunks pad to 4 bytes
+            }
+
+    private val pathCeiling: Int
         get() =
             when (val measured = pathMtu.measured) {
                 is MeasuredCeiling.Confirmed -> measured.ceiling.value
@@ -311,7 +351,24 @@ public class SctpAssociation(
 
     // Retained handshake artifacts (rebuilt-identical retransmits).
     private var localInit: SctpChunk.Init? = null
-    private var cookieEcho: SctpChunk.CookieEcho? = null
+    private var echo: Echo = Echo.None
+
+    /** Our COOKIE ECHO. It leaves on a timer that is due at once, so that what the layer above sends when it hears of the state goes with it. */
+    private sealed interface Echo {
+        data object None : Echo
+
+        class Due(
+            val chunk: SctpChunk.CookieEcho,
+        ) : Echo
+
+        class Sent(
+            val chunk: SctpChunk.CookieEcho,
+        ) : Echo
+    }
+
+    /** Whether a message can be handed over: from the peer's INIT ACK on, when it is known what the peer takes. */
+    public val takesMessages: Boolean
+        get() = _state == SctpAssociationState.CookieEchoed || _state == SctpAssociationState.Established
 
     // ── RFC 6525 stream reconfiguration — two state machines, each one field ──
     private var requester: ReConfigRequester = ReConfigRequester.Ready(PendingRequests())
@@ -544,25 +601,55 @@ public class SctpAssociation(
             is Deadline.At -> earliest.instant
         }
 
-    /** Feed one event; returns the side effects for the driver to apply (ARCHITECTURE §5.1). Never throws. */
+    /**
+     * What an event had come to when the buffer factory failed in the middle of it. The state it goes with has changed already, so it is the
+     * beginning of what the next call returns.
+     */
+    private val carried = ArrayList<SctpOutput>()
+
+    /**
+     * Feed one event; returns the side effects for the driver to apply (ARCHITECTURE §5.1).
+     *
+     * Throws only what the buffer factory throws. The association then holds everything it held, no message is half queued or half read, and
+     * a message whose [SctpEvent.SendMessage] threw is not sent at all.
+     */
     public fun handle(
         event: SctpEvent,
         now: Instant,
     ): List<SctpOutput> {
-        val out = ArrayList<SctpOutput>()
+        val out = ArrayList<SctpOutput>(carried)
+        carried.clear()
+        try {
+            (tcb as? Tcb.Live)?.let { live -> for (message in live.reassembly.takeOwed()) out += deliver(message) }
+            dispatch(event, now, out)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") threw: Throwable,
+        ) {
+            carried += out
+            throw threw
+        }
+        return out
+    }
+
+    private fun dispatch(
+        event: SctpEvent,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
         when (event) {
             SctpEvent.Associate -> onAssociate(now, out)
             is SctpEvent.DatagramReceived -> onDatagram(event.payload, now, out)
             is SctpEvent.SendMessage -> onSendMessage(event, now, out)
             is SctpEvent.ResetStreams -> onResetStreams(event.scope, now, out)
             is SctpEvent.PathChanged -> onPathChanged(event.path, now, out)
+            is SctpEvent.PathAnswered -> onPathAnswered(event.roundTrip, now, out)
+            is SctpEvent.PacketLimit -> onPacketLimit(event.limit, now, out)
             is SctpEvent.RequestMoreOutgoingStreams -> onRequestMoreOutgoingStreams(event.count, now, out)
             is SctpEvent.MessageConsumed -> onMessageConsumed(event.receipt, out)
             SctpEvent.Shutdown -> onShutdownRequested(now, out)
             SctpEvent.Abort -> onAbortRequested(out)
             SctpEvent.TimerFired -> onTimers(now, out)
         }
-        return out
     }
 
     /**
@@ -579,6 +666,16 @@ public class SctpAssociation(
      */
     public fun close(): List<SctpOutput> {
         val out = ArrayList<SctpOutput>()
+        // Nobody has seen these, so nobody can still be sending or reading them.
+        for (output in carried) {
+            when (output) {
+                is SctpOutput.Transmit -> output.packet.freeIfNeeded()
+                is SctpOutput.MessageReceived -> output.payload.freeIfNeeded()
+                is SctpOutput.ReclaimRetained -> out += output
+                else -> Unit
+            }
+        }
+        carried.clear()
         cancelAllTimers()
         cancelHandshake()
         clearControlBlocks(out)
@@ -668,8 +765,12 @@ public class SctpAssociation(
         // `ofValue` copies the cookie into the parameter's own padded buffer, so the encode buffer is dead
         // the moment the parameter exists — released here rather than left for the association to hold,
         // which is why an INIT flood costs nothing lasting even though a stateless responder retains no TCB.
-        val cookieParameter = SctpParameter.ofValue(com.ditchoom.webrtc.sctp.ParameterType.StateCookie, cookie)
-        cookie.freeIfNeeded()
+        val cookieParameter =
+            try {
+                SctpParameter.ofValue(com.ditchoom.webrtc.sctp.ParameterType.StateCookie, cookie)
+            } finally {
+                cookie.freeIfNeeded()
+            }
         val initAck =
             SctpChunk.InitAck(
                 initiateTag = advertised.ourTag,
@@ -710,7 +811,7 @@ public class SctpAssociation(
      *   is retained until the COOKIE ECHO returns (§5.1.3, the stateless-responder mechanism). The
      *   Tie-Tags stay zero, which is the cookie saying "no previous TCB existed" (§5.2.2 note).
      * - **COOKIE-WAIT / COOKIE-ECHOED** — an initialization collision (§5.2.1), which is now the norm
-     *   rather than the exception since both roles associate (see SctpDataChannelStack). The INIT ACK
+     *   rather than the exception since both roles associate (see DataChannelMachine). The INIT ACK
      *   MUST repeat the Initiate Tag and initial TSN of *our own* INIT. Minting fresh ones instead is
      *   exactly what deadlocks a collision: the peer echoes a cookie naming a tag we no longer stamp on
      *   our packets, so each side's COOKIE ECHO fails the other's Verification Tag check and both
@@ -780,13 +881,86 @@ public class SctpAssociation(
                 ),
             out = out,
         )
-        val echo = SctpChunk.CookieEcho(copyOf(cookieParam.value))
-        cookieEcho = echo
-        emitPacket(listOf(echo), peerVerificationTag, out)
+        clearCookieEcho() // of an INIT ACK whose echo could not be written
+        echo = Echo.Due(SctpChunk.CookieEcho(copyOf(cookieParam.value)))
         transition(SctpAssociationState.CookieEchoed, out)
         handshakeRetransmits = 0
-        armHandshake(now)
+        deadlines = deadlines.copy(handshake = Deadline.At(now))
     }
+
+    /**
+     * Sends [chunk] with as much data behind it as the packet has room for (RFC 9260 section 5.1), and nothing else until the COOKIE ACK is
+     * there. Repeated, it takes along what went with it before and is not acknowledged: if the echo was lost, so was that.
+     */
+    private fun sendEcho(
+        chunk: SctpChunk.CookieEcho,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val rq = tcb.liveOrElse { return }.retransmission
+        var room =
+            SCTP_DATA_PACKET_OVERHEAD + fragmentCeiling - SCTP_COMMON_HEADER_BYTES - padded(CHUNK_HEADER_BYTES + chunk.cookie.remaining())
+
+        fun fits(data: OutstandingData): Boolean {
+            val bytes = padded(DATA_CHUNK_HEADER_BYTES + data.bytes)
+            if (bytes > room) return false
+            room -= bytes
+            return true
+        }
+        val again = rq.inFlight().filter { rq.mayGoAgain(it, now) }.takeWhile(::fits)
+        var flight = rq.outstandingBytes
+        val allowed = minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())
+        val fresh =
+            pendingSend.takeWhile {
+                flight += it.bytes
+                flight <= allowed && fits(it)
+            }
+        // The packet first: a buffer factory that fails leaves the queues as they are.
+        val packet =
+            withData(again + fresh) { emitted -> encodePacket(listOf(chunk) + emitted, peerVerificationTag, OutboundChecksum.Crc32c) }
+        for (data in again) rq.markSentAgain(data)
+        for (data in fresh) {
+            pendingSend.removeFirst()
+            dequeuePending(data)
+            rq.onSent(data, now, ride.epoch)
+        }
+        out += SctpOutput.Transmit.Owned(packet)
+    }
+
+    /** Runs [use] with the DATA chunks in the packets of [sent]. */
+    private inline fun <T> withData(
+        sent: List<OutstandingData>,
+        use: (List<SctpChunk.Data>) -> T,
+    ): T {
+        val views = ArrayList<PlatformBuffer>()
+        val packets = ArrayList<SctpPacket>()
+        try {
+            for (data in sent) {
+                val view = data.wirePacket().also { views += it }
+                packets += (SctpPacket.decode(view) as SctpDecodeResult.Success).packet
+            }
+            return use(packets.flatMap { it.chunks }.filterIsInstance<SctpChunk.Data>())
+        } finally {
+            for (packet in packets) packet.release()
+            for (view in views) view.freeIfNeeded()
+        }
+    }
+
+    /** [data] in a packet for the peer as it is now: another verification tag, and the same everything else. */
+    private fun readdressed(data: OutstandingData): OutstandingData =
+        withData(listOf(data)) { chunks ->
+            OutstandingData(
+                tsn = data.tsn,
+                streamId = data.streamId,
+                ssn = data.ssn,
+                flags = data.flags,
+                bytes = data.bytes,
+                packet = encodePacket(chunks, peerVerificationTag),
+                reliability = data.reliability,
+                enqueuedAt = data.enqueuedAt,
+                origin = data.origin,
+            )
+        }
 
     private fun onCookieEcho(
         echo: SctpChunk.CookieEcho,
@@ -930,6 +1104,7 @@ public class SctpAssociation(
         // The responder's half of RFC 9653 §5.2 restriction 1: the peer's advertisement was read off an
         // INIT this endpoint deliberately kept no state about, so the cookie is the only place it survives.
         outboundChecksum = config.zeroChecksum.emissionTo(cookie.peerZeroChecksum, errorDetection)
+        val taken = readdressTaken(out)
         establishControlBlocks(
             peerInitialTsn = cookie.peerInitialTsn,
             peerRwnd = cookie.peerRwnd,
@@ -944,12 +1119,28 @@ public class SctpAssociation(
                 ),
             out = out,
         )
+        enqueue(taken)
         emitPacket(listOf(SctpChunk.CookieAck), peerVerificationTag, out)
         transition(SctpAssociationState.Established, out)
         cancelHandshake()
         clearCookieEcho()
         trySend(now, out)
         maybeSendReConfig(now, out)
+    }
+
+    /**
+     * Takes out what was handed over for a peer that has begun anew since its INIT ACK. None of it has arrived: the association it was sent to
+     * never was. Our own TSNs are the same in the new one.
+     */
+    private fun readdressTaken(out: MutableList<SctpOutput>): List<OutstandingData> {
+        val rq = tcb.liveOrElse { return emptyList() }.retransmission
+        val sent = rq.inFlight()
+        val waiting = pendingSend.toList()
+        val fresh = ArrayList<OutstandingData>()
+        allOrNothing(fresh) { for (data in sent + waiting) fresh += readdressed(data) }
+        while (pendingSend.isNotEmpty()) dequeuePending(pendingSend.removeFirst())
+        reclaim(rq.drain() + waiting.map { it.packet }, out)
+        return fresh
     }
 
     private fun onCookieAck(
@@ -1037,6 +1228,9 @@ public class SctpAssociation(
             ChecksumVerdict.Mismatch, ChecksumVerdict.NotFromWire -> return
         }
         if (!verificationTagOk(packet)) return
+        // A peer sends these only once it has taken our cookie: its COOKIE ACK was lost or comes later. Waiting for it can take minutes.
+        val first = packet.chunks.first()
+        if (_state == SctpAssociationState.CookieEchoed && (first is SctpChunk.Data || first is SctpChunk.Sack)) onCookieAck(now, out)
 
         // A SACK is owed for any chunk that advances the receiver's cumulative TSN — DATA *or* a
         // FORWARD-TSN (RFC 3758 §3.6 requires an immediate SACK in reply to FORWARD-TSN, even when it
@@ -1046,7 +1240,11 @@ public class SctpAssociation(
             when (chunk) {
                 is SctpChunk.Init -> onInit(chunk, now, out)
                 is SctpChunk.InitAck -> onInitAck(chunk, now, out)
-                is SctpChunk.CookieEcho -> onCookieEcho(chunk, now, out)
+                is SctpChunk.CookieEcho -> {
+                    onCookieEcho(chunk, now, out)
+                    // Its cookie was not taken: then the packet is for another association, and so is the data behind it.
+                    if (packet.verificationTag != localVerificationTag) return
+                }
                 SctpChunk.CookieAck -> onCookieAck(now, out)
                 is SctpChunk.Data -> {
                     sackOwed = true
@@ -1081,7 +1279,13 @@ public class SctpAssociation(
         // above. Checked once here rather than per chunk so a packet bundling several DATA chunks does not
         // re-evaluate it for each of them.
         maybeCompleteDeferredReset(out)
-        if (sackOwed) maybeSack(now, out)
+        if (sackOwed) {
+            if (_state == SctpAssociationState.ShutdownSent) {
+                repeatShutdown(now, out)
+            } else {
+                maybeSack(now, out)
+            }
+        }
     }
 
     private fun onData(
@@ -1222,7 +1426,8 @@ public class SctpAssociation(
             sack.gapAckBlocks.map { block ->
                 Tsn(sack.cumulativeTsnAck.value + block.start.toUInt()) to Tsn(sack.cumulativeTsnAck.value + block.end.toUInt())
             }
-        val outcome = rq.onSack(sack.cumulativeTsnAck, sack.advertisedReceiverWindow, gapsAbsolute, now, ride.epoch)
+        val outcome = rq.onSack(sack.cumulativeTsnAck, sack.advertisedReceiverWindow, gapsAbsolute, now, ride.epoch, cc.isRecovering)
+        cc.onCumulativeAck(sack.cumulativeTsnAck)
         // RFC 8540 §3.20's clarification of RFC 4960 §6.1 rule A: *"If the sender continues to receive SACKs
         // from the peer while doing zero window probing, the unacknowledged window probes SHOULD NOT
         // increment the error counter for the association or any destination transport address."* This is
@@ -1232,7 +1437,11 @@ public class SctpAssociation(
         reclaim(outcome.reclaimed, out)
         if (outcome.rttSample != null) ride.rtt.observe(outcome.rttSample)
         cc.onDataAcked(outcome.bytesNewlyAcked, wasCwndLimited)
-        if (outcome.fastRetransmitTriggered) cc.onFastRetransmit()
+        val beginsRecovery = outcome.fastRetransmit is FastRetransmit.Marked && !cc.isRecovering
+        when (val again = outcome.fastRetransmit) {
+            FastRetransmit.None -> Unit
+            is FastRetransmit.Marked -> cc.onFastRetransmit(again.upTo)
+        }
         if (outcome.cumulativeAdvanced) ride.onProgress()
 
         if (outcome.allDataAcknowledged) {
@@ -1245,8 +1454,21 @@ public class SctpAssociation(
         // perpetually restarted and never fires); without this it would be fast-retransmitted forever
         // instead of being abandoned and skipped via FORWARD-TSN.
         abandonExpired(now, out)
+        if (beginsRecovery) repeatOldest(rq, now, out)
         trySend(now, out)
         maybeCompleteShutdown(now, out)
+    }
+
+    /** The first packet of a fast retransmit, which the congestion window does not hold back (RFC 9260 section 7.2.4, steps 3 and 4). */
+    private fun repeatOldest(
+        rq: RetransmissionQueue,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val oldest = rq.retransmittable().firstOrNull() ?: return
+        rq.markRetransmitted(oldest)
+        out += SctpOutput.Transmit.Retained(oldest.wirePacket())
+        if (rq.isFirst(oldest)) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
     }
 
     private fun onForwardTsn(
@@ -1264,55 +1486,92 @@ public class SctpAssociation(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
-        if (_state != SctpAssociationState.Established) return
+        if (!takesMessages) return
         val options = event.options
-        val fragments = fragment(event.payload)
-        val ssn: StreamSequenceNumber =
-            if (options.delivery == DeliveryOrder.Unordered) {
-                StreamSequenceNumber(0u)
-            } else {
-                val current = orderedSendSsn[options.streamId] ?: 0
-                orderedSendSsn[options.streamId] = current + 1
-                StreamSequenceNumber(current.toUShort())
-            }
-        for ((index, fragmentPayload) in fragments.withIndex()) {
-            val beginning = index == 0
-            val ending = index == fragments.lastIndex
-            val flags =
-                DataChunkFlags.of(beginning = beginning, ending = ending, unordered = options.delivery == DeliveryOrder.Unordered)
-            // Encode the whole packet now, while the caller's payload is still borrowed-valid: this single
-            // copy into the datagram *is* the owned copy the retransmission queue needs (directive #6), so
-            // the fragment views above never have to be materialized into buffers of their own.
-            val chunk =
-                SctpChunk.Data(
-                    flags = flags,
-                    tsn = nextTsn,
-                    streamId = options.streamId,
-                    streamSequenceNumber = ssn,
-                    payloadProtocolId = options.payloadProtocolId,
-                    userData = fragmentPayload,
-                )
-            val data =
-                OutstandingData(
-                    tsn = nextTsn,
-                    streamId = options.streamId,
-                    ssn = ssn,
-                    flags = flags,
-                    bytes = fragmentPayload.remaining(),
-                    packet = encodePacket(listOf(chunk), peerVerificationTag),
-                    reliability = options.reliability,
-                    enqueuedAt = now,
-                    origin = options.origin,
-                )
-            enqueuePending(data)
-            nextTsn = nextTsn.next()
-        }
-        // The views are spent the moment their bytes are inside the encoded packets above. They must be
-        // *released*, not merely dropped: each is a `slice()` of the caller's payload, and on a pooled
-        // buffer that is a reference — so a message sent from a pooled factory would pin one chunk per
-        // fragment however carefully the caller freed the payload itself.
-        for (fragmentPayload in fragments) fragmentPayload.freeIfNeeded()
+        val ordered = options.delivery != DeliveryOrder.Unordered
+        val number = if (ordered) orderedSendSsn[options.streamId] ?: 0 else 0
+        val message = ArrayList<OutstandingData>()
+        allOrNothing(message) { cut(options, StreamSequenceNumber(number.toUShort()), event.payload, begins = true, now, nextTsn, message) }
+        if (ordered) orderedSendSsn[options.streamId] = number + 1
+        enqueue(message)
         trySend(now, out)
+    }
+
+    /** Runs [cutting], which adds to [fresh]; when it throws, what it has added is given back. */
+    private inline fun allOrNothing(
+        fresh: List<OutstandingData>,
+        cutting: () -> Unit,
+    ) {
+        var done = false
+        try {
+            cutting()
+            done = true
+        } finally {
+            if (!done) for (data in fresh) data.packet.freeIfNeeded()
+        }
+    }
+
+    /** Puts [chunks] at the end of the send queue; their TSNs begin with [nextTsn]. */
+    private fun enqueue(chunks: List<OutstandingData>) {
+        for (data in chunks) enqueuePending(data)
+        if (chunks.isNotEmpty()) nextTsn = chunks.last().tsn.next()
+    }
+
+    /**
+     * Cuts [payload] to the current [fragmentCeiling] and adds the pieces to [into], with consecutive TSNs from [firstTsn], all under [ssn].
+     * [begins] is false for the rest of a message whose first fragments already went out. The last piece always ends the message.
+     * It changes nothing but [into].
+     */
+    private fun cut(
+        options: SctpSendOptions,
+        ssn: StreamSequenceNumber,
+        payload: ReadBuffer,
+        begins: Boolean,
+        enqueuedAt: Instant,
+        firstTsn: Tsn,
+        into: MutableList<OutstandingData>,
+    ) {
+        val fragments = fragment(payload)
+        try {
+            var tsn = firstTsn
+            for ((index, fragmentPayload) in fragments.withIndex()) {
+                val flags =
+                    DataChunkFlags.of(
+                        beginning = begins && index == 0,
+                        ending = index == fragments.lastIndex,
+                        unordered = options.delivery == DeliveryOrder.Unordered,
+                    )
+                // Encode the whole packet now, while the caller's payload is still borrowed-valid: this single
+                // copy into the datagram *is* the owned copy the retransmission queue needs (directive #6), so
+                // the fragment views above never have to be materialized into buffers of their own.
+                val chunk =
+                    SctpChunk.Data(
+                        flags = flags,
+                        tsn = tsn,
+                        streamId = options.streamId,
+                        streamSequenceNumber = ssn,
+                        payloadProtocolId = options.payloadProtocolId,
+                        userData = fragmentPayload,
+                    )
+                into +=
+                    OutstandingData(
+                        tsn = tsn,
+                        streamId = options.streamId,
+                        ssn = ssn,
+                        flags = flags,
+                        bytes = fragmentPayload.remaining(),
+                        packet = encodePacket(listOf(chunk), peerVerificationTag),
+                        reliability = options.reliability,
+                        enqueuedAt = enqueuedAt,
+                        origin = options.origin,
+                    )
+                tsn = tsn.next()
+            }
+        } finally {
+            // Each is a `slice()` of the caller's payload, and on a pooled buffer that is a reference: without this a message sent from a
+            // pooled factory would pin one chunk per fragment however carefully the caller freed the payload itself.
+            for (fragmentPayload in fragments) fragmentPayload.freeIfNeeded()
+        }
     }
 
     /**
@@ -1342,6 +1601,7 @@ public class SctpAssociation(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
+        if (_state == SctpAssociationState.CookieEchoed) return // only [sendEcho] sends until the COOKIE ACK (RFC 9260 section 5.1)
         val rq = tcb.liveOrElse { return }.retransmission
         val cc = ride.congestion
 
@@ -1349,11 +1609,13 @@ public class SctpAssociation(
         // MTU we must not dump 100 outstanding chunks back onto the wire at once. Always send at least the
         // earliest one (flight size is 0 right after a T3 marked everything for retransmit); the remainder
         // stays NeedsRetransmit and goes out on the next SACK/timer as cwnd re-opens.
+        val again = ArrayList<OutstandingData>()
         for (data in rq.retransmittable()) {
             if (rq.outstandingBytes > 0 && rq.outstandingBytes + data.bytes > cc.cwnd) break
             rq.markRetransmitted(data)
-            out += SctpOutput.Transmit.Retained(data.wirePacket())
+            again += data
         }
+        sendBundled(again, out)
 
         while (pendingSend.isNotEmpty()) {
             val next = pendingSend.first()
@@ -1364,10 +1626,14 @@ public class SctpAssociation(
             // this interval's probe. cwnd still binds — a probe is DATA and RFC 4960 §7.2 governs it.
             val probing = !windowAdmits && rq.outstandingBytes == 0 && deadlines.zeroWindowProbe is Deadline.Unarmed
             if (!cwndOk || !(windowAdmits || probing)) break
-            pendingSend.removeFirst()
-            dequeuePending(next)
-            rq.onSent(next, now, ride.epoch)
-            out += SctpOutput.Transmit.Retained(next.wirePacket())
+            val together = if (probing) 1 else fittingTogether(rq, cc)
+            val packet = packetOf(together)
+            repeat(together) {
+                val sent = pendingSend.removeFirst()
+                dequeuePending(sent)
+                rq.onSent(sent, now, ride.epoch)
+            }
+            out += packet
             if (probing) {
                 // No SACK has arrived *since probing began*, so the first expiry is charged (RFC 8540
                 // §3.20 excuses only a sender that keeps hearing from its peer). `onSack` promotes it.
@@ -1380,6 +1646,82 @@ public class SctpAssociation(
         }
 
         if (rq.outstandingBytes > 0 && deadlines.t3 is Deadline.Unarmed) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
+    }
+
+    /**
+     * [chunks] in as few packets as hold them (RFC 9260 section 6.3.3, rule E3). An outage leaves hundreds of small messages, and one packet for each
+     * is a burst that overruns the peer's socket.
+     */
+    private fun sendBundled(
+        chunks: List<OutstandingData>,
+        out: MutableList<SctpOutput>,
+    ) {
+        var from = 0
+        while (from < chunks.size) {
+            var room = fragmentCeiling - padded(chunks[from].bytes)
+            var until = from + 1
+            while (until < chunks.size && padded(DATA_CHUNK_HEADER_BYTES + chunks[until].bytes) <= room) {
+                room -= padded(DATA_CHUNK_HEADER_BYTES + chunks[until].bytes)
+                until++
+            }
+            out +=
+                if (until == from + 1) {
+                    SctpOutput.Transmit.Retained(chunks[from].wirePacket())
+                } else {
+                    SctpOutput.Transmit.Owned(withData(chunks.subList(from, until)) { encodePacket(it, peerVerificationTag) })
+                }
+            from = until
+        }
+    }
+
+    /** How many of the waiting chunks one packet and both windows take, the first of which they do take. */
+    private fun fittingTogether(
+        rq: RetransmissionQueue,
+        cc: CongestionControl,
+    ): Int {
+        var room = fragmentCeiling - padded(pendingSend[0].bytes)
+        var flight = rq.outstandingBytes.toLong() + pendingSend[0].bytes
+        val allowed = minOf(cc.cwnd.toLong(), rq.peerReceiveWindow.toLong())
+        var count = 1
+        while (count < pendingSend.size) {
+            val next = pendingSend[count]
+            room -= padded(DATA_CHUNK_HEADER_BYTES + next.bytes)
+            flight += next.bytes
+            if (room < 0 || flight > allowed) break
+            count++
+        }
+        return count
+    }
+
+    /**
+     * The packet that the first [count] waiting chunks go out in. It takes a SACK along that is owed and has room (RFC 9260 section 6.2), and the
+     * last one before a SHUTDOWN asks for its own, for which the shutdown waits (RFC 7053 section 4). Then, and with more than one chunk, it is a
+     * packet for this one time; the one that is kept has one chunk and nothing else.
+     */
+    private fun packetOf(count: Int): SctpOutput.Transmit {
+        val sent = pendingSend.subList(0, count)
+        val sack =
+            owedSack(
+                room =
+                    SCTP_DATA_PACKET_OVERHEAD - SCTP_COMMON_HEADER_BYTES + fragmentCeiling -
+                        sent.sumOf { padded(DATA_CHUNK_HEADER_BYTES + it.bytes) },
+            )
+        val last = _state == SctpAssociationState.ShutdownPending && pendingSend.size == count
+        if (count == 1 && sack.isEmpty() && !last) return SctpOutput.Transmit.Retained(sent[0].wirePacket())
+        val packet =
+            withData(sent) { chunks -> encodePacket(sack + if (last) chunks.map(::askingForSack) else chunks, peerVerificationTag) }
+        if (sack.isNotEmpty()) sackSent()
+        return SctpOutput.Transmit.Owned(packet)
+    }
+
+    private fun askingForSack(data: SctpChunk.Data): SctpChunk.Data = data.copy(flags = data.flags.askingForSack())
+
+    /** The SACK that waits for its delay, if there is one and it is no larger than [room]. */
+    private fun owedSack(room: Int): List<SctpChunk> {
+        if (deadlines.sack is Deadline.Unarmed) return emptyList()
+        val reassembly = tcb.liveOrElse { return emptyList() }.reassembly
+        val sack = reassembly.buildSack(advertisedWindow(reassembly))
+        return if (padded(CHUNK_HEADER_BYTES + sack.valueSize) <= room) listOf(sack) else emptyList()
     }
 
     /**
@@ -1490,7 +1832,7 @@ public class SctpAssociation(
             when (effect) {
                 is PathMtuEffect.Probe -> emitProbe(effect, out)
                 is PathMtuEffect.CeilingChanged -> {
-                    val backlog = if (fragmentCeiling < ceilingBefore) abandonOversized(now, out) else OversizedBacklog.None
+                    val backlog = if (fragmentCeiling < ceilingBefore) resegment(now, out) else OversizedBacklog.None
                     out += SctpOutput.PathMtuChanged(effect.ceiling, effect.cause, backlog)
                 }
             }
@@ -1521,43 +1863,143 @@ public class SctpAssociation(
     }
 
     /**
-     * The path MTU dropped under DATA chunks that are already encoded at the old size, so they can never be
-     * delivered (RFC 4960 §6.1 retains the encoded packet; there is no re-fragmentation without RFC 8260
-     * I-DATA, which this stack deliberately does not implement).
-     *
-     * Unsent fragments are **adopted into the retransmission queue as abandoned** rather than dropped: their
-     * TSNs were assigned at enqueue, so discarding them would leave a hole the peer's cumulative TSN can
-     * never advance past. Adopting them is what lets one FORWARD-TSN cover the whole stranded run.
-     *
-     * Where the peer never advertised RFC 3758 support there is nothing to be done — a TSN cannot be
-     * skipped, so the chunks stay and are reported. That is the honest answer rather than a silent drop:
-     * the association will spend its error budget on them, and the backlog is the only warning of it.
+     * The layer below says what one packet may be now. A smaller limit than before sends everything that is cut too big down the
+     * road of [resegment].
      */
-    private fun abandonOversized(
+    private fun onPacketLimit(
+        limit: SctpPacketLimit,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        if (limit == SctpPacketLimit.Unknown || limit == packetLimit) return
+        val ceilingBefore = fragmentCeiling
+        val before = packetLimit
+        packetLimit = limit
+        if (fragmentCeiling < ceilingBefore) {
+            var done = false
+            try {
+                resegment(now, out)
+                done = true
+            } finally {
+                if (!done) packetLimit = before // it is told again with the next flush
+            }
+        }
+        trySend(now, out)
+    }
+
+    /**
+     * The fragmentation ceiling fell under DATA chunks that are already cut. What RFC 9260 allows, and what is done:
+     *
+     * - A chunk keeps its TSN and size once assigned (section 6.9: "once a user message is fragmented, it cannot be
+     *   re-fragmented"), and the RFC's answer to a path that no longer takes it is IP fragmentation by the layer below (section
+     *   6.9, RFC 8261 section 5). The datagram outlet this machine rides has no such mode, so that answer is not available.
+     * - A chunk that never went on the wire is invisible to the peer, so its TSN is free to change. Everything still waiting in
+     *   the send queue is cut again to the new ceiling and takes fresh TSNs; the sequence numbers of its messages stay.
+     * - A message that went out in fragments the path will not carry is taken back whole: all its fragments are abandoned (a
+     *   FORWARD-TSN, RFC 3758, moves the peer past their TSNs, and the peer drops what it holds of the message) and the same
+     *   message, under the same stream sequence number, is sent again cut to the new ceiling. The sequence number is not skipped,
+     *   so an ordered stream delivers it in its place, once. The leading fragments the cumulative ack already passed are kept by
+     *   the queue for this (one message at most), and fragments a SACK gap block reported are kept until the cumulative ack.
+     * - A peer that did not advertise FORWARD-TSN cannot be moved past a TSN. Nothing can be done then; the count comes back.
+     */
+    private fun resegment(
         now: Instant,
         out: MutableList<SctpOutput>,
     ): OversizedBacklog {
-        val rq = tcb.liveOrElse { return OversizedBacklog.None }.retransmission
+        val live = tcb.liveOrElse { return OversizedBacklog.None }
+        val rq = live.retransmission
         val ceiling = fragmentCeiling
-        val queued = pendingSend.count { it.bytes > ceiling }
-        val stranded = rq.oversized(ceiling) + queued
-        if (stranded == 0) return OversizedBacklog.None
-        if (!peerExtensions.forwardTsn) return OversizedBacklog.Present(stranded)
-        // Adopt in TSN order: pendingSend is already in that order and every entry is above everything the
-        // queue tracks, which is the precondition adoptAbandoned states.
-        val remaining = ArrayDeque<OutstandingData>(pendingSend.size)
-        while (pendingSend.isNotEmpty()) {
-            val next = pendingSend.removeFirst()
-            if (next.bytes > ceiling) {
-                dequeuePending(next)
-                rq.adoptAbandoned(next)
-            } else {
-                remaining.addLast(next)
-            }
+        val stuck = if (peerExtensions.forwardTsn) rq.stuckMessages(ceiling) else emptyList()
+        val unresolved = if (peerExtensions.forwardTsn) 0 else rq.oversized(ceiling)
+        // Pending chunks, grouped into messages: a group that does not start with a Begin flag continues a message already sent.
+        val pending = pendingSend.toList()
+        val groups = ArrayList<ArrayList<OutstandingData>>()
+        for (next in pending) {
+            if (groups.isEmpty() || next.flags.beginning) groups += ArrayList<OutstandingData>()
+            groups.last() += next
         }
-        pendingSend.addAll(remaining)
-        flushAbandoned(rq.abandonOversized(ceiling), rq, out)
-        return OversizedBacklog.Present(stranded)
+        val continuation = groups.firstOrNull()?.takeIf { !it.first().flags.beginning }
+        // An abandoned message whose rest is still in the send queue sends that rest as part of itself.
+        val merged =
+            stuck.lastOrNull()?.takeIf {
+                continuation != null &&
+                    !it.fragments
+                        .last()
+                        .flags.ending
+            }
+        if (continuation != null) groups.removeAt(0)
+
+        // Everything is cut before anything is changed, so that a buffer factory that fails leaves the queue as it is.
+        val firstTsn = pending.firstOrNull()?.tsn ?: nextTsn // none of the pending TSNs was seen by the peer
+        val fresh = ArrayList<OutstandingData>()
+        allOrNothing(fresh) {
+            // The rest of a message that is not abandoned keeps its place in the TSN sequence, so it is queued first.
+            if (continuation != null && merged == null) cutAgain(continuation, firstTsn, fresh)
+            for (message in stuck) {
+                val unsent = if (message === merged) continuation.orEmpty() else emptyList()
+                if (!message.letGo) cutAgain(message.fragments + unsent, firstTsn, fresh)
+            }
+            for (group in groups) cutAgain(group, firstTsn, fresh)
+        }
+
+        while (pendingSend.isNotEmpty()) dequeuePending(pendingSend.removeFirst())
+        nextTsn = firstTsn
+        rq.abandon(stuck)
+        enqueue(fresh)
+        // The packets of the chunks that were never sent are done with; the sent ones leave through the queue's own purge.
+        reclaim(pending.map { it.packet }, out)
+        for (message in stuck) reclaim(message.retired.map { it.packet }, out)
+        if (stuck.isNotEmpty()) flushAbandoned(emptyList(), rq, out)
+        return if (unresolved > 0) OversizedBacklog.Present(unresolved) else OversizedBacklog.None
+    }
+
+    /**
+     * Cuts the message made of [chunks], in TSN order, to the current ceiling and adds the pieces to [into], with the stream sequence
+     * number, reliability and enqueue time it had. A first chunk without a Begin flag makes it the rest of a message, which it stays. The
+     * TSNs go on from the last of [into], or begin with [firstTsn].
+     */
+    private fun cutAgain(
+        chunks: List<OutstandingData>,
+        firstTsn: Tsn,
+        into: MutableList<OutstandingData>,
+    ) {
+        val first = chunks.first()
+        val total = chunks.sumOf { it.bytes }
+        val joined = config.bufferFactory.allocate(maxOf(1, total).bytes, ByteOrder.BIG_ENDIAN)
+        try {
+            for (data in chunks) {
+                val view = data.packet.slice()
+                try {
+                    view.position(SCTP_DATA_PACKET_OVERHEAD)
+                    view.setLimit(SCTP_DATA_PACKET_OVERHEAD + data.bytes)
+                    joined.write(view)
+                } finally {
+                    view.freeIfNeeded()
+                }
+            }
+            joined.resetForRead()
+            joined.setLimit(total)
+            val ppidView = first.packet.slice()
+            val ppid =
+                try {
+                    com.ditchoom.webrtc.sctp
+                        .PayloadProtocolId(ppidView.u32(PPID_OFFSET))
+                } finally {
+                    ppidView.freeIfNeeded()
+                }
+            val options =
+                SctpSendOptions(
+                    first.streamId,
+                    ppid,
+                    if (first.flags.unordered) DeliveryOrder.Unordered else DeliveryOrder.Ordered,
+                    first.reliability,
+                    first.origin,
+                )
+            val tsn = into.lastOrNull()?.tsn?.next() ?: firstTsn
+            cut(options, first.ssn, joined, first.flags.beginning, first.enqueuedAt, tsn, into)
+        } finally {
+            joined.freeIfNeeded()
+        }
     }
 
     // ─────────────────── stream reconfiguration (RFC 6525) — the requester half ───────────────────
@@ -2043,6 +2485,11 @@ public class SctpAssociation(
     private fun emitSack(out: MutableList<SctpOutput>) {
         val reassembly = tcb.liveOrElse { return }.reassembly
         emitPacket(listOf(reassembly.buildSack(advertisedWindow(reassembly))), peerVerificationTag, out)
+        sackSent()
+    }
+
+    private fun sackSent() {
+        tcb.liveOrElse { return }.reassembly.sackSent()
         packetsSinceSack = 0
         deadlines = deadlines.copy(sack = Deadline.Unarmed)
     }
@@ -2067,6 +2514,26 @@ public class SctpAssociation(
         if (_state != SctpAssociationState.Established) return
         transition(SctpAssociationState.ShutdownPending, out)
         maybeCompleteShutdown(now, out)
+        askForTheLastSack(now, out)
+    }
+
+    /**
+     * The shutdown waits until everything is acknowledged, and the peer may sit on the last SACK for 200 ms or more. A duplicate it has to
+     * acknowledge at once (RFC 9260 section 6.2), so the last chunk goes out once more; if it had been lost, this is it. It is one more packet on
+     * the way, so it goes only where our congestion window and the peer's receive window have room for a new one, and once: a shutdown is asked for
+     * once. It counts among the repeats that the message may have. When more waits to be sent, the last of that asks instead ([packetOf]).
+     */
+    private fun askForTheLastSack(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        if (_state != SctpAssociationState.ShutdownPending || pendingSend.isNotEmpty()) return
+        val rq = tcb.liveOrElse { return }.retransmission
+        val last = rq.inFlight().lastOrNull()?.takeIf { rq.mayGoAgain(it, now) } ?: return
+        if (rq.outstandingBytes + last.bytes > minOf(ride.congestion.cwnd.toLong(), rq.peerReceiveWindow.toLong())) return
+        val packet = withData(listOf(last)) { chunks -> encodePacket(chunks.map(::askingForSack), peerVerificationTag) }
+        rq.markSentAgain(last)
+        out += SctpOutput.Transmit.Owned(packet)
     }
 
     private fun maybeCompleteShutdown(
@@ -2083,15 +2550,33 @@ public class SctpAssociation(
                     emitPacket(listOf(SctpChunk.Shutdown(reassembly.cumulativeTsn)), peerVerificationTag, out)
                     transition(SctpAssociationState.ShutdownSent, out)
                     armShutdown(now)
+                    deadlines = deadlines.copy(shutdownGuard = Deadline.At(now + config.rtoMax * 5))
                 }
             SctpAssociationState.ShutdownReceived ->
-                if (drained) {
-                    emitPacket(listOf(SctpChunk.ShutdownAck), peerVerificationTag, out)
-                    transition(SctpAssociationState.ShutdownAckSent, out)
-                    armShutdown(now)
-                }
+                if (drained) acknowledgeShutdown(now, out)
             else -> Unit
         }
+    }
+
+    private fun acknowledgeShutdown(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        emitPacket(listOf(SctpChunk.ShutdownAck), peerVerificationTag, out)
+        transition(SctpAssociationState.ShutdownAckSent, out)
+        armShutdown(now)
+    }
+
+    /** The peer still had data on the way, and waits for its acknowledgement before it answers our SHUTDOWN: it gets both at once (RFC 9260 section 9.2). */
+    private fun repeatShutdown(
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val reassembly = tcb.liveOrElse { return }.reassembly
+        val sack = reassembly.buildSack(advertisedWindow(reassembly))
+        emitPacket(listOf(sack, SctpChunk.Shutdown(reassembly.cumulativeTsn)), peerVerificationTag, out)
+        sackSent()
+        armShutdown(now)
     }
 
     private fun onShutdown(
@@ -2101,10 +2586,14 @@ public class SctpAssociation(
     ) {
         val rq = tcb.liveOrElse { return }.retransmission
         // The SHUTDOWN carries a cumulative TSN ack for our outbound data — process it like a SACK.
-        reclaim(rq.onSack(shutdown.cumulativeTsnAck, rq.peerReceiveWindow, emptyList(), now, ride.epoch).reclaimed, out)
+        val cc = ride.congestion
+        reclaim(rq.onSack(shutdown.cumulativeTsnAck, rq.peerReceiveWindow, emptyList(), now, ride.epoch, cc.isRecovering).reclaimed, out)
+        cc.onCumulativeAck(shutdown.cumulativeTsnAck)
         if (_state == SctpAssociationState.Established || _state == SctpAssociationState.ShutdownPending) {
             transition(SctpAssociationState.ShutdownReceived, out)
         }
+        // Both began at once (RFC 4960 section 9.2): each answers the other's SHUTDOWN.
+        if (_state == SctpAssociationState.ShutdownSent) acknowledgeShutdown(now, out)
         maybeCompleteShutdown(now, out)
     }
 
@@ -2141,6 +2630,10 @@ public class SctpAssociation(
         if (deadlines.handshake.dueAt(now)) onHandshakeTimeout(now, out)
         if (deadlines.t3.dueAt(now)) onT3Timeout(now, out)
         if (deadlines.sack.dueAt(now)) emitSack(out)
+        if (deadlines.shutdownGuard.dueAt(now)) {
+            onShutdownGuard(out)
+            return
+        }
         if (deadlines.shutdown.dueAt(now)) onShutdownTimeout(now, out)
         if (deadlines.reConfig.dueAt(now)) onReConfigTimeout(now, out)
         // The persist timer (RFC 4960 §6.1 rule A): disarm, then let `trySend` decide whether the window is
@@ -2197,6 +2690,13 @@ public class SctpAssociation(
         now: Instant,
         out: MutableList<SctpOutput>,
     ) {
+        val due = echo as? Echo.Due
+        if (due != null) {
+            sendEcho(due.chunk, now, out)
+            echo = Echo.Sent(due.chunk)
+            armHandshake(now)
+            return
+        }
         handshakeRetransmits += 1
         if (handshakeRetransmits > config.maxInitRetransmits) {
             fail(SctpFailureReason.HandshakeTimeout, out)
@@ -2205,7 +2705,7 @@ public class SctpAssociation(
         ride.rtt.backoff()
         when (_state) {
             SctpAssociationState.CookieWait -> localInit?.let { emitPacket(listOf(it), VerificationTag(0u), out) }
-            SctpAssociationState.CookieEchoed -> cookieEcho?.let { emitPacket(listOf(it), peerVerificationTag, out) }
+            SctpAssociationState.CookieEchoed -> (echo as? Echo.Sent)?.let { sendEcho(it.chunk, now, out) }
             else -> return
         }
         armHandshake(now)
@@ -2234,10 +2734,38 @@ public class SctpAssociation(
                 fail(SctpFailureReason.RetransmissionLimitReached, out)
                 return
             }
+            out += SctpOutput.DataUnanswered
         }
         // RFC 3758: abandon partially-reliable chunks past their budget before retransmitting.
         abandonExpired(now, out)
+        // RFC 8899 section 5.1.4: the same data unanswered twice in a row says a path may be eating full-size packets without
+        // any message. Search for the size it takes; the answers (or the base probe's silence) move the ceiling.
+        if (ride.retransmitErrors == BLACK_HOLE_SUSPECTED_AFTER) {
+            val ceilingBefore = fragmentCeiling
+            applyPathMtu(pathMtu.onBlackHoleSuspected(now, ride.rtt.rto), ceilingBefore, now, out)
+        }
         trySend(now, out)
+        deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto), probe = pathMtu.deadline)
+    }
+
+    /**
+     * [SctpEvent.PathAnswered]. One packet with the oldest chunk, and the timer from the round trip that was measured now, which RFC 9260 section
+     * 6.3.3 allows after a back-off. The congestion window stays as the timeouts have left it (section 7.2.3); what else is lost goes with
+     * the acknowledgements, as after any timeout.
+     */
+    private fun onPathAnswered(
+        roundTrip: Duration,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        val rq = tcb.liveOrElse { return }.retransmission
+        if (deadlines.t3 is Deadline.Unarmed || !ride.takeEarlyTry()) return
+        rq.onT3Timeout()
+        abandonExpired(now, out)
+        ride.rtt.observe(roundTrip)
+        val oldest = rq.retransmittable().firstOrNull() ?: return
+        rq.markRetransmitted(oldest)
+        out += SctpOutput.Transmit.Retained(oldest.wirePacket())
         deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
     }
 
@@ -2271,6 +2799,11 @@ public class SctpAssociation(
                 true
             }
         }
+
+    private fun onShutdownGuard(out: MutableList<SctpOutput>) {
+        emitPacket(listOf(SctpChunk.Abort(verificationTagReflected = false, causes = emptyList())), peerVerificationTag, out)
+        fail(SctpFailureReason.ShutdownTimeout, out)
+    }
 
     private fun onShutdownTimeout(
         now: Instant,
@@ -2356,8 +2889,12 @@ public class SctpAssociation(
      * of anything the driver holds, so it frees directly rather than going out as a reclaim.
      */
     private fun clearCookieEcho() {
-        cookieEcho?.cookie?.freeIfNeeded()
-        cookieEcho = null
+        when (val e = echo) {
+            Echo.None -> Unit
+            is Echo.Due -> e.chunk.cookie.freeIfNeeded()
+            is Echo.Sent -> e.chunk.cookie.freeIfNeeded()
+        }
+        echo = Echo.None
     }
 
     private fun armShutdown(now: Instant) {
@@ -2537,7 +3074,7 @@ public class SctpAssociation(
         val slice = view.slice()
         return try {
             val len = slice.remaining()
-            val copy = config.bufferFactory.allocate(maxOf(1, len), ByteOrder.BIG_ENDIAN)
+            val copy = config.bufferFactory.allocate(maxOf(1, len).bytes, ByteOrder.BIG_ENDIAN)
             copy.write(slice)
             copy.resetForRead()
             copy.setLimit(len)
@@ -2610,7 +3147,7 @@ public class SctpAssociation(
     // already authenticates the peer, so the cookie carries a fixed magic rather than an HMAC; a cookie
     // without our magic is one we did not mint and is silently dropped (RFC 4960 §5.1.5). ──
     private fun encodeCookie(cookie: StateCookie): ReadBuffer {
-        val buf = config.bufferFactory.allocate(StateCookie.SIZE_BYTES, ByteOrder.BIG_ENDIAN)
+        val buf = config.bufferFactory.allocate(StateCookie.SIZE_BYTES.bytes, ByteOrder.BIG_ENDIAN)
         StateCookieCodec.encode(buf, cookie, EncodeContext.Empty)
         buf.resetForRead()
         buf.setLimit(StateCookie.SIZE_BYTES)
@@ -2635,6 +3172,7 @@ public class SctpAssociation(
         }
     }
 
+    @InternalSctpApi
     public companion object {
         /** The SCTP port WebRTC data channels use by default (RFC 8831 §6.2). */
         public const val SCTP_DATA_CHANNEL_PORT: UShort = 5000u

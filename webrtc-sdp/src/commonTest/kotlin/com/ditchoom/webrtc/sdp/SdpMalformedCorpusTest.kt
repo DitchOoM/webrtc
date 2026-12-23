@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.sdp
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertIs
@@ -26,7 +27,7 @@ class SdpMalformedCorpusTest {
     @Test
     fun emptyDatagramIsRejected() {
         // A zero-length datagram: allocate 1 byte but set the limit to 0 so remaining()==0.
-        val buf = BufferFactory.Default.allocate(1, ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.Default.allocate(1.bytes, ByteOrder.BIG_ENDIAN)
         buf.resetForRead()
         buf.setLimit(0)
         assertIs<SdpRejectReason.Empty>((SessionDescription.parse(buf) as SdpParseResult.Reject).reason)
@@ -83,7 +84,7 @@ class SdpMalformedCorpusTest {
         val random = Random(0x5DDF00D)
         repeat(2_000) {
             val n = random.nextInt(0, 256)
-            val buf = BufferFactory.Default.allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.Default.allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
             repeat(n) { buf.writeByte(random.nextInt().toByte()) }
             buf.resetForRead()
             buf.setLimit(n)

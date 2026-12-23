@@ -1,7 +1,10 @@
 package com.ditchoom.webrtc.dtls.wire
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.WriteBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import kotlin.jvm.JvmInline
 
@@ -55,6 +58,44 @@ internal class ClientHello(
     }
 
     companion object {
+        /**
+         * The hello in [body] with the server's [cookie] in place of none, and otherwise byte for byte the same (RFC 6347 section 4.2.1).
+         * [body] is one of ours: it has neither a session id nor a cookie.
+         */
+        fun withCookie(
+            body: ReadBuffer,
+            cookie: ReadBuffer,
+            factory: BufferFactory,
+        ): ReadBuffer {
+            val beforeCookie = 2 + RANDOM_BYTES + 1
+            val out = factory.allocate((body.remaining() + cookie.remaining()).bytes, ByteOrder.BIG_ENDIAN)
+            for (i in 0 until beforeCookie) out.writeByte(body.u8(i).toByte())
+            writeU8Vector(out, cookie)
+            for (i in beforeCookie + 1 until body.remaining()) out.writeByte(body.u8(i).toByte())
+            out.resetForRead()
+            return out
+        }
+
+        /** The random of the hello in [body]. */
+        fun randomOf(
+            body: ReadBuffer,
+            factory: BufferFactory,
+        ): ReadBuffer {
+            val view = body.sliceOf(2, 2 + RANDOM_BYTES)
+            return try {
+                copyOf(view, factory)
+            } finally {
+                view.freeIfNeeded()
+            }
+        }
+
+        /** Whether [body] parses and has the one legacy version that both DTLS 1.2 and 1.3 put here. */
+        fun isWellFormed(body: ReadBuffer): Boolean {
+            val hello = parse(body) ?: return false
+            hello.releaseViews()
+            return hello.version == ProtocolVersion.Dtls12
+        }
+
         /**
          * The whole body is parsed inside a [ViewLedger] so that **every** reject path gives back the
          * views taken before it. A ClientHello is the first thing an unauthenticated peer can send, so a
@@ -114,6 +155,10 @@ internal class HelloVerifyRequest(
             if (n < 3) return null
             val version = ProtocolVersion(body.u16(0))
             val cookie = readU8Vector(body, 2, n) ?: return null
+            if (cookie.second != n) {
+                cookie.first.freeIfNeeded()
+                return null
+            }
             return HelloVerifyRequest(version, cookie.first)
         }
     }
@@ -144,6 +189,13 @@ internal class ServerHello(
     }
 
     companion object {
+        /** Whether [body] parses and has the one legacy version that both DTLS 1.2 and 1.3 put here. */
+        fun isWellFormed(body: ReadBuffer): Boolean {
+            val hello = parse(body) ?: return false
+            hello.releaseViews()
+            return hello.version == ProtocolVersion.Dtls12
+        }
+
         fun parse(body: ReadBuffer): ServerHello? =
             ViewLedger().use { taken ->
                 val n = body.remaining()
@@ -158,7 +210,8 @@ internal class ServerHello(
                 if (off + 3 > n) return@use null
                 val suite = CipherSuiteId(body.u16(off))
                 off += 2
-                off += 1 // compression method
+                if (body.u8(off) != 0) return@use null // compression: we offer none
+                off += 1
                 val exts = taken.addAll(Extension.decodeList(body, off, n)) ?: return@use null
                 taken.keep()
                 ServerHello(version, random, sid.first, suite, exts)
@@ -264,6 +317,19 @@ internal class ServerKeyExchange(
                 taken.keep()
                 ServerKeyExchange(curve, point.first, scheme, signature)
             }
+    }
+}
+
+/** CertificateRequest (RFC 5246 section 7.4.4). What it asks for is not read: there is one certificate and it is sent. */
+internal object CertificateRequest {
+    /** Certificate types, signature algorithms and authorities, each a list with its length before it, and nothing after them. */
+    fun isWellFormed(body: ReadBuffer): Boolean {
+        val n = body.remaining()
+        if (n < 1) return false
+        val algorithms = 1 + body.u8(0)
+        if (algorithms + 2 > n) return false
+        val authorities = algorithms + 2 + body.u16(algorithms)
+        return authorities + 2 <= n && authorities + 2 + body.u16(authorities) == n
     }
 }
 

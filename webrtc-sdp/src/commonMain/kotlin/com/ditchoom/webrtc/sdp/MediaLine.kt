@@ -10,6 +10,7 @@ package com.ditchoom.webrtc.sdp
  * significant; for a data channel it is the single `webrtc-datachannel` token). [parse] is total and
  * null-on-malformed — it never throws on a broken `m=`.
  */
+@InternalSdpApi
 public data class MediaLine(
     public val media: String,
     public val port: String,
@@ -23,6 +24,7 @@ public data class MediaLine(
     /** Serializes back to the `m=` line value (space-joined), exactly as [parse] consumed it. */
     public fun toValue(): String = (listOf(media, port, proto) + formats).joinToString(" ")
 
+    @InternalSdpApi
     public companion object {
         private const val MIN_FIELDS = 4 // media, port, proto, and at least one format (RFC 8866 §5.14)
 

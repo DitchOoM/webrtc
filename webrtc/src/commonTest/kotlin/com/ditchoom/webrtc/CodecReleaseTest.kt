@@ -4,8 +4,10 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
+import com.ditchoom.buffer.writeUShort
 import com.ditchoom.webrtc.sctp.ParameterType
 import com.ditchoom.webrtc.sctp.SctpChunk
 import com.ditchoom.webrtc.sctp.SctpDecodeResult
@@ -22,7 +24,6 @@ import com.ditchoom.webrtc.stun.StunMessage
 import com.ditchoom.webrtc.stun.StunMessageBuilder
 import com.ditchoom.webrtc.stun.StunMethod
 import com.ditchoom.webrtc.stun.TransactionId
-import kotlin.random.Random
 import kotlin.test.Test
 
 /**
@@ -89,12 +90,12 @@ class CodecReleaseTest {
             .of(
                 StunClass.Request,
                 StunMethod.Binding,
-                TransactionId.random(Random(7)),
+                TransactionId.fresh(),
                 BufferFactory.managed(),
             ).add(RawAttribute.ofText(StunAttributeType.Username, "alice:bob", BufferFactory.managed()))
             .add(RawAttribute.ofText(StunAttributeType.Software, "webrtc-kt", BufferFactory.managed()))
             .addFingerprint()
-            .encode(BufferFactory.managed())
+            .encode()
 
     private fun sctpInitPacket(): PlatformBuffer =
         SctpPacketBuilder(SOURCE_PORT, DESTINATION_PORT, VerificationTag(0u))
@@ -112,7 +113,7 @@ class CodecReleaseTest {
     /** Copy [wire] into a pooled buffer from this factory — the shape a receive path produces. */
     private fun LeakTrackingFactory.intoPool(wire: ReadBuffer): PlatformBuffer {
         val len = wire.remaining()
-        val copy = allocate(len, ByteOrder.BIG_ENDIAN)
+        val copy = allocate(len.bytes, ByteOrder.BIG_ENDIAN)
         copy.write(wire)
         copy.resetForRead()
         copy.setLimit(len)

@@ -5,7 +5,9 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
 /**
@@ -13,10 +15,16 @@ import kotlin.time.ExperimentalTime
  * applies the returned [IceOutput]s. Every event carries `now` at the call site — the core never reads
  * a clock — so the whole agent runs under `runTest` virtual time.
  */
+@InternalIceApi
 public sealed interface IceEvent {
-    /** A gathering driver produced a local candidate (host / srflx / relay). */
+    /**
+     * A gathering driver produced a local candidate (host / srflx / relay) for the generation of ours that [generation] names; untagged
+     * means the newest. One for a generation that is gone is ignored.
+     */
+    @InternalIceApi
     public data class AddLocalCandidate(
         public val candidate: IceCandidate,
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
     ) : IceEvent
 
     /**
@@ -31,14 +39,21 @@ public sealed interface IceEvent {
      * a candidate for the new generation that overtakes the offer announcing it is no longer naturalized
      * into the outgoing generation and lost with it.
      */
+    @InternalIceApi
     public data class AddRemoteCandidate(
         public val candidate: IceCandidate,
         public val generation: CandidateGeneration = CandidateGeneration.Untagged,
     ) : IceEvent
 
-    /** The remote agent's ufrag/pwd arrived (from the SDP offer/answer). Pairing can begin. */
+    /**
+     * The remote agent's ufrag/pwd arrived (from the SDP offer/answer). Pairing can begin. When a [Restart] has proposed a generation,
+     * these are the answer to it, and it becomes the current one.
+     */
+    @InternalIceApi
     public data class SetRemoteCredentials(
         public val credentials: IceCredentials,
+        /** The check interval the same description proposes. */
+        public val ta: Duration = IceConfig.UNSAID_TA,
     ) : IceEvent
 
     /**
@@ -46,6 +61,7 @@ public sealed interface IceEvent {
      * STUN connectivity check (request/response); anything else is ignored (the driver routes DTLS/app
      * data elsewhere). [data] is a borrowed view valid only for this call.
      */
+    @InternalIceApi
     public data class DatagramReceived(
         public val localBase: TransportAddress,
         public val source: TransportAddress,
@@ -53,24 +69,81 @@ public sealed interface IceEvent {
     ) : IceEvent
 
     /** The driver's timer reached [IceAgent.nextDeadline] — run all checks/retransmits/consent due now. */
+    @InternalIceApi
     public data object TimerFired : IceEvent
 
     /**
-     * Begin an ICE restart (RFC 8445 §9): start a **new generation** with fresh local credentials and
-     * tie-breaker, while **retaining** the outgoing one. The driver then re-gathers and re-signals; the
-     * peer's new credentials arrive via [SetRemoteCredentials]. Retention is what makes §9's *"during
-     * the restart, data can continue to be sent using existing data sessions"* a stated fact rather
-     * than an accident: the outgoing nominated pair survives as [IcePath.Restarting.previous] until the
-     * new generation nominates. The role is **not** redetermined (§9 → §6.1.1) — the new generation
-     * inherits it.
+     * A **hint** that the path may have failed: an ICMP error on the selected pair, a send the system refused, a lost local end. It only has
+     * the pair checked, beside the checks for consent, unless it is being checked already; it never fails a pair, revokes consent or ends the
+     * connection, because the signal is old by the time it is read and data may still flow. The agent's own timers decide.
      */
-    public data object Restart : IceEvent
+    @InternalIceApi
+    public data object PathHint : IceEvent
 
     /**
-     * Abandon the in-flight restart generation and restore the retained one — the ICE half of JSEP's
-     * `setLocalDescription(rollback)`. Without it a rolled-back restart offer would leave the agent
-     * advertising credentials no peer ever saw. A no-op when no restart is in flight.
+     * Something that lets the pair in use be asked at once, instead of after the pause that is running. Like [PathHint] it decides nothing, and
+     * however many there are, two checks are never closer than half a second.
      */
+    @InternalIceApi
+    public class Sign(
+        public val of: PathSign,
+    ) : IceEvent
+
+    /**
+     * The system did not let what we gave it for [remote] leave [localBase]. It does so for good (a firewall, a privacy setting) and it does so once:
+     * Linux refuses one of two first datagrams that cross on the same host. So a check among it is sent once more after the check interval, and
+     * after that it waits for its repetitions like any other.
+     */
+    @InternalIceApi
+    public data class CheckNotPermitted(
+        public val localBase: TransportAddress,
+        public val remote: TransportAddress,
+    ) : IceEvent
+
+    /**
+     * The local ends of the current generation whose base is not in [kept] are closed, because the agent does not need them any more
+     * ([IceAgent.neededEnds]). Their candidates and pairs are gone.
+     */
+    @InternalIceApi
+    public class LocalEndsFreed(
+        public val kept: Set<TransportAddress>,
+    ) : IceEvent
+
+    /**
+     * The generation of ours that [generation] names (untagged: the newest) is there to move the data to one of [addresses], on which it has an
+     * end. They get a head start before its other ends; after it, or without a pair by then, every end counts the same.
+     */
+    @InternalIceApi
+    public class Prefer(
+        public val addresses: Set<IpAddress>,
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) : IceEvent
+
+    /**
+     * The generation of ours that [generation] names (untagged: the newest) has no local end and none is coming: gathering ended with
+     * nothing, or every end it had is gone. Without a nominated pair that is the end of the generation
+     * ([IceFailureReason.NoLocalCandidates]): at once, or, while a restart's outgoing pair still carries data, when the establishment
+     * limit has passed since the peer answered the restart. With a nominated pair, consent decides.
+     */
+    @InternalIceApi
+    public data class NoLocalEnds(
+        public val generation: CandidateGeneration = CandidateGeneration.Untagged,
+    ) : IceEvent
+
+    /**
+     * Propose an ICE restart (RFC 8445 section 9): [generation] stands beside the current one, which goes on in every respect: it
+     * checks, keeps its consent and carries data. The proposed one takes local candidates and answers checks that come early.
+     * [SetRemoteCredentials] is the peer's answer and puts it in the current one's place; the outgoing pair then carries data until
+     * the new generation nominates ([IcePath.Restarting]). It inherits the role (section 6.1.1). A second [Restart] before the answer
+     * replaces the proposal.
+     */
+    @InternalIceApi
+    public class Restart(
+        public val generation: IceGeneration,
+    ) : IceEvent
+
+    /** The proposed restart is withdrawn with the description that announced it. Without one, nothing happens. */
+    @InternalIceApi
     public data object RollbackRestart : IceEvent
 }
 
@@ -80,19 +153,23 @@ public sealed interface IceEvent {
  * unrelated meanings — "nothing nominated yet" and "restarting, keep using the old pair" — and so made
  * the restart window unrepresentable except as a silently-stale field (DESIGN_PRINCIPLES §2).
  */
+@InternalIceApi
 public sealed interface IcePath {
     /** No pair nominated in this generation — app data has nowhere to go (DTLS/SCTP have not started). */
+    @InternalIceApi
     public data object Unnominated : IcePath
 
     /** [pair] is nominated and carries app data. */
+    @InternalIceApi
     public data class Nominated(
         public val pair: CandidatePair,
     ) : IcePath
 
     /**
-     * An ICE restart is in flight and the new generation has not nominated yet, so app data **continues
-     * on [previous]** — the retained generation's nominated pair, whose socket stays bound (RFC 8445 §9).
+     * An ICE restart is proposed, or agreed and not nominated yet, so app data **continues on [previous]**, whose socket stays bound
+     * (RFC 8445 §9).
      */
+    @InternalIceApi
     public data class Restarting(
         public val previous: CandidatePair,
     ) : IcePath
@@ -102,6 +179,7 @@ public sealed interface IcePath {
  * A side effect the driver must perform for the [IceAgent]. The core returns these from `handle`; it
  * never touches a socket itself. Exhaustive and sealed so a driver `when`s over it with no `else`.
  */
+@InternalIceApi
 public sealed interface IceOutput {
     /**
      * Send [data] from the socket bound to [fromBase] to [to] — a connectivity check, its response, or a
@@ -115,6 +193,7 @@ public sealed interface IceOutput {
      * seam is the same one — send it, then release it — which is what keeps a session that checks every
      * consent interval from growing for as long as it stays up.
      */
+    @InternalIceApi
     public data class Transmit(
         public val fromBase: TransportAddress,
         public val to: TransportAddress,
@@ -122,6 +201,7 @@ public sealed interface IceOutput {
     ) : IceOutput
 
     /** The ICE connection state changed (RFC 8445 §6.1.2.6, JSEP `iceConnectionState`). */
+    @InternalIceApi
     public data class ConnectionStateChanged(
         public val state: IceConnectionState,
     ) : IceOutput
@@ -131,8 +211,19 @@ public sealed interface IceOutput {
      * `pair.local.base → pair.remote.address` for both [IcePath.Nominated] and [IcePath.Restarting] —
      * the two states differ in which generation owns the pair, not in whether data flows.
      */
+    @InternalIceApi
     public data class PathChanged(
         public val path: IcePath,
+    ) : IceOutput
+
+    /**
+     * The local end [base] is gone: the TURN server refused to keep the allocation it belongs to, or the link under it was lost.
+     * Nothing leaves from [base] any more and nothing arrives on it. This is a report, not a verdict: the pairs through it fail by
+     * their own checks and consent (RFC 7675), and the application decides what to do (gather again, [IceEvent.Restart]).
+     */
+    @InternalIceApi
+    public data class LocalEndLost(
+        public val base: TransportAddress,
     ) : IceOutput
 
     /**
@@ -144,6 +235,7 @@ public sealed interface IceOutput {
      * purpose is the one path that has to say so; the fixtures for superseded and overflowing candidates
      * assert on this, and could not exist otherwise.
      */
+    @InternalIceApi
     public data class RemoteCandidateDiscarded(
         public val candidate: IceCandidate,
         public val reason: CandidateDiscardReason,
@@ -156,19 +248,24 @@ public sealed interface IceOutput {
  * plus a nullable pair (which could encode "connected but no pair"); the illegal combinations are
  * simply unrepresentable (DESIGN_PRINCIPLES §2).
  */
+@InternalIceApi
 public sealed interface IceConnectionState {
     /** No checks started yet — awaiting candidates and remote credentials. */
+    @InternalIceApi
     public data object New : IceConnectionState
 
     /** At least one pair is being checked; no nominated pair yet. */
+    @InternalIceApi
     public data object Checking : IceConnectionState
 
     /** A valid pair has been nominated and is usable for data — [selected] is that pair. */
+    @InternalIceApi
     public data class Connected(
         public val selected: CandidatePair,
     ) : IceConnectionState
 
     /** Connected **and** the checklist is finished (nothing left to check) — the steady state. */
+    @InternalIceApi
     public data class Completed(
         public val selected: CandidatePair,
     ) : IceConnectionState
@@ -183,6 +280,7 @@ public sealed interface IceConnectionState {
     // modelling a bug. A consumer that wants the W3C vocabulary maps [Failed] to "failed"; nothing is lost.
 
     /** ICE gave up — the typed reason (no pairs, all failed, consent expired). */
+    @InternalIceApi
     public data class Failed(
         public val reason: IceFailureReason,
     ) : IceConnectionState
@@ -242,4 +340,18 @@ internal fun ReadBuffer.releaseAfterSend() {
  */
 internal fun ReadBuffer.releaseReceived() {
     freeIfNeeded()
+}
+
+/** Which local ends of the current generation the agent still has a use for. */
+@InternalIceApi
+public sealed interface NeededEnds {
+    /** It has not settled on a pair, so any of them may turn out to be the way. */
+    @InternalIceApi
+    public data object All : NeededEnds
+
+    /** Those with one of these [bases]. */
+    @InternalIceApi
+    public class Only(
+        public val bases: Set<TransportAddress>,
+    ) : NeededEnds
 }

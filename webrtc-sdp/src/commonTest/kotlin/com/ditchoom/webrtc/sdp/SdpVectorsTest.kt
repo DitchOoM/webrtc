@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.sdp
 
-import com.ditchoom.buffer.Charset
+import com.ditchoom.buffer.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -27,7 +27,7 @@ class SdpVectorsTest {
             assertEquals(text, decoded.toText(), "toText must reproduce the canonical CRLF document")
             // encode() to a buffer round-trip (the datagram path)
             val encoded = decoded.encode()
-            val out: CharSequence = encoded.readString(encoded.remaining(), Charset.UTF8)
+            val out: CharSequence = encoded.readText(encoded.remaining())
             assertEquals(text, out.toString(), "encode() must reproduce the datagram")
         }
     }

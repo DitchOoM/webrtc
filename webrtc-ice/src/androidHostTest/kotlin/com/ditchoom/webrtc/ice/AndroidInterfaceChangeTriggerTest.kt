@@ -5,13 +5,13 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
-import com.ditchoom.socket.MonitorMechanism
-import com.ditchoom.socket.ReachResolution
-import com.ditchoom.socket.androidOrNull
-import com.ditchoom.socket.hasAndroidApplicationContext
-import com.ditchoom.socket.installAndroidApplicationContext
-import com.ditchoom.socket.installAndroidContext
-import com.ditchoom.socket.resetAndroidContextForTesting
+import com.ditchoom.network.MonitorMechanism
+import com.ditchoom.network.ReachResolution
+import com.ditchoom.network.androidOrNull
+import com.ditchoom.network.hasAndroidApplicationContext
+import com.ditchoom.network.installAndroidApplicationContext
+import com.ditchoom.network.installAndroidContext
+import com.ditchoom.network.resetAndroidContextForTesting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -31,7 +31,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
-import com.ditchoom.socket.NetworkMonitor as SocketNetworkMonitor
+import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
  * The Android half of the [InterfaceChangeTrigger] contract, against a **real** `ConnectivityManager`
@@ -96,7 +96,7 @@ class AndroidInterfaceChangeTriggerTest {
             assertIs<InterfaceChangeTrigger.Signalled>(trigger)
 
             val signalled = CompletableDeferred<Unit>()
-            val collector = launch { trigger.signals.collect { signalled.complete(Unit) } }
+            val collector = launch { trigger.signals.collect { if (it == NetworkSignal.Moved) signalled.complete(Unit) } }
             // Let the collector subscribe — and let drop(1) swallow each StateFlow's replayed current
             // value, so what we assert below is a genuine change rather than the seed.
             runCurrent()
@@ -140,6 +140,42 @@ class AndroidInterfaceChangeTriggerTest {
             "Merely BUILDING the trigger registered a callback. Registration must ride collection, or " +
                 "an uncollected trigger leaks a NetworkCallback for the life of the process.",
         )
+    }
+
+    /**
+     * Mobile service goes and returns: Android takes `NOT_SUSPENDED` away and gives it back on the same network, with the same addresses. That it is back
+     * reaches a session, and nothing says that an address moved.
+     */
+    @Test
+    fun service_that_returns_on_the_same_network_reaches_the_signalled_flow() =
+        runTest {
+            SocketNetworkMonitor.installAndroidContext(context)
+            val trigger = platformInterfaceChangeTrigger(POLL_INTERVAL)
+            assertIs<InterfaceChangeTrigger.Signalled>(trigger)
+            val signals = mutableListOf<NetworkSignal>()
+            val collector = launch { trigger.signals.collect { if (it !is NetworkSignal.Default) signals += it } }
+            runCurrent()
+            fireNetworkAvailable()
+            runCurrent()
+            signals.clear()
+
+            fireCapabilities(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            runCurrent()
+            assertEquals(emptyList(), signals, "that the service goes is no reason to ask")
+            fireNetworkAvailable()
+            runCurrent()
+            assertEquals(listOf<NetworkSignal>(NetworkSignal.Better), signals)
+            collector.cancel()
+        }
+
+    private fun fireCapabilities(vararg capabilities: Int) {
+        val network = connectivityManager.activeNetwork ?: ShadowNetwork.newInstance(FAKE_NET_ID)
+        val caps =
+            ShadowNetworkCapabilities.newInstance().also {
+                shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                for (capability in capabilities) shadowOf(it).addCapability(capability)
+            }
+        shadowOf(connectivityManager).networkCallbacks.forEach { it.onCapabilitiesChanged(network, caps) }
     }
 
     /**
@@ -230,7 +266,7 @@ class AndroidInterfaceChangeTriggerTest {
             )
 
             val signalled = CompletableDeferred<Unit>()
-            val collector = launch { trigger.signals.collect { signalled.complete(Unit) } }
+            val collector = launch { trigger.signals.collect { if (it == NetworkSignal.Moved) signalled.complete(Unit) } }
             runCurrent()
 
             fireNetworkAvailable()
@@ -267,7 +303,7 @@ class AndroidInterfaceChangeTriggerTest {
         // relation is a compile-time fact, so `assertIs<Available>` on a known Degraded proves nothing.
         val monitor =
             when (support) {
-                is NetworkMonitorSupport.Available -> support.monitor
+                is NetworkMonitorSupport.Available -> assertIs<SystemNetworkMonitor>(support.monitor)
                 is NetworkMonitorSupport.Unavailable ->
                     fail("Android reads java.net.NetworkInterface, so this enumerates — got ${support.reason}")
             }

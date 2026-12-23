@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.LeakTrackingFactory
@@ -61,7 +62,7 @@ class ReceiveCreditSeamOwnershipTest {
     ) = withTimeout(timeout) { while (!condition()) delay(1.milliseconds) }
 
     private fun bytes(size: Int): ReadBuffer {
-        val buf = BufferFactory.managed().allocate(maxOf(1, size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.managed().allocate(maxOf(1, size).bytes, ByteOrder.BIG_ENDIAN)
         repeat(size) { buf.writeByte((it and 0xFF).toByte()) }
         buf.resetForRead()
         buf.setLimit(size)
@@ -81,31 +82,15 @@ class ReceiveCreditSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 71)
+            val transports = MachinePair(backgroundScope, seed = 71)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    config(clientSctp),
-                    Random(71),
-                )
+                transports.client(config(clientSctp), Random(71))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
-                    config(serverSctp),
-                    Random(72),
-                )
-            client.start()
-            server.start()
+                transports.server(config(serverSctp), Random(72))
 
             // (1) DCEP OPEN and ACK — decoded and released inside the drive loop, seen by no application.
-            val channel = client.open(DataChannelConfig(label = "census")) as DataChannelConnection
-            val incoming = server.acceptBidirectional()
+            val channel = client.open(DataChannelConfig(label = "census"))
+            val incoming = server.accept()
 
             // (2) Ordinary messages, delivered and collected. (3) Both empty-message markers, whose byte is
             // released at decode. Collected together so the flow terminates on a known count.
@@ -114,7 +99,7 @@ class ReceiveCreditSeamOwnershipTest {
                 channel.send(DataChannelPayload.Binary(sent))
                 channel.send(DataChannelPayload.Text("a string message"))
                 channel.send(DataChannelPayload.Text(""))
-                channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0, ByteOrder.BIG_ENDIAN)))
+                channel.send(DataChannelPayload.Binary(BufferFactory.managed().allocate(0.bytes, ByteOrder.BIG_ENDIAN)))
             } finally {
                 sent.freeIfNeeded()
             }
@@ -124,12 +109,12 @@ class ReceiveCreditSeamOwnershipTest {
 
             // (4) A `WebRTC String` whose bytes are not UTF-8: discarded, never delivered, no application
             // to notice — this repo's documented shape for a missing release.
-            val malformed = BufferFactory.managed().allocate(1, ByteOrder.BIG_ENDIAN)
+            val malformed = BufferFactory.managed().allocate(1.bytes, ByteOrder.BIG_ENDIAN)
             malformed.writeByte(0x80.toByte())
             malformed.resetForRead()
             malformed.setLimit(1)
             try {
-                client.sendUnencoded(channel.streamId, PayloadProtocolId.WebRtcString, channel.config, malformed)
+                client.sendUnencoded(channel, PayloadProtocolId.WebRtcString, malformed)
             } finally {
                 malformed.freeIfNeeded()
             }
@@ -139,10 +124,10 @@ class ReceiveCreditSeamOwnershipTest {
             val orphaned = bytes(PAYLOAD)
             try {
                 client.sendUnencoded(
-                    StreamId(channel.streamId.value + 4),
+                    channel,
                     PayloadProtocolId.WebRtcBinary,
-                    channel.config,
                     orphaned,
+                    StreamId(channel.streamId.value + 4),
                 )
             } finally {
                 orphaned.freeIfNeeded()
@@ -177,30 +162,14 @@ class ReceiveCreditSeamOwnershipTest {
         runTest {
             val clientSctp = LeakTrackingFactory()
             val serverSctp = LeakTrackingFactory()
-            val transports = MemoryTransportPair(backgroundScope, seed = 73)
+            val transports = MachinePair(backgroundScope, seed = 73)
             val client =
-                SctpDataChannelStack(
-                    transports.clientTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Client,
-                    config(clientSctp),
-                    Random(73),
-                )
+                transports.client(config(clientSctp), Random(73))
             val server =
-                SctpDataChannelStack(
-                    transports.serverTransport,
-                    backgroundScope,
-                    clock(),
-                    SctpRole.Server,
-                    config(serverSctp),
-                    Random(74),
-                )
-            client.start()
-            server.start()
+                transports.server(config(serverSctp), Random(74))
 
             val channel = client.open(DataChannelConfig(label = "window"))
-            val incoming = server.acceptBidirectional()
+            val incoming = server.accept()
 
             // Enough to take the receiver past its advertised window while nothing is collecting.
             val messages = (3 * WINDOW) / PAYLOAD

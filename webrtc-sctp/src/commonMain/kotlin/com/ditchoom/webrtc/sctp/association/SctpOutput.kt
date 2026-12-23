@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.StreamId
 
@@ -10,6 +11,7 @@ import com.ditchoom.webrtc.sctp.StreamId
  * `handle`; it never touches the transport itself. Exhaustive and sealed so a driver `when`s over it
  * with no `else` (DESIGN_PRINCIPLES §3).
  */
+@InternalSctpApi
 public sealed interface SctpOutput {
     /**
      * Send [packet] over the transport below (DTLS → the selected ICE pair). It is positioned for
@@ -36,6 +38,7 @@ public sealed interface SctpOutput {
      * exactly why it has to be in the type. It is not inferable from the buffer: a slice of a pooled chunk
      * and a pooled chunk answer every question a driver can ask identically.
      */
+    @InternalSctpApi
     public sealed interface Transmit : SctpOutput {
         /** The datagram to put on the wire, positioned for reading. */
         public val packet: PlatformBuffer
@@ -45,6 +48,7 @@ public sealed interface SctpOutput {
          * control packet (INIT, COOKIE ECHO, SACK, HEARTBEAT ACK, SHUTDOWN, RE-CONFIG, ABORT, FORWARD-TSN)
          * is one of these: it is encoded for a single transmission and no part of the association keeps it.
          */
+        @InternalSctpApi
         public data class Owned(
             override val packet: PlatformBuffer,
         ) : Transmit
@@ -54,6 +58,7 @@ public sealed interface SctpOutput {
          * **view** once the send has completed; never the bytes behind it — the association hands those
          * back as [ReclaimRetained] when the chunk is acked or abandoned.
          */
+        @InternalSctpApi
         public data class Retained(
             override val packet: PlatformBuffer,
         ) : Transmit
@@ -70,11 +75,20 @@ public sealed interface SctpOutput {
      * carries this through the same queue as its sends — the ordering it already needs to keep the wire
      * deterministic — cannot get it wrong.
      */
+    @InternalSctpApi
     public data class ReclaimRetained(
         public val packet: PlatformBuffer,
     ) : SctpOutput
 
+    /**
+     * The retransmission timer has run out (RFC 9260 section 6.3.3) with a peer that has room for what was sent. The path may be dead, or slow, or has
+     * lost some packets: whoever has a quicker way to find out may ask. The association goes on by itself.
+     */
+    @InternalSctpApi
+    public data object DataUnanswered : SctpOutput
+
     /** The association lifecycle state changed (RFC 4960 §4) — surfaced to the DataChannel/PeerConnection layer. */
+    @InternalSctpApi
     public data class StateChanged(
         public val state: SctpAssociationState,
     ) : SctpOutput
@@ -88,6 +102,7 @@ public sealed interface SctpOutput {
      * layer has to *react* to it: an open parked for want of capacity is released by this event and by
      * nothing else, and a driver that polled would have to guess when to look.
      */
+    @InternalSctpApi
     public data class OutgoingCapacityChanged(
         public val capacity: OutgoingStreamCapacity.Negotiated,
     ) : SctpOutput
@@ -103,6 +118,7 @@ public sealed interface SctpOutput {
      * requests made while one was in flight are merged into one, because §5.1.2 allows only one outstanding.
      * On [StreamAddOutcome.Performed] the new ceiling arrives beside this as [OutgoingCapacityChanged].
      */
+    @InternalSctpApi
     public data class OutgoingStreamsAdded(
         public val requested: StreamCount,
         public val outcome: StreamAddOutcome,
@@ -123,6 +139,7 @@ public sealed interface SctpOutput {
      * `InboundDelivery.discard`). Crediting a receipt twice credits once; crediting one from an association
      * that has since torn down does nothing.
      */
+    @InternalSctpApi
     public data class MessageReceived(
         public val streamId: StreamId,
         public val payloadProtocolId: PayloadProtocolId,
@@ -140,6 +157,7 @@ public sealed interface SctpOutput {
      * channels and resets its own outgoing half in turn ([SctpEvent.ResetStreams]); only when both
      * directions have been reset is the channel closed and its stream id free to reuse.
      */
+    @InternalSctpApi
     public data class IncomingStreamsReset(
         public val scope: StreamResetScope,
     ) : SctpOutput
@@ -154,6 +172,7 @@ public sealed interface SctpOutput {
      * [StreamResetOutcome.Performed] the outgoing SSN state for those streams has been reset here too;
      * on any other outcome nothing changed and the stream ids remain spent.
      */
+    @InternalSctpApi
     public data class OutgoingStreamsReset(
         public val scope: StreamResetScope,
         public val outcome: StreamResetOutcome,
@@ -164,6 +183,7 @@ public sealed interface SctpOutput {
      * malformed handshake). Carries the typed [reason] (never a string — directive #3). The driver
      * tears down the DataChannels.
      */
+    @InternalSctpApi
     public data class Aborted(
         public val reason: SctpFailureReason,
     ) : SctpOutput
@@ -181,6 +201,7 @@ public sealed interface SctpOutput {
      * proper — an SCTP association lives inside one DTLS session (RFC 8831 §6), so a peer that restarts
      * brings a new transport with it — which is exactly why it is surfaced rather than assumed away.
      */
+    @InternalSctpApi
     public data object PeerRestarted : SctpOutput
 
     /**
@@ -199,6 +220,7 @@ public sealed interface SctpOutput {
      * session whose peer went quiet look identical from outside, and a session that quietly halved its
      * fragment size after a network change has no other way of saying so.
      */
+    @InternalSctpApi
     public data class PathMtuChanged(
         /** What the path admits per DATA chunk of user data. */
         public val ceiling: FragmentCeilingBytes,

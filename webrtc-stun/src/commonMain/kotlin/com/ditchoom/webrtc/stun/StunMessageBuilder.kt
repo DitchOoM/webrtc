@@ -5,55 +5,113 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.Utf8
+import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.codec.EncodeContext
 import com.ditchoom.buffer.crc32
 import com.ditchoom.buffer.crypto.HMAC_SHA1_BYTES
 import com.ditchoom.buffer.crypto.HMAC_SHA256_BYTES
-import com.ditchoom.buffer.crypto.hmacSha1
-import com.ditchoom.buffer.crypto.hmacSha256
+import com.ditchoom.buffer.crypto.HmacSha1Mac
+import com.ditchoom.buffer.crypto.HmacSha256Mac
+import com.ditchoom.buffer.writeText
+import com.ditchoom.buffer.writeUInt
+import com.ditchoom.buffer.writeULong
+import com.ditchoom.buffer.writeUShort
 
 /**
- * Assembles an outgoing STUN message (RFC 8489). Add attributes in wire order, then optionally
- * [addMessageIntegrity] and [addFingerprint] **last, in that order** — each is computed over the
- * message as serialized so far with the header length rewritten to cover the attribute being added
- * (RFC 8489 §14.5, §14.7), which is exactly what makes them verify on the far side.
+ * Writes an outgoing STUN message (RFC 8489) into one buffer of [factory], attribute by attribute, in the order they are added.
+ * MESSAGE-INTEGRITY and FINGERPRINT come last, in that order: each is computed over what is written so far, with the length in the
+ * header already covering the attribute itself (sections 14.5 to 14.7).
+ *
+ * The message is the only thing allocated, unless it outgrows the usual size. [encode] hands it over and ends the builder.
  */
+@InternalStunApi
 public class StunMessageBuilder(
-    private val messageType: StunMessageType,
-    private val transactionId: TransactionId,
-    /**
-     * Allocator for every scratch buffer this builder makes — the integrity/fingerprint prefixes and
-     * attribute values. A constructor-injected seam with a production default (directive #2): a caller
-     * that hands the stack a pooled or tracking factory gets it used HERE too, rather than silently
-     * bypassed by a hardwired `BufferFactory.Default`.
-     */
+    messageType: StunMessageType,
+    transactionId: TransactionId,
     private val factory: BufferFactory = BufferFactory.Default,
 ) {
-    private val attributes = mutableListOf<RawAttribute>()
+    private enum class Stage { Open, Fingerprinted, Handed }
 
+    private var out: PlatformBuffer = factory.allocate(USUAL_BYTES.bytes, ByteOrder.BIG_ENDIAN)
+    private var stage = Stage.Open
+
+    init {
+        StunHeaderCodec.encode(out, StunHeader(messageType, 0u, Stun.MAGIC_COOKIE, transactionId), EncodeContext.Empty)
+    }
+
+    /** Adds [attribute]. One made by the builders of [RawAttribute] is used up by this; one decoded from a message is not. */
     public fun add(attribute: RawAttribute): StunMessageBuilder {
-        attributes += attribute
+        begin(attribute.type, attribute.length)
+        // The padding of a decoded attribute is kept as it came: an integrity value covers it.
+        val padded = attribute.paddedValue
+        val at = padded.position()
+        out.write(padded)
+        padded.position(at)
+        if (attribute.owned) attribute.releaseViews()
         return this
     }
 
-    /** Appends MESSAGE-INTEGRITY (HMAC-SHA1 under [key]) over everything added so far. */
+    /** Adds an attribute of [type] whose value is [text] in UTF-8. */
+    public fun addText(
+        type: StunAttributeType,
+        text: String,
+    ): StunMessageBuilder {
+        val length = Utf8.Lenient.size(text)
+        begin(type, length)
+        out.writeText(text, Utf8.Lenient)
+        return pad(length)
+    }
+
+    /** Adds an attribute of [type] whose value is the 32 bits of [value]. */
+    public fun addUInt(
+        type: StunAttributeType,
+        value: UInt,
+    ): StunMessageBuilder {
+        begin(type, UInt.SIZE_BYTES)
+        out.writeUInt(value)
+        return this
+    }
+
+    /** Adds an attribute of [type] whose value is the 64 bits of [value]. */
+    public fun addULong(
+        type: StunAttributeType,
+        value: ULong,
+    ): StunMessageBuilder {
+        begin(type, ULong.SIZE_BYTES)
+        out.writeULong(value)
+        return this
+    }
+
+    /** Adds an attribute of [type] without a value: being there is what it says. */
+    public fun addFlag(type: StunAttributeType): StunMessageBuilder {
+        begin(type, 0)
+        return this
+    }
+
+    /** Adds [address] in the obfuscated form of RFC 8489 section 14.2, as XOR-MAPPED-ADDRESS and its relatives have it. */
+    public fun addXorAddress(
+        type: StunAttributeType,
+        address: TransportAddress,
+        transactionId: TransactionId,
+    ): StunMessageBuilder {
+        begin(type, RawAttribute.addressBytes(address))
+        RawAttribute.writeAddress(out, address, transactionId)
+        return this
+    }
+
+    /** Adds MESSAGE-INTEGRITY (HMAC-SHA1 under [key]) over everything added so far. */
     public fun addMessageIntegrity(key: ReadBuffer): StunMessageBuilder {
-        requireNoFingerprintYet("MESSAGE-INTEGRITY")
-        val prefix = serializePrefix(lengthAddend = MESSAGE_INTEGRITY_TLV_BYTES)
-        val tag = hmacSha1(key, prefix, factory)
-        // The prefix exists only to be hashed. Nothing downstream holds it — the tag is a fresh buffer,
-        // not a view — so it is released here rather than left for a GC that a native factory does not
-        // have. One of these per check, forever, is a measurable share of a session's allocations.
-        prefix.freeNativeMemory()
-        attributes += RawAttribute.ofValue(StunAttributeType.MessageIntegrity, tag, factory)
-        tag.releaseIfOwnable() // ofValue COPIED it; nothing refers to the raw tag any more
+        val mac = HmacSha1Mac(key)
+        covered("MESSAGE-INTEGRITY", HMAC_SHA1_BYTES) { mac.update(it) }
+        begin(StunAttributeType.MessageIntegrity, HMAC_SHA1_BYTES)
+        mac.doFinalInto(out)
         return this
     }
 
     /**
-     * Appends MESSAGE-INTEGRITY-SHA256 (HMAC-SHA256 under [key], RFC 8489 §14.6) over everything added
-     * so far. [tagLengthBytes] defaults to the full 32-byte tag; a STUN Usage that negotiated
-     * truncation may pass a smaller multiple of 4 in 16..32. Add after [addMessageIntegrity] when both
-     * are present, and before [addFingerprint].
+     * Adds MESSAGE-INTEGRITY-SHA256 (RFC 8489 section 14.6) over everything added so far, after [addMessageIntegrity] when both are
+     * there. A usage that has negotiated truncation passes a [tagLengthBytes] of its own: a multiple of 4 from 16 to 32.
      */
     public fun addMessageIntegritySha256(
         key: ReadBuffer,
@@ -62,82 +120,88 @@ public class StunMessageBuilder(
         require(tagLengthBytes in MIN_SHA256_MI_BYTES..HMAC_SHA256_BYTES && tagLengthBytes % ALIGNMENT == 0) {
             "MESSAGE-INTEGRITY-SHA256 tag must be a multiple of 4 in $MIN_SHA256_MI_BYTES..$HMAC_SHA256_BYTES, got $tagLengthBytes"
         }
-        requireNoFingerprintYet("MESSAGE-INTEGRITY-SHA256")
-        val prefix = serializePrefix(lengthAddend = StunMessage.TLV_HEADER_BYTES + tagLengthBytes)
-        val full = hmacSha256(key, prefix, factory)
-        // As in [addMessageIntegrity]: the hashed prefix is scratch and is released here. `full` is NOT
-        // — a truncated tag is a *slice* of it, so freeing it would hand the attribute a view of memory
-        // the allocator has taken back.
-        prefix.freeNativeMemory()
-        val tag = if (tagLengthBytes == HMAC_SHA256_BYTES) full else full.sliceOf(0, tagLengthBytes)
-        attributes += RawAttribute.ofValue(StunAttributeType.MessageIntegritySha256, tag, factory)
-        // Free `full`, not `tag`: a truncated tag is a slice OF full, so full is the allocation and it
-        // is unreferenced only now, after ofValue copied the bytes out of it.
-        full.releaseIfOwnable()
+        val mac = HmacSha256Mac(key)
+        covered("MESSAGE-INTEGRITY-SHA256", tagLengthBytes) { mac.update(it) }
+        begin(StunAttributeType.MessageIntegritySha256, tagLengthBytes, room = HMAC_SHA256_BYTES)
+        val at = out.position()
+        mac.doFinalInto(out)
+        out.position(at + tagLengthBytes) // what is cut off is written over, or left behind the message's end
         return this
     }
 
-    // FINGERPRINT must be the last attribute (RFC 8489 §14.7) and MESSAGE-INTEGRITY* must precede it,
-    // else the far side's checks silently fail to verify. Make the misuse a typed error, not a mystery.
-    private fun requireNoFingerprintYet(what: String) {
-        require(attributes.none { it.type == StunAttributeType.Fingerprint }) {
-            "$what must be added before FINGERPRINT (FINGERPRINT must be the last attribute)"
-        }
-    }
-
-    /** Appends FINGERPRINT (CRC-32 XOR 0x5354554E) over everything added so far. */
+    /** Adds FINGERPRINT (CRC-32 with a constant) over everything added so far. Nothing can follow it. */
     public fun addFingerprint(): StunMessageBuilder {
-        val prefix = serializePrefix(lengthAddend = FINGERPRINT_TLV_BYTES)
-        val crc = prefix.crc32() xor StunMessage.FINGERPRINT_XOR
-        prefix.freeNativeMemory() // scratch, hashed and done with — see [addMessageIntegrity]
-        val value = factory.allocate(UINT_BYTES, ByteOrder.BIG_ENDIAN)
-        value.writeUInt(crc)
-        value.resetForRead()
-        attributes += RawAttribute.ofValue(StunAttributeType.Fingerprint, value, factory)
-        value.freeNativeMemory() // as above: copied, not retained
+        var crc = 0u
+        covered("FINGERPRINT", UInt.SIZE_BYTES) { crc = it.crc32() }
+        addUInt(StunAttributeType.Fingerprint, crc xor StunMessage.FINGERPRINT_XOR)
+        stage = Stage.Fingerprinted
         return this
     }
 
-    /** The finished message (source-less; serialize it with [StunMessage.encode]). */
-    public fun build(): StunMessage {
-        val attrBytes = attributes.sumOf { StunMessage.TLV_HEADER_BYTES + StunMessage.paddedLength(it.length) }
-        val header = StunHeader(messageType, attrBytes.toUShort(), Stun.MAGIC_COOKIE, transactionId)
-        return StunMessage(header, attributes.toList(), source = null, sourceStart = 0, null, null, null)
+    /** The finished message, ready to be read. It is the caller's to free, and the builder cannot be used again. */
+    public fun encode(): PlatformBuffer {
+        check(stage != Stage.Handed) { "this message was handed over already" }
+        stage = Stage.Handed
+        writeLength(following = 0)
+        out.resetForRead()
+        return out
     }
 
-    /**
-     * Convenience: [build] then [StunMessage.encode] — and **the terminal operation on this builder**,
-     * which is what makes it the right place to release the attribute values it allocated.
-     *
-     * Every attribute the companion builders produced holds a buffer whose only purpose was to be
-     * serialized into the message this returns. Once those bytes are written, nothing refers to it: the
-     * returned buffer is a fresh allocation, not a view. Decoded attributes are untouched — they are
-     * slices over someone else's datagram, and [RawAttribute.owned] is how the two are told apart.
-     *
-     * Do not reuse a builder after this. `build()` alone still hands ownership to the caller.
-     */
-    public fun encode(factory: BufferFactory = this.factory): PlatformBuffer {
-        val encoded = build().encode(factory)
-        for (attribute in attributes) attribute.releaseViews()
-        return encoded
+    /** Writes the head of an attribute, with room for [room] bytes of value. */
+    private fun begin(
+        type: StunAttributeType,
+        length: Int,
+        room: Int = StunMessage.paddedLength(length),
+    ) {
+        check(stage != Stage.Handed) { "this message was handed over already" }
+        require(stage == Stage.Open) { "FINGERPRINT must be the last attribute" }
+        val needed = StunMessage.TLV_HEADER_BYTES + room
+        if (out.remaining() < needed) grow(needed)
+        out.writeUShort(type.value)
+        out.writeUShort(length.toUShort())
     }
 
-    // Serializes header + current attributes into a read-ready buffer, with the header length field
-    // set to (current attribute bytes + the about-to-be-added attribute's wire size) — the length the
-    // integrity computation must see (RFC 8489 §14.5/§14.7).
-    private fun serializePrefix(lengthAddend: Int): PlatformBuffer {
-        val attrBytes = attributes.sumOf { StunMessage.TLV_HEADER_BYTES + StunMessage.paddedLength(it.length) }
-        val header = StunHeader(messageType, (attrBytes + lengthAddend).toUShort(), Stun.MAGIC_COOKIE, transactionId)
-        val scratch = factory.allocate(StunHeader.SIZE_BYTES + attrBytes, ByteOrder.BIG_ENDIAN)
-        StunMessage.writeInto(scratch, header, attributes)
-        scratch.resetForRead()
-        return scratch
+    private fun pad(length: Int): StunMessageBuilder {
+        repeat(StunMessage.paddedLength(length) - length) { out.writeByte(0) }
+        return this
     }
 
+    private fun grow(needed: Int) {
+        val small = out
+        out = factory.allocate(maxOf(small.capacity * 2, small.position() + needed).bytes, ByteOrder.BIG_ENDIAN)
+        small.resetForRead()
+        out.write(small)
+        small.freeNativeMemory()
+    }
+
+    /** Hands what is written so far to [read], with a header that says an attribute of [length] bytes follows. */
+    private inline fun covered(
+        what: String,
+        length: Int,
+        read: (ReadBuffer) -> Unit,
+    ) {
+        require(stage == Stage.Open) { "$what must be added before FINGERPRINT (FINGERPRINT must be the last attribute)" }
+        writeLength(following = StunMessage.TLV_HEADER_BYTES + length)
+        val end = out.position()
+        val room = out.limit()
+        out.position(0)
+        out.setLimit(end)
+        read(out)
+        out.setLimit(room)
+        out.position(end)
+    }
+
+    private fun writeLength(following: Int) {
+        val length = out.position() - StunHeader.SIZE_BYTES + following
+        out[LENGTH_AT] = (length shr Byte.SIZE_BITS).toByte()
+        out[LENGTH_AT + 1] = length.toByte()
+    }
+
+    @InternalStunApi
     public companion object {
-        private const val UINT_BYTES = 4
-        private const val FINGERPRINT_TLV_BYTES = StunMessage.TLV_HEADER_BYTES + UINT_BYTES // 8
-        private const val MESSAGE_INTEGRITY_TLV_BYTES = StunMessage.TLV_HEADER_BYTES + HMAC_SHA1_BYTES // 24
+        /** A connectivity check with its credentials, integrity value and fingerprint, and the usual names, fits. */
+        private const val USUAL_BYTES = 192
+        private const val LENGTH_AT = 2 // behind the message type
         private const val ALIGNMENT = 4 // STUN attribute 4-byte boundary (RFC 8489 §14)
         private const val MIN_SHA256_MI_BYTES = 16 // smallest negotiable MI-SHA256 tag (RFC 8489 §14.6)
 

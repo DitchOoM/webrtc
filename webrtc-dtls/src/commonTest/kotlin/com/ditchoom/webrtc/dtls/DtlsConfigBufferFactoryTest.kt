@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.buffer.nativeMemoryAccess
 import kotlin.test.Test
@@ -38,7 +39,7 @@ import kotlin.test.assertTrue
 class DtlsConfigBufferFactoryTest {
     @Test
     fun the_default_produces_buffers_this_platform_can_send() {
-        val probe = DtlsConfig().bufferFactory.allocate(1)
+        val probe = DtlsConfig().bufferFactory.allocate(1.bytes)
         assertNotNull(
             probe.nativeMemoryAccess,
             "DtlsConfig's default factory has no native address — socket-udp's Linux and Apple send " +
@@ -59,7 +60,7 @@ class DtlsConfigBufferFactoryTest {
     @Test
     fun a_heap_factory_would_fail_that_check() {
         if (BufferFactory.managed() === BufferFactory.Default) return
-        val heapProbe = BufferFactory.managed().allocate(1)
+        val heapProbe = BufferFactory.managed().allocate(1.bytes)
         assertTrue(
             heapProbe.nativeMemoryAccess == null,
             "managed() reported a native address — the sendability check above proves nothing",
@@ -74,7 +75,7 @@ class DtlsConfigBufferFactoryTest {
      */
     @Test
     fun default_is_preserved_wherever_it_is_already_native() {
-        val defaultIsNative = BufferFactory.Default.allocate(1).nativeMemoryAccess != null
+        val defaultIsNative = BufferFactory.Default.allocate(1.bytes).nativeMemoryAccess != null
         if (!defaultIsNative) return // Kotlin/Native Linux: the fallback is expected here
         assertSame(
             BufferFactory.Default,

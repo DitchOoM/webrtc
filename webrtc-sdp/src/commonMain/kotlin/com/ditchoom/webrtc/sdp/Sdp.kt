@@ -11,9 +11,8 @@ package com.ditchoom.webrtc.sdp
  * [SdpRejectReason], never a throw), round-trips byte-for-byte for canonical CRLF input, and every
  * typed field interpreter is null-on-malformed rather than throwing.
  */
+@InternalSdpApi
 public object Sdp {
-    public const val MODULE: String = "webrtc-sdp"
-
     /** The line terminator SDP is serialized with (RFC 8866 §5: each line ends CRLF). */
     public const val CRLF: String = "\r\n"
 

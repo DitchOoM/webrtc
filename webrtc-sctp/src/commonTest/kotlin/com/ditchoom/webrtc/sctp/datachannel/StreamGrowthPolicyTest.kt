@@ -47,11 +47,9 @@ class StreamGrowthPolicyTest {
                     inboundStreams = 4u,
                     streamGrowth = StreamGrowthPolicy.AddStreams(StreamCount(4u)),
                 )
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(1))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(2))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config, Random(1))
+            val server = pair.server(config, Random(2))
 
             client.open(DataChannelConfig(label = "one"))
             client.open(DataChannelConfig(label = "two"))
@@ -61,8 +59,8 @@ class StreamGrowthPolicyTest {
                 "the handshake settled four streams and both existing ids fit in them",
             )
 
-            val third = client.open(DataChannelConfig(label = "three")) as DataChannelConnection
-            assertEquals(4L, third.id, "id 4 exists only because the peer granted the streams")
+            val third = client.open(DataChannelConfig(label = "three"))
+            assertEquals(4L, third.streamId.value.toLong(), "id 4 exists only because the peer granted the streams")
             assertEquals(
                 OutgoingStreamCapacity.Negotiated(StreamCount(8u)),
                 client.negotiatedOutgoingCapacity,
@@ -72,7 +70,7 @@ class StreamGrowthPolicyTest {
             // The channel is real on both sides, not merely constructed: the peer had to raise its own
             // inbound count to match, or the DCEP OPEN on stream 4 would draw an Invalid Stream Identifier
             // ERROR and the third accept below would never complete.
-            val labels = List(3) { (server.acceptBidirectional() as DataChannelConnection).config.label }
+            val labels = List(3) { server.accept().config.label }
             assertEquals(listOf("one", "two", "three"), labels, "all three arrive at the peer, in order")
         }
 
@@ -91,17 +89,15 @@ class StreamGrowthPolicyTest {
                     // 4 + 65535 does not fit a u16, so the ask is refused before it reaches the wire.
                     streamGrowth = StreamGrowthPolicy.AddStreams(StreamCount.Max),
                 )
-            val pair = MemoryTransportPair(backgroundScope)
-            val client = SctpDataChannelStack(pair.clientTransport, backgroundScope, clock(), SctpRole.Client, config, Random(3))
-            val server = SctpDataChannelStack(pair.serverTransport, backgroundScope, clock(), SctpRole.Server, config, Random(4))
-            client.start()
-            server.start()
+            val pair = MachinePair(backgroundScope)
+            val client = pair.client(config, Random(3))
+            val server = pair.server(config, Random(4))
 
             client.open(DataChannelConfig(label = "one"))
             client.open(DataChannelConfig(label = "two"))
 
             val refused =
-                assertFailsWith<DataChannelOpenRefusedException> {
+                assertFailsWith<SctpClosedException> {
                     client.open(DataChannelConfig(label = "three"))
                 }
             val refusal = assertIs<DataChannelOpenRefusal.PeerWouldNotAddStreams>(refused.refusal)

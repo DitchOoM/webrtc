@@ -193,8 +193,9 @@ field, never as a nullable on a single catch-all class. Splitting the type beats
 
 ## 6. Errors are typed, cores are sans-io
 
-Every failure surfaces as a value in a sealed hierarchy that maps into `socket`'s `SocketException`
-vocabulary. Strings are diagnostics attached to a typed reason, never the discriminant. Parse
+Every failure surfaces as a value in a sealed hierarchy. There is one exception, `WebRtcException`, and its `kind` says whose matter it is: the
+application's, the network's, the peer's, a close, or this library's. The peer's matters include every text its signalling brought. The exact
+reason is in it, under the name `why` as everywhere. Strings are diagnostics attached to a typed reason, never the discriminant. Parse
 failures are typed *rejects* (`DecodeResult.Reject`), never a throw-through or a crash (T0).
 
 And the cores never reach for ambient state: `handle(event, now): List<Output>` + `nextDeadline` —
@@ -202,26 +203,21 @@ no dispatcher, no `Clock.System`, no `Random.Default`, no I/O. Time, entropy, an
 injected seams with production defaults, which is what makes the whole stack replayable under virtual
 time. CI greps `*Main/` for unseamed `Clock.System` / `Random.Default` / `Dispatchers.*`.
 
-## 7. Swappable transports via buffer-flow primitives
+## 7. Swappable transports
 
-WebRTC is one transport among several. The whole point of building on `buffer-flow` is that consumers
-program against its **`StreamMux` / `ByteStream`** primitives, not against WebRTC directly — so the
-transport underneath is swappable without touching consumer code. There are two swap seams:
+There are two seams at which what is underneath can be replaced:
 
-- **Consumer-facing (the mux).** `DataChannel` *is* a `StreamMux`: `openBidirectional()` gives a
-  `ByteStream`. Anything written against `MultiplexingTransport`-style mux code (MQTT, RPC, a codec
-  pipe) runs over a WebRTC data channel, a TCP socket, or a QUIC stream **unchanged** — you swap the
-  transport by swapping which `StreamMux` you hand it. This is why `webrtc`, `webrtc-ice`, and
-  `webrtc-sctp` depend on `buffer-flow`: the mux abstraction is the public contract, WebRTC is one
-  implementation of it. For a test, a consumer can drive the exact same code over an in-memory
-  `StreamMux` double — no sockets, no signaling.
-- **Internal (the I/O seams).** Below the mux, the cores take injected seams — the `DatagramChannel`
+- **Consumer-facing.** A `DataChannel` is an interface with three calls that matter: `send`, `receiveEach`, `close`. Code that runs over
+  several transports (MQTT, RPC, a codec pipe) has a small interface of its own and an adapter per transport, and its tests an in-memory
+  one: no sockets, no signaling. The library's own seam interfaces are not public, because what they had in common with other
+  transports hid what a data channel has of its own: a label, message kinds, a buffered amount, how it ended.
+- **Internal (the I/O seams).** Below the channel, the cores take injected seams — the `DatagramChannel`
   (the vnet in tests, real UDP in production) and the signaling interface — so the *network itself* is
   swappable. Tests run the real ICE/DTLS/SCTP stack over a simulated NAT topology under virtual time;
   production runs it over real sockets. Same cores, different seam.
 
 So "swap the transport for testing" happens at whichever layer you need: replace the whole session with
-a fake `StreamMux`, or keep the real protocol stack and replace only the packets/clock beneath it.
+a double, or keep the real protocol stack and replace only the packets/clock beneath it.
 
 ## 8. The API lock: what the `.api` files promise
 
@@ -230,27 +226,24 @@ close-out fixed what that commitment actually means, so Phase 2 (media) does not
 
 **The bar is source compatibility, not binary.** A consumer rebuilds against each release. Concretely:
 
-- **Adding a knob to a config is allowed, at the END of the parameter list.** Existing call sites keep
-  compiling. It *is* a recompile-required change: Kotlin's synthetic all-defaults constructor encodes the
-  parameter count, so a pre-built consumer jar would hit `NoSuchMethodError`. That is accepted and is why
-  the configs stay ordinary `data class`es — the synthesized `equals`/`hashCode` cannot drift out of sync
-  with the fields, which a hand-written pair silently can, and under a source bar the `componentN` /
-  `copy-<hash>` churn costs only a noisier `apiDump` diff.
+- **Adding a setting is allowed anywhere.** Settings are properties of a builder (`webRtc { }`, `createDataChannel("x") { }`), so a new one
+  changes no signature. No public type is a `data class`: its `copy` and `componentN` would fix the number and the order of its fields.
+  Equality is written out, over every field.
 - **Adding a variant to a sealed hierarchy is allowed.** It is binary-additive and breaks only a consumer
   `when` that was exhaustive without an `else` — which is the entire point of sealing, and the trade-off
   we accept in exchange for exhaustiveness at *our* call sites. `PeerConnectionFailureReason`,
   `IceFailureReason`, `SctpFailureReason`, `SdpRejectReason`, `JsepError`, and `SctpRejectReason` all
   carry this rule. Phase 2 adds `PeerConnectionFailureReason.Media` under it rather than widening
-  `Unknown`, whose `String` stays a diagnostic and is never a discriminant (§6).
-- **Adding a member to `RtcPeerConnection` is allowed.** It is marked
-  `@SubclassOptInRequired(ExternalRtcPeerConnectionImplementation::class)`. Sealing would say this more
+  `Internal`, whose cause stays a diagnostic and is never a discriminant (§6).
+- **Adding a member to `PeerConnection` is allowed.** It is marked
+  `@SubclassOptInRequired(ExternalPeerConnectionImplementation::class)`. Sealing would say this more
   directly, but Kotlin treats every multiplatform source set as its own module, so a `commonMain` sealed
   interface cannot be implemented by `BrowserPeerConnection` in `jsMain`. The opt-in marker is the
   equivalent that survives that: implementing it is a deliberate act that accepts Phase-2 additions;
   *using* one needs no opt-in.
-- **The protocol codecs are public products.** `webrtc-stun`, `webrtc-sdp`, and `webrtc-sctp`'s chunk
-  codec are deliverables in their own right (`ARCHITECTURE.md` §3), not implementation detail that
-  leaked. They are held to the same promise as the consumer surface.
+- **What is marked is no commitment.** Engines, machines and wire codecs are shared by the modules under `InternalStunApi`,
+  `InternalSdpApi`, `InternalIceApi`, `InternalSctpApi`, `InternalDtlsApi` and `InternalWebRtcApi`. Using them takes an opt-in, they are in no
+  `.api` file, and they change without notice. `explicitApi()` is on, so nothing becomes public by leaving a word out.
 
 What the lock verified mechanically, and what CI keeps true: **no primitive array appears in any public
 signature** in any module (§1 holds at the boundary, not only in `*Main/` sources), and every identifier

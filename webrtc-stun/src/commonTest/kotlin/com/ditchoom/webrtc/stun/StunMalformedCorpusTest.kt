@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.buffer.bytes
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,7 +73,7 @@ class StunMalformedCorpusTest {
         val random = Random(0xC0FFEE)
         repeat(2_000) {
             val n = random.nextInt(0, 256)
-            val buf = BufferFactory.Default.allocate(maxOf(1, n), ByteOrder.BIG_ENDIAN)
+            val buf = BufferFactory.Default.allocate(maxOf(1, n).bytes, ByteOrder.BIG_ENDIAN)
             repeat(n) { buf.writeByte(random.nextInt().toByte()) }
             buf.resetForRead()
             buf.setLimit(n)
@@ -111,7 +112,7 @@ class StunMalformedCorpusTest {
     private fun zeros(n: Int): List<Byte> = List(n) { 0 }
 
     private fun fill(b: List<Byte>): PlatformBuffer {
-        val buf = BufferFactory.Default.allocate(maxOf(1, b.size), ByteOrder.BIG_ENDIAN)
+        val buf = BufferFactory.Default.allocate(maxOf(1, b.size).bytes, ByteOrder.BIG_ENDIAN)
         for (x in b) buf.writeByte(x)
         buf.resetForRead()
         buf.setLimit(b.size)

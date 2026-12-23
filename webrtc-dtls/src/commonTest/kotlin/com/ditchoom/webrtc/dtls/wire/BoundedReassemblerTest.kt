@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.dtls.wire
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.FailureGuard
 import com.ditchoom.webrtc.dtls.LeakTrackingFactory
@@ -16,7 +17,7 @@ class BoundedReassemblerTest {
     private val delivered = mutableListOf<Pair<Int, List<Int>>>()
 
     private fun bytes(values: List<Int>): ReadBuffer {
-        val b = BufferFactory.managed().allocate(maxOf(values.size, 1), ByteOrder.BIG_ENDIAN)
+        val b = BufferFactory.managed().allocate(maxOf(values.size, 1).bytes, ByteOrder.BIG_ENDIAN)
         values.forEach { b.writeByte(it.toByte()) }
         b.resetForRead()
         b.setLimit(values.size)
@@ -29,8 +30,7 @@ class BoundedReassemblerTest {
         offset: Int,
         values: List<Int>,
         kind: Int = 1,
-        origin: FragmentOrigin = FragmentOrigin.Unauthenticated,
-    ) = offer(MessageFragment(sequence, kind, total, offset, origin, bytes(values))) { message ->
+    ) = offer(MessageFragment(sequence, kind, total, offset, bytes(values))) { message ->
         delivered += message.sequence to List(message.bytes.remaining()) { message.bytes.get(it).toInt() }
     }
 
@@ -38,9 +38,11 @@ class BoundedReassemblerTest {
         maxMessage: Int = 8,
         maxPending: Int = 16,
         pieces: Int = 64,
+        order: DeliveryOrder = DeliveryOrder.InSequence(0),
     ) = BoundedReassembler(
         BufferFactory.managed(),
         ReassemblyLimits(maxMessageBytes = maxMessage, maxPendingBytes = maxPending, maxPendingMessages = 4, maxPiecesPerMessage = pieces),
+        order,
     )
 
     @Test
@@ -82,21 +84,34 @@ class BoundedReassemblerTest {
     }
 
     @Test
-    fun authenticated_pieces_are_not_replaced_by_unauthenticated_ones() {
-        val r = reassembler()
-        r.take(0, 2, 0, listOf(1), origin = FragmentOrigin.Authenticated)
-        r.take(0, 2, 0, listOf(9, 9))
-        r.take(0, 2, 1, listOf(2), origin = FragmentOrigin.Authenticated)
-        assertEquals(listOf(0 to listOf(1, 2)), delivered)
+    fun a_sequence_begins_where_it_is_told_to() {
+        val r = reassembler(order = DeliveryOrder.InSequence(2))
+        r.take(1, 1, 0, listOf(1))
+        r.take(3, 1, 0, listOf(3))
+        r.take(2, 1, 0, listOf(2))
+        r.take(2, 1, 0, listOf(9))
+        assertEquals(listOf(2 to listOf(2), 3 to listOf(3)), delivered)
+    }
+
+    /** Before anything is proven a number may come again with another content, and in any order. */
+    @Test
+    fun messages_are_handed_out_as_they_complete_when_asked_for() {
+        val r = reassembler(order = DeliveryOrder.AsTheyComplete)
+        r.take(1, 2, 1, listOf(2))
+        r.take(0, 1, 0, listOf(5))
+        r.take(1, 2, 0, listOf(1))
+        r.take(0, 1, 0, listOf(6))
+        r.take(4, 1, 0, listOf(7)) // too far ahead
+        assertEquals(listOf(0 to listOf(5), 1 to listOf(1, 2), 0 to listOf(6)), delivered)
     }
 
     @Test
-    fun what_a_delivery_discards_is_not_delivered_behind_it() {
+    fun what_is_closed_while_it_delivers_delivers_nothing_more() {
         val r = reassembler()
         r.take(1, 1, 0, listOf(66))
-        r.offer(MessageFragment(0, 1, 1, 0, FragmentOrigin.Unauthenticated, bytes(listOf(1)))) { message ->
+        r.offer(MessageFragment(0, 1, 1, 0, bytes(listOf(1)))) { message ->
             delivered += message.sequence to emptyList()
-            r.discardUnauthenticated()
+            r.close()
         }
         assertEquals(listOf(0 to emptyList()), delivered)
     }

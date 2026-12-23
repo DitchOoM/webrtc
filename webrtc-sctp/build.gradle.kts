@@ -16,6 +16,9 @@ kotlin {
             // (Crc32c.kt) — a managed-ReadBuffer table (no primitive array, directive #1), so no
             // buffer-crypto dependency.
             api(libs.buffer)
+            api(libs.buffer.pool)
+            api(libs.socket.io)
+            api(libs.socket.sans.io)
             api(libs.buffer.codec)
             // The W5 association layer above the codec floor: the sans-io SctpAssociation FSM is pure
             // (no coroutines/clock/RNG inside), but the DataChannel it drives IS a buffer-flow
@@ -25,7 +28,6 @@ kotlin {
             // coroutines-core (the seamed driver loop, exactly as webrtc-ice's gathering drivers) enter
             // commonMain here. The transport seam is DatagramChannel-shaped so real DTLS (W4) slots in as
             // a swap, not a rewrite.
-            api(libs.buffer.flow)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
@@ -34,8 +36,21 @@ kotlin {
             // coroutines-test is per-module.
             implementation(libs.kotlinx.coroutines.test)
         }
+        jvmTest.dependencies { implementation(libs.lincheck) }
     }
 }
+
+// Model checking wants a JVM without other agents: a task of its own, run by `check`.
+val jvmTestTask = tasks.named<Test>("jvmTest") { filter { excludeTestsMatching("*Lincheck*") } }
+val lincheckTest =
+    tasks.register<Test>("lincheckTest") {
+        description = "Model checks the lock-free parts with Lincheck"
+        group = "verification"
+        testClassesDirs = jvmTestTask.get().testClassesDirs
+        classpath = jvmTestTask.get().classpath
+        filter { includeTestsMatching("*Lincheck*") }
+    }
+tasks.named("check") { dependsOn(lincheckTest) }
 
 // ── KSP (buffer-codec schema generation) ──
 // KSP2 multiplatform shape: run the processor once on the common metadata compilation. Per-target
@@ -144,5 +159,27 @@ tasks.register<JavaExec>("sctpCodecFuzz") {
             work.resolve("corpus").absolutePath,
             corpusDir.absolutePath,
         )
+    }
+}
+
+// KSP 2.3.13 checks that the per-target ksp tasks name the metadata run whose output they read.
+tasks
+    .matching { it.name.startsWith("ksp") && it.name != "kspCommonMainKotlinMetadata" }
+    .configureEach { dependsOn("kspCommonMainKotlinMetadata") }
+
+// Datagram machines (socket's `DatagramMachine`) are written against socket's seam types, which are opt-in until beta, and tested
+// on socket's virtual network with the shared driver in test-support/datagram-sim.
+kotlin {
+    compilerOptions {
+        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+    }
+    sourceSets {
+        commonTest {
+            kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
+            dependencies {
+                implementation(libs.socket.io.testkit)
+                implementation(project(":webrtc-dtls")) // the SCTP-over-DTLS stack test; dtls does not depend on sctp
+            }
+        }
     }
 }

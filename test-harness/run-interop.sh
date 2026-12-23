@@ -12,7 +12,7 @@
 # degraded data path against real kernels, but its loss is drawn from kernel entropy and can NEVER be proven
 # flake-free — so it is INFORMATIONAL only: a failure is logged (::warning::) but does NOT fail the run. The
 # HARD gate for loss/impairment behavior is the deterministic, seeded, virtual-time
-# `DtlsSctpLossReproductionTest` (webrtc/src/commonTest/kotlin/com/ditchoom/webrtc/DtlsSctpLossReproductionTest.kt),
+# `DtlsSctpLossReproductionTest` (webrtc/src/engineTest/kotlin/com/ditchoom/webrtc/DtlsSctpLossReproductionTest.kt),
 # which reproduces the DTLS↔SCTP loss stall 100% deterministically and runs in the fast PR lanes.
 #
 # Data-channel SEMANTICS (docs/DC_SEMANTICS_INTEROP_DESIGN.md): every lane additionally runs the
@@ -176,7 +176,7 @@ docker run --rm --privileged --network host alpine:3.20 \
 #   a_impl (offerer / "our side") ∈ native | jvm
 #   b_impl (answerer)             ∈ native | pion | node | chrome | firefox | webkit
 #   topo (NAT layering)           ∈ single | cgnat | hairpin | carrier-switch | foreign-restart |
-#                                   interface-swap                                    (def: single)
+#                                   interface-swap | foreign-offers | dead-preferred  (def: single)
 # Covers each of the four NAT profiles, the symmetric→relay fallback, an explicit relay-only lane, an
 # impaired data path (all native ⇄ native), the W7 Phase-2 interop lanes where the answerer is a real Pion
 # (Go) peer or a real werift (pure-TypeScript, JS-engine) peer [2(a)] or a real headless browser — Chrome /
@@ -236,8 +236,8 @@ docker run --rm --privileged --network host alpine:3.20 \
 # `impaired-loss-delay` is NON-GATING (informational
 # — see $NON_GATING + the header): its kernel-random loss can't be provably flake-free, so the deterministic
 # DtlsSctpLossReproductionTest is the retained hard loss gate. Each expects BOTH peers to exit 0. The impl +
-# topo columns default to native/native/single when omitted. The pion AND node/werift lanes force DTLS 1.2
-# (both are 1.2-only); every other lane runs DTLS 1.3 (the default) — see run_scenario.
+# topo columns default to native/native/single when omitted. Our side offers DTLS 1.3 and 1.2 in every lane;
+# what a lane has to come to is in dtls_of_peer, and the table at the end says what each one came to.
 SCENARIOS="
 full-cone            | full-cone          | full-cone          | all   | -                                                | native | native  | single
 port-restricted      | port-restricted    | port-restricted    | all   | -                                                | native | native  | single
@@ -275,6 +275,14 @@ jvm-node             | port-restricted    | port-restricted    | all   | -      
 jvm-chrome           | port-restricted    | port-restricted    | all   | -                                                | jvm    | chrome  | single
 jvm-firefox          | port-restricted    | port-restricted    | all   | -                                                | jvm    | firefox | single
 jvm-webkit           | port-restricted    | port-restricted    | all   | -                                                | jvm    | webkit  | single
+node-offers          | port-restricted    | port-restricted    | all   | -                                                | jvm    | node    | foreign-offers
+pion-offers          | port-restricted    | port-restricted    | all   | -                                                | jvm    | pion    | foreign-offers
+chrome-offers        | port-restricted    | port-restricted    | all   | -                                                | jvm    | chrome  | foreign-offers
+firefox-offers       | port-restricted    | port-restricted    | all   | -                                                | jvm    | firefox | foreign-offers
+webkit-offers        | port-restricted    | port-restricted    | all   | -                                                | jvm    | webkit  | foreign-offers
+chrome-offers-dead-preferred  | port-restricted | port-restricted | all | -                                               | jvm    | chrome  | dead-preferred
+firefox-offers-dead-preferred | port-restricted | port-restricted | all | -                                               | jvm    | firefox | dead-preferred
+webkit-offers-dead-preferred  | port-restricted | port-restricted | all | -                                               | jvm    | webkit  | dead-preferred
 mdns-chrome          | -                  | -                  | all   | -                                                | native | chrome  | mdns
 mdns-firefox         | -                  | -                  | all   | -                                                | native | firefox | mdns
 "
@@ -393,6 +401,40 @@ turn_lifecycle_env() {
     esac
 }
 
+# The DTLS version each peer speaks when we offer both, as measured in these lanes. A lane whose session came to another one
+# fails: an upgrade of a peer has to be seen, and so has a version of ours that meets nobody.
+dtls_of_peer() {
+    case "$1" in
+        pion|node) echo Dtls12 ;;
+        *) echo Dtls13 ;;
+    esac
+}
+
+# Holds what our peer says it negotiated ("[harness] negotiated: dtls=… suite=… we-are=…") against what the lane is about.
+# $1 lane, $2 the foreign peer, $3 topo, $4 our log. Adds a row to the table that the run ends with.
+# A jar of 0.35.6 or before does not say it. PEER_JAR_NEGOTIATED=unsaid holds it to that, and the lane is judged by the rest.
+negotiated_as_named() {
+    local line version role suite want_version want_role=Server want_suite
+    line=$(grep -F '[harness] negotiated:' <<< "$4" | tail -1)
+    if [ "${PEER_JAR_NEGOTIATED:-said}" = unsaid ]; then
+        negotiated_table="$negotiated_table$(printf '%-24s %-8s unsaid, as this jar is known for' "$1" "$2")"$'\n'
+        [ -z "$line" ] && return 0
+        echo "[dtls] [$1] PEER_JAR_NEGOTIATED=unsaid, but it said '$line'"
+        return 1
+    fi
+    version=$(sed -n 's/.*dtls=\([^ ]*\).*/\1/p' <<< "$line"); suite=$(sed -n 's/.*suite=\([^ ]*\).*/\1/p' <<< "$line")
+    role=$(sed -n 's/.*we-are=\([^ ]*\).*/\1/p' <<< "$line")
+    want_version=$(dtls_of_peer "$2")
+    { [ "$3" = "foreign-offers" ] || [ "$3" = "dead-preferred" ]; } && want_role=Client
+    [ "$want_version" = "Dtls13" ] && want_suite=TLS_AES_128_GCM_SHA256 || want_suite=TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    negotiated_table="$negotiated_table$(printf '%-24s %-8s %-7s %-42s we were the DTLS %s' "$1" "$2" "${version:-nothing}" "${suite:--}" "${role:--}")"$'\n'
+    if [ "$version" != "$want_version" ] || [ "$role" != "$want_role" ] || [ "$suite" != "$want_suite" ]; then
+        echo "[dtls] [$1] wanted $want_version, $want_suite, we as $want_role; got '${line:-no negotiated line}'"
+        return 1
+    fi
+}
+negotiated_table=""
+
 # Grade one lane's semantics result off the offerer's summary line (the peer prints it; we never re-read
 # the container log — same anti-truncation discipline as the relay assertion). Under gating the peer has
 # already failed itself, so this only reports; ungated it warns. $2 is the offerer's captured log.
@@ -468,7 +510,7 @@ semantics_report() {
 # (carrier-switch is v4-only for the same reason as the carrier lanes: nat_a2 is a v4 NAT with a v4 public
 # identity, and "the peer's public address changed" is a v4 mapping statement. The v6 analog — a routed
 # prefix moving — needs a second v6 router and is a follow-up, not a skip of an existing property.)
-V4_ONLY_SCENARIOS=" turn-quota symmetric-relay mixed-sym-port cgnat hairpin restart-native jvm-restart restart-pion restart-chrome restart-firefox restart-webkit auto-restart-native auto-restart-pion foreign-restart-native foreign-restart-pion foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox "
+V4_ONLY_SCENARIOS=" turn-quota symmetric-relay mixed-sym-port cgnat hairpin restart-native jvm-restart restart-pion restart-chrome restart-firefox restart-webkit auto-restart-native auto-restart-pion foreign-restart-native foreign-restart-pion foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox node-offers pion-offers chrome-offers firefox-offers webkit-offers chrome-offers-dead-preferred firefox-offers-dead-preferred webkit-offers-dead-preferred "
 V6_ONLY_SCENARIOS=" firewall-relay6 "
 family_skipped() {
     local name=" $1 "
@@ -621,6 +663,31 @@ swap_interface() {
         || echo "::warning::[$name] could not publish the interface-swap record — s11 will time out waiting for it"
 }
 
+# ── a second address that is dead (topo=dead-preferred) ─────────────────────────────────────────────
+# Peer A gets its second address BESIDE the first one, and nat_a drops all that comes from it, in silence. Then the peer is told that the system sends by
+# that one now, as a phone tells it that is back on a Wi-Fi which leads nowhere. It restarts to go there, with the browser choosing the pair.
+add_dead_address() {
+    local name="$1" service="$2" i=0
+    while [ "$i" -lt "$CARRIER_SWITCH_POLLS" ]; do
+        case "$(docker compose logs --no-log-prefix "$service" 2>/dev/null)" in
+            *"$CARRIER_SWITCH_CUE"*) break ;;
+        esac
+        i=$((i + 1)); sleep 0.5
+    done
+    local dev
+    dev=$(docker compose exec -T "$service" sh -c 'ip -o -4 addr show | awk -v ip="'"$PEER_A_IP"'" '"'"'$4 ~ "^"ip"/" {print $2; exit}'"'"'' </dev/null | tr -d '\r')
+    if ! docker compose exec -T nat_a iptables -I FORWARD -s "$PEER_A2_IP" -j DROP </dev/null \
+        || ! docker compose exec -T "$service" ip addr add "${PEER_A2_IP}/24" dev "$dev" </dev/null; then
+        echo "::warning::[$name] could not give $service the dead address $PEER_A2_IP — the peer grades it"
+        return 0
+    fi
+    echo "[dead-preferred] [$name] $service $dev: $PEER_A2_IP beside $PEER_A_IP, and nat_a drops what comes from it"
+    docker compose exec -T rendezvous python3 -c \
+        "import json,urllib.request as u; d=json.dumps({'key':'${SESSION}/carrier','id':0,'payload':'switched'}).encode(); \
+         u.urlopen(u.Request('http://127.0.0.1:${RENDEZVOUS_HTTP_PORT}/put', d, {'Content-Type':'application/json'}))" </dev/null \
+        || echo "::warning::[$name] could not tell the peer about its dead address"
+}
+
 
 # ── capture-on-failure diagnostics (design §B) ──────────────────────────────────────────────────────
 # The EXTRA NATs active in THIS scenario beyond the two CPEs — the carrier NATs (cgnat_*) of the NAT444 /
@@ -703,9 +770,9 @@ collect_diagnostics() {
     # Resolved topology — the fully-substituted compose model + the harness-relevant env, pinning the ACTIVE
     # family / addresses / overlays / profiles that produced this failure.
     docker compose config > "$dir/compose.resolved.yml" 2>/dev/null || true
-    env | grep -E '^(IP_FAMILY|COMPOSE_|NAT_|PEER_|SEED_|SESSION|ICE_POLICY|WEBRTC_|.*_IP6?)=' | sort > "$dir/env.txt" 2>/dev/null || true
+    env | grep -E '^(IP_FAMILY|COMPOSE_|NAT_|PEER_|SESSION|ICE_POLICY|WEBRTC_|.*_IP6?)=' | sort > "$dir/env.txt" 2>/dev/null || true
 
-    # MANIFEST — the human index + the replay coordinates (family, seeds, the offerer's selected pair).
+    # MANIFEST — the human index + the replay coordinates (family, the offerer's selected pair).
     {
         echo "scenario=$name"
         echo "family=${IP_FAMILY}"
@@ -713,7 +780,6 @@ collect_diagnostics() {
         echo "policy=${policy:-?}  topo=${topo:-?}  netem=${netem:-?}"
         echo "offerer=${a_service:-peer_a}  rc_a=${rc_a:-n/a}"
         echo "answerer=${b_service:-peer_b}  rc_b=${rc_b:-n/a}"
-        echo "SEED_A=${SEED_A:-<peer default>}  SEED_B=${SEED_B:-<peer default>}"
         echo "--- offerer selected ICE pair(s) ---"
         # Prefer the single captured offerer log ($a_log, visible by dynamic scope) over a fresh
         # `docker compose logs` read — same anti-truncation reasoning as the relay assertion. Unset only for
@@ -740,39 +806,38 @@ run_scenario() {
     export PEER_SEMANTICS_REQUIRED
     PEER_SEMANTICS_REQUIRED=$(semantics_gate_for "$name")
 
-    # DISTINCT per-lane, per-role seeds (scenario+family+role → a stable u32 via cksum) so no two lanes and
-    # neither peer share entropy. Our peers read WEBRTC_SEED (=SEED_A offerer / SEED_B answerer, wired in
-    # compose); it drives EVERY entropy source (ICE/DTLS/SCTP), so a logged seed reproduces exactly this
-    # lane's flow as a seeded vnet fixture. The independent-stack answerers (pion/browsers) ignore it.
-    export SEED_A SEED_B
-    SEED_A=$(printf '%s' "${name}-${IP_FAMILY}-a" | cksum | cut -d' ' -f1)
-    SEED_B=$(printf '%s' "${name}-${IP_FAMILY}-b" | cksum | cut -d' ' -f1)
-
     # firewall-relay6 (v6/dual only): the routed-v6 firewall — not policy — forces relay DISCOVERY. Tell the
     # NATs to drop WAN→LAN except from coturn (nat-setup.sh V6_FORCE_RELAY), and assert the selected pair is
     # a relay pair (like hairpin). V6_FORCE_RELAY MUST be reset each scenario (it may leak from this loop).
     if [ "$name" = "firewall-relay6" ]; then export V6_FORCE_RELAY=1; else unset V6_FORCE_RELAY; fi
 
+    # foreign-offers: the foreign peer makes the offer and the channel, so we answer. Then we are the DTLS client and the
+    # controlled ICE agent, whose ClientHello goes out on the first valid pair, before the peer has nominated one. The peer
+    # sends one ping and waits for the pong; the phases need our offerer.
+    if [ "$topo" = "foreign-offers" ] || [ "$topo" = "dead-preferred" ]; then
+        export PEER_A_ROLE=answerer PEER_B_ROLE=offerer PEER_SEMANTICS=0
+    else
+        export PEER_A_ROLE=offerer PEER_B_ROLE=answerer PEER_SEMANTICS="${HARNESS_SEMANTICS:-1}"
+    fi
+
     turn_lifecycle_env "$name"
 
     # Choose the offerer ("our side", a_service) and the answerer (b_service), and activate exactly the
-    # compose profiles for the non-default services this scenario needs. The Pion lane pins DTLS 1.2 on BOTH
-    # peers (PEER_DTLS13=false) — Pion v3 is 1.2-only, and our offerer (native OR jvm, both read
-    # ${PEER_DTLS13}) would otherwise negotiate up to 1.3; every other lane runs the 1.3 default.
+    # compose profiles for the non-default services this scenario needs. Our side always offers both DTLS versions, as an
+    # application's does; what a peer speaks is in dtls_of_peer.
+    export PEER_DTLS13="true"
     local a_service b_service profiles=""
     case "$a_impl" in
         jvm) a_service="peer_a_jvm"; profiles="$profiles jvm" ;;
         *)   a_service="peer_a" ;;
     esac
     case "$b_impl" in
-        pion)    b_service="pion";    profiles="$profiles pion";    export PEER_DTLS13="false" ;;
-        # werift is DTLS 1.2-only (record ProtocolVersion 0xFEFD; classic 6-flight handshake, no 1.3
-        # flights — see node/peer.mjs), so like Pion it pins PEER_DTLS13=false on BOTH peers.
-        node)    b_service="node";    profiles="$profiles node";    export PEER_DTLS13="false" ;;
-        chrome)  b_service="chrome";  profiles="$profiles chrome";  export PEER_DTLS13="true" ;;
-        firefox) b_service="firefox"; profiles="$profiles firefox"; export PEER_DTLS13="true" ;;
-        webkit)  b_service="webkit";  profiles="$profiles webkit";  export PEER_DTLS13="true" ;;
-        *)       b_service="peer_b";                                export PEER_DTLS13="true" ;;
+        pion)    b_service="pion";    profiles="$profiles pion" ;;
+        node)    b_service="node";    profiles="$profiles node" ;;
+        chrome)  b_service="chrome";  profiles="$profiles chrome" ;;
+        firefox) b_service="firefox"; profiles="$profiles firefox" ;;
+        webkit)  b_service="webkit";  profiles="$profiles webkit" ;;
+        *)       b_service="peer_b" ;;
     esac
 
     # s5 (reverse direction — the ANSWERER originates a data channel and the offerer reflects it) needs an
@@ -806,6 +871,9 @@ run_scenario() {
             # verdict degrades into an ungraded "semantics: TIMEOUT" that says nothing about which half broke.
             export PEER_SEMANTICS_TIMEOUT_MS="${HARNESS_SEMANTICS_TIMEOUT_MS:-$((180000 + PEER_IDLE_MS))}"
             ;;
+        dead-preferred)
+            export PEER_ICE_RESTART=1 PEER_RESTART_INITIATOR=default-network PEER_A_IP_ALT="$PEER_A2_IP"
+            unset PEER_RESTART_CARRIER ;;
         *)
             export PEER_ICE_RESTART=0 PEER_RESTART_INITIATOR=us
             export PEER_SEMANTICS_TIMEOUT_MS="${HARNESS_SEMANTICS_TIMEOUT_MS:-$((120000 + PEER_IDLE_MS))}"
@@ -897,6 +965,9 @@ run_scenario() {
         interface-swap)
             swap_interface "$name" "$a_service" &
             switch_pid=$! ;;
+        dead-preferred)
+            add_dead_address "$name" "$a_service" &
+            switch_pid=$! ;;
     esac
 
     # Block until each peer has exited and read its exit code (see peer_exit_rc — order-independent, unlike
@@ -937,6 +1008,9 @@ run_scenario() {
     semantics_report "$name" "$a_log" "$b_log"
 
     if [ "$rc_a" = "0" ] && [ "$rc_b" = "0" ]; then
+        if ! negotiated_as_named "$name" "$b_impl" "$topo" "$a_log"; then
+            fail_scenario "$name" "both peers are done, but they did not negotiate what this lane is about (see [dtls])"; return
+        fi
         # Belt-and-suspenders for the RELAY-PROVING lanes (hairpin, firewall-relay6): a green rc only proves
         # the peers ESTABLISHED — NOT that the path was the coturn RELAY. hairpin pins ice_policy=relay and
         # firewall-relay6 blocks direct/srflx at the network (policy=all), but assert it independently from
@@ -1004,6 +1078,9 @@ run_scenario() {
             fi
             echo "[turn] ✅ [$name] one peer's relay was refused 486 Allocation Quota Reached and the session established anyway"
         fi
+        if [ "$topo" = "dead-preferred" ] && { ! grep -q 'restarted to prefer the dead address' <<< "$a_log" || ! grep -q 'answered the restart offer' <<< "$b_log"; }; then
+            fail_scenario "$name" "both peers exited 0 but there was no restart that prefers the dead address"; return
+        fi
         # s8's far half: the ANSWERER's own report that it re-answered our ICE-restart offer. The offerer's
         # phase already asserts what that answer CONTAINED (RFC 8842 §5.5 — both ICE credentials replaced,
         # the DTLS fingerprint kept) and that the session reconverged onto the new carrier; this asserts the
@@ -1065,10 +1142,6 @@ run_mdns_scenario() {
     # Reset any TURN lifecycle directives a previous lane exported — this runner sets none of its own,
     # and a leftover `user-quota` would refuse this lane's relay for reasons it knows nothing about.
     turn_lifecycle_env "$name"
-    # Distinct per-lane seeds (see run_scenario). The browser answerer ignores WEBRTC_SEED.
-    export SEED_A SEED_B
-    SEED_A=$(printf '%s' "${name}-${IP_FAMILY}-a" | cksum | cut -d' ' -f1)
-    SEED_B=$(printf '%s' "${name}-${IP_FAMILY}-b" | cksum | cut -d' ' -f1)
 
     # Layer the mdns overlay onto the family base for THIS scenario's compose calls, then restore so a later
     # scenario in the same run is unaffected. topo/a_service/b_service are locals collect_diagnostics reads.
@@ -1105,6 +1178,9 @@ run_mdns_scenario() {
     semantics_report "$name" "$a_log" "$b_log"   # see run_scenario — same grading on this lane
 
     if [ "$rc_a" = "0" ] && [ "$rc_b" = "0" ]; then
+        if ! negotiated_as_named "$name" "$b_impl" single "$a_log"; then
+            fail_scenario "$name" "both peers are done, but they did not negotiate what this lane is about (see [dtls])"; export COMPOSE_FILE="$saved_compose"; return
+        fi
         # PASS gate part 1 = both peers exit 0. For THIS lane rc_a=0 already means more than establish+echo:
         # peer_mdns runs with WEBRTC_REQUIRE_MDNS=true, so it only exits 0 if our MulticastMdnsResolver
         # actually resolved the browser's obfuscated `<uuid>.local` over multicast (it keeps the poll/resolve
@@ -1136,7 +1212,7 @@ run_mdns_scenario() {
         #
         # What is deliberately NOT asserted, having been measured: a `remote-candidate: type=host` at our IP
         # in the browser's getStats(). It never appears on this topology, and correctly so — lan0 has no NAT,
-        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:40000, the SAME
+        # so coturn reflects our own LAN address and our srflx candidate is 172.33.0.x:20000, the SAME
         # transport address as the host candidate behind the name. libwebrtc prunes the redundant pair, so
         # the resolved host candidate is real but unobservable. `mdns answered` is the load-bearing proof:
         # the browser can only have queried a name it read out of OUR candidate line.
@@ -1191,6 +1267,7 @@ while IFS='|' read -r name a b policy netem a_impl b_impl topo <&3; do
 done 3<<< "$SCENARIOS"
 
 echo ""
+echo "── negotiated ──"; printf '%s' "$negotiated_table"
 echo "═══ summary: $pass passed, $fail failed${failed_names:+ (failed:$failed_names)}${warned_names:+, $warn non-gating failure(s):$warned_names (informational — deterministic DtlsSctpLossReproductionTest is the hard gate)}${sem_warned_names:+, data-channel semantics reported failures in:$sem_warned_names (informational — named holdouts in \$SEMANTICS_NON_GATING)} ═══"
 # Exit non-zero iff a GATING scenario failed, or NOTHING ran at all. NON-GATING failures ($warn) never fail
 # the run — the impaired lane's hard gate is the deterministic DtlsSctpLossReproductionTest, and v6/dual lanes

@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
  *
  * Everything it makes lives in the scope it was given: when that is cancelled, every connection is closed in order, and its peer is told. A
  * connection that fails does not touch the scope or the other connections. One that its peer has ended has given back its sockets, keys and timers;
- * what stays here until it is closed is about a hundred bytes, or the messages that nobody has read and three kilobytes. The scope may be the main thread's; nothing of a connection's work
+ * what stays here until it is closed is a few hundred bytes, or the messages that nobody has read and three kilobytes. The scope may be the main thread's; nothing of a connection's work
  * is done there.
  */
 public class WebRtc internal constructor(

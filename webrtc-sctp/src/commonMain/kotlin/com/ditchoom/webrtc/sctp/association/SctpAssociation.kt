@@ -240,6 +240,10 @@ public class SctpAssociation internal constructor(
     // queue's held-bytes ledger, one layer up.
     private fun enqueuePending(data: OutstandingData) {
         pendingSend.addLast(data)
+        countUnsent(data)
+    }
+
+    private fun countUnsent(data: OutstandingData) {
         pendingSendBytes += data.bytes
         if (data.origin == SendOrigin.Application) {
             pendingApplicationBytes[data.streamId] = (pendingApplicationBytes[data.streamId] ?: 0L) + data.bytes
@@ -252,6 +256,21 @@ public class SctpAssociation internal constructor(
         val remaining = (pendingApplicationBytes[data.streamId] ?: 0L) - data.bytes
         if (remaining > 0L) pendingApplicationBytes[data.streamId] = remaining else pendingApplicationBytes.remove(data.streamId)
     }
+
+    /**
+     * A message for a stream whose reset has been asked for and not answered: it has no place among the TSNs yet, and no stream sequence number,
+     * because the peer may refuse the reset or not know of it (RFC 6525 section 5.1.2, A1). [chunks] hold its bytes until it is cut again.
+     * It counts as unsent like what is in [pendingSend].
+     */
+    private class HeldMessage(
+        val chunks: List<OutstandingData>,
+        /** How many resets of its stream are to be answered before it goes: at most the one on its way and the one that waits behind it. */
+        val resetsAhead: Int,
+    ) {
+        val streamId: StreamId get() = chunks.first().streamId
+    }
+
+    private var held: List<HeldMessage> = emptyList()
 
     private var tcb: Tcb = Tcb.NoAssociation
 
@@ -353,15 +372,17 @@ public class SctpAssociation internal constructor(
 
     /**
      * Whether something is owed to the peer: data that is not acknowledged or not sent, or a FORWARD-TSN that is not answered. As long as it is, T3-rtx
-     * or the zero-window probe has to run. Internal for the reason [congestionWindowBytes] is: an association that stands still sends nothing
+     * or the zero-window probe has to run, or the timer of the reset that a message waits for. Internal for the reason [congestionWindowBytes] is: an association that stands still sends nothing
      * that could tell of it.
      */
     internal val delivery: Delivery
         get() {
             val rq = tcb.liveOrElse { return Delivery.NothingOwed }.retransmission
             if (_state == SctpAssociationState.CookieEchoed) return Delivery.NothingOwed // the handshake's timer is the one that runs
-            if (!rq.awaitsAnswer && pendingSend.isEmpty()) return Delivery.NothingOwed
-            val next = if (deadlines.t3 is Deadline.At) deadlines.t3 else deadlines.zeroWindowProbe
+            if (!rq.awaitsAnswer && pendingSend.isEmpty() && held.isEmpty()) return Delivery.NothingOwed
+            val sending = if (deadlines.t3 is Deadline.At) deadlines.t3 else deadlines.zeroWindowProbe
+            // What is held for the answer to a reset goes on when the reset does.
+            val next = if (sending is Deadline.At || held.isEmpty()) sending else deadlines.reConfig
             return Delivery.Owed(rq.cumulativeAckPoint, next)
         }
 
@@ -502,6 +523,13 @@ public class SctpAssociation internal constructor(
             val request: ReConfigRequest,
             override val pending: PendingRequests,
         ) : ReConfigRequester
+
+        /** The resets of [streamId] that are asked for and not answered. */
+        fun resetsOf(streamId: StreamId): Int {
+            val waiting = (pending.reset as? PendingReset.Some)?.scope
+            val sent = ((this as? InFlight)?.request as? ReConfigRequest.Reset)?.scope
+            return (if (waiting != null && streamId in waiting) 1 else 0) + (if (sent != null && streamId in sent) 1 else 0)
+        }
 
         /** The same state with a different pending set — the one mutation both variants share. */
         fun withPending(pending: PendingRequests): ReConfigRequester =
@@ -1504,12 +1532,78 @@ public class SctpAssociation internal constructor(
     ) {
         if (!takesMessages) return
         val options = event.options
+        val resetsAhead = requester.resetsOf(options.streamId)
+        if (resetsAhead > 0) {
+            hold(event, resetsAhead, now)
+            return
+        }
         val ordered = options.delivery != DeliveryOrder.Unordered
         val number = if (ordered) orderedSendSsn[options.streamId] ?: 0 else 0
         val message = ArrayList<OutstandingData>()
         allOrNothing(message) { cut(options, StreamSequenceNumber(number.toUShort()), event.payload, begins = true, now, nextTsn, message) }
         if (ordered) orderedSendSsn[options.streamId] = number + 1
         enqueue(message)
+        trySend(now, out)
+    }
+
+    private fun hold(
+        event: SctpEvent.SendMessage,
+        resetsAhead: Int,
+        now: Instant,
+    ) {
+        val message = ArrayList<OutstandingData>()
+        allOrNothing(message) { cut(event.options, StreamSequenceNumber(0u), event.payload, begins = true, now, nextTsn, message) }
+        for (data in message) countUnsent(data)
+        held = held + HeldMessage(message, resetsAhead)
+    }
+
+    /** What [held] comes to when the reset of a scope is answered. Nothing of the association has changed yet. */
+    private class Released(
+        val due: List<HeldMessage>,
+        val stillHeld: List<HeldMessage>,
+        val fresh: List<OutstandingData>,
+        /** The next stream sequence number of each stream in [fresh] that has ordered messages. */
+        val numbers: Map<StreamId, Int>,
+    )
+
+    /** The messages that waited for this answer, with their stream sequence numbers from 0 when the reset was [performed], and from where they were when not. */
+    private fun cutHeld(
+        scope: StreamResetScope,
+        performed: Boolean,
+    ): Released {
+        val (behind, others) = held.partition { it.streamId in scope }
+        val (due, later) = behind.partition { it.resetsAhead == 1 }
+        val fresh = ArrayList<OutstandingData>()
+        val numbers = HashMap<StreamId, Int>()
+        allOrNothing(fresh) {
+            for (message in due) {
+                val id = message.streamId
+                val number = numbers[id] ?: if (performed) 0 else orderedSendSsn[id] ?: 0
+                val ordered =
+                    !message.chunks
+                        .first()
+                        .flags.unordered
+                cutAgain(message.chunks, nextTsn, fresh, StreamSequenceNumber((if (ordered) number else 0).toUShort()))
+                if (ordered) numbers[id] = number + 1
+            }
+        }
+        return Released(due, others + later.map { HeldMessage(it.chunks, it.resetsAhead - 1) }, fresh, numbers)
+    }
+
+    /** Puts what [cutHeld] made in the queue, in place of what was held. */
+    private fun release(
+        released: Released,
+        now: Instant,
+        out: MutableList<SctpOutput>,
+    ) {
+        held = released.stillHeld
+        if (released.due.isEmpty()) return
+        orderedSendSsn.putAll(released.numbers)
+        for (message in released.due) {
+            for (data in message.chunks) dequeuePending(data)
+            reclaim(message.chunks.map { it.packet }, out)
+        }
+        enqueue(released.fresh)
         trySend(now, out)
     }
 
@@ -1973,12 +2067,13 @@ public class SctpAssociation internal constructor(
     /**
      * Cuts the message made of [chunks], in TSN order, to the current ceiling and adds the pieces to [into], with the stream sequence
      * number, reliability and enqueue time it had. A first chunk without a Begin flag makes it the rest of a message, which it stays. The
-     * TSNs go on from the last of [into], or begin with [firstTsn].
+     * TSNs go on from the last of [into], or begin with [firstTsn]. A message that had no number yet gets [ssn].
      */
     private fun cutAgain(
         chunks: List<OutstandingData>,
         firstTsn: Tsn,
         into: MutableList<OutstandingData>,
+        ssn: StreamSequenceNumber = chunks.first().ssn,
     ) {
         val first = chunks.first()
         val total = chunks.sumOf { it.bytes }
@@ -2013,7 +2108,7 @@ public class SctpAssociation internal constructor(
                     first.origin,
                 )
             val tsn = into.lastOrNull()?.tsn?.next() ?: firstTsn
-            cut(options, first.ssn, joined, first.flags.beginning, first.enqueuedAt, tsn, into)
+            cut(options, ssn, joined, first.flags.beginning, first.enqueuedAt, tsn, into)
         } finally {
             joined.freeIfNeeded()
         }
@@ -2061,7 +2156,12 @@ public class SctpAssociation internal constructor(
         out: MutableList<SctpOutput>,
     ) {
         val ready = requester as? ReConfigRequester.Ready ?: return
-        if (_state != SctpAssociationState.Established) return
+        when (_state) {
+            SctpAssociationState.Established -> Unit
+            // Both wait until everything is sent, and what is held can only be sent behind its reset.
+            SctpAssociationState.ShutdownPending, SctpAssociationState.ShutdownReceived -> if (held.isEmpty()) return
+            else -> return
+        }
         when (val growth = ready.pending.growth) {
             PendingGrowth.None -> Unit
             is PendingGrowth.Streams -> {
@@ -2074,8 +2174,10 @@ public class SctpAssociation internal constructor(
         // A peer that never advertised RE-CONFIG cannot be sent one (RFC 6525 §5.1). Answer the caller
         // rather than dropping the request: a channel close that is unanswerable still has to complete.
         if (!negotiated.extensions.reConfig) {
+            val released = cutHeld(scope, performed = false)
             requester = ReConfigRequester.Ready(ready.pending.copy(reset = PendingReset.Nothing))
             out += SctpOutput.OutgoingStreamsReset(scope, StreamResetOutcome.Unsupported)
+            release(released, now, out)
             return
         }
         val sequence = nextRequestSequence
@@ -2158,11 +2260,20 @@ public class SctpAssociation internal constructor(
             armReConfig(now)
             return
         }
-        requester = ReConfigRequester.Ready(inFlight.pending)
-        cancelReConfig()
         when (val request = inFlight.request) {
-            is ReConfigRequest.Reset -> completeReset(request, response.result, out)
-            is ReConfigRequest.AddOutgoing -> completeStreamAdd(request, response.result, out)
+            is ReConfigRequest.Reset -> {
+                // First, because a buffer factory that fails must leave the request open: the peer answers its repeat again.
+                val released = cutHeld(request.scope, response.result.isSuccess)
+                requester = ReConfigRequester.Ready(inFlight.pending)
+                cancelReConfig()
+                completeReset(request, response.result, out)
+                release(released, now, out)
+            }
+            is ReConfigRequest.AddOutgoing -> {
+                requester = ReConfigRequester.Ready(inFlight.pending)
+                cancelReConfig()
+                completeStreamAdd(request, response.result, out)
+            }
         }
         maybeSendReConfig(now, out)
     }
@@ -2178,6 +2289,8 @@ public class SctpAssociation internal constructor(
                 // message on such a stream starts again at SSN 0 — which is what makes the stream id
                 // reusable for a brand-new data channel (RFC 8831 §6.7).
                 resetOutgoingSsn(request.scope)
+                // The peer had everything of these streams, or had been told that it will not come, before it did that.
+                tcb.liveOrElse { return }.retransmission.forgetSkipped(request.scope)
                 StreamResetOutcome.Performed
             } else {
                 StreamResetOutcome.Refused(result)
@@ -2560,7 +2673,7 @@ public class SctpAssociation internal constructor(
         val live = tcb.liveOrElse { return }
         val rq = live.retransmission
         val reassembly = live.reassembly
-        val drained = rq.isEmpty && pendingSend.isEmpty()
+        val drained = rq.isEmpty && pendingSend.isEmpty() && held.isEmpty()
         when (_state) {
             SctpAssociationState.ShutdownPending ->
                 if (drained) {
@@ -2980,6 +3093,8 @@ public class SctpAssociation internal constructor(
         // charges whole is also what makes a credit that arrives after this a clean no-op.
         receiveWindow.forgetAll()
         reclaim(pendingSend.map { it.packet }, out)
+        for (message in held) reclaim(message.chunks.map { it.packet }, out)
+        held = emptyList()
         pendingSend.clear()
         pendingSendBytes = 0
         pendingApplicationBytes.clear()

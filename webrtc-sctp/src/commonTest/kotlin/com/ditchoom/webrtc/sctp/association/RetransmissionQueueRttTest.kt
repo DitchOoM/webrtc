@@ -43,11 +43,13 @@ class RetransmissionQueueRttTest {
         tsn: Tsn,
         enqueuedAt: Instant,
         reliability: Reliability = Reliability.Reliable,
+        ssn: UShort = 0u,
+        flags: Int = 0x03, // B|E — one complete message
     ) = OutstandingData(
         tsn = tsn,
         streamId = StreamId(0),
-        ssn = StreamSequenceNumber(0u),
-        flags = DataChunkFlags(0x03u), // B|E — one complete message
+        ssn = StreamSequenceNumber(ssn),
+        flags = DataChunkFlags(flags.toUByte()),
         bytes = 100,
         packet = BufferFactory.managed().allocate(16.bytes, ByteOrder.BIG_ENDIAN),
         reliability = reliability,
@@ -128,6 +130,65 @@ class RetransmissionQueueRttTest {
             queue.forwardTsn(),
             "a message that spent its whole lifetime queued is abandoned",
         )
+    }
+
+    private fun givenUp(vararg numbers: Int): RetransmissionQueue {
+        val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
+        for ((index, number) in numbers.withIndex()) {
+            queue.onSent(chunk(Tsn(1u + index.toUInt()), t0, Reliability.MaxLifetime(500.milliseconds), number.toUShort()), t0, epoch)
+        }
+        queue.abandonExpired(t0 + queueDelay)
+        return queue
+    }
+
+    @Test
+    fun a_FORWARD_TSN_names_the_last_message_that_is_given_up_also_behind_the_end_of_the_numbers() {
+        assertEquals(
+            SctpChunk.ForwardTsn(Tsn(3u), listOf(ForwardTsnStream(StreamId(0), StreamSequenceNumber(0u)))),
+            givenUp(65_534, 65_535, 0).forwardTsn(),
+        )
+    }
+
+    /** What arrived of a message that is not given up may be all there will be of it: a receiver that is told to skip it drops it. */
+    @Test
+    fun a_FORWARD_TSN_does_not_pass_a_chunk_that_arrived_and_is_not_given_up() {
+        val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
+        val brief = Reliability.MaxLifetime(500.milliseconds)
+        queue.onSent(chunk(Tsn(1u), t0, brief), t0, epoch)
+        queue.onSent(chunk(Tsn(2u), t0), t0, epoch)
+        queue.onSent(chunk(Tsn(3u), t0, brief, ssn = 1u), t0, epoch)
+        queue.onSack(Tsn(0u), 1_000_000u, listOf(Tsn(2u) to Tsn(2u)), t0 + pathRtt, epoch, recovering = false)
+        queue.abandonExpired(t0 + queueDelay)
+        assertEquals(Tsn(1u), queue.forwardTsn().newCumulativeTsn)
+
+        queue.onSack(Tsn(2u), 1_000_000u, emptyList(), t0 + queueDelay + pathRtt, epoch, recovering = false)
+        assertEquals(Tsn(3u), queue.forwardTsn().newCumulativeTsn, "the peer has it, and the point goes on behind it")
+    }
+
+    @Test
+    fun a_FORWARD_TSN_passes_an_unordered_message_only_when_all_of_it_arrived() {
+        val unordered = 0x04
+        val begin = 0x02
+        val end = 0x01
+        for ((arrived, point) in listOf(Tsn(2u) to Tsn(1u), Tsn(3u) to Tsn(4u))) {
+            val queue = RetransmissionQueue(SctpConfig(), Tsn(1u))
+            val brief = Reliability.MaxLifetime(500.milliseconds)
+            queue.onSent(chunk(Tsn(1u), t0, brief), t0, epoch)
+            queue.onSent(chunk(Tsn(2u), t0, flags = unordered or begin), t0, epoch)
+            queue.onSent(chunk(Tsn(3u), t0, flags = unordered or end), t0, epoch)
+            queue.onSent(chunk(Tsn(4u), t0, brief, ssn = 1u), t0, epoch)
+            queue.onSack(Tsn(0u), 1_000_000u, listOf(Tsn(2u) to arrived), t0 + pathRtt, epoch, recovering = false)
+            queue.abandonExpired(t0 + queueDelay)
+            assertEquals(point, queue.forwardTsn().newCumulativeTsn, "arrived up to $arrived")
+        }
+    }
+
+    /** The peer has performed the reset, so it was past them; the SACK that says so can come later, or never. A number from before would skip messages. */
+    @Test
+    fun a_FORWARD_TSN_does_not_name_messages_from_before_a_reset_of_their_stream() {
+        val queue = givenUp(4, 5)
+        queue.forgetSkipped(StreamResetScope.Streams(setOf(StreamId(0))))
+        assertEquals(SctpChunk.ForwardTsn(Tsn(2u), emptyList()), queue.forwardTsn())
     }
 
     /**

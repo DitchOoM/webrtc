@@ -183,6 +183,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Fixed — a connection that stayed up and sent nothing more
 
+- **A data channel that gets the id of a closed one works in both directions also under loss.** When the packet that confirms the close was lost,
+  what one side sent on the new channel could stay undelivered without an error. Such messages now wait for the confirmation, and count in
+  `bufferedAmount` until then.
+- **More arrives on partially reliable channels.** A message that arrived while an earlier one was given up is delivered, not dropped.
 - **Data goes on after heavy loss on a path that takes larger packets.** After two timeouts in a row the size of the path is measured; a later
   timeout could leave a congestion window smaller than one packet of that size, and nothing was sent any more on any channel.
 - **Channels with `maxRetransmits` or `maxPacketLifeTime`**: the notice that a message is given up is repeated until the peer has it, and names the

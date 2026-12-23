@@ -8,6 +8,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.sctp.StreamId
+import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -197,4 +198,66 @@ class DataChannelCloseTest {
             next.send(textBuffer("intact"))
             assertEquals("intact", peerNext.receive().first().text())
         }
+
+    /**
+     * A closed id is back one repeat after the loss, whichever datagram of the close is lost: our request, the peer's answer and its own request,
+     * our answer to that. With nothing lost, it takes one round trip.
+     */
+    @Test
+    fun a_closed_id_comes_back_whichever_datagram_of_the_close_is_lost() =
+        runTest {
+            for (lost in 0..4) {
+                val wire = MachinePair(backgroundScope, delay = DELAY)
+                val client = wire.client(random = Random(71))
+                val server = wire.server(random = Random(72))
+                val channel = client.open(DataChannelConfig(label = "one"))
+                server.accept()
+                delay(1.seconds) // everything is acknowledged
+
+                var datagram = 0
+                wire.lose = { ++datagram == lost }
+                val closed = testScheduler.currentTime
+                channel.close()
+                awaitTrue { client.recycledStreamIds == listOf(StreamId(0)) }
+                val took = (testScheduler.currentTime - closed).milliseconds
+                val bound = if (lost == 0) DELAY * 2 else SctpConfig().rtoMin + DELAY * 4
+                assertTrue(took <= bound + 5.milliseconds, "datagram $lost lost: the id was back after $took, not within $bound")
+            }
+        }
+
+    /** The peer used the id again before our side had its answer to the reset of the channel before. */
+    @Test
+    fun a_channel_on_an_id_whose_reset_is_not_answered_here_works_both_ways_and_closes() =
+        runTest {
+            for (seed in 1L..20L) {
+                val wire = MachinePair(backgroundScope, lossRate = 0.2, delay = DELAY, seed = seed)
+                val client = wire.client(IMPATIENT, Random(seed))
+                val server = wire.server(IMPATIENT, Random(seed + 100))
+                repeat(6) { round ->
+                    val channel = client.open(DataChannelConfig(label = "round $round"))
+                    val peer = server.accept()
+                    assertEquals(StreamId(0), channel.streamId, "seed $seed round $round")
+                    channel.send(textBuffer("there $round"))
+                    assertEquals("there $round", peer.receive().first().text(), "seed $seed")
+                    peer.send(textBuffer("back $round"))
+                    assertEquals("back $round", withTimeout(GIVEN_UP) { channel.receive().first() }.text(), "seed $seed")
+                    // Either side closes, or both at once.
+                    if (round % 3 != 1) channel.close()
+                    if (round % 3 != 0) peer.close()
+                    withTimeout(GIVEN_UP) { while (client.recycledStreamIds.isEmpty()) delay(DELAY) }
+                    client.streamIdLedger.checkInvariants()
+                    server.streamIdLedger.checkInvariants()
+                }
+            }
+        }
+
+    private companion object {
+        val DELAY = 20.milliseconds
+
+        /** The timers of a lossy link reach a minute, which only costs steps here. */
+        val IMPATIENT = SctpConfig(rtoMax = 4.seconds)
+
+        /** By then the association has got something across, or has failed and said so. */
+        val GIVEN_UP = IMPATIENT.run { rtoMax * (maxAssociationRetransmits + 1) }
+    }
 }

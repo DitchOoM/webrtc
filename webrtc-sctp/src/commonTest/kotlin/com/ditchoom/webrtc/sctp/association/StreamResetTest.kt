@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.sctp.association
 
+import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.ParameterType
 import com.ditchoom.webrtc.sctp.PayloadProtocolId
 import com.ditchoom.webrtc.sctp.ReConfigParameter
@@ -415,5 +416,137 @@ class StreamResetTest {
             ).add(chunk).encode()
         packet.position(0)
         association.handle(SctpEvent.DatagramReceived(packet.slice()), now)
+    }
+
+    // ── a message for a stream whose reset is not answered yet (RFC 6525 section 5.1.2, A1) ──
+
+    private fun SctpSim.received(): List<Int> = inboxB.map { it.payload.bytes().first() }
+
+    private fun SctpSim.sendUnordered(seed: Int) =
+        post(
+            toA = true,
+            SctpEvent.SendMessage(SctpSendOptions(stream, PayloadProtocolId.WebRtcBinary, DeliveryOrder.Unordered), payload(16, seed)),
+        )
+
+    /** B performs the reset, and its answer is lost [times] times. */
+    private fun answerLost(times: Int) {
+        val sim = established()
+        sendOn(sim, stream, seed = 1)
+        sim.run()
+
+        var losses = times
+        sim.dropFilter = { toA -> toA && losses-- > 0 }
+        sim.post(toA = true, SctpEvent.ResetStreams(scope))
+        sim.runUntil(sim.now + 10.milliseconds)
+        assertEquals(1, sim.incomingResetsB.size, "B has performed the reset")
+        assertTrue(sim.outgoingResetsA.isEmpty(), "and A does not know it")
+
+        sendOn(sim, stream, seed = 2)
+        sim.sendUnordered(seed = 3)
+        sendOn(sim, stream, seed = 4)
+        assertEquals(48L, sim.a.bufferedAmount(stream), "what waits for the answer is not sent")
+        assertEquals(48, sim.a.bufferedBytes)
+        sim.run()
+        assertEquals(StreamResetOutcome.Performed, sim.outgoingResetsA.single().outcome)
+        assertEquals(0L, sim.a.bufferedAmount(stream))
+        assertEquals(0, sim.a.bufferedBytes)
+        sendOn(sim, stream, seed = 5)
+        sim.run()
+        assertEquals(listOf(1, 2, 3, 4, 5), sim.received())
+    }
+
+    @Test
+    fun a_message_sent_while_the_answer_to_the_reset_is_lost_arrives() = answerLost(times = 1)
+
+    @Test
+    fun a_message_sent_while_the_answer_to_the_reset_is_lost_many_times_arrives() = answerLost(times = 6)
+
+    @Test
+    fun a_message_sent_while_the_request_is_lost_arrives_behind_the_reset() {
+        val sim = established()
+        sendOn(sim, stream, seed = 1)
+        sim.run()
+        var losses = 1
+        sim.dropFilter = { toA -> !toA && losses-- > 0 }
+        sim.post(toA = true, SctpEvent.ResetStreams(scope))
+        sendOn(sim, stream, seed = 2)
+        sendOn(sim, StreamId(3), seed = 9)
+        sim.runUntil(sim.now + 500.milliseconds)
+        assertEquals(listOf(1, 9), sim.received(), "another stream does not wait")
+        sim.run()
+        assertEquals(listOf(1, 9, 2), sim.received())
+    }
+
+    @Test
+    fun a_message_behind_a_reset_that_waits_for_missing_data_arrives_after_it() {
+        val sim = established()
+        var losses = 1
+        sim.dropFilter = { toA -> !toA && losses-- > 0 }
+        sendOn(sim, stream, seed = 1)
+        sim.post(toA = true, SctpEvent.ResetStreams(scope)) // answered "in progress"
+        sendOn(sim, stream, seed = 2)
+        sim.run()
+        assertEquals(listOf(1, 2), sim.received())
+        assertEquals(1, sim.incomingResetsB.size)
+    }
+
+    @Test
+    fun a_message_behind_a_reset_that_is_refused_goes_on_where_the_stream_was() {
+        val sim = established()
+        sendOn(sim, stream, seed = 1)
+        sim.run()
+        sim.dropFilter = { true }
+        val request = interpreted(sim.post(toA = true, SctpEvent.ResetStreams(scope))).single() as ReConfigParameter.OutgoingSsnReset
+        sendOn(sim, stream, seed = 2)
+        sim.dropFilter = null
+
+        val refusal =
+            SctpPacketBuilder(
+                SctpAssociation.SCTP_DATA_CHANNEL_PORT,
+                SctpAssociation.SCTP_DATA_CHANNEL_PORT,
+                sim.a.localVerificationTag,
+            ).add(SctpChunk.ReConfig.of(ReConfigParameter.Response(request.requestSequenceNumber, ReConfigResult.Denied))).encode()
+        refusal.position(0)
+        sim.post(toA = true, SctpEvent.DatagramReceived(refusal.slice()))
+        sim.run()
+        assertEquals(StreamResetOutcome.Refused(ReConfigResult.Denied), sim.outgoingResetsA.single().outcome)
+        assertEquals(listOf(1, 2), sim.received())
+    }
+
+    @Test
+    fun a_message_behind_a_reset_that_waits_for_its_turn_arrives_when_the_association_shuts_down() {
+        val sim = established()
+        sendOn(sim, stream, seed = 1)
+        sim.run()
+        var losses = 1
+        sim.dropFilter = { toA -> toA && losses-- > 0 }
+        sim.post(toA = true, SctpEvent.ResetStreams(StreamResetScope.Streams(setOf(StreamId(3)))))
+        sim.post(toA = true, SctpEvent.ResetStreams(scope))
+        sendOn(sim, stream, seed = 2)
+        sim.post(toA = true, SctpEvent.Shutdown)
+        sim.run()
+        assertEquals(listOf(1, 2), sim.received())
+        assertEquals(SctpAssociationState.Closed, sim.a.state)
+        assertEquals(SctpAssociationState.Closed, sim.b.state)
+        assertTrue(sim.abortsA.isEmpty() && sim.abortsB.isEmpty())
+    }
+
+    @Test
+    fun both_sides_reset_a_stream_at_once_and_use_it_again() {
+        for (lost in 1..6) {
+            val sim = established()
+            sim.impairment = Impairment(delay = 20.milliseconds)
+            sendOn(sim, stream, seed = 1)
+            sim.run()
+            var datagram = 0
+            sim.dropFilter = { ++datagram == lost }
+            sim.post(toA = true, SctpEvent.ResetStreams(scope))
+            sim.post(toA = false, SctpEvent.ResetStreams(scope))
+            sendOn(sim, stream, seed = 2)
+            sim.run()
+            assertEquals(listOf(1, 2), sim.received(), "with datagram $lost lost")
+            assertEquals(StreamResetOutcome.Performed, sim.outgoingResetsA.single().outcome)
+            assertEquals(StreamResetOutcome.Performed, sim.outgoingResetsB.single().outcome)
+        }
     }
 }

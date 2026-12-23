@@ -64,3 +64,9 @@ public sealed interface StreamResetOutcome {
     @InternalSctpApi
     public data object Unsupported : StreamResetOutcome
 }
+
+internal operator fun StreamResetScope.contains(streamId: StreamId): Boolean =
+    when (this) {
+        StreamResetScope.AllStreams -> true
+        is StreamResetScope.Streams -> streamId in ids
+    }

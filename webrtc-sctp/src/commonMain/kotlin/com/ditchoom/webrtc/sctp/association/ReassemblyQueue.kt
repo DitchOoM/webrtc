@@ -18,7 +18,7 @@ import com.ditchoom.webrtc.sctp.Tsn
  *
  * [payload] is allocated from `SctpConfig.bufferFactory` and is **transferred** — once this leaves the
  * queue the driver owns it, and every message that never leaves (held for ordering, then dropped by a
- * stream reset or a FORWARD-TSN that skips past it) is released here instead.
+ * stream reset) is released here instead.
  */
 internal class ReassembledMessage(
     val streamId: StreamId,
@@ -122,6 +122,9 @@ private class PartialRun(
         ssn: StreamSequenceNumber,
     ): Boolean = this.streamId == streamId && this.unordered == unordered && (unordered || this.ssn == ssn)
 }
+
+/** The last stream sequence number: 0 comes after it. */
+private const val SSN_MAX = 0xFFFF
 
 /**
  * The receive-side reassembly + ordered-delivery engine (RFC 4960 §6.2 receiver, §6.9 fragmentation,
@@ -562,8 +565,8 @@ internal class ReassemblyQueue(
 
     /**
      * FORWARD-TSN (RFC 3758 §3.6): the peer abandoned data up to [newCumulativeTsn]. Advance our
-     * cumulative TSN, drop the messages that miss a skipped fragment, bump each ordered stream's expected SSN past the abandoned
-     * one, and drain any messages that became deliverable. A FORWARD-TSN always forces an immediate SACK.
+     * cumulative TSN, drop the messages that miss a skipped fragment, hand up what waited behind an abandoned message,
+     * and go on behind the abandoned one. A FORWARD-TSN always forces an immediate SACK.
      */
     fun onForwardTsn(
         newCumulativeTsn: Tsn,
@@ -581,24 +584,29 @@ internal class ReassemblyQueue(
         }
         cumulativeTsn = newCumulativeTsn
         advanceCumulative()
+        val stranded = ArrayList<ReassembledMessage>()
         for (s in streams) {
-            val skipTo = s.streamSequenceNumber.value.toInt() + 1
+            // Stream sequence numbers begin again at 0 behind 65535, so what is ahead of what is told by the distance.
             val current = nextOrderedSsn[s.streamId] ?: 0
-            if (skipTo > current) {
-                nextOrderedSsn[s.streamId] = skipTo
-                // Drop any already-reassembled-but-held ordered messages the skip jumps over — else a
-                // message the peer abandoned (yet whose fragments we happened to fully receive) sits in
-                // orderedReady forever, growing the map under sustained partial-reliability abandonment.
-                // Each one is a reassembly buffer that will now never be delivered, so this is where it
-                // is released; dropping the map entry alone would leak the copy behind it.
-                for (skipped in takeOrderedWhere(s.streamId) { it < skipTo }) skipped.payload.freeIfNeeded()
+            val skipped = ssnDistance(current, s.streamSequenceNumber.value.toInt())
+            if (skipped > SSN_MAX / 2) continue // the stream is past it already
+            // What arrived whole and waited only for a message that will not come (section 3.6: "immediately make available for delivery").
+            val waiting = orderedReady[s.streamId]?.keys.orEmpty()
+            for (ssn in waiting.filter { ssnDistance(current, it) <= skipped }.sortedBy { ssnDistance(current, it) }) {
+                takeOrdered(s.streamId, ssn)?.let { stranded += it }
             }
+            nextOrderedSsn[s.streamId] = (current + skipped + 1) and SSN_MAX
         }
         // The abandoned span can have taken the front off a held run, leaving a survivor that must not
         // keep carrying its bytes — before anything is delivered below, since delivery reads the index.
         rebuildRuns()
-        return reassembleDeliverable()
+        return stranded + reassembleDeliverable()
     }
+
+    private fun ssnDistance(
+        from: Int,
+        to: Int,
+    ): Int = (to - from) and SSN_MAX
 
     /**
      * The peer will not send [skipped] again, which has not arrived: the message it belongs to can never be completed, and what there is of it is
@@ -844,7 +852,7 @@ internal class ReassemblyQueue(
                 // 65535th ordered message on a stream `expected` folds back to 0 to match the sender's
                 // wrapped SSN — otherwise it climbs to 65536, never matches an incoming ssn, and every
                 // subsequent ordered message is stuck in `ready` forever.
-                expected = (expected + 1) and 0xFFFF
+                expected = (expected + 1) and SSN_MAX
             }
             nextOrderedSsn[streamId] = expected
         }

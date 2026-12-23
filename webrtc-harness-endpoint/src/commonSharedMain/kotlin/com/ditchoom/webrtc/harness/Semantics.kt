@@ -131,14 +131,6 @@ private const val FOREIGN_WITNESS_LABEL = "s10/witness"
  */
 internal const val CARRIER_SWITCH_CUE = "s8/restart: awaiting the carrier switch"
 
-/**
- * How many times s7 tries to open a channel onto the closed stream id before calling the peer's half of
- * the reset absent. Each attempt is separated by a full neighbour round trip, so this is a bound on
- * OBSERVED progress (directive #4), not a wall-clock budget: one RTT is normally enough, and three
- * covers an impaired path that lost the peer's RE-CONFIG and had to retransmit it.
- */
-private const val RECYCLE_PROBES = 3
-
 /** How many small messages a burst phase sends. */
 private const val BURST = 50
 private const val PR_BURST = 20
@@ -854,27 +846,22 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
         )
     }
 
-    // (2) The peer reset its half — i.e. its channel closed — which is what frees the id for reuse.
+    // (2) The peer reset its half — i.e. its channel closed — which is what frees the id for reuse. Nothing tells us when, so every round trip of
+    // the neighbour is followed by another open. A lost RE-CONFIG is repeated after a second at the earliest, and later after further losses, so
+    // the only bound is the watchdog of the phase.
     var probes = 0
     var reopened: DataChannel? = null
-    while (reopened == null && probes < RECYCLE_PROBES) {
+    while (reopened == null) {
         probes++
         val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL)).opened()
-        println("[harness] s7/close-one: reopen probe $probes/$RECYCLE_PROBES landed on stream ${candidate.stream} (want the closed $victimId)")
+        println("[harness] s7/close-one: reopen probe $probes landed on stream ${candidate.stream} (want the closed $victimId)")
         if (candidate.stream == victimId) {
             reopened = candidate
-        } else if (probes < RECYCLE_PROBES && !echoesBack(keep, "s7k#${probes + 1}")) {
+        } else if (!echoesBack(keep, "s7k#${probes + 1}")) {
             // A probe that misses is not itself a failure — the peer's RE-CONFIG may still be in flight —
             // but an association that stopped delivering while we wait is, and it is a different defect.
             return Verdict(false, "the association stopped delivering while waiting for stream $victimId to be handed back (after $probes probe(s))")
         }
-    }
-    if (reopened == null) {
-        return Verdict(
-            false,
-            "stream $victimId was never handed back across $RECYCLE_PROBES opens: the peer never reset its own half of " +
-                "\"$CLOSE_ONE_VICTIM_LABEL\", so its data channel did not close (RFC 8831 §6.7 resets BOTH directions)",
-        )
     }
 
     // (3) …and the id is genuinely usable again, on the wire, not just in our bookkeeping.

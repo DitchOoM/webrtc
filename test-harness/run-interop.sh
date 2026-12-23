@@ -489,8 +489,9 @@ semantics_report() {
     # honoured a fresh DCEP OPEN on that recycled id rather than treating it as the old, still-known stream.
     grep -qE 'dc close: *"s7/victim"' <<< "$b_log_local" || missing="$missing s7/victim(dc-close)"
     local victim_id reopen_id
+    # The last one: until the id is back, each open lands on another.
     victim_id=$(sed -n 's/.*dc-negotiated:.*label="s7\/victim" id=\([0-9]*\).*/\1/p' <<< "$b_log_local" | head -1)
-    reopen_id=$(sed -n 's/.*dc-negotiated:.*label="s7\/reopen" id=\([0-9]*\).*/\1/p' <<< "$b_log_local" | head -1)
+    reopen_id=$(sed -n 's/.*dc-negotiated:.*label="s7\/reopen" id=\([0-9]*\).*/\1/p' <<< "$b_log_local" | tail -1)
     if [ -z "$victim_id" ] || [ "$victim_id" != "$reopen_id" ]; then
         missing="$missing s7/reopen(recycled-id: victim=${victim_id:-<none>} reopen=${reopen_id:-<none>})"
     fi

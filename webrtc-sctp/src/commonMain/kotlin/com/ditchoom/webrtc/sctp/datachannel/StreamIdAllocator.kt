@@ -42,6 +42,12 @@ internal sealed interface ChannelProvenance {
 }
 
 /**
+ * What there is to say of the reset that we sent for the channel which had a stream id before. The peer may use the id again as soon as it has
+ * performed that reset, which is before we have its answer, and always when the answer was lost.
+ */
+internal enum class EarlierReset { Settled, Unanswered }
+
+/**
  * What the ledger knows about one stream id. This is the type that replaces four containers — a reuse
  * queue, a half-close map, a parity predicate and a bare `Int` cursor — and the reason to merge them is
  * that every one of them was keyed on a stream id and none of them could see the others: an id could be
@@ -52,12 +58,14 @@ internal sealed interface StreamIdState {
     /** Backing a live channel, or reserved for one the application has asked for. */
     data class Claimed(
         val origin: ChannelProvenance,
+        val earlier: EarlierReset = EarlierReset.Settled,
     ) : StreamIdState
 
     /** One direction of the RFC 8831 §6.7 two-sided close has been reset; the other has not. */
     data class Closing(
         val origin: ChannelProvenance,
         val half: ResetHalf,
+        val earlier: EarlierReset = EarlierReset.Settled,
     ) : StreamIdState
 
     /**
@@ -229,10 +237,22 @@ internal class StreamIdAllocator(
      * the reservations are both visible.
      */
     fun adoptPeerOpen(id: StreamId) {
-        states[id] = StreamIdState.Claimed(ChannelProvenance.PeerInBand)
+        val before = states[id]
+        val unanswered = before is StreamIdState.Closing && before.half == ResetHalf.Peers
+        states[id] = StreamIdState.Claimed(ChannelProvenance.PeerInBand, if (unanswered) EarlierReset.Unanswered else EarlierReset.Settled)
         reusable.remove(id)
         skipClaimed()
     }
+
+    /** Whether the answer to a reset of [id] that has come belongs to the channel that had the id before. It is settled then. */
+    fun settleEarlierReset(id: StreamId): Boolean =
+        when (val state = states[id]) {
+            is StreamIdState.Claimed ->
+                (state.earlier == EarlierReset.Unanswered).also { states[id] = state.copy(earlier = EarlierReset.Settled) }
+            is StreamIdState.Closing ->
+                (state.earlier == EarlierReset.Unanswered).also { states[id] = state.copy(earlier = EarlierReset.Settled) }
+            null, is StreamIdState.Released, StreamIdState.Burned -> false
+        }
 
     /** Give [id] back without retiring it — the open that claimed it was refused after the claim landed. */
     fun relinquish(id: StreamId) {
@@ -253,7 +273,7 @@ internal class StreamIdAllocator(
     ) {
         when (val state = states[id]) {
             null, is StreamIdState.Released, StreamIdState.Burned -> Unit
-            is StreamIdState.Claimed -> states[id] = StreamIdState.Closing(state.origin, half)
+            is StreamIdState.Claimed -> states[id] = StreamIdState.Closing(state.origin, half, state.earlier)
             is StreamIdState.Closing ->
                 if (state.half != half) {
                     states[id] = StreamIdState.Released(state.origin)

@@ -238,6 +238,14 @@ public final class com/ditchoom/webrtc/ice/IceFailureReason$ConsentExpired : com
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/IceFailureReason$LocalEndLost : com/ditchoom/webrtc/ice/IceFailureReason {
+	public fun <init> (Lcom/ditchoom/webrtc/stun/TransportAddress;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()Lcom/ditchoom/webrtc/stun/TransportAddress;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs : com/ditchoom/webrtc/ice/IceFailureReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IceFailureReason$NoCandidatePairs;
 	public fun equals (Ljava/lang/Object;)Z

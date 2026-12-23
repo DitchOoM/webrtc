@@ -228,6 +228,24 @@ internal class SecuredSlot(
             return HandshakeResult.Agreed(established.negotiatedVersion, running.role)
         }
 
+    /** Whether DTLS has failed, and of what. */
+    sealed interface Broken {
+        data object Not : Broken
+
+        class By(
+            val reason: DtlsFailureReason,
+        ) : Broken
+    }
+
+    /** True to DTLS at any moment: it tells the channels of its end itself, before this slot has its turn, and they ask why. */
+    val broken: Broken
+        get() =
+            when (val s = stage) {
+                is Stage.Failed -> Broken.By(s.reason)
+                is Stage.Running -> (s.dtls.state as? DtlsState.Failed)?.let { Broken.By(it.reason) } ?: Broken.Not
+                Stage.Waiting, Stage.GivenBack -> Broken.Not
+            }
+
     /** Whether the peer has said goodbye (close_notify). */
     val peerHasLeft: Boolean get() = (stage as? Stage.Running)?.dtls?.state == DtlsState.Closed
 

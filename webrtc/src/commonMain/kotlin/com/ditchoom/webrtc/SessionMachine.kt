@@ -202,13 +202,13 @@ internal class SessionMachine(
     /** What an end of the association means for the connection. The data channels ask while they end, before there is a verdict. */
     private fun endOf(how: AssociationEnd): ConnectionEnd {
         val ended = verdict
-        val stage = slot.stage
+        val broken = slot.broken
         val refused = refusal
         val crash = last
         return when {
             ended is Verdict.Final -> ended.end
             crash is PeerConnectionState.Failed -> ConnectionEnd.Failed(crash.why)
-            stage is SecuredSlot.Stage.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(stage.reason))
+            broken is SecuredSlot.Broken.By -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(broken.reason))
             refused is Refusal.Closing -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))

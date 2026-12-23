@@ -233,6 +233,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   `Refused` and not asked again there; the ICE session goes on with its other pairs; DTLS ends in `DtlsState.LinkLost(why)` when nothing below it is left.
 - **A datagram that is too large for this side is lost like any other**, and ends nothing, however many of them come and from whom.
 - **A record larger than the socket can send is dropped** and no longer holds up the ones behind it.
+- **When DTLS fails after the handshake, `receiveEach` ends with `ChannelEnd.Failed` and that reason**, as the state does. It could say that the peer
+  had closed the connection.
 
 ### Changed — buffer 6.31.9 and Kotlin 2.4.21
 

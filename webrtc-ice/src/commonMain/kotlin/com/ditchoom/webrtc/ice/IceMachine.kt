@@ -66,7 +66,7 @@ public class IceMachine(
     private val onRoundTrip: (Duration) -> Unit = {},
     /** Told once when nothing has come over the pair in use although it was asked again and again ([Questions.silentFrom]), and the host has another address. */
     private val onStranded: () -> Unit = {},
-    /** The same when no other address is known, and again with the questions that follow: whoever can read the addresses may find one. */
+    /** The same when no other address is known, and again with the questions that follow, whatever is known: whoever can read the addresses may find one. */
     private val onSilent: () -> Unit = {},
 ) : DatagramMachine {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
@@ -199,7 +199,7 @@ public class IceMachine(
     public val isOnItsWay: Boolean get() = agent.isOnItsWay
 
     /** Whether nothing has come over the pair in use although it was asked again and again, and another address is there. */
-    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
+    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way is Way.Gone
 
     /** See [IceEvent.Prefer]. */
     public fun prefer(
@@ -213,12 +213,20 @@ public class IceMachine(
     private sealed interface Way {
         data object Open : Way
 
-        /** Nothing comes, and no other address is known. Whoever can read them is asked again, not before [askAt]. */
-        class NoOther(
-            val askAt: Nanos,
-        ) : Way
+        /** Nothing comes. Whoever can read the addresses is asked again, not before [askAt]. */
+        sealed interface Silent : Way {
+            val askAt: Nanos
+        }
 
-        data object Gone : Way
+        /** No other address is known. */
+        class NoOther(
+            override val askAt: Nanos,
+        ) : Silent
+
+        /** There is another one, and a restart was asked for. */
+        class Gone(
+            override val askAt: Nanos,
+        ) : Silent
     }
 
     private var usable: List<LocalInterface> = emptyList()
@@ -442,23 +450,34 @@ public class IceMachine(
         }
     }
 
-    /** Tells when the pair in use has become silent, and answers when to look again. */
+    /**
+     * Tells when the pair in use has become silent, and answers when to look again. As long as it is silent the addresses are to be read again: the one
+     * a restart was asked for may be gone before that has found a pair. The questions the pair is asked wake the machine often enough for it.
+     */
     private fun watchWay(now: Nanos): DatagramWake {
         val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
-        if (pair.way == Way.Gone || !agent.isSilent) return DatagramWake.Idle
+        val gone = pair.way
+        if (gone is Way.Gone && agent.isSearching) {
+            // The pair is asked nothing more, and the restart that is to replace it may stand on an address that has gone as well.
+            if (now.raw < gone.askAt.raw) return DatagramWake.at(gone.askAt)
+            val next = Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds)
+            pair.way = Way.Gone(next)
+            onSilent()
+            return DatagramWake.at(next)
+        }
+        if (!agent.isSilent) return DatagramWake.Idle
         // The agent's own deadlines wake the machine while there is more to ask.
         val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
         if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
-        if (usable.all { agent.standsOn(listOf(it)) }) {
-            val known = pair.way
-            // The pair's own questions wake the machine often enough: every two seconds.
-            if (known is Way.NoOther && now.raw < known.askAt.raw) return DatagramWake.Idle
-            pair.way = Way.NoOther(Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds))
+        val way = pair.way
+        val next = Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds)
+        if (way !is Way.Gone && usable.any { !agent.standsOn(listOf(it)) }) {
+            pair.way = Way.Gone(next)
+            onStranded()
+        } else if (way !is Way.Silent || now.raw >= way.askAt.raw) {
+            pair.way = if (way is Way.Gone) Way.Gone(next) else Way.NoOther(next)
             onSilent()
-            return DatagramWake.Idle
         }
-        pair.way = Way.Gone
-        onStranded()
         return DatagramWake.Idle
     }
 

@@ -125,7 +125,12 @@ class RecordedWalksTest {
                         if (currentTime - h.got.last().second > 1_000) wrong += "${walk.name}, $left: nothing flows at the end"
                     }
                     // A path that was lost is tried after pauses of up to 36 seconds, when nobody says that the network is back.
-                    val pause = if (hearing == Hearing.Nothing && s.dark > 30_000) 36_000 else late
+                    val pause =
+                        when {
+                            hearing != Hearing.Nothing -> late
+                            s.dark > 30_000 -> 36_000
+                            else -> late + walk.said.last().at - walk.said.first().at
+                        }
                     if (maxOf(s.toPhone, s.toPeer) >
                         s.dark + pause
                     ) {
@@ -147,10 +152,10 @@ class RecordedWalksTest {
 
     /**
      * Then only the silence says it, and whoever is silent looks for another address himself. A check for consent goes out after 6 seconds at the
-     * latest, and the four questions after it take 4. On one walk the address that was found is gone again before the data is there, so twice that.
+     * latest, and the four questions after it take 4. Of addresses that change faster than that the last one counts.
      */
     @Test
-    fun withASystemThatTellsNothing() = walks(Hearing.Nothing, late = 22_000)
+    fun withASystemThatTellsNothing() = walks(Hearing.Nothing, late = 11_000)
 
     private companion object {
         const val ALL = 1_000

@@ -287,6 +287,24 @@ class MoveEarlyTest {
             }
         }
 
+    /** Nobody says that the network has changed. The address a restart was asked for is gone at once, and there is another one. */
+    @Test
+    fun anAddressThatIsGoneBeforeTheRestartHasAPair() =
+        runTest {
+            val world = RoamWorld(this, hearing = Hearing.Nothing)
+            world.connected()
+            world.dies(MOBILE)
+            world.phone.addresses.value = listOf(WIFI)
+            while (world.phone.asked.isEmpty()) delay(1)
+            val at = currentTime
+            world.dies(WIFI)
+            world.phone.addresses.value = listOf(WIFI_2)
+            delay(20_000)
+            assertEquals(WIFI_2, world.phone.local())
+            for (h in listOf(world.phone, world.peer)) assertTrue(h.longestSilence(at) <= 3_000, "silent for ${h.longestSilence(at)} ms")
+            world.nothingLostOrTwice()
+        }
+
     private companion object {
         const val MOBILE_STAYS = 2_000L
         const val WIFI_2 = "10.0.1.10"

@@ -25,10 +25,10 @@ public class WebRtcConfig private constructor(
      * How long a connection whose path is [lost][PeerConnectionState.Lost] may come back before it is over, as [PeerConnectionState.Failed], and
      * gives back what it holds. Each attempt to bring it back has the whole time. 30 seconds.
      *
-     * That is as long again as it takes to notice (RFC 7675), so a peer that says nothing for a minute has gone. It is time for a phone to find
-     * another network and to reach its signalling again. A server whose clients open a new connection anyway may take
-     * [Duration.ZERO]; an application that would rather wait through a tunnel, a few minutes. With [Duration.INFINITE] a peer that disappears
-     * holds its connection until the application closes it.
+     * That is as long again as it takes to notice (RFC 7675), so a peer that says nothing for a minute has gone. An application on a phone should set
+     * about two minutes: a lift or a tunnel can take that minute, and then the connection would be over just when the network is back, before the
+     * application has reached its signalling again. A server whose clients open a new connection anyway may take [Duration.ZERO]. With
+     * [Duration.INFINITE] a peer that disappears holds its connection until the application closes it.
      */
     public val lostPathPatience: Duration,
     public val ownStack: OwnStackConfig,

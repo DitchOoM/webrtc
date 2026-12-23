@@ -154,6 +154,11 @@ pc.connectionState.collect { state ->
 `ownStack { iceRestart = IceRestartPolicy.OnNetworkChange(monitor) }` calls `restartIce()` for you. On a phone that is the one to have, because it
 does not wait for the loss.
 
+A phone needs more patience than the 30 seconds: `lostPathPatience = 2.minutes`. After a minute without any network, in a lift or a tunnel, the
+loss is noticed after 24 to 30 seconds, and 30 seconds later the connection is `Failed`, at about the moment when the network returns. Its
+signalling has to be reached again as well before a restart can bring it back. Waiting costs a phone one connection; a server that waits as long
+holds those of all the clients that are gone.
+
 On Android an application that is not in the foreground has no network to speak of: a few seconds after the screen went off or another application came
 to the front, the system refuses its datagrams, and the connection is `Lost` half a minute later. With a foreground service nothing changed in our
 measurements: two phones with Android 16 and 17, 90 seconds with the screen off, also in forced deep Doze, and no pause of more than 0.7 seconds (they

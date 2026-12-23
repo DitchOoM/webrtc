@@ -290,48 +290,49 @@ public val IceCandidate.localSocket: TransportAddress
  * type. §5.1.2.2 says this SHOULD prefer IPv6 and be unique per same-type candidate, deferring the
  * family/scope ordering to RFC 8421 → RFC 6724's precedence table.
  *
- * This is a **seam by design** (injectable-ready, kept `internal` for now — see
- * `docs/IPV6_DUAL_STACK_DESIGN.md`): a future `IceConfig` field can swap in family- or interface-steering
- * without touching the gather sites, but no public candidate-priority knob is exposed today (browsers
- * deliberately don't expose one). [Default] implements the RFC 6724 precedence ladder; the low byte
- * carries an [interfaceIndex] so a multi-homed host's same-family candidates get **distinct** preferences.
+ * A later gathering is above every earlier one, whatever the family. libwebrtc drops a pair as soon as one of a higher priority works on the
+ * same interface of its own (`BasicIceController::PruneConnections`), and after our restart that is the pair it has: when it is the controlling
+ * side, it goes over to new ends only if they are not below the old ones. Equal is enough for it, so the last value may repeat.
  */
 internal fun interface CandidatePreferencePolicy {
-    /** The 0..65535 local preference for a candidate whose base is [ip], gathered on interface [interfaceIndex]. */
+    /** The 0..65535 local preference for the candidate of [ip] that is number [interfaceIndex] of its family in [round]. */
     fun localPreference(
         ip: IpAddress,
         interfaceIndex: Int,
+        round: GatheringRound,
     ): Int
 
     companion object {
         /**
-         * RFC 6724 precedence ordering, IPv6-GUA > IPv4 > IPv6-ULA > IPv6-link-local, classified by pure
-         * [ULong] shifts on the address (no arrays — directive #1). The family rides the high byte
-         * (dominates); the low byte `0xFF − interfaceIndex` keeps same-family multi-homed candidates
-         * distinct and deterministic (first-gathered ranks highest).
+         * From the top: nine bits for the round, two for the family by RFC 6724's precedence (global IPv6, IPv4, unique local, link-local), and five
+         * for the order in the family, the first one highest. Round and order stay at their last value when there are more.
          */
         val Default =
-            CandidatePreferencePolicy { ip, interfaceIndex ->
-                val familyPref =
+            CandidatePreferencePolicy { ip, interfaceIndex, round ->
+                val family =
                     when (ip) {
-                        is IpAddress.V4 -> FAMILY_PREF_V4
+                        is IpAddress.V4 -> FAMILY_V4
                         is IpAddress.V6 ->
                             when {
-                                (ip.hi shr GUA_SHIFT) == GUA_PREFIX -> FAMILY_PREF_V6_GUA // 2000::/3
-                                (ip.hi shr ULA_SHIFT) == ULA_PREFIX -> FAMILY_PREF_V6_ULA // fc00::/7
-                                (ip.hi shr LINK_LOCAL_SHIFT) == LINK_LOCAL_PREFIX -> FAMILY_PREF_V6_LINK_LOCAL // fe80::/10
-                                else -> FAMILY_PREF_V6_GUA // loopback/unspecified/other → treat as globally routable
+                                (ip.hi shr GUA_SHIFT) == GUA_PREFIX -> FAMILY_V6_GUA // 2000::/3
+                                (ip.hi shr ULA_SHIFT) == ULA_PREFIX -> FAMILY_V6_ULA // fc00::/7
+                                (ip.hi shr LINK_LOCAL_SHIFT) == LINK_LOCAL_PREFIX -> FAMILY_V6_LINK_LOCAL // fe80::/10
+                                else -> FAMILY_V6_GUA // loopback/unspecified/other → treat as globally routable
                             }
                     }
-                (familyPref shl INTERFACE_BITS) or (INTERFACE_MASK - (interfaceIndex and INTERFACE_MASK))
+                (round.upTo(LAST_ROUND) shl ROUND_SHIFT) or
+                    (family shl FAMILY_SHIFT) or
+                    (LAST_IN_FAMILY - interfaceIndex.coerceAtMost(LAST_IN_FAMILY))
             }
 
-        private const val FAMILY_PREF_V6_GUA = 40
-        private const val FAMILY_PREF_V4 = 35
-        private const val FAMILY_PREF_V6_ULA = 3
-        private const val FAMILY_PREF_V6_LINK_LOCAL = 1
-        private const val INTERFACE_BITS = 8
-        private const val INTERFACE_MASK = 0xFF
+        private const val FAMILY_V6_GUA = 3
+        private const val FAMILY_V4 = 2
+        private const val FAMILY_V6_ULA = 1
+        private const val FAMILY_V6_LINK_LOCAL = 0
+        private const val ROUND_SHIFT = 7
+        private const val LAST_ROUND = 0x1FF
+        private const val FAMILY_SHIFT = 5
+        private const val LAST_IN_FAMILY = 0x1F
         private const val GUA_SHIFT = 61
         private const val GUA_PREFIX = 1uL // 2000::/3 → top 3 bits == 0b001
         private const val ULA_SHIFT = 57

@@ -417,6 +417,26 @@ class IceGathererTest {
             assertEquals(v4(3, 4002), ours.maxBy { it.priority }.address, "the peer is told which one is wanted")
         }
 
+    /** A controlling libwebrtc keeps the pair it has when the new one is below it, so also the end that is not preferred has to be above. */
+    @Test
+    fun everyCandidateOfARestartIsAboveThoseOfItsKindFromBefore() =
+        runTest {
+            val network = network()
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlled, 1, upperA, upperB)
+            a.gather(turn(v4(1, 4000)))
+            delay(1_000)
+            val before = a.gathered.map { it.candidate }
+            a.restart()
+            a.gather(turn(v4(1, 4001), v4(3, 4002)), preferred = setOf(v4(3, 0).ip))
+            delay(1_000)
+            val after = a.gathered.map { it.candidate } - before.toSet()
+            assertTrue(before.any { it is IceCandidate.Relayed } && after.any { it is IceCandidate.Relayed })
+            for (old in before) {
+                for (new in after.filter { it::class == old::class }) assertTrue(new.priority > old.priority, "$new after $old")
+            }
+        }
+
     /** The preferred end reaches nobody. The pair there was carries the data for the head start of 1.5 seconds, and then an end like it does. */
     @Test
     fun theOtherEndsAreTriedWhenTheHeadStartIsOver() =

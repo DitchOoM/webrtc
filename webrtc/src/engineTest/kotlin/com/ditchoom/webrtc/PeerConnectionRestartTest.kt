@@ -579,6 +579,34 @@ class PeerConnectionRestartTest {
             assertEquals("after", echo(channel, "after"), "and the association survived on both sides")
         }
 
+    /**
+     * Firefox made the first offer and is the DTLS server. It names no tls-id, and on an ICE restart it writes the role that complements the
+     * offer's, `active` for `actpass`, whatever it has (`JsepSessionImpl::DetermineAnswererSetupRole`), and keeps its association.
+     */
+    @Test
+    fun a_restart_with_firefox_as_the_dtls_server_keeps_the_association() =
+        runTest {
+            val f = connectedPeers(signal = ::withoutTlsId)
+            val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/firefox"))
+            assertEquals("before", echo(channel, "before"))
+            val pairBefore = knownPair(f.bob.connectionState.value)
+
+            f.bob.restartIce()
+            val offer = f.bob.setLocalDescription().sdp
+            f.alice.setRemoteDescription(SdpType.Offer, withoutTlsId(offer))
+            val role = if ("a=setup:active" in offer) "passive" else "active"
+            val answer = f.alice.setLocalDescription().sdp
+            f.bob.setRemoteDescription(SdpType.Answer, withoutTlsId(answer).replace(Regex("a=setup:[a-z]+"), "a=setup:$role"))
+
+            assertNotNull(
+                withTimeoutOrNull(timeout) {
+                    f.bob.connectionState.first { it is PeerConnectionState.Connected && knownPair(it) != pairBefore }
+                },
+                "state=${f.bob.connectionState.value}",
+            )
+            assertEquals("after", echo(channel, "after"))
+        }
+
     @Test
     fun a_re_answer_that_flips_the_dtls_role_is_refused() =
         runTest {

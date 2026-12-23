@@ -777,8 +777,7 @@ public class NativePeerConnection(
 
     private suspend fun writeOffer(): Description.Offer {
         checkState(Side.Here, SdpType.Offer)
-        // A restart offers `actpass` again: the DTLS association goes on, as the unchanged fingerprint says (RFC 8842 section 5.5).
-        val sdp = jsep.createOffer(localParams(offered(), SetupRole.ActPass)).toText()
+        val sdp = jsep.createOffer(localParams(offered(), offeredSetup())).toText()
         lastOffer = Written.Text(sdp)
         return Description.Offer(sdp)
     }
@@ -817,6 +816,17 @@ public class NativePeerConnection(
                 }
             }
         }
+    }
+
+    /**
+     * The `a=setup` of an offer: `actpass`, also in a later one, as the DTLS association goes on for as long as the tls-id and the fingerprint
+     * say so (RFC 8842 section 5.5). A peer that never gave a tls-id has only the role to tell that by. Firefox answers `active` to every
+     * `actpass` that comes with an ICE restart, also when it is the server of an association that it keeps, and so does Pion. Such a peer is
+     * offered the role this side has, which leaves it the one it has; libwebrtc takes that as well (`JsepTransport::NegotiateDtlsRole`).
+     */
+    private fun offeredSetup(): SetupRole {
+        val session = agreed
+        return if (session is Agreed.Session && session.peer.tlsId == PeerTerms.Declared.Not) session.role.asSetup() else SetupRole.ActPass
     }
 
     /**

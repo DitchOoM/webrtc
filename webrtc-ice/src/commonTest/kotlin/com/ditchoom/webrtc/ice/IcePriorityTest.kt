@@ -62,16 +62,16 @@ class IcePriorityTest {
     @Test
     fun local_preference_follows_rfc6724_family_precedence() {
         val policy = CandidatePreferencePolicy.Default
-        val gua = policy.localPreference(IpAddress.V6.parse("2001:db8::1")!!, interfaceIndex = 0)
-        val v4 = policy.localPreference(IpAddress.V4(0x0A000001u), interfaceIndex = 0) // 10.0.0.1
-        val ula = policy.localPreference(IpAddress.V6.parse("fd00::1")!!, interfaceIndex = 0)
-        val linkLocal = policy.localPreference(IpAddress.V6.parse("fe80::1")!!, interfaceIndex = 0)
+        val gua = policy.localPreference(IpAddress.V6.parse("2001:db8::1")!!, interfaceIndex = 0, GatheringRound(0))
+        val v4 = policy.localPreference(IpAddress.V4(0x0A000001u), interfaceIndex = 0, GatheringRound(0)) // 10.0.0.1
+        val ula = policy.localPreference(IpAddress.V6.parse("fd00::1")!!, interfaceIndex = 0, GatheringRound(0))
+        val linkLocal = policy.localPreference(IpAddress.V6.parse("fe80::1")!!, interfaceIndex = 0, GatheringRound(0))
 
         // RFC 8445 §5.1.2.2 → RFC 6724 precedence: IPv6-GUA > IPv4 > IPv6-ULA > IPv6-link-local.
-        assertEquals(10495, gua, "v6 GUA local preference")
-        assertEquals(9215, v4, "v4 local preference")
-        assertEquals(1023, ula, "v6 ULA local preference")
-        assertEquals(511, linkLocal, "v6 link-local local preference")
+        assertEquals(127, gua, "v6 GUA local preference")
+        assertEquals(95, v4, "v4 local preference")
+        assertEquals(63, ula, "v6 ULA local preference")
+        assertEquals(31, linkLocal, "v6 link-local local preference")
         assertTrue(gua > v4 && v4 > ula && ula > linkLocal, "GUA > v4 > ULA > link-local")
     }
 
@@ -82,15 +82,15 @@ class IcePriorityTest {
             IceCandidate.computePriority(
                 CandidateType.Host,
                 ComponentId.Rtp,
-                policy.localPreference(IpAddress.V6.parse("2001:db8::1")!!, 0),
+                policy.localPreference(IpAddress.V6.parse("2001:db8::1")!!, 0, GatheringRound(0)),
             )
         val v4Host =
-            IceCandidate.computePriority(CandidateType.Host, ComponentId.Rtp, policy.localPreference(IpAddress.V4(0x0A000001u), 0))
+            IceCandidate.computePriority(CandidateType.Host, ComponentId.Rtp, policy.localPreference(IpAddress.V4(0x0A000001u), 0, GatheringRound(0)))
         val v4Srflx =
             IceCandidate.computePriority(
                 CandidateType.ServerReflexive,
                 ComponentId.Rtp,
-                policy.localPreference(IpAddress.V4(0x0A000001u), 0),
+                policy.localPreference(IpAddress.V4(0x0A000001u), 0, GatheringRound(0)),
             )
         assertTrue(v6Host > v4Host, "a v6 GUA host out-prioritizes a v4 host (same type)")
         assertTrue(v4Host > v4Srflx, "type preference still dominates: any host beats any srflx")
@@ -99,11 +99,25 @@ class IcePriorityTest {
     @Test
     fun interface_index_keeps_same_family_candidates_distinct() {
         val policy = CandidatePreferencePolicy.Default
-        val first = policy.localPreference(IpAddress.V4(0x0A000001u), interfaceIndex = 0)
-        val second = policy.localPreference(IpAddress.V4(0x0A000002u), interfaceIndex = 1)
-        assertEquals(9215, first, "first same-family interface")
-        assertEquals(9214, second, "second same-family interface is strictly lower (RFC 8445 §5.1.2.2 uniqueness)")
+        val first = policy.localPreference(IpAddress.V4(0x0A000001u), interfaceIndex = 0, GatheringRound(0))
+        val second = policy.localPreference(IpAddress.V4(0x0A000002u), interfaceIndex = 1, GatheringRound(0))
+        assertEquals(95, first, "first same-family interface")
+        assertEquals(94, second, "second same-family interface is strictly lower (RFC 8445 §5.1.2.2 uniqueness)")
         assertTrue(first > second, "first-gathered interface ranks highest")
+    }
+
+    /** libwebrtc, as the controlling side, stays on the pair it has when the new one is below it. */
+    @Test
+    fun what_is_gathered_later_is_never_below_what_was_gathered_before() {
+        val policy = CandidatePreferencePolicy.Default
+        val best = IpAddress.V6.parse("2001:db8::1")!!
+        val worst = IpAddress.V6.parse("fe80::1")!!
+        for (round in 0 until 511) {
+            val before = policy.localPreference(best, 0, GatheringRound(round))
+            assertTrue(policy.localPreference(worst, 1_000, GatheringRound(round + 1)) > before, "after round $round")
+        }
+        assertEquals(65_535, policy.localPreference(best, 0, GatheringRound(511)))
+        assertEquals(65_535, policy.localPreference(best, 0, GatheringRound(Int.MAX_VALUE)), "and there it stays")
     }
 
     /** RFC 8839 section 5.1: 1 to 32 letters, digits, "+" and "/". Firefox 162 takes no other candidate, and says nothing. */

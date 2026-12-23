@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.transport.Shutdown
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CheckLimit
@@ -56,7 +57,7 @@ internal class OwnStack(
 
     override fun close() = network.close()
 
-    override suspend fun closeAndWait() = network.closeAndWait()
+    override suspend fun close(how: Shutdown) = network.close(how)
 
     override fun peerConnection(
         scope: CoroutineScope,

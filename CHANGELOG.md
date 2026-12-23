@@ -60,9 +60,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
 - **All connections of a `WebRtc` share two threads at most**, where each held one of its own. 200 pairs of connections opened at once on one
   machine are all open after 2.3 seconds instead of 17.7. That was measured with four threads; on another machine two take as long as four
-  (6.1 and 6.3 seconds). The threads end with the `WebRtc`, and its `close()`
-  returns when they have given back their memory.
+  (6.1 and 6.3 seconds). The threads end with the `WebRtc`, and its `close()` waits for that, 10 seconds at most.
   `close()` needs nothing of the thread of the scope, so `runBlocking { webRtc.close() }` on a main thread returns.
+- **`WebRtc.close(how)` says whether a pool can be closed.** Socket's `Shutdown.Graceful(within)` or `Shutdown.Immediate` is how long it waits for those
+  threads, and the answer is `ShutdownReport.Clean`, or `Incomplete` when memory is still out.
 - **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
   DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server
   chooses, takes P-256 and X25519 in 1.2, and answers a server that asks for a cookie first, as Pion does (RFC 6347 section 4.2.1), and one in 1.3 that asks

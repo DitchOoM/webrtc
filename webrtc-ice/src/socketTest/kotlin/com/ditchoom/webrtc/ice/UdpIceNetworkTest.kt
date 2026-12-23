@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class)
+@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -12,9 +12,16 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.LinkAdded
+import com.ditchoom.outcome.End
+import com.ditchoom.sansio.FactWriter
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.Unfinished
+import com.ditchoom.sansio.UnfinishedWhy
+import com.ditchoom.sansio.Where
+import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
+import com.ditchoom.transport.shutdownReportOf
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.InternalDatagramLoopApi
@@ -301,7 +308,7 @@ class UdpIceNetworkTest {
 
     /** Its close asks the loops to wait, and has their answer when it returns. */
     @Test
-    fun closeAndWaitReturnsWhenItsThreadsHaveGivenEverythingBack() {
+    fun aCloseThatWaitsReturnsWhenItsThreadsHaveGivenEverythingBack() {
         val answered = ArrayList<ShutdownReport>()
         val real = loopsOfThisHost(factory)
         val loops =
@@ -309,8 +316,36 @@ class UdpIceNetworkTest {
                 override suspend fun close(how: Shutdown): ShutdownReport = real.close(how).also { answered += it }
             }
         check(UdpIceNetwork(lazyOf(loops))) { network ->
-            network.closeAndWait()
+            assertEquals<ShutdownReport>(ShutdownReport.Clean, network.close(Shutdown.Immediate))
             assertEquals(listOf<ShutdownReport>(ShutdownReport.Clean), answered)
+        }
+    }
+
+    private class Left(
+        override val why: UnfinishedWhy,
+    ) : Unfinished {
+        override val at = Where.Link("webrtc")
+
+        override fun describe(out: FactWriter) = Unit
+    }
+
+    /** What the loops say they left is the answer, and the limit is the caller's. */
+    @Test
+    fun whatTheLoopsLeftIsHandedUp() {
+        val left = shutdownReportOf(listOf(Left(UnfinishedWhy.LimitReached), Left(UnfinishedWhy.CloseFailed(End.Threw(IllegalStateException())))))
+        val asked = ArrayList<Shutdown>()
+        val real = loopsOfThisHost(factory)
+        val loops =
+            object : DatagramLoops by real {
+                override suspend fun close(how: Shutdown): ShutdownReport {
+                    asked += how
+                    real.close(how)
+                    return left
+                }
+            }
+        check(UdpIceNetwork(lazyOf(loops))) { network ->
+            assertSame(left, network.close(Shutdown.Graceful(3.seconds)))
+            assertEquals<List<Shutdown>>(listOf(Shutdown.Graceful(3.seconds)), asked)
         }
     }
 

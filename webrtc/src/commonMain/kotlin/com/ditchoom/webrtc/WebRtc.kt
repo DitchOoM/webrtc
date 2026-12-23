@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.transport.Shutdown
+import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.webrtc.ice.IceServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -54,14 +56,28 @@ public class WebRtc internal constructor(
 
     /**
      * Closes every connection, all at the same time and each as [PeerConnection.close] does, and returns when they have given everything
-     * back, those that had ended before as well, and the threads they shared have too: a pool that was given as the buffer factory can be closed
-     * right after. A [DataChannel.send] that waits in another coroutine meanwhile has its text encoded there, and gives that back as it throws.
-     * This ends the connections also for a caller that has been cancelled. A second call does nothing.
+     * back, those that had ended before as well, and the threads they shared have too, for which it waits [Shutdown.DEFAULT_WITHIN] at most. A
+     * thread is later than that only when it is stuck. It holds memory then, and this does not say so: whoever closes a pool that was given as the
+     * buffer factory asks `close(how)`, which does. This ends the connections also for a caller that has been cancelled. A second call does nothing.
      */
-    public suspend fun close(): Unit =
+    public suspend fun close() {
+        close(Shutdown.Immediate)
+    }
+
+    // API REVIEW: socket's own types, so its `transport` is an api dependency now; and whether [how] is to bound the connections' own ends as well.
+
+    /**
+     * [close], and says what it left. After [ShutdownReport.Clean] a pool that was given as the buffer factory can be closed right away, and after
+     * [ShutdownReport.Incomplete] it must not be. A later call says whether what was late has come back.
+     *
+     * The connections end the same way whatever [how] says, each within `OwnStackConfig.gracefulShutdownTimeout`; [how] is how long this waits after
+     * that for the threads they shared. A [DataChannel.send] that waits in another coroutine meanwhile has its text encoded there, and gives that
+     * back as it throws. In a browser the answer is always [ShutdownReport.Clean], as nothing of the application's is held there.
+     */
+    public suspend fun close(how: Shutdown): ShutdownReport =
         withContext(NonCancellable) {
             life.cancelAndJoin()
-            platform.closeAndWait()
+            platform.close(how)
         }
 }
 
@@ -118,8 +134,11 @@ internal fun interface PlatformWebRtc {
     /** Every connection has ended, and there will be no other. */
     fun close() = Unit
 
-    /** [close], and returns once what they shared is given back. */
-    suspend fun closeAndWait() = close()
+    /** [close], and returns once what they shared is given back, or at the limit of [how]. */
+    suspend fun close(how: Shutdown): ShutdownReport {
+        close()
+        return ShutdownReport.Clean
+    }
 }
 
 internal sealed interface Platform {

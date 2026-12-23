@@ -12,6 +12,7 @@ import com.ditchoom.io.datagram.HopLimit
 import com.ditchoom.sansio.Clock
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.transport.Shutdown
+import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramEngines
 import com.ditchoom.udp.DatagramLoops
@@ -64,10 +65,7 @@ public class UdpIceNetwork internal constructor(
         if (loops.isInitialized()) loops.value.close()
     }
 
-    /** Not longer than a graceful shutdown takes by default: a thread that has not ended by then is stuck in somebody's code. */
-    override suspend fun closeAndWait() {
-        if (loops.isInitialized()) loops.value.close(Shutdown.Immediate)
-    }
+    override suspend fun close(how: Shutdown): ShutdownReport = if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean
 }
 
 /**

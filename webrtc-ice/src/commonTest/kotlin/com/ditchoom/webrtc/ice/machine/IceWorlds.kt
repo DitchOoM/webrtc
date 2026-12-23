@@ -25,10 +25,20 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
+import kotlin.test.AfterTest
 
 /** The two-agent worlds the ICE machine tests share: hosts of links on one virtual net, both sides knowing everything from the start. */
 open class IceWorlds {
     open val factory: BufferFactory = BufferFactory.Default
+
+    private val opened = ArrayList<Pair<DatagramHost, VirtualDatagramNet>>()
+
+    /** The memory of a host is given back by its close only: WebAssembly's linear memory is not collected. */
+    @AfterTest
+    fun closeHosts() {
+        for ((host, net) in opened) host.close(net.now)
+        opened.clear()
+    }
 
     fun v4(
         c: Int,
@@ -89,7 +99,7 @@ open class IceWorlds {
         val agent = IceAgent(role, Random(seed), config)
         var stranded = 0
         val machine = IceMachine(agent, upper, local, remote, onStranded = { stranded++ })
-        val host = DatagramHost(machine, factory)
+        val host = DatagramHost(machine, factory).also { opened += it to net }
         val links = addresses.map { net.link(it.toPeerKey()) }
         for (link in links) host.add(link.local, link)
         for (a in addresses) machine.addLocalCandidate(IceCandidate.host(a))

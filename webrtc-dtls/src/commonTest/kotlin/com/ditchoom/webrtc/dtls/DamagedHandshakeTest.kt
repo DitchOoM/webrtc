@@ -93,6 +93,9 @@ class DamagedHandshakeTest {
             }
         }
         val states = "client ${client.state::class.simpleName}, server ${server.state::class.simpleName}"
+        // Hundreds of handshakes in one test: WebAssembly's linear memory is not collected.
+        clientHost.close(net.now)
+        serverHost.close(net.now)
         client.release()
         server.release()
         return Run(established, states, net.now.raw / MS, sent)

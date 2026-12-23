@@ -22,6 +22,7 @@ import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import kotlin.random.Random
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -51,6 +52,15 @@ class DtlsMachineOverVirtualNetTest {
         val links get() = listOf(client.link, server.link)
     }
 
+    private val opened = ArrayList<World>()
+
+    /** The memory of a host is given back by its close only: WebAssembly's linear memory is not collected. */
+    @AfterTest
+    fun closeHosts() {
+        for (w in opened) for (host in w.hosts) host.close(w.net.now)
+        opened.clear()
+    }
+
     private fun world(
         seed: Int = 1,
         clientMemory: BufferFactory = factory,
@@ -75,7 +85,10 @@ class DtlsMachineOverVirtualNetTest {
             val host = DatagramHost(machine, factory, NARROW_SLOTS).also { it.add(local, link) }
             return Side(machine, upper, host, link)
         }
-        return World(net, side(DtlsRole.Client, clientKey, serverKey, 1), side(DtlsRole.Server, serverKey, clientKey, 2))
+        return World(net, side(DtlsRole.Client, clientKey, serverKey, 1), side(DtlsRole.Server, serverKey, clientKey, 2)).also {
+            opened +=
+                it
+        }
     }
 
     private fun World.established(): Boolean =

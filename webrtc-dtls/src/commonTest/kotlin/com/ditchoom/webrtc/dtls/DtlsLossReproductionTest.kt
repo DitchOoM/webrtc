@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.freeIfNeeded
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,16 +61,16 @@ class DtlsLossReproductionTest {
         val server = DtlsEngine(DtlsConfig(random = Random(seed xor 0x2222), enableDtls13 = enableDtls13))
         var clientState: DtlsState = DtlsState.Handshaking
         var serverState: DtlsState = DtlsState.Handshaking
+        val toServer = ArrayDeque<ReadBuffer>()
+        val toClient = ArrayDeque<ReadBuffer>()
         try {
             var now = epoch
-            val toServer = ArrayDeque<ReadBuffer>()
-            val toClient = ArrayDeque<ReadBuffer>()
 
             fun ship(
                 dest: ArrayDeque<ReadBuffer>,
                 records: List<ReadBuffer>,
             ) {
-                for (r in records) if (net.nextDouble() >= loss) dest.addLast(r) // else: this datagram is lost
+                for (r in records) if (net.nextDouble() >= loss) dest.addLast(r) else r.freeIfNeeded() // this datagram is lost
             }
 
             var clientResends = 0
@@ -80,13 +81,17 @@ class DtlsLossReproductionTest {
             while (true) {
                 var delivered = false
                 while (toServer.isNotEmpty()) {
-                    val step = server.onDatagram(toServer.removeFirst(), now)
+                    val datagram = toServer.removeFirst()
+                    val step = server.onDatagram(datagram, now)
+                    datagram.freeIfNeeded()
                     serverState = step.state
                     ship(toClient, step.records)
                     delivered = true
                 }
                 while (toClient.isNotEmpty()) {
-                    val step = client.onDatagram(toClient.removeFirst(), now)
+                    val datagram = toClient.removeFirst()
+                    val step = client.onDatagram(datagram, now)
+                    datagram.freeIfNeeded()
                     if (clientState is DtlsState.Established && step.records.isNotEmpty()) clientResends++ // fix fired
                     clientState = step.state
                     ship(toServer, step.records)
@@ -116,6 +121,7 @@ class DtlsLossReproductionTest {
         } finally {
             client.close()
             server.close()
+            for (left in toServer + toClient) left.freeIfNeeded()
         }
     }
 

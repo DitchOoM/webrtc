@@ -189,5 +189,10 @@ internal class ImpairedLink(
 
     override fun forget(peer: PeerKey) = inner.forget(peer)
 
-    override fun close(): LinkClosed = inner.close()
+    /** What is still held is lost, as on a socket that is closed, and its memory is given back. */
+    override fun close(): LinkClosed {
+        held.clear()
+        outbox.free()
+        return inner.close()
+    }
 }

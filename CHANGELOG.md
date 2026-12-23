@@ -76,6 +76,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when
   a new address comes while the last one is still under way, and when the peer has left four questions unanswered, which takes four to five
   seconds, and the host has another address. Time in which the process was stopped does not count. Both only make a restart earlier and end nothing.
+- **After more than half a minute in the background or asleep** an application sees `Lost(ConsentExpired)` when it runs again, and a send that is waiting throws.
+  The message was not sent. The channel stays open: send it again when the connection is `Connected`.
 - **Checks for consent keep their distance of four to six seconds** (RFC 7675 section 5.1), also after a signal of the network, which brought the next one forward.
   Such a signal has the path checked once more with an ordinary connectivity check, of four datagrams at most, and not again before the peer has answered.
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a

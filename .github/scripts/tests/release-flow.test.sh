@@ -31,6 +31,10 @@ pr() { # labels... -> PR json; the author is $PR_USER (default a person)
   local l=""; for x in "$@"; do l="$l{\"name\":\"$x\"},"; done
   printf '{"number":7,"title":"t","html_url":"u","merged_at":"2026-01-01T00:00:00Z","base":{"ref":"main"},"user":{"login":"%s"},"labels":[%s]}' "${PR_USER:-someone}" "${l%,}"
 }
+# Two catalogs: every case below runs against a stable one unless it says otherwise (the prerelease guard has its own cases).
+printf '[versions]\nbuffer = "7.0.0"\n[libraries]\nbuffer = { module = "com.ditchoom:buffer", version.ref = "buffer" }\n' > "$work/stable.toml"
+printf '[versions]\nbuffer = "7.0.0-alpha12"\nsocket = "5.0.0-SNAPSHOT"\n[libraries]\nbuffer = { module = "com.ditchoom:buffer", version.ref = "buffer" }\nudp = { module = "com.ditchoom:udp", version.ref = "socket" }\n' > "$work/pre.toml"
+export CATALOG="$work/stable.toml"
 export EVENT_NAME=push INPUT_BUMP= INPUT_FLOW=
 FAKE_PR="" run "push without a merged PR -> skip" skip ""
 FAKE_PR="$(pr)" FAKE_FILES="src/A.kt" run "merged PR, code change -> release" release ""
@@ -47,6 +51,14 @@ PR_USER='dependabot[bot]' FAKE_PR="$(pr major dependencies)" FAKE_FILES="build.g
 PR_USER='dependabot[bot]' FAKE_PR="$(pr minor dependencies)" FAKE_FILES="build.gradle.kts" run "dependabot minor label is inert" release none
 PR_USER='dependabot[bot]' FAKE_PR="$(pr skip-release major)" FAKE_FILES="build.gradle.kts" run "dependabot skip-release still dry-run" dry-run none
 PR_USER='someone' FAKE_PR="$(pr minor)" FAKE_FILES="src/A.kt" run "a person's minor label still counts" release "-PincrementMinor=true"
+# A stable version never depends on a prerelease: the publishing flows refuse (no flow written), the others are untouched.
+CATALOG="$work/pre.toml" FAKE_PR="$(pr)" FAKE_FILES="src/A.kt" run "prerelease dependency: release refused" error ""
+CATALOG="$work/pre.toml" FAKE_PR="$(pr draft-release)" FAKE_FILES="src/A.kt" run "prerelease dependency: draft refused" error ""
+CATALOG="$work/pre.toml" FAKE_PR="$(pr skip-release)" FAKE_FILES="src/A.kt" run "prerelease dependency: skip-release still dry-runs" dry-run ""
+CATALOG="$work/pre.toml" FAKE_PR="$(pr)" FAKE_FILES="README.md" run "prerelease dependency: docs only still skips" skip ""
+CATALOG="$work/pre.toml" EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_FLOW=release run "prerelease dependency: dispatch release refused" error ""
+CATALOG="$work/pre.toml" EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_FLOW=draft run "prerelease dependency: dispatch draft refused" error ""
+CATALOG="$work/pre.toml" EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_FLOW=dry-run run "prerelease dependency: dispatch dry-run goes on" dry-run ""
 export FAKE_PR="" FAKE_FILES=""
 EVENT_NAME=workflow_dispatch INPUT_BUMP=minor INPUT_FLOW=draft run "dispatch minor draft" draft "-PincrementMinor=true"
 EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_FLOW=release run "dispatch patch release" release ""

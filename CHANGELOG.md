@@ -95,6 +95,11 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   the connection stays where it is, as before.
 - **A restart that found no address it may use is asked for again when one comes**, also when the peer had answered it already. Such a connection was
   dead for half a minute.
+- **A network that has died without the system noticing is left after 6 to 8 seconds**, not after half a minute: while the peer is silent and no other
+  address is known, the addresses are read again (`IceRestartPolicy.OnNetworkChange`).
+- **Small messages that waited out an outage come at once.** They went one to a packet, hundreds at a time, which overran the peer's socket; the rest came
+  after 3, 6, 12 and 24 seconds. They share packets now (RFC 9260 section 6.3.3).
+- **`SctpConfig.rtoInitial` is 1 second**, as RFC 9260 has it, and was 3: that is how long a packet lost right after a move was waited for.
 - **What the peer sent before a restart moved the data still arrives.** The socket it was sent to stays open for three seconds; it was closed at once,
   and a message that was on its way was late by a repetition.
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a

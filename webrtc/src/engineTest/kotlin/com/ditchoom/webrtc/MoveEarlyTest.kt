@@ -2,302 +2,23 @@
 
 package com.ditchoom.webrtc
 
-import com.ditchoom.datagramsim.wrapping
-import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.InternalLinkLoopApi
-import com.ditchoom.io.datagram.SendRecords
-import com.ditchoom.io.datagram.SendResult
-import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
-import com.ditchoom.webrtc.ice.DefaultNetwork
-import com.ditchoom.webrtc.ice.DefaultNetworks
-import com.ditchoom.webrtc.ice.EndFragmentation
-import com.ditchoom.webrtc.ice.EndOpened
-import com.ditchoom.webrtc.ice.GatherPlan
-import com.ditchoom.webrtc.ice.IceGatheringPolicy
-import com.ditchoom.webrtc.ice.IceNetwork
-import com.ditchoom.webrtc.ice.LocalInterface
-import com.ditchoom.webrtc.ice.LoopNetwork
-import com.ditchoom.webrtc.ice.NetworkId
-import com.ditchoom.webrtc.ice.NetworkMonitor
-import com.ditchoom.webrtc.ice.ParkedLoop
-import com.ditchoom.webrtc.ice.localSocket
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sdp.SignalingState
-import com.ditchoom.webrtc.stun.TransportAddress
-import com.ditchoom.webrtc.stun.toTransportAddress
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * A phone goes from mobile back to its Wi-Fi, as measured on one: Wi-Fi becomes the default network while mobile still works, and two seconds later
  * mobile ends without a word. Both sides send ten numbered messages a second all the time, and the applications negotiate as the W3C's example does.
  */
 class MoveEarlyTest {
-    private sealed interface Signal {
-        class Describe(
-            val description: Description,
-        ) : Signal
-
-        class Trickle(
-            val candidate: IceTrickle,
-        ) : Signal
-    }
-
-    private class Host(
-        private val world: World,
-        private val polite: Boolean,
-        first: String,
-        private var port: Int,
-        watches: Boolean,
-    ) {
-        private val test = world.test
-        val addresses = MutableStateFlow(listOf(first))
-        private val default = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Is(NetworkId(first), setOf(addressOf(first, 0).ip)))
-
-        private inner class Monitor :
-            NetworkMonitor,
-            DefaultNetworks {
-            override fun interfaces() = addresses.value.map { LocalInterface(NetworkId(it), addressOf(it, 0)) }
-
-            override val changes: Flow<List<LocalInterface>> get() = addresses.drop(1).map { interfaces() }
-
-            override val defaultNetwork: Flow<DefaultNetwork> get() = default
-        }
-
-        val pc =
-            NativePeerConnection(
-                test.backgroundScope,
-                world.tap,
-                IceGatheringPolicy {
-                    val found = addresses.value.map { addressOf(it, port++) }
-                    delay(world.planTakes)
-                    GatherPlan(found)
-                },
-                config =
-                    PeerConnectionConfig.Default
-                        .withIceRestartPolicy(if (watches) IceRestartPolicy.OnNetworkChange(Monitor()) else IceRestartPolicy.Manual)
-                        .withLostPathPatience(10.minutes),
-            )
-
-        fun defaultIs(
-            name: String,
-            vararg ips: String,
-        ) {
-            default.value = DefaultNetwork.Is(NetworkId(name), ips.mapTo(LinkedHashSet()) { addressOf(it, 0).ip })
-        }
-
-        fun noDefault() {
-            default.value = DefaultNetwork.None
-        }
-
-        /** When its application was asked for an offer. */
-        val asked = ArrayList<Long>()
-
-        /** When each number arrived. */
-        val got = ArrayList<Pair<Int, Long>>()
-        private val inbox = Channel<Signal>(Channel.UNLIMITED)
-        private var makingOffer = false
-        private var ignoring = false
-
-        private fun send(
-            to: Host,
-            signal: Signal,
-        ) {
-            val takes = world.signalling
-            if (takes == NEVER) return
-            test.backgroundScope.launch {
-                delay(takes)
-                to.inbox.send(signal)
-            }
-        }
-
-        fun negotiate(other: Host) {
-            val scope = test.backgroundScope
-            scope.launch { for (c in pc.localIceCandidates) send(other, Signal.Trickle(c)) }
-            scope.launch {
-                pc.negotiationNeeded.collect {
-                    if (it !is NegotiationNeed.Needed) return@collect
-                    asked += test.currentTime
-                    makingOffer = true
-                    try {
-                        send(other, Signal.Describe(pc.setLocalDescription()))
-                    } catch (e: WebRtcException) {
-                        if (e.kind !is WebRtcErrorKind.UsedWrongly.WrongState) throw e
-                    } finally {
-                        makingOffer = false
-                    }
-                }
-            }
-            scope.launch {
-                for (signal in inbox) {
-                    when (signal) {
-                        is Signal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate)
-                        is Signal.Describe -> {
-                            val isOffer = signal.description is Description.Offer
-                            val clash = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
-                            ignoring = !polite && clash
-                            if (ignoring) continue
-                            pc.setRemoteDescription(signal.description)
-                            if (isOffer) send(other, Signal.Describe(pc.setLocalDescription()))
-                        }
-                    }
-                }
-            }
-        }
-
-        fun talk(other: Host) {
-            test.backgroundScope.launch {
-                val channel = pc.createDataChannel(DataChannelConfig(label = "numbers"))
-                channel.openId()
-                var n = 0
-                while (true) {
-                    try {
-                        channel.send("${n++}")
-                    } catch (lost: WebRtcException) {
-                        assertIs<WebRtcErrorKind.Network>(lost.kind)
-                        n-- // what throws was not sent
-                    }
-                    delay(100)
-                }
-            }
-            test.backgroundScope.launch {
-                other.pc.incomingDataChannels
-                    .receiveAsFlow()
-                    .first { it.config.label == "numbers" }
-                    .receiveEach { other.got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
-            }
-        }
-
-        fun longestSilence(since: Long): Long =
-            (listOf(since) + got.map { it.second }.filter { it > since } + test.currentTime)
-                .zipWithNext { a, b ->
-                    b -
-                        a
-                }.max()
-
-        fun local(): String {
-            val path = (pc.connectionState.value as PeerConnectionState.Connected).path
-            return (path as SelectedPath.Known)
-                .pair.local.localSocket.ip
-                .toString()
-        }
-    }
-
-    private class World(
-        val test: TestScope,
-        phoneOffers: Boolean = true,
-        peerWatches: Boolean = false,
-        phoneWatches: Boolean = true,
-    ) {
-        /** From which address data left, and when, of both sides. */
-        val rode = ArrayList<Pair<String, Long>>()
-        val net = test.testNet().also { it.net.latencyNanos = LATENCY * 1_000_000 }
-        var signalling = 40L
-
-        /** The names of the STUN servers are looked up after the addresses were read. */
-        var planTakes = 0L
-        val tap = Tap(net) { ip, isData -> if (isData) rode += ip to test.currentTime }
-        val phone = Host(this, polite = true, MOBILE, 4000, watches = phoneWatches)
-        val peer = Host(this, polite = false, BOB, 5000, watches = peerWatches)
-        private val dead = HashSet<String>()
-
-        private val first = if (phoneOffers) phone else peer
-
-        init {
-            net.net.dropRule =
-                VirtualDatagramNet.DropRule { from, to, _ ->
-                    from.toTransportAddress().ip.toString() in dead || to.toTransportAddress().ip.toString() in dead
-                }
-        }
-
-        fun dies(ip: String) {
-            dead += ip
-        }
-
-        fun lives(ip: String) {
-            dead -= ip
-        }
-
-        suspend fun connected() {
-            phone.negotiate(peer)
-            peer.negotiate(phone)
-            phone.talk(peer)
-            first.pc.createDataChannel(DataChannelConfig(label = "first"))
-            phone.pc.connectionState.first { it is PeerConnectionState.Connected }
-            peer.pc.connectionState.first { it is PeerConnectionState.Connected }
-            peer.talk(phone)
-            delay(8_000)
-            assertEquals(MOBILE, phone.local())
-            phone.asked.clear()
-            peer.asked.clear()
-        }
-
-        /** Every number once, in order, and none missing before the last. */
-        fun nothingLostOrTwice() {
-            for (h in listOf(phone, peer)) assertEquals(h.got.indices.toList(), h.got.map { it.first })
-        }
-
-        /** The addresses the phone's data left from one after the other. */
-        fun rodeSince(time: Long): List<String> {
-            val on = ArrayList<String>()
-            for ((ip, at) in rode) if (at >= time && ip.startsWith("10.0.1.") && on.lastOrNull() != ip) on += ip
-            return on
-        }
-    }
-
-    /** Says of each datagram from where it leaves and whether it is data: a DTLS record, whose first byte is from 20 to 63 (RFC 7983). */
-    private class Tap(
-        private val under: IceNetwork,
-        private val left: (String, Boolean) -> Unit,
-    ) : IceNetwork by under {
-        override fun enter(): LoopNetwork =
-            under.enter().wrapping { loop ->
-                object : ParkedLoop by loop {
-                    override fun open(
-                        at: TransportAddress,
-                        fragmentation: EndFragmentation,
-                    ): EndOpened =
-                        when (val opened = loop.open(at, fragmentation)) {
-                            is EndOpened.Opened -> EndOpened.Opened(opened.local, End(opened.local.ip.toString(), opened.link))
-                            is EndOpened.Refused -> opened
-                        }
-                }
-            }
-
-        private inner class End(
-            private val ip: String,
-            private val link: DatagramLink,
-        ) : DatagramLink by link {
-            override fun send(records: SendRecords): SendResult {
-                val memory = records.memory
-                val limit = memory.limit()
-                memory.setLimit(memory.capacity)
-                for (i in 0 until records.count) {
-                    if (records.length(i) > 0) left(ip, memory.get(records.offset(i)).toInt() and 0xFF in 20..63)
-                }
-                memory.setLimit(limit)
-                return link.send(records)
-            }
-        }
-    }
-
     /** Wi-Fi comes, is the default network at once, and mobile ends without a word [MOBILE_STAYS] later. */
-    private suspend fun World.returnsToWifi(): Long {
+    private suspend fun RoamWorld.returnsToWifi(): Long {
         val at = test.currentTime
         phone.addresses.value = listOf(MOBILE, WIFI)
         phone.defaultIs("wifi", WIFI)
@@ -310,7 +31,7 @@ class MoveEarlyTest {
         phoneOffers: Boolean,
         peerWatches: Boolean = false,
     ) = runTest {
-        val world = World(this, phoneOffers, peerWatches)
+        val world = RoamWorld(this, phoneOffers, peerWatches)
         world.connected()
         val at = world.returnsToWifi()
         delay(20_000)
@@ -334,7 +55,7 @@ class MoveEarlyTest {
     @Test
     fun bothMoveAtOnce() =
         runTest {
-            val world = World(this, peerWatches = true)
+            val world = RoamWorld(this, peerWatches = true)
             world.connected()
             val at = currentTime
             world.peer.addresses.value = listOf(BOB, OTHER_BOB)
@@ -352,7 +73,7 @@ class MoveEarlyTest {
     @Test
     fun withoutThePolicyNothingIsAsked() =
         runTest {
-            val world = World(this, phoneWatches = false)
+            val world = RoamWorld(this, phoneWatches = false)
             world.connected()
             world.phone.addresses.value = listOf(MOBILE, WIFI)
             world.phone.defaultIs("wifi", WIFI)
@@ -365,7 +86,7 @@ class MoveEarlyTest {
     @Test
     fun theAddressComesLater() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             val at = currentTime
             world.phone.defaultIs("wifi")
@@ -387,7 +108,7 @@ class MoveEarlyTest {
     @Test
     fun aSecondAddressIsTriedWhenTheFirstDidNotHelp() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             val at = currentTime
             world.dies(WIFI)
@@ -407,7 +128,7 @@ class MoveEarlyTest {
     @Test
     fun aSecondAddressIsNotTriedWhenTheFirstHelps() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             val at = currentTime
             world.signalling = 700
@@ -427,7 +148,7 @@ class MoveEarlyTest {
     fun aWifiThatLeadsNowhereChangesNothing() =
         runTest {
             for (phoneOffers in listOf(true, false)) {
-                val world = World(this, phoneOffers)
+                val world = RoamWorld(this, phoneOffers)
                 world.connected()
                 val at = currentTime
                 world.dies(WIFI)
@@ -445,7 +166,7 @@ class MoveEarlyTest {
     @Test
     fun withoutSignallingTheOldPathServesOn() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             world.signalling = NEVER
             val at = currentTime
@@ -464,7 +185,7 @@ class MoveEarlyTest {
     @Test
     fun slowSignallingCostsWhatItIsLate() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             world.signalling = 2_000
             val at = world.returnsToWifi()
@@ -479,7 +200,7 @@ class MoveEarlyTest {
     @Test
     fun aFlappingNetworkIsNotFollowedEachTime() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.connected()
             val at = currentTime
             world.phone.addresses.value = listOf(MOBILE, WIFI)
@@ -501,7 +222,7 @@ class MoveEarlyTest {
     @Test
     fun aPairOnAnotherNetworkStays() =
         runTest {
-            val world = World(this)
+            val world = RoamWorld(this)
             world.phone.defaultIs("office", "10.0.1.20")
             world.connected()
             world.phone.addresses.value = listOf(MOBILE, WIFI)
@@ -524,7 +245,7 @@ class MoveEarlyTest {
                 Triple(40L, 100L, 400L),
                 Triple(1L, 100L, 50L),
             )) {
-                val world = World(this)
+                val world = RoamWorld(this)
                 world.net.refuses = { it.ip == addressOf(REFUSED, 0).ip }
                 world.connected()
                 world.signalling = signalling
@@ -547,11 +268,7 @@ class MoveEarlyTest {
         }
 
     private companion object {
-        const val LATENCY = 25L
         const val MOBILE_STAYS = 2_000L
-        const val NEVER = Long.MAX_VALUE
-        const val MOBILE = "10.0.1.1"
-        const val WIFI = "10.0.1.9"
         const val WIFI_2 = "10.0.1.10"
         const val REFUSED = "10.0.1.7"
         const val OTHER_BOB = "10.0.0.8"

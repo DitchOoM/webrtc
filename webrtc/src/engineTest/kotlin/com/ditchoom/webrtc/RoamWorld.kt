@@ -1,0 +1,339 @@
+@file:OptIn(InternalLinkLoopApi::class)
+
+package com.ditchoom.webrtc
+
+import com.ditchoom.datagramsim.wrapping
+import com.ditchoom.io.datagram.DatagramLink
+import com.ditchoom.io.datagram.InternalLinkLoopApi
+import com.ditchoom.io.datagram.SendRecords
+import com.ditchoom.io.datagram.SendResult
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.DefaultNetwork
+import com.ditchoom.webrtc.ice.DefaultNetworks
+import com.ditchoom.webrtc.ice.EndFragmentation
+import com.ditchoom.webrtc.ice.EndOpened
+import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.LocalInterface
+import com.ditchoom.webrtc.ice.LoopNetwork
+import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.NetworkImprovements
+import com.ditchoom.webrtc.ice.NetworkMonitor
+import com.ditchoom.webrtc.ice.ParkedLoop
+import com.ditchoom.webrtc.ice.localSocket
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
+import com.ditchoom.webrtc.sdp.SignalingState
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.minutes
+
+private sealed interface RoamSignal {
+    class Describe(
+        val description: Description,
+    ) : RoamSignal
+
+    class Trickle(
+        val candidate: IceTrickle,
+    ) : RoamSignal
+}
+
+/** One side: its addresses, what its system says of them, its application and its messages. */
+internal class RoamHost(
+    private val world: RoamWorld,
+    private val polite: Boolean,
+    first: String,
+    private var port: Int,
+    watches: Boolean,
+) {
+    private val test = world.test
+    val addresses = MutableStateFlow(listOf(first))
+    private val default = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Is(NetworkId(first), setOf(addressOf(first, 0).ip)))
+
+    private inner class Monitor :
+        NetworkMonitor,
+        DefaultNetworks,
+        NetworkImprovements {
+        override fun interfaces() = addresses.value.map { LocalInterface(NetworkId(it), addressOf(it, 0)) }
+
+        override val changes: Flow<List<LocalInterface>> get() =
+            if (world.hearing ==
+                Hearing.Nothing
+            ) {
+                emptyFlow()
+            } else {
+                addresses.drop(1).map { interfaces() }
+            }
+
+        override val defaultNetwork: Flow<DefaultNetwork>
+            get() = if (world.hearing == Hearing.All) default else flowOf(DefaultNetwork.Untold)
+
+        override val improvements: Flow<Unit>
+            get() =
+                if (world.hearing == Hearing.All) {
+                    default
+                        .distinctUntilChanged {
+                            a,
+                            b,
+                            ->
+                            a is DefaultNetwork.Is && b is DefaultNetwork.Is && a.id == b.id
+                        }.drop(1)
+                        .filter { it is DefaultNetwork.Is }
+                        .map { }
+                } else {
+                    emptyFlow()
+                }
+    }
+
+    val pc =
+        NativePeerConnection(
+            test.backgroundScope,
+            world.tap,
+            IceGatheringPolicy {
+                val found = addresses.value.map { addressOf(it, port++) }
+                delay(world.planTakes)
+                GatherPlan(found)
+            },
+            config =
+                PeerConnectionConfig.Default
+                    .withIceRestartPolicy(if (watches) IceRestartPolicy.OnNetworkChange(Monitor()) else IceRestartPolicy.Manual)
+                    .withLostPathPatience(10.minutes),
+        )
+
+    fun defaultIs(
+        name: String,
+        vararg ips: String,
+    ) {
+        default.value = DefaultNetwork.Is(NetworkId(name), ips.mapTo(LinkedHashSet()) { addressOf(it, 0).ip })
+    }
+
+    fun noDefault() {
+        default.value = DefaultNetwork.None
+    }
+
+    /** When its application was asked for an offer. */
+    val asked = ArrayList<Long>()
+
+    /** When each number arrived. */
+    val got = ArrayList<Pair<Int, Long>>()
+    private val inbox = Channel<RoamSignal>(Channel.UNLIMITED)
+    private var makingOffer = false
+    private var ignoring = false
+
+    private fun send(
+        to: RoamHost,
+        signal: RoamSignal,
+    ) {
+        val takes = world.signalling
+        if (takes == NEVER) return
+        test.backgroundScope.launch {
+            delay(takes)
+            to.inbox.send(signal)
+        }
+    }
+
+    fun negotiate(other: RoamHost) {
+        val scope = test.backgroundScope
+        scope.launch { for (c in pc.localIceCandidates) send(other, RoamSignal.Trickle(c)) }
+        scope.launch {
+            pc.negotiationNeeded.collect {
+                if (it !is NegotiationNeed.Needed) return@collect
+                asked += test.currentTime
+                makingOffer = true
+                try {
+                    send(other, RoamSignal.Describe(pc.setLocalDescription()))
+                } catch (e: WebRtcException) {
+                    if (e.kind !is WebRtcErrorKind.UsedWrongly.WrongState) throw e
+                } finally {
+                    makingOffer = false
+                }
+            }
+        }
+        scope.launch {
+            for (signal in inbox) {
+                when (signal) {
+                    is RoamSignal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate)
+                    is RoamSignal.Describe -> {
+                        val isOffer = signal.description is Description.Offer
+                        val clash = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
+                        ignoring = !polite && clash
+                        if (ignoring) continue
+                        pc.setRemoteDescription(signal.description)
+                        if (isOffer) send(other, RoamSignal.Describe(pc.setLocalDescription()))
+                    }
+                }
+            }
+        }
+    }
+
+    fun talk(other: RoamHost) {
+        test.backgroundScope.launch {
+            val channel = pc.createDataChannel(DataChannelConfig(label = "numbers"))
+            channel.openId()
+            var n = 0
+            while (true) {
+                try {
+                    channel.send("${n++}")
+                } catch (lost: WebRtcException) {
+                    assertIs<WebRtcErrorKind.Network>(lost.kind)
+                    n-- // what throws was not sent
+                }
+                delay(100)
+            }
+        }
+        test.backgroundScope.launch {
+            other.pc.incomingDataChannels
+                .receiveAsFlow()
+                .first { it.config.label == "numbers" }
+                .receiveEach { other.got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
+        }
+    }
+
+    fun longestSilence(since: Long): Long =
+        (listOf(since) + got.map { it.second }.filter { it > since } + test.currentTime)
+            .zipWithNext { a, b ->
+                b -
+                    a
+            }.max()
+
+    fun local(): String {
+        val path = (pc.connectionState.value as PeerConnectionState.Connected).path
+        return (path as SelectedPath.Known)
+            .pair.local.localSocket.ip
+            .toString()
+    }
+}
+
+/** What a phone's system tells of its networks. */
+internal enum class Hearing {
+    /** Its addresses and its default network. */
+    All,
+
+    /** Its addresses, as on Linux and Windows. */
+    Addresses,
+
+    /** Nothing, although it goes over to another network: Android called a dead Wi-Fi validated for 11.5 seconds. */
+    Nothing,
+}
+
+/** A phone and its peer on the virtual network. */
+internal class RoamWorld(
+    val test: TestScope,
+    phoneOffers: Boolean = true,
+    peerWatches: Boolean = false,
+    phoneWatches: Boolean = true,
+    val hearing: Hearing = Hearing.All,
+) {
+    /** From which address data left, and when, of both sides. */
+    val rode = ArrayList<Pair<String, Long>>()
+    val net = test.testNet().also { it.net.latencyNanos = LATENCY * 1_000_000 }
+    var signalling = 40L
+
+    /** The names of the STUN servers are looked up after the addresses were read. */
+    var planTakes = 0L
+    val tap: IceNetwork = Tap(net) { ip, isData -> if (isData) rode += ip to test.currentTime }
+    val phone = RoamHost(this, polite = true, MOBILE, 4000, watches = phoneWatches)
+    val peer = RoamHost(this, polite = false, BOB, 5000, watches = peerWatches)
+    private val dead = HashSet<String>()
+
+    private val first = if (phoneOffers) phone else peer
+
+    init {
+        net.net.dropRule =
+            VirtualDatagramNet.DropRule { from, to, _ ->
+                from.toTransportAddress().ip.toString() in dead || to.toTransportAddress().ip.toString() in dead
+            }
+    }
+
+    fun dies(ip: String) {
+        dead += ip
+    }
+
+    fun lives(ip: String) {
+        dead -= ip
+    }
+
+    suspend fun connected() {
+        phone.negotiate(peer)
+        peer.negotiate(phone)
+        phone.talk(peer)
+        first.pc.createDataChannel(DataChannelConfig(label = "first"))
+        phone.pc.connectionState.first { it is PeerConnectionState.Connected }
+        peer.pc.connectionState.first { it is PeerConnectionState.Connected }
+        peer.talk(phone)
+        delay(8_000)
+        assertEquals(MOBILE, phone.local())
+        phone.asked.clear()
+        peer.asked.clear()
+    }
+
+    /** Every number once, in order, and none missing before the last. */
+    fun nothingLostOrTwice() {
+        for (h in listOf(phone, peer)) assertEquals(h.got.indices.toList(), h.got.map { it.first })
+    }
+
+    /** The addresses the phone's data left from one after the other. */
+    fun rodeSince(time: Long): List<String> {
+        val on = ArrayList<String>()
+        for ((ip, at) in rode) if (at >= time && ip.startsWith("10.0.1.") && on.lastOrNull() != ip) on += ip
+        return on
+    }
+}
+
+/** Says of each datagram from where it leaves and whether it is data: a DTLS record, whose first byte is from 20 to 63 (RFC 7983). */
+private class Tap(
+    private val under: IceNetwork,
+    private val left: (String, Boolean) -> Unit,
+) : IceNetwork by under {
+    override fun enter(): LoopNetwork =
+        under.enter().wrapping { loop ->
+            object : ParkedLoop by loop {
+                override fun open(
+                    at: TransportAddress,
+                    fragmentation: EndFragmentation,
+                ): EndOpened =
+                    when (val opened = loop.open(at, fragmentation)) {
+                        is EndOpened.Opened -> EndOpened.Opened(opened.local, End(opened.local.ip.toString(), opened.link))
+                        is EndOpened.Refused -> opened
+                    }
+            }
+        }
+
+    private inner class End(
+        private val ip: String,
+        private val link: DatagramLink,
+    ) : DatagramLink by link {
+        override fun send(records: SendRecords): SendResult {
+            val memory = records.memory
+            val limit = memory.limit()
+            memory.setLimit(memory.capacity)
+            for (i in 0 until records.count) {
+                if (records.length(i) > 0) left(ip, memory.get(records.offset(i)).toInt() and 0xFF in 20..63)
+            }
+            memory.setLimit(limit)
+            return link.send(records)
+        }
+    }
+}
+
+internal const val LATENCY = 25L
+internal const val NEVER = Long.MAX_VALUE
+internal const val MOBILE = "10.0.1.1"
+internal const val WIFI = "10.0.1.9"

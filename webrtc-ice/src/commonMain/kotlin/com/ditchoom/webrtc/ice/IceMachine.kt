@@ -63,6 +63,8 @@ public class IceMachine(
     private val upperPeer: PeerKey,
     /** Told the round trip of the pair in use each time a check has measured it, before anything that arrived with it. */
     private val onRoundTrip: (Duration) -> Unit = {},
+    /** Told once when nothing has come over the pair in use for [WAY_GONE], although it was asked for, and the host has another address. */
+    private val onStranded: () -> Unit = {},
 ) : DatagramMachine {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
 
@@ -202,11 +204,16 @@ public class IceMachine(
         data object Gone : Way
     }
 
+    private var usable: List<LocalInterface> = emptyList()
+
     /**
-     * Nothing has come over the pair in use for [WAY_GONE], although it was asked for: a hint that another address may do better. The consent
-     * timeout alone ends the pair.
+     * What the host has to stand on, when somebody watches that. With an address among them that the newest generation does not stand on, the pair
+     * in use is looked at closely as soon as a check has no answer. Without one that would help nobody, and the checks keep the distance RFC 7675
+     * section 5.1 asks for.
      */
-    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
+    public fun setUsable(interfaces: List<LocalInterface>) {
+        usable = interfaces
+    }
 
     /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
     public fun hintNetworkChanged() {
@@ -393,12 +400,14 @@ public class IceMachine(
             if (!agent.awaitsConsent) return DatagramWake.Idle
             val asked = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.LastCheck.At ?: return DatagramWake.Idle
             val doubtAt = Nanos(asked.time.toNanos().raw + ANSWER_DUE.inWholeNanoseconds)
+            if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
             if (now.raw < doubtAt.raw) return DatagramWake.at(doubtAt)
             pair.way = Way.InDoubt(asked.time.toNanos())
         }
         val doubt = pair.way as? Way.InDoubt ?: return DatagramWake.Idle
         if (now.raw - doubt.since.raw >= WAY_GONE.inWholeNanoseconds) {
             pair.way = Way.Gone
+            onStranded()
         } else {
             apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
         }

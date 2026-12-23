@@ -13,6 +13,8 @@ import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.LocalInterface
+import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -214,6 +216,36 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         assertTrue(gaps.max() <= interval * 6 / 5, "no gap above 1.2 times the interval: $gaps")
         assertTrue(gaps.min() >= interval * 4 / 5, "none below 0.8 times: $gaps")
         assertTrue(gaps.toSet().size > 1, "the intervals are randomized, not a fixed cadence: $gaps")
+    }
+
+    /** When the host has somewhere else to go, a check without an answer is followed by others at once: for three seconds, and then no more. */
+    @Test
+    fun withAnotherAddressAnUnansweredCheckIsLookedIntoForThreeSeconds() {
+        val s = scene()
+        s.connect()
+        s.w.alice.machine
+            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        s.runForSeconds(20)
+        val from = s.aliceSent.size
+        s.bobHears = false
+        s.waitForFailure()
+        val gaps = s.aliceSent.drop(from).zipWithNext { a, b -> (b.at - a.at) / MS }
+        assertEquals(listOf(1_000L, 500L, 500L, 500L, 500L), gaps.take(5), "$gaps")
+        assertTrue(gaps.drop(5).all { it >= 4_000 }, "$gaps")
+    }
+
+    /** A slow answer is an answer. */
+    @Test
+    fun withAnotherAddressASlowPathIsNotAskedMoreOften() {
+        val s = scene(latencyMillis = 400)
+        s.connect()
+        s.w.alice.machine
+            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        s.runForSeconds(10)
+        val from = s.aliceSent.size
+        s.runForSeconds(60)
+        val gaps = s.aliceSent.drop(from).zipWithNext { a, b -> (b.at - a.at) / MS }
+        assertTrue(gaps.size >= 9 && gaps.all { it >= 4_000 }, "$gaps")
     }
 
     @Test

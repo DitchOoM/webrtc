@@ -158,14 +158,36 @@ class RestartPolicyTest {
                 passes(1.seconds)
                 assertEquals(emptyList(), phone.asked, "there is nothing to go on from")
                 passes(away - 1.seconds)
+                val left = untilItMayAsk(phone)
                 phone.clear()
                 phone.has(MOBILE)
-                testScheduler.runCurrent()
-                assertEquals(listOf(0L), phone.asked, "after $away")
+                passes(left.milliseconds)
+                assertEquals(listOf(left), phone.asked, "after $away")
                 phone.peers.alice.connectionState
                     .first { it is PeerConnectionState.Connected }
                 assertTrue(currentTimeSince(phone) < 1_000, "after $away")
             }
+        }
+
+    /** What is left of the pause between two requests, whatever they are for. */
+    private fun TestScope.untilItMayAsk(phone: Phone): Long =
+        phone.asked.lastOrNull()?.let { maxOf(0, it + RestartPolicy.FLOOR.inWholeMilliseconds - currentTimeSince(phone)) } ?: 0
+
+    @Test
+    fun anAddressRightAfterARequestWaitsForThePauseBetweenTwo() =
+        runTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            phone.connect()
+            phone.clear()
+            phone.has(LOOPBACK)
+            while (phone.asked.size < 6) passes(10.milliseconds)
+            passes(80.milliseconds)
+            val left = untilItMayAsk(phone)
+            assertTrue(left in 400..420, "$left")
+            phone.clear()
+            phone.has(MOBILE)
+            passes(1.seconds)
+            assertEquals(listOf(left), phone.asked)
         }
 
     private fun TestScope.currentTimeSince(phone: Phone): Long = currentTime - phone.since

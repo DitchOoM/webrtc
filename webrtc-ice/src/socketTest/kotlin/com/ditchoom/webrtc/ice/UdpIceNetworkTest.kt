@@ -332,7 +332,8 @@ class UdpIceNetworkTest {
     /** What the loops say they left is the answer, and the limit is the caller's. */
     @Test
     fun whatTheLoopsLeftIsHandedUp() {
-        val left = shutdownReportOf(listOf(Left(UnfinishedWhy.LimitReached), Left(UnfinishedWhy.CloseFailed(End.Threw(IllegalStateException())))))
+        val threw = UnfinishedWhy.CloseFailed(End.Threw(IllegalStateException()))
+        val left = shutdownReportOf(listOf(Left(UnfinishedWhy.LimitReached), Left(threw)))
         val asked = ArrayList<Shutdown>()
         val real = loopsOfThisHost(factory)
         val loops =

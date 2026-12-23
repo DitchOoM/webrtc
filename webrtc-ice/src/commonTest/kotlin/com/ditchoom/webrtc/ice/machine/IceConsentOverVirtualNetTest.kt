@@ -283,6 +283,95 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         assertEquals(before.time, assertIs<RoundTrip.Measured>(s.w.alice.agent.roundTrip).time)
     }
 
+    /**
+     * The system stops the process for a while, or the device sleeps, with a check on its way whose answer is lost. The first thing seen afterwards
+     * is a long time in which nobody listened. That is no silence of the peer's: what waits in the socket is read, and the pair is asked.
+     */
+    @Test
+    fun aTimeInWhichNobodyListenedIsNoSilence() {
+        for (stopped in listOf(4_000L, 8_000L, 20_000L)) {
+            for (answerIsLost in listOf(true, false)) {
+                for (goodAfterwards in listOf(true, false)) {
+                    val s = scene(latencyMillis = 20)
+                    s.connect()
+                    s.w.alice.machine
+                        .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+                    s.runForSeconds(7)
+                    // Up to the next check, and no further.
+                    val before = s.aliceSent.size
+                    assertTrue(s.w.run { s.aliceSent.size > before })
+                    s.aliceHears = !answerIsLost
+                    repeat((stopped / 10).toInt()) {
+                        s.w.net.advanceTo(Nanos(s.w.net.now.raw + 10 * MS))
+                        s.w.bob.host
+                            .turn(s.w.net.now)
+                    }
+                    s.aliceHears = true
+                    s.bobHears = goodAfterwards
+                    val sent = s.aliceSent.size
+                    s.w.runFor(100)
+                    val what = "stopped for $stopped ms, answer lost: $answerIsLost"
+                    if (answerIsLost) assertTrue(s.aliceSent.size > sent, "$what: it asks at once")
+                    s.w.runFor(3_300)
+                    assertEquals(0, s.w.alice.stranded(), "$what: too early to say")
+                    s.w.runFor(8_000)
+                    assertEquals(if (goodAfterwards) 0 else 1, s.w.alice.stranded(), "$what, good afterwards: $goodAfterwards")
+                }
+            }
+        }
+    }
+
+    /** When, from now on, the pair in use counts as silent. */
+    private fun Scene.strandedAt(): Long {
+        assertEquals(0, w.alice.stranded())
+        repeat(3_000) {
+            w.net.advanceTo(Nanos(w.net.now.raw + 10 * MS))
+            for (host in w.hosts) host.turn(w.net.now)
+            if (w.alice.stranded() > 0) return w.net.now.raw / MS
+        }
+        error("it never counts as silent: ${aliceState()}")
+    }
+
+    /** The fourth question has half a second for its answer, as the first has. */
+    @Test
+    fun afterAHintAPairIsSilentHalfASecondAfterTheFourthQuestion() {
+        val s = scene()
+        s.connect()
+        s.w.alice.machine
+            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        s.runForSeconds(20)
+        s.bobHears = false
+        val from = s.w.net.now.raw / MS
+        s.w.alice.machine
+            .hintNetworkChanged()
+        s.w.alice.host
+            .turn(s.w.net.now)
+        assertTrue(s.strandedAt() - from in 4_000..4_010)
+    }
+
+    /** Something is heard of a peer that answers nothing. The check that ran meanwhile says nothing about the time after, and there is no other. */
+    @Test
+    fun afterSomethingWasHeardTwoChecksForConsentDecide() {
+        val s = scene()
+        s.connect()
+        s.w.alice.machine
+            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        s.runForSeconds(20)
+        s.bobHears = false
+        s.w.alice.machine
+            .hintNetworkChanged()
+        s.w.runFor(1_000)
+        // It sends four, the last of them 3.5 seconds from here, and hears no answer.
+        s.w.bob.machine
+            .hintNetworkChanged()
+        s.w.runFor(3_600)
+        val heard = s.bobSent.last().at / MS
+        val silent = s.strandedAt()
+        val asked = s.aliceSent.map { it.at / MS }.filter { it > heard } // at that time she answers him
+        assertEquals(2, asked.size, "heard at $heard, asked at $asked")
+        assertTrue(silent - asked.last() in 500..510, "silent at $silent, asked at $asked")
+    }
+
     /** Nobody gave a hint: the check for consent is the first, and the others follow when its answer is due. */
     @Test
     fun withAnotherAddressAnUnansweredCheckIsLookedInto() {

@@ -45,6 +45,8 @@ open class IceWorlds {
         internal val upper: PayloadPeer,
         val addresses: List<TransportAddress>,
         val agent: IceAgent,
+        /** How often it was told that nothing comes over the pair in use any more. */
+        val stranded: () -> Int = { 0 },
     ) {
         val connected get() = machine.state.let { it is IceConnectionState.Connected || it is IceConnectionState.Completed }
         val selected get() = (machine.path as? IcePath.Nominated)?.pair
@@ -82,11 +84,12 @@ open class IceWorlds {
     ): Peer {
         val upper = PayloadPeer(local, remote)
         val agent = IceAgent(role, Random(seed), config)
-        val machine = IceMachine(agent, upper, local, remote)
+        var stranded = 0
+        val machine = IceMachine(agent, upper, local, remote, onStranded = { stranded++ })
         val host = DatagramHost(machine, factory)
         for (a in addresses) host.add(a.toPeerKey(), net.link(a.toPeerKey()))
         for (a in addresses) machine.addLocalCandidate(IceCandidate.host(a))
-        return Peer(machine, host, upper, addresses, agent)
+        return Peer(machine, host, upper, addresses, agent) { stranded }
     }
 
     /** Full ICE: both sides know every candidate and the other's credentials from the start. */

@@ -70,8 +70,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
   when Wi-Fi was back, so the connection returned half a minute later.
 - **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when
-  a new address comes while the last one is still under way, and when nothing has come over the path for four seconds although it was asked for, and the
-  host has another address. Both only make a restart earlier and end nothing.
+  a new address comes while the last one is still under way, and when the peer has left four questions unanswered, which takes four to five
+  seconds, and the host has another address. Time in which the process was stopped does not count. Both only make a restart earlier and end nothing.
 - **Checks for consent keep their distance of four to six seconds** (RFC 7675 section 5.1), also after a signal of the network, which brought the next one forward.
   Such a signal has the path checked once more with an ordinary connectivity check, of four datagrams at most, and not again before the peer has answered.
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a

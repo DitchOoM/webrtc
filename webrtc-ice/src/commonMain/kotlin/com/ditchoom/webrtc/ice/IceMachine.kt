@@ -389,15 +389,15 @@ public class IceMachine(
         if (pair.way == Way.Gone || !agent.awaitsAnswer) return DatagramWake.Idle
         val since = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
         if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
-        val waited = now.toInstant() - since.time
-        if (waited >= WAY_GONE) {
-            pair.way = Way.Gone
-            onStranded()
-            return DatagramWake.Idle
-        }
-        if (waited < ANSWER_DUE) return DatagramWake.at((since.time + ANSWER_DUE).toNanos())
+        val due = since.time + ANSWER_DUE
+        if (now.toInstant() < due) return DatagramWake.at(due.toNanos())
         apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
-        return DatagramWake.at((since.time + WAY_GONE).toNanos())
+        // The agent's own deadlines wake the machine while there is more to ask.
+        val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
+        if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
+        pair.way = Way.Gone
+        onStranded()
+        return DatagramWake.Idle
     }
 
     override fun onLinkLost(
@@ -551,12 +551,6 @@ public class IceMachine(
 
         /** The round trip is seldom as long, and a check that is late once is no reason to ask again. */
         private val ANSWER_DUE = 1.seconds
-
-        /**
-         * After a hint the pair has been asked four times by then, the last time after 3.5 seconds; without one four times as well, the last time
-         * after 2.5. An address that is being set up, a lift and most gaps of a radio take less.
-         */
-        private val WAY_GONE = 4.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

@@ -436,11 +436,17 @@ public class IceAgent internal constructor(
         val remote = current.signaledCredentials ?: return
         val entry = nominated.entry
         look.sent++
+        look.lastAt = now
         out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, look.id, nominate = false, remote))
     }
 
     /** When it goes out again, twice as long after each time (RFC 8489 section 6.2.1), or null when it has gone out [Look.MOST] times. */
-    private fun Look.Asked.nextAt(): Instant? = if (sent == Look.MOST) null else startedAt + config.checkPolicy.rto * ((1 shl sent) - 1)
+    private fun Look.Asked.nextAt(): Instant? =
+        when (sent) {
+            0 -> startedAt
+            Look.MOST -> null
+            else -> lastAt + config.checkPolicy.rto * (1 shl (sent - 1))
+        }
 
     /**
      * Whether the peer is at [address]: a check that carries our password came from there, or an answer with its own. That a description names
@@ -947,6 +953,24 @@ public class IceAgent internal constructor(
         val consent = (current.selection as? Selection.Nominated)?.consent ?: return Unanswered.None
         val asked = consent.outstanding.values + listOfNotNull((consent.look as? Look.Asked)?.startedAt)
         return asked.filter { it >= heard }.minOrNull()?.let(Unanswered::Since) ?: Unanswered.None
+    }
+
+    /**
+     * From when on the pair in use counts as silent, unless something is heard before. It takes questions that went out one after the other, each with
+     * time for its answer, and not a length of time: a process that was stopped finds that much time has passed, in which it asked nothing and
+     * listened to nothing.
+     */
+    internal fun silentFrom(heard: Instant): Unanswered {
+        val consent = (current.selection as? Selection.Nominated)?.consent ?: return Unanswered.None
+        val look = consent.look as? Look.Asked ?: return Unanswered.None
+        // Something was heard after the check began, so it says nothing, and there is no other before its answer. Two checks for consent do then.
+        if (look.startedAt < heard) {
+            return consent.outstanding.values
+                .filter { it >= heard }
+                .getOrNull(1)
+                ?.let { Unanswered.Since(it + LAST_ANSWER) } ?: Unanswered.None
+        }
+        return if (look.sent == Look.MOST) Unanswered.Since(look.lastAt + LAST_ANSWER) else Unanswered.None
     }
 
     private fun maxOutstandingConsentChecks(): Int {
@@ -2122,6 +2146,7 @@ public class IceAgent internal constructor(
             val startedAt: Instant,
         ) : Look {
             var sent: Int = 0
+            var lastAt: Instant = startedAt
         }
 
         companion object {
@@ -2216,6 +2241,9 @@ public class IceAgent internal constructor(
     )
 
     private companion object {
+        /** How long the last question has for its answer before the pair counts as silent. */
+        private val LAST_ANSWER = 500.milliseconds
+
         /** How long after its selection a pair must still answer before the others are given up (RFC 8445 section 8.3.1). */
         val SETTLING: Duration = 3.seconds
 

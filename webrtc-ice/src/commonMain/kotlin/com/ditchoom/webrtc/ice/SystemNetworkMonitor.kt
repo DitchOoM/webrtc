@@ -57,7 +57,7 @@ public enum class NetworkSignal {
     /** The addresses may be others now: the table has to be read. */
     Moved,
 
-    /** There is a network again, or a better one. The addresses may well be the same ([NetworkMonitor.improvements]). */
+    /** There is a network again, or a better one. The addresses may well be the same ([NetworkImprovements]). */
     Better,
 }
 
@@ -210,7 +210,8 @@ public class SystemNetworkMonitor
         private val enumerator: InterfaceEnumerator,
         private val trigger: InterfaceChangeTrigger,
         private val coalesceWindow: Duration = DEFAULT_COALESCE_WINDOW,
-    ) : NetworkMonitor {
+    ) : NetworkMonitor,
+        NetworkImprovements {
         // Conflated: N refreshes between two probes are one probe's worth of work, and a refresh that races
         // a signal is never a reason to enumerate twice.
         private val nudges = Channel<Unit>(Channel.CONFLATED)

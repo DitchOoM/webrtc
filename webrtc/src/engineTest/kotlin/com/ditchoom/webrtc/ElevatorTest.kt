@@ -16,6 +16,7 @@ import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -78,7 +79,7 @@ class ElevatorTest {
         private val better = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         private var port = 4000
         private val monitor =
-            object : NetworkMonitor {
+            object : NetworkMonitor, NetworkImprovements {
                 override fun interfaces() = addresses.value.map { LocalInterface(NetworkId(it), addressOf(it, 0)) }
 
                 override val changes: Flow<List<LocalInterface>> get() = addresses.drop(1).map { interfaces() }

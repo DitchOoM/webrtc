@@ -34,6 +34,7 @@ import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.MdnsHostName
 import com.ditchoom.webrtc.ice.MdnsNameCheck
+import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.driveDatagrams
@@ -1443,7 +1444,7 @@ public class NativePeerConnection(
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
             launch {
-                monitor.improvements.collect {
+                (monitor as? NetworkImprovements)?.improvements?.collect {
                     val interfaces = monitor.interfaces()
                     if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) restarts.restartWouldHelp()
                 }

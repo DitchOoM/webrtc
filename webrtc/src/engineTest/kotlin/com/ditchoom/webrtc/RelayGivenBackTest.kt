@@ -16,7 +16,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -38,7 +37,7 @@ class RelayGivenBackTest {
         vararg hostPorts: Int,
     ): NativePeerConnection {
         val ports = hostPorts.iterator()
-        return NativePeerConnection(
+        return session(
             scope,
             net,
             IceGatheringPolicy {
@@ -53,7 +52,7 @@ class RelayGivenBackTest {
 
     @Test
     fun closeReturnsAtOnceAndTheRelayGrantedLaterGoesBack() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val server = serve(net, answerAfterMillis = 500)
             val pc = session(backgroundScope, net, 4000)
@@ -75,7 +74,7 @@ class RelayGivenBackTest {
 
     @Test
     fun aServerThatNeverAnswersKeepsAnEndForAShortWhileOnly() =
-        runTest {
+        sessionTest {
             val net = testNet()
             serve(net, answerAfterMillis = 3_600_000)
             val job = Job(coroutineContext.job)
@@ -90,10 +89,10 @@ class RelayGivenBackTest {
 
     @Test
     fun aRelayAskedForByAGenerationThatIsRolledBackGoesBack() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val server = serve(net, answerAfterMillis = 500)
-            val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
+            val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
             val alice = session(backgroundScope, net, 4000, 4001)
             backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
             backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }

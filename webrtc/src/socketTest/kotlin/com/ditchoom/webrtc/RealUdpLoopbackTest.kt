@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.seconds
  * Both sessions share one thread, so a loop that blocked it would stop the other. The watchdog only ends a test that hangs.
  */
 class RealUdpLoopbackTest {
-    private val factory = BufferFactory.deterministic()
+    private val factory = SharedMemory()
 
     private fun session(
         scope: CoroutineScope,
@@ -52,7 +52,7 @@ class RealUdpLoopbackTest {
             PeerConnectionConfig.Default.withIce(IceConfig(bufferFactory = factory)).withSctp(SctpConfig(bufferFactory = factory)),
     )
 
-    private val network = UdpIceNetwork(factory)
+    private val network = UdpIceNetwork(BufferFactory.deterministic())
 
     @AfterTest
     fun endTheNetworksThreads() = network.close()
@@ -62,6 +62,7 @@ class RealUdpLoopbackTest {
             withTimeout(WATCHDOG) {
                 val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
                 test(scope)
+                factory.assertAllBack()
                 scope.coroutineContext.job.cancelAndJoin()
             }
         }

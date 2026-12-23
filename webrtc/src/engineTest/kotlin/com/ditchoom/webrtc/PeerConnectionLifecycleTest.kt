@@ -14,7 +14,6 @@ import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
@@ -33,7 +32,7 @@ class PeerConnectionLifecycleTest {
     private val epoch = Instant.fromEpochSeconds(0)
 
     private fun TestScope.peer(scope: kotlinx.coroutines.CoroutineScope) =
-        NativePeerConnection(
+        session(
             scope = scope,
             network = testNet(),
             gathering = hostAt("10.0.0.1", 4000),
@@ -41,10 +40,10 @@ class PeerConnectionLifecycleTest {
 
     @Test
     fun close_before_connect_terminates_and_fails_pending_sends() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val pc =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.9", 4000),
@@ -66,7 +65,7 @@ class PeerConnectionLifecycleTest {
 
     @Test
     fun malformed_sdp_is_a_typed_reason() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             assertIs<SdpRejectReason.MalformedLine>(unusableOf { pc.setRemoteDescription(SdpType.Offer, "this is not sdp") })
             pc.close()
@@ -74,7 +73,7 @@ class PeerConnectionLifecycleTest {
 
     @Test
     fun illegal_transition_is_a_typed_error() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             val offer = pc.createOffer().sdp // valid, parseable SDP; signaling stays Stable (pure generator)
             // Applying an Answer from Stable is not a legal edge (RFC 8829 §3.5.1) → typed reject.

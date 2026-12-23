@@ -73,6 +73,11 @@ internal class VirtualIceNetwork(
     /** The ends open now. */
     val openEnds: Set<TransportAddress> get() = open.keys.toSet()
 
+    private val servers = HashSet<TransportAddress>()
+
+    /** The [openEnds] without those of servers ([serve]), which stay as long as the network. */
+    val sessionEnds: Set<TransportAddress> get() = open.keys - servers
+
     /** Every end ever opened, in order. */
     val everOpened = ArrayList<TransportAddress>()
 
@@ -87,6 +92,7 @@ internal class VirtualIceNetwork(
         val driven = driveDatagrams(scope, loop, factory) { Driven(machine) }
         for (end in ends) {
             val opened = loop.open(end, EndFragmentation.Allowed) as EndOpened.Opened
+            servers += opened.local
             driven.post(LoopCommand { host, _ -> host.add(end.toPeerKey(), opened.link) })
         }
         return driven

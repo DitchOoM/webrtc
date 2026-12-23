@@ -4,7 +4,6 @@ import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
-import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,8 +29,8 @@ class WhatSignallingBringsTest {
 
     @Test
     fun aDescriptionOutOfTurnIsThePeersAndSaysWhen() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), hostAt(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), hostAt(ALICE, 4000))
             val unasked = unusableOf { pc.setRemoteDescription(Description.Answer("v=0")) }
             assertEquals<SdpRejectReason>(SdpRejectReason.OutOfTurn(SignalingState.Stable, SdpType.Answer), unasked)
             // Ours in the wrong state is our own mistake.
@@ -41,15 +40,15 @@ class WhatSignallingBringsTest {
     /** A real offer and answer with a piece cut out, doubled, or replaced, at places a seed chooses. */
     @Test
     fun noDamagedDescriptionThrowsAnythingElse() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
+            val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
             val offer = alice.setLocalDescriptionWithCandidates().description.sdp
             val random = Random(7)
             var refused = 0
             repeat(400) { n ->
                 val damaged = damage(offer, random)
-                val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+                val bob = session(backgroundScope, net, hostAt(BOB, 5000))
                 if (refusedAsThePeers("$n: $damaged") { bob.setRemoteDescription(Description.Offer(damaged)) }) refused++
                 bob.close()
             }
@@ -58,7 +57,7 @@ class WhatSignallingBringsTest {
 
     @Test
     fun noCandidateThrowsAnythingElse() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
             val good = p.toldByAlice.first()

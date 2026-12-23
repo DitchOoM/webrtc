@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +35,7 @@ class SessionHelpersTest {
 
         fun assertUntouched() {
             assertTrue(job.isActive, "the application's scope goes on")
-            assertEquals(0, job.children.count(), "and nothing of the session is left in it")
+            assertEquals(0, job.children.sumOf { it.children.count() }, "and nothing of the session is left in it")
         }
     }
 
@@ -44,7 +43,7 @@ class SessionHelpersTest {
 
     @Test
     fun aMonitorThatIsStillWatchingEndsWithClose() =
-        runTest {
+        sessionTest {
             val app = App(this)
             val monitor =
                 object : NetworkMonitor {
@@ -53,7 +52,7 @@ class SessionHelpersTest {
                     override val changes: Flow<List<LocalInterface>> = flow { awaitCancellation() }
                 }
             val config = PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnNetworkChange(monitor))
-            val pc = NativePeerConnection(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
+            val pc = session(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
             pc.start()
             testScheduler.runCurrent()
             pc.close()
@@ -64,9 +63,9 @@ class SessionHelpersTest {
 
     @Test
     fun aPlanThatIsStillBeingMadeEndsWithClose() =
-        runTest {
+        sessionTest {
             val app = App(this)
-            val pc = NativePeerConnection(app.scope, testNet(), IceGatheringPolicy { awaitCancellation() })
+            val pc = session(app.scope, testNet(), IceGatheringPolicy { awaitCancellation() })
             pc.start()
             testScheduler.runCurrent()
             pc.close()
@@ -78,9 +77,9 @@ class SessionHelpersTest {
     /** A time limit of the application's own is a cancellation too, and must not pass for the session's end. */
     @Test
     fun aPlanThatRunsIntoItsOwnTimeLimitIsAFailedPlan() =
-        runTest {
+        sessionTest {
             val app = App(this)
-            val pc = NativePeerConnection(app.scope, testNet(), IceGatheringPolicy { withTimeout(50) { awaitCancellation() } })
+            val pc = session(app.scope, testNet(), IceGatheringPolicy { withTimeout(50) { awaitCancellation() } })
             pc.start()
             assertEquals(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates), TwoPeers.lost(pc))
             pc.close()
@@ -91,12 +90,12 @@ class SessionHelpersTest {
 
     @Test
     fun aNameLookupThatThrowsIsReportedAndTheSessionGoesOn() =
-        runTest {
+        sessionTest {
             val app = App(this)
             val config = PeerConnectionConfig.Default.withMdnsResolver(MdnsResolver { error("no responder") })
             val net = testNet()
-            val pc = NativePeerConnection(app.scope, net, hostAt(ALICE, 4000), config = config)
-            val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+            val pc = session(app.scope, net, hostAt(ALICE, 4000), config = config)
+            val bob = session(backgroundScope, net, hostAt(BOB, 5000))
             pc.addIceCandidate("candidate:1 1 udp 2130706431 0f0f0f0f-0000-4000-8000-000000000000.local 5000 typ host")
             pc.offerTo(bob)
             bob.answerTo(pc)
@@ -112,7 +111,7 @@ class SessionHelpersTest {
     /** The candidate is lost either way, and only this tells why. Asked early or late, it is told once for each candidate. */
     @Test
     fun aNameWithoutAnAddressIsReportedWithTheReason() =
-        runTest {
+        sessionTest {
             val rows =
                 mapOf(
                     PeerConnectionConfig.Default to MdnsUnresolvedReason.NoResolver,
@@ -121,8 +120,8 @@ class SessionHelpersTest {
                 )
             for ((config, reason) in rows) {
                 val net = testNet()
-                val pc = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000), config = config)
-                val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+                val pc = session(backgroundScope, net, hostAt(ALICE, 4000), config = config)
+                val bob = session(backgroundScope, net, hostAt(BOB, 5000))
                 val told = ArrayList<SessionDiagnostic>()
                 backgroundScope.launch { pc.diagnostics.collect { told += it } }
                 val names = List(2) { "0f0f0f0f-0000-4000-8000-00000000000$it.local" }
@@ -139,13 +138,13 @@ class SessionHelpersTest {
 
     @Test
     fun anAdvertiserThatThrowsIsReportedAndTheAddressIsNotToldInstead() =
-        runTest {
+        sessionTest {
             val app = App(this)
             val config =
                 PeerConnectionConfig.Default.withMdnsAdvertising(
                     MdnsAdvertisePolicy.Advertise(MdnsAdvertiser { error("no group") }),
                 )
-            val pc = NativePeerConnection(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
+            val pc = session(app.scope, testNet(), hostAt(ALICE, 4000), config = config)
             val told = ArrayList<String>()
             backgroundScope.launchCollect(pc, told)
             pc.start()
@@ -161,12 +160,12 @@ class SessionHelpersTest {
 
     @Test
     fun everyCallOnAClosedConnectionSaysThatItIsClosed() =
-        runTest {
+        sessionTest {
             val scope = Job(coroutineContext.job)
-            val closed = NativePeerConnection(backgroundScope, testNet(), hostAt(ALICE, 4000))
+            val closed = session(backgroundScope, testNet(), hostAt(ALICE, 4000))
             closed.close()
             // Its scope ended it, nobody called close().
-            val ended = NativePeerConnection(CoroutineScope(coroutineContext + scope), testNet(), hostAt(ALICE, 4000))
+            val ended = session(CoroutineScope(coroutineContext + scope), testNet(), hostAt(ALICE, 4000))
             val offer = ended.createOffer().sdp
             ended.setLocalDescription(SdpType.Offer, offer)
             scope.cancel()

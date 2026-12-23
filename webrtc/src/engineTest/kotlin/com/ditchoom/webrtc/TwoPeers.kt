@@ -32,7 +32,7 @@ internal class TwoPeers(
         net: VirtualIceNetwork,
         alicesPlans: IceGatheringPolicy = GenerationalGathering(ALICE, 4000),
         bobsPlans: IceGatheringPolicy = GenerationalGathering(BOB, 5000),
-    ) : this(scope, net, NativePeerConnection(scope, net, alicesPlans), NativePeerConnection(scope, net, bobsPlans))
+    ) : this(scope, net, session(scope, net, alicesPlans), session(scope, net, bobsPlans))
 
     /** Takes the channels bob is offered, until there will be no more. */
     val accepting = scope.launch { bob.incomingDataChannels.receiveAsFlow().collect { c -> scope.launch { echoOn(c) } } }

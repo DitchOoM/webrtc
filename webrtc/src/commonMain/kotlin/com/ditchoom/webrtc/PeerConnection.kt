@@ -488,6 +488,9 @@ public interface PeerConnection {
      * Ends the connection and gives everything back. It does so also for a caller that has been cancelled, so `finally { close() }` is enough. A
      * second call does nothing.
      *
+     * Call it also when the peer has ended the connection. Until then, messages that had arrived can still be read
+     * ([DataChannel.receiveEach]), and they keep their memory; this gives back what is unread.
+     *
      * What was sent still arrives and the peer is told, as far as [OwnStackConfig.gracefulShutdownTimeout] allows; this returns the same whether
      * that was enough or not. Whoever has to know closes the channel first and waits ([DataChannel.close]). A browser drops what has not left
      * yet, so there the wait is the only way.

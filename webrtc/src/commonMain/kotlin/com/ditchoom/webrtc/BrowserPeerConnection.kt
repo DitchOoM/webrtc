@@ -8,10 +8,8 @@ import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
@@ -68,7 +66,8 @@ internal class BrowserPeerConnection(
     private val arrived = Channel<DataChannel>(Channel.UNLIMITED)
     override val incomingDataChannels: ReceiveChannel<DataChannel> get() = arrived
 
-    override val diagnostics: SharedFlow<SessionDiagnostic> = DiagnosticJournal()
+    private val journal = DiagnosticJournal()
+    override val diagnostics: SharedFlow<SessionDiagnostic> get() = journal
 
     /** What of a generation is still to be told. Some browsers say the end of one, and all of them only that gathering is complete. */
     private sealed interface Untold {
@@ -81,14 +80,7 @@ internal class BrowserPeerConnection(
 
     private var untold: Untold = Untold.Nothing
 
-    private val inScope =
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                closeHere()
-            }
-        }
+    private val leaving = Leaving(scope.coroutineContext[Job], journal::write)
 
     init {
         peer.listen(
@@ -195,7 +187,6 @@ internal class BrowserPeerConnection(
     private fun over(end: ConnectionEnd) {
         if (life != Life.Running) return
         life = Life.Over(end)
-        inScope.cancel()
         patience.cancel()
         candidates.close()
         arrived.close()
@@ -206,7 +197,11 @@ internal class BrowserPeerConnection(
         peer.close() // also when the peer has closed: the browser holds on to its half until then
     }
 
-    private fun closeHere() = over(ConnectionEnd.Closed(Side.Here))
+    /** The end of the application's use of it, also when the peer has ended it before. */
+    private fun closeHere() {
+        over(ConnectionEnd.Closed(Side.Here))
+        for (channel in channels) channel.abandon()
+    }
 
     private fun checkLive() {
         val l = life
@@ -276,12 +271,16 @@ internal class BrowserPeerConnection(
 
     private val channels = ArrayList<BrowserDataChannel>()
 
+    init {
+        leaving.atItsBeginning(::closeHere)
+    }
+
     private fun made(
         config: DataChannelConfig,
         channel: BrowserChannel,
     ): BrowserDataChannel {
-        channels.removeAll { it.state.value is DataChannelState.Closed }
-        return BrowserDataChannel(config, channel, this).also { channels += it }
+        channels.removeAll { it.isGone }
+        return BrowserDataChannel(config, channel, this, leaving).also { channels += it }
     }
 
     override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
@@ -336,7 +335,7 @@ internal class BrowserPeerConnection(
         if (life == Life.Running) peer.restartIce()
     }
 
-    override suspend fun close() = closeHere()
+    override suspend fun close() = leaving.begin()
 
     private companion object {
         const val NONE = -1

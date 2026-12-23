@@ -105,7 +105,7 @@ internal class RoamHost(
     }
 
     val pc =
-        NativePeerConnection(
+        session(
             test.backgroundScope,
             world.tap,
             IceGatheringPolicy {
@@ -195,6 +195,7 @@ internal class RoamHost(
                 try {
                     channel.send("${n++}")
                 } catch (lost: WebRtcException) {
+                    if (lost.kind is WebRtcErrorKind.Closed) return@launch // the test is over
                     assertIs<WebRtcErrorKind.Network>(lost.kind)
                     n-- // what throws was not sent
                 }

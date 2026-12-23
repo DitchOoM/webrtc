@@ -13,7 +13,6 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,14 +55,14 @@ class CertificateAheadTest {
                 override val setup: CoroutineContext get() = this@World.setup
             }
         val webRtc =
-            webRtcOver(network, scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000))) } }) {
+            webRtcIn(network, scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000))) } }) {
                 ownStack { bufferFactory = memory }
             }
     }
 
     @Test
     fun onlyTheDescriptionWaitsForIt() =
-        runTest {
+        sessionTest {
             val world = World(this)
             val pc = world.webRtc.peerConnection()
             assertEquals(1, world.setup.holds, "begun, and not on the caller's thread")
@@ -79,7 +78,7 @@ class CertificateAheadTest {
 
     @Test
     fun aConnectionThatIsNeverUsedGivesItBack() =
-        runTest {
+        sessionTest {
             val world = World(this)
             val pc = world.webRtc.peerConnection()
             val closing = async { pc.close() }
@@ -93,7 +92,7 @@ class CertificateAheadTest {
 
     @Test
     fun soDoesOneWhoseScopeEndsBeforeItIsMade() =
-        runTest {
+        sessionTest {
             val job = Job(backgroundScope.coroutineContext.job)
             val world = World(this, backgroundScope + job)
             world.webRtc.peerConnection()

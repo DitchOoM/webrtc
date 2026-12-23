@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -44,7 +43,7 @@ class UnusedEndsTest {
 
     @Test
     fun oneEndIsLeftOnEachSideAndTheSessionGoesOn() =
-        runTest {
+        sessionTest {
             val p = peers()
             val chat = p.connect()
             assertEquals(12, p.net.openEnds.size)
@@ -61,7 +60,7 @@ class UnusedEndsTest {
 
     @Test
     fun nothingIsFreedBeforeThePairHasProvedItself() =
-        runTest {
+        sessionTest {
             val p = peers()
             p.connect()
             testScheduler.advanceTimeBy(3.seconds)
@@ -71,7 +70,7 @@ class UnusedEndsTest {
     /** A peer that has not freed its own ends goes on checking. It gets no answer on those we have closed, and nobody is disturbed. */
     @Test
     fun aPeerThatStillUsesAFreedEndHearsNothingAndTheSessionGoesOn() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = peers(net)
             val chat = p.connect()
@@ -99,7 +98,7 @@ class UnusedEndsTest {
 
     @Test
     fun aRestartGathersOnEveryAddressAgainAndFreesAgain() =
-        runTest {
+        sessionTest {
             val p = peers()
             val chat = p.connect()
             testScheduler.advanceTimeBy(15.seconds)
@@ -121,7 +120,7 @@ class UnusedEndsTest {
      */
     @Test
     fun aNominationThatComesLateFindsItsEndOpen() =
-        runTest {
+        sessionTest {
             for (from in 0..6) {
                 for (length in listOf(1, 3, 6, 12, 40)) {
                     val net = testNet()

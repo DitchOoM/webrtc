@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -30,8 +29,8 @@ class LostPathTest {
         return TwoPeers(
             backgroundScope,
             net,
-            NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000), config = config),
-            NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000), config = config),
+            session(backgroundScope, net, GenerationalGathering(ALICE, 4000), config = config),
+            session(backgroundScope, net, GenerationalGathering(BOB, 5000), config = config),
         )
     }
 
@@ -43,7 +42,7 @@ class LostPathTest {
 
     @Test
     fun aLostPathIsNoEndUntilThePatienceIsOver() =
-        runTest {
+        sessionTest {
             val p = peers()
             val chat = p.connect()
             val receiving = async { chat.receiveEach { } }
@@ -69,7 +68,7 @@ class LostPathTest {
     /** Nobody closes it: the server's own code is waiting for a channel. */
     @Test
     fun everySocketIsGivenBackWithoutAClose() =
-        runTest {
+        sessionTest {
             val p = peers()
             p.connect()
             p.cut()
@@ -80,7 +79,7 @@ class LostPathTest {
 
     @Test
     fun aConnectionThatNeverCameUpEndsAsWell() =
-        runTest {
+        sessionTest {
             val p = peers(PeerConnectionConfig.Default.withLostPathPatience(5.seconds))
             p.cut()
             val chat = p.alice.createDataChannel("never")
@@ -94,7 +93,7 @@ class LostPathTest {
 
     @Test
     fun theTimeIsTheApplications() =
-        runTest {
+        sessionTest {
             val tunnel = peers(PeerConnectionConfig.Default.withLostPathPatience(5.minutes))
             tunnel.connect()
             tunnel.cut()
@@ -121,7 +120,7 @@ class LostPathTest {
     /** Each attempt has the whole time, or the last one before the end would have none. */
     @Test
     fun aRestartStartsTheTimeAgain() =
-        runTest {
+        sessionTest {
             val p = peers()
             p.connect()
             p.cut()
@@ -138,7 +137,7 @@ class LostPathTest {
 
     @Test
     fun aPolicyAsksForARestartOncePerLoss() =
-        runTest {
+        sessionTest {
             val p = askingPeers()
             val chat = p.connect()
             val asked = ArrayList<Set<NegotiationNeed.Reason>>()
@@ -164,7 +163,7 @@ class LostPathTest {
 
     @Test
     fun withoutAPolicyNobodyIsAsked() =
-        runTest {
+        sessionTest {
             val p = peers()
             p.connect()
             p.cut()
@@ -179,15 +178,15 @@ class LostPathTest {
      */
     @Test
     fun answersThatDoNotComeBackLoseThePathAndARestartFindsAnother() =
-        runTest {
+        sessionTest {
             val net = testNet()
 
             fun plan(last: Int): IceGatheringPolicy {
                 var port = 4000
                 return IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.$last", ++port), addressOf("10.0.1.$last", port))) }
             }
-            val alice = NativePeerConnection(backgroundScope, net, plan(1))
-            val bob = NativePeerConnection(backgroundScope, net, plan(2))
+            val alice = session(backgroundScope, net, plan(1))
+            val bob = session(backgroundScope, net, plan(2))
             val p = TwoPeers(backgroundScope, net, alice, bob)
             val chat = p.connect()
             val pair = assertIs<SelectedPath.Known>(alice.awaitConnected().path).pair

@@ -130,6 +130,7 @@ public class DataChannelMachine internal constructor(
     private val bufferFactory = config.bufferFactory
 
     private val inbox = Channel<Command>(Channel.UNLIMITED)
+    private val door = MachineDoor(this)
 
     /**
      * Outgoing work in strict emission order. Carries **releases as well as sends** (see [OutboundItem]):
@@ -626,7 +627,7 @@ public class DataChannelMachine internal constructor(
 
     /** Held data for a stream that is going away reaches no channel now, so this is its last reader: of the buffer and of its window space. */
     private fun dropHeld(streamId: StreamId) {
-        pendingInbound.remove(streamId)?.forEach { it.discard(this) }
+        pendingInbound.remove(streamId)?.forEach { it.discard(door) }
     }
 
     private fun resetOutgoing(streams: Set<StreamId>) {
@@ -967,7 +968,7 @@ public class DataChannelMachine internal constructor(
             // the OPEN registers the channel; drop beyond the cap (a peer sending data on a stream it
             // never OPENs). Dropping means releasing AND crediting: past the cap this is the last reader.
             val queue = pendingInbound.getOrPut(message.streamId) { ArrayDeque() }
-            if (queue.size < MAX_PENDING_INBOUND) queue.addLast(delivery) else delivery.discard(this)
+            if (queue.size < MAX_PENDING_INBOUND) queue.addLast(delivery) else delivery.discard(door)
         }
     }
 
@@ -1059,7 +1060,7 @@ public class DataChannelMachine internal constructor(
         provenance: ChannelProvenance,
         listener: ChannelListener,
     ): DataChannelConnection {
-        val connection = DataChannelConnection(streamId, config, this, listener)
+        val connection = DataChannelConnection(streamId, config, door, listener)
         channels[streamId] = connection
         if (provenance == ChannelProvenance.LocalInBand) unconfirmedOutbound += streamId
         // Flush any user data that arrived before this registration, in arrival order. Each carries its own
@@ -1240,10 +1241,10 @@ public class DataChannelMachine internal constructor(
         notYetOpen.clear()
         // Data that never reached a channel — its stream was never OPENed, so no application has a
         // reference to it and this is its last reader. Anything already `deliver`ed is deliberately NOT
-        // touched: closing a channel's flow still emits what is buffered in it, so those messages are the
-        // application's (see DataChannelConnection.receive), and draining them here would steal them.
+        // touched: a channel that is over still hands over what is unread, so those messages are the
+        // application's (see DataChannelConnection.receiveEach), and draining them here would steal them.
         for (queue in pendingInbound.values) {
-            for (held in queue) held.discard(this)
+            for (held in queue) held.discard(door)
         }
         pendingInbound.clear()
         unconfirmedOutbound.clear()
@@ -1277,6 +1278,7 @@ public class DataChannelMachine internal constructor(
         }
         // …and every sender that waits for room, which are not in the inbox any more.
         failWaiting(end)
+        door.shut()
     }
 
     private fun failCommand(
@@ -1511,25 +1513,25 @@ internal sealed interface InboundDelivery {
  * See [InboundDelivery] for why the two are one call. The payload is released first so that a credit which
  * races a teardown cannot leave the buffer behind.
  */
-internal fun InboundDelivery.discard(stack: DataChannelMachine) {
+internal fun InboundDelivery.discard(machine: MachineDoor) {
     payload.release()
-    creditTo(stack)
+    creditTo(machine)
 }
 
 /**
  * Give back the receive-window space only — for a message the application **has** consumed, whose buffer
- * was transferred to it and is therefore not this stack's to release (see `DataChannelConnection.receive`).
+ * was transferred to it and is therefore not this stack's to release (see `DataChannelConnection.receiveEach`).
  *
  * A separate name from [discard] rather than a Boolean, because a reader at either call site must not have
  * to check whether the other one also frees.
  */
-internal fun InboundDelivery.consumed(stack: DataChannelMachine) {
-    creditTo(stack)
+internal fun InboundDelivery.consumed(machine: MachineDoor) {
+    creditTo(machine)
 }
 
-private fun InboundDelivery.creditTo(stack: DataChannelMachine) {
+private fun InboundDelivery.creditTo(machine: MachineDoor) {
     when (this) {
-        is InboundDelivery.Metered -> stack.creditDelivery(receipt)
+        is InboundDelivery.Metered -> machine.credit(receipt)
         is InboundDelivery.Unmetered -> Unit
     }
 }

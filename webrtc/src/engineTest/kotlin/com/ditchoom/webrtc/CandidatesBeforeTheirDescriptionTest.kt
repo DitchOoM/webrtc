@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -31,10 +30,10 @@ class CandidatesBeforeTheirDescriptionTest {
 
     @Test
     fun beforeAnyDescription() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+            val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
+            val bob = session(backgroundScope, net, hostAt(BOB, 5000))
             val dropped = dropped(bob)
             for (n in 0 until LIMIT + 5) bob.addIceCandidate(line(n))
             bob.addIceCandidate("candidate:1 1 udp 2130706431 $ALICE 4000 typ host")
@@ -47,10 +46,10 @@ class CandidatesBeforeTheirDescriptionTest {
 
     @Test
     fun forAnOfferThatWaitsForItsAnswer() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+            val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
+            val bob = session(backgroundScope, net, hostAt(BOB, 5000))
             val dropped = dropped(bob)
             val offer = alice.offerTo(bob)
             val hers = CandidateGeneration.Tagged(Ufrag(ufragOf(offer)))

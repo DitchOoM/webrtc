@@ -79,7 +79,10 @@ public interface DataChannel {
      *
      * A message is lent for the length of the block; [ReceivedMessage.Binary.copy] keeps one. The peer is asked for more as the blocks end, so a
      * slow one slows it down. A block that throws, or a caller that is cancelled, stops receiving; calling this again goes on with the next
-     * message. Two at a time share the messages out.
+     * message, which may have come while the caller was being cancelled. Two at a time share the messages out.
+     *
+     * [ChannelEnd.Closed] by [Side.Peer] says that every message was handed over, to this call or another one. After a [close] of this side, of the
+     * channel or of the connection, that gave messages back unread, the answer is by [Side.Here].
      *
      * While the connection is [PeerConnectionState.Lost], this waits.
      *
@@ -90,7 +93,7 @@ public interface DataChannel {
     /**
      * Closes this channel and leaves the connection as it is. It returns at once. What was sent before still arrives, and then the peer's
      * [receiveEach] ends. No block of our own [receiveEach] begins any more: messages it has not been given, and those still on their way, are
-     * lost.
+     * lost. That holds for a channel the peer has closed as well.
      *
      * The state is [DataChannelState.Closing] until the peer has everything. To know that a file has arrived, close the channel and wait:
      *

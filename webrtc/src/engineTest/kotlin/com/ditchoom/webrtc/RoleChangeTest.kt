@@ -3,7 +3,6 @@ package com.ditchoom.webrtc
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -41,14 +40,14 @@ class RoleChangeTest {
 
     @Test
     fun theAnswererThatWasNotHeardBecomesTheServer() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             theOtherWayRound(p, loser = p.alice, winner = p.bob)
         }
 
     @Test
     fun soItIsWithTheTwoExchanged() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             theOtherWayRound(p, loser = p.bob, winner = p.alice)
         }

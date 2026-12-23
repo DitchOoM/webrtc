@@ -10,7 +10,7 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
-import kotlinx.coroutines.channels.Channel
+import com.ditchoom.webrtc.sctp.datachannel.UnreadMessages
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -22,8 +22,9 @@ internal class BrowserDataChannel(
     override val config: DataChannelConfig,
     private val channel: BrowserChannel,
     private val owner: BrowserPeerConnection,
+    private val leaving: Leaving,
 ) : DataChannel {
-    private val inbound = Channel<DataChannelPayload>(Channel.UNLIMITED)
+    private val unread = UnreadMessages(DataChannelPayload::release)
     private val lender = Leases.stripe()
 
     private val _state = MutableStateFlow<DataChannelState>(DataChannelState.Connecting)
@@ -38,9 +39,7 @@ internal class BrowserDataChannel(
             object : BrowserChannelEvents {
                 override fun onOpen() = opened()
 
-                override fun onMessage(message: DataChannelPayload) {
-                    if (inbound.trySend(message).isFailure) message.release()
-                }
+                override fun onMessage(message: DataChannelPayload) = unread.add(message)
 
                 override fun onBufferedAmountLow() = readBufferedAmount()
 
@@ -62,8 +61,14 @@ internal class BrowserDataChannel(
         if (_state.value is DataChannelState.Closed) return
         _state.value = DataChannelState.Closed(end)
         _bufferedAmount.value = BufferedAmount.ZERO
-        inbound.close()
+        unread.noMore()
     }
+
+    /** Whether it is over and nothing of it is unread. */
+    val isGone: Boolean get() = _state.value is DataChannelState.Closed && unread.isOver
+
+    /** The application leaves: nothing more is handed to it. */
+    fun abandon() = unread.abandon()
 
     /** Its connection is over. A browser closes the channels with it and need not say so to each. */
     fun connectionOver(end: ConnectionEnd) = closed(end.forItsChannels())
@@ -123,25 +128,16 @@ internal class BrowserDataChannel(
     }
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
-        for (message in inbound) if (closedHere()) message.release() else message.lendTo(lender, BufferFactory.Default, handle)
-        return awaitClosed()
+        val reading = unread.each { it.lendTo(lender, BufferFactory.Default, handle) }
+        return reading.of(awaitClosed(), leaving)
     }
 
     override suspend fun close() {
+        abandon()
         if (_state.value == DataChannelState.Closing || _state.value is DataChannelState.Closed) return
         _state.value = DataChannelState.Closing
-        inbound.close()
-        while (true) (inbound.tryReceive().getOrNull() ?: break).release()
         channel.close()
     }
-
-    /** Whether this side has closed the channel or its connection: then nothing more is handed to the application. */
-    private fun closedHere(): Boolean =
-        when (val s = _state.value) {
-            DataChannelState.Closing -> true
-            is DataChannelState.Closed -> s.end.kind() == WebRtcErrorKind.Closed(Side.Here)
-            DataChannelState.Connecting, is DataChannelState.Open -> false
-        }
 
     private companion object {
         /** The marks a session of our own has by default (`SctpConfig`). */

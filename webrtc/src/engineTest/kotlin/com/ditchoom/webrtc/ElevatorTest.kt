@@ -32,7 +32,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -89,7 +88,7 @@ class ElevatorTest {
         private val phonesWire = Tap(net) { test.currentTime }
         private val peersWire = Tap(net) { test.currentTime }
         private val phone =
-            NativePeerConnection(
+            session(
                 test.backgroundScope,
                 phonesWire,
                 IceGatheringPolicy { GatherPlan(addresses.value.map { addressOf(it, port++) }) },
@@ -99,7 +98,7 @@ class ElevatorTest {
                         .withLostPathPatience(5.minutes),
             )
         private val peer =
-            NativePeerConnection(
+            session(
                 test.backgroundScope,
                 peersWire,
                 GenerationalGathering(BOB, 5000),
@@ -139,6 +138,7 @@ class ElevatorTest {
                     try {
                         channel.send("x".padEnd(100))
                     } catch (lost: WebRtcException) {
+                        if (lost.kind is WebRtcErrorKind.Closed) return@launch // the test is over
                         assertIs<WebRtcErrorKind.Network>(lost.kind)
                     }
                     delay(100)
@@ -247,7 +247,7 @@ class ElevatorTest {
         peer: Peer,
     ): Back {
         lateinit var back: Back
-        runTest { back = Lift(this, peer).ride(away, doors) }
+        sessionTest { back = Lift(this, peer).ride(away, doors) }
         return back
     }
 

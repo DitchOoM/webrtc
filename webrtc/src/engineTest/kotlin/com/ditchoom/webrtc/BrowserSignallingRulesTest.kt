@@ -4,7 +4,6 @@ import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -28,8 +27,8 @@ class BrowserSignallingRulesTest {
 
     private suspend fun TestScope.at(state: SignalingState): At {
         val net = testNet()
-        val pc = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
-        val peer = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+        val pc = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
+        val peer = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
         when (state) {
             SignalingState.Stable -> Unit
             SignalingState.HaveLocalOffer -> pc.setLocalDescription()
@@ -98,7 +97,7 @@ class BrowserSignallingRulesTest {
 
     @Test
     fun everyCellOfTheTable() =
-        runTest {
+        sessionTest {
             for (call in SignallingCall.entries) {
                 for (state in states) {
                     val what = "$call in $state"
@@ -131,7 +130,7 @@ class BrowserSignallingRulesTest {
 
     @Test
     fun everyRuleOnTheContent() =
-        runTest {
+        sessionTest {
             for (rule in ContentRule.entries) {
                 val net = testNet()
                 val p = TwoPeers(backgroundScope, net)

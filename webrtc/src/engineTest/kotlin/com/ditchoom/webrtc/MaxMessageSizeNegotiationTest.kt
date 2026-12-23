@@ -16,7 +16,6 @@ import com.ditchoom.webrtc.sdp.maxMessageSizeAttribute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -47,7 +46,7 @@ class MaxMessageSizeNegotiationTest {
     private fun TestScope.peer(
         scope: CoroutineScope,
         sctpConfig: SctpConfig = SctpConfig(),
-    ) = NativePeerConnection(
+    ) = session(
         scope = scope,
         network = testNet(),
         gathering = hostAt("10.0.0.1", 4000),
@@ -75,7 +74,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun an_unconfigured_offer_advertises_the_default_ceiling() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             assertEquals(MaxMessageSizeAttribute.Bytes(262_144), advertisedIn(pc.createOffer().sdp))
             pc.close()
@@ -83,7 +82,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun a_configured_receive_ceiling_is_what_the_offer_advertises() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope, SctpConfig(receiveMessageLimit = ReceiveMessageLimit.Bytes(16_384)))
             assertEquals(
                 MaxMessageSizeAttribute.Bytes(16_384),
@@ -98,7 +97,7 @@ class MaxMessageSizeNegotiationTest {
     // one that emitted a ceiling of 0 would tell every peer to send nothing.
     @Test
     fun an_unbounded_receive_ceiling_advertises_the_wire_s_zero() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope, SctpConfig(receiveMessageLimit = ReceiveMessageLimit.Unbounded))
             assertEquals(MaxMessageSizeAttribute.Unlimited, advertisedIn(pc.createOffer().sdp))
             pc.close()
@@ -106,7 +105,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun the_peer_limit_is_not_yet_negotiated_before_any_remote_description() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             assertEquals(PeerMessageLimit.NotYetNegotiated, pc.peerMessageLimit.value)
             pc.close()
@@ -114,7 +113,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun a_peer_that_states_a_ceiling_is_read_as_advertised() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "131072"))
@@ -124,7 +123,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun a_peer_that_states_nothing_is_read_as_the_rfc_8831_assumed_default() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = null))
@@ -134,7 +133,7 @@ class MaxMessageSizeNegotiationTest {
 
     @Test
     fun a_peer_that_states_zero_is_read_as_unlimited() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "0"))
@@ -151,7 +150,7 @@ class MaxMessageSizeNegotiationTest {
      */
     @Test
     fun a_peer_whose_ceiling_is_unreadable_is_treated_as_silence_not_as_no_limit() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, remoteAnswer(maxMessageSize = "99999999999999999999"))
@@ -166,7 +165,7 @@ class MaxMessageSizeNegotiationTest {
      */
     @Test
     fun the_peer_limit_comes_from_the_data_channel_section_not_the_first_one() =
-        runTest {
+        sessionTest {
             val pc = peer(backgroundScope)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.setRemoteDescription(SdpType.Answer, audioFirstAnswer())

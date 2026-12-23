@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -27,7 +26,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun anOfferOpensNothingAndGathersOnlyOnceItIsApplied() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val plans = AskedPolicy(GenerationalGathering(ALICE, 4000))
             val p = TwoPeers(backgroundScope, net, plans)
@@ -48,7 +47,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun aRemoteOfferAndAnUnusedAnswerStartNothing() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             p.alice.offerTo(p.bob)
@@ -62,7 +61,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun aRestartOfferThatIsThrownAwayLeavesTheSessionAsItWas() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val channel = p.connect()
@@ -91,7 +90,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun anAnswerToARestartOfferThatIsThrownAwayPinsAndSwapsNothing() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val channel = p.connect()
@@ -107,7 +106,7 @@ class DescriptionsAreTextTest {
     /** `setLocalDescription` without a text writes what the state asks for, applies it and returns it. */
     @Test
     fun theStateSaysWhichDescriptionIsWritten() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val offer = assertIs<Description.Offer>(p.alice.setLocalDescription())
             assertIs<Description.Offer>(p.alice.setLocalDescription()) // replaces it, with the same credentials
@@ -120,7 +119,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun whereThereIsNothingToOfferOrToAnswerItSaysSo() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.bob.setRemoteDescription(p.alice.setLocalDescription())
             p.alice.setRemoteDescription(p.bob.createAnswer().provisional())
@@ -133,8 +132,8 @@ class DescriptionsAreTextTest {
     /** A text that cannot come now is refused for that, and nobody looks into it (RFC 9429 sections 5.5 and 5.6). */
     @Test
     fun theStateIsCheckedBeforeTheText() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), hostAt(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), hostAt(ALICE, 4000))
             for (call in listOf<suspend (Description) -> Unit>({ pc.setLocalDescription(it) }, { pc.setRemoteDescription(it) })) {
                 assertEquals(SignalingState.Stable, refusingStateOf { call(Description.Answer("no sdp")) })
             }
@@ -142,7 +141,7 @@ class DescriptionsAreTextTest {
 
     @Test
     fun textThatNamesCredentialsThisSessionDidNotMakeIsRefusedAndChangesNothing() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val foreign = p.bob.createOffer().sdp

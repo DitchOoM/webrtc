@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.buffer.readText
 import com.ditchoom.buffer.writeText
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,8 +46,8 @@ class DataChannelTest {
 
     private fun TestScope.pair(): Pair {
         val net = testNet()
-        val alice = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
-        val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+        val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
+        val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
         for ((from, to) in listOf(alice to bob, bob to alice)) {
             backgroundScope.launch { for (c in from.localIceCandidates) runCatching { to.addIceCandidate(c) } }
         }
@@ -66,7 +66,7 @@ class DataChannelTest {
 
     @Test
     fun itIsTheSameObjectBeforeTheConnectionAndAfterAndAtBothEnds() =
-        runTest {
+        sessionTest {
             val p = pair()
             val config = DataChannelConfig(label = "chat", protocol = "v1")
             val early = p.alice.createDataChannel(config)
@@ -95,7 +95,7 @@ class DataChannelTest {
 
     @Test
     fun theChannelClosedByThePeerCompletesWithEverything() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -116,7 +116,7 @@ class DataChannelTest {
     /** The one truthful "all of it arrived" a sender gets, and what it sees until then. */
     @Test
     fun aClosedChannelSaysSoOnlyWhenThePeerHasEverything() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -145,7 +145,7 @@ class DataChannelTest {
 
     @Test
     fun aConnectionThatIsLostWhileAChannelClosesIsNoReceipt() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -158,7 +158,7 @@ class DataChannelTest {
 
     @Test
     fun aConnectionClosedRightAfterItsChannelStillGivesTheReceipt() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -173,7 +173,7 @@ class DataChannelTest {
     /** What had arrived is not handed out after a close, whichever of the two was closed and from where. */
     @Test
     fun noBlockBeginsAfterAClose() =
-        runTest {
+        sessionTest {
             for (closes in listOf<suspend (DataChannel, NativePeerConnection) -> Unit>({ c, _ -> c.close() }, { _, pc -> pc.close() })) {
                 val p = pair()
                 val ours = p.alice.createDataChannel()
@@ -198,7 +198,7 @@ class DataChannelTest {
     /** The buffer goes back when the block ends, and what is kept of it by mistake never reads what is in it then. */
     @Test
     fun bytesThatWereLentAreRefusedAfterTheirBlockAndACopyIsNot() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -215,11 +215,12 @@ class DataChannelTest {
             assertFailsWith<LentAfterScope> { kept.single().readByte() }
             theirs.receiveOne { assertFailsWith<LentAfterScope> { kept.single()[0] } }
             assertEquals("irst", copied.readText(copied.remaining()), "what was left to read")
+            copied.freeIfNeeded()
         }
 
     @Test
     fun oneMessageIsReadAndTheNextStaysAndTheEndIsAnAnswer() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -235,7 +236,7 @@ class DataChannelTest {
     /** Everything arrives, and still nobody said that this was all: a file that stops here must not look complete. */
     @Test
     fun aConnectionClosedUnderAnOpenChannelIsNoOrderlyEndForIt() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -254,7 +255,7 @@ class DataChannelTest {
     /** The peer's close ends this side as its own would: every call says so, nothing is held, and nothing changes it afterwards. */
     @Test
     fun thePeersCloseIsTheEndHereToo() =
-        runTest {
+        sessionTest {
             val p = pair()
             p.alice.createDataChannel()
             p.negotiate()
@@ -292,7 +293,7 @@ class DataChannelTest {
     /** The peer hangs up as every client does. The code that serves it is only waiting, and calls nothing. */
     @Test
     fun aPeerThatClosesEndsWhatServesItAndNothingIsHeldForIt() =
-        runTest {
+        sessionTest {
             val p = pair()
             val chat = p.alice.createDataChannel()
             val ends = ArrayList<ChannelEnd>()
@@ -318,7 +319,7 @@ class DataChannelTest {
     /** Only the application can bring the connection back, so whoever sends is told, before the first connection and after. */
     @Test
     fun aSendOnAConnectionThatIsLostThrowsAndWorksAgainAfterARestart() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             val lost = VirtualDatagramNet.DropRule { _, _, _ -> true }
@@ -359,7 +360,7 @@ class DataChannelTest {
 
     @Test
     fun aChannelThatCannotBeOpenedSaysSoTheSameWayEarlyAndLate() =
-        runTest {
+        sessionTest {
             val p = pair()
             val taken = DataChannelConfig(label = "mine", identity = ChannelIdentity.Negotiated(StreamId(7)))
             p.alice.createDataChannel(taken)
@@ -381,7 +382,7 @@ class DataChannelTest {
 
     @Test
     fun aMessageThePeerDoesNotTakeIsRefusedAndTheChannelGoesOn() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -401,7 +402,7 @@ class DataChannelTest {
     /** Closed before it was open: it never opens at the peer, and the connection does without it. */
     @Test
     fun oneThatIsClosedBeforeItIsOpenIsOverAtOnce() =
-        runTest {
+        sessionTest {
             val p = pair()
             val given = p.alice.createDataChannel(DataChannelConfig(label = "given up"))
             val waiting = async { given.receiveAll() }
@@ -416,7 +417,7 @@ class DataChannelTest {
     /** The memory is given back when the block ends, whatever the block does, and one that throws has had its message. */
     @Test
     fun aMessageIsLentForTheBlockAndACopyIsKept() =
-        runTest {
+        sessionTest {
             val p = pair()
             val ours = p.alice.createDataChannel()
             p.negotiate()
@@ -445,6 +446,7 @@ class DataChannelTest {
             }
             assertEquals("text", (lent.last() as ReceivedMessage.Text).text)
             assertEquals(listOf("bytes 2", "bytes 3"), copies.map { it.readText(it.remaining()) })
+            copies.forEach { it.freeIfNeeded() }
         }
 
     private fun bufferOf(text: String) =

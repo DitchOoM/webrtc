@@ -10,7 +10,6 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -60,7 +59,7 @@ class DataBeforeNominationTest {
         val wire = ArrayList<Left>()
         val lost = HashSet<Left>()
         var arrivedAt = -1L
-        runTest {
+        sessionTest {
             val net = testNet()
 
             fun on(
@@ -86,7 +85,7 @@ class DataBeforeNominationTest {
                     left !in lost
                 }
                 val ends = GatherPlan(listOf(addressOf("10.0.0.$host", port), addressOf("10.0.1.$host", port + 1)))
-                return NativePeerConnection(backgroundScope, way, IceGatheringPolicy { ends })
+                return session(backgroundScope, way, IceGatheringPolicy { ends })
             }
             val alice = on("1", A1)
             val bob = on("2", B1)

@@ -16,7 +16,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -32,8 +31,8 @@ class SessionEndAndIdentityTest {
         net: com.ditchoom.datagramsim.VirtualIceNetwork,
         aliceScope: CoroutineScope = backgroundScope,
     ): Pair {
-        val alice = NativePeerConnection(aliceScope, net, hostAt("10.0.0.1", 4000))
-        val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
+        val alice = session(aliceScope, net, hostAt("10.0.0.1", 4000))
+        val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
         backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
         backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         return Pair(alice, bob)
@@ -52,7 +51,7 @@ class SessionEndAndIdentityTest {
 
     @Test
     fun aCancelledScopeEndsTheSessionAsCloseDoesAndThePeerIsTold() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val job = Job(coroutineContext.job)
             val p = pair(net, CoroutineScope(coroutineContext + job))
@@ -72,7 +71,7 @@ class SessionEndAndIdentityTest {
 
     @Test
     fun aPeerThatIsGoneCostsACloseNoMoreThanItsBudget() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = pair(net)
             p.negotiate()
@@ -87,7 +86,7 @@ class SessionEndAndIdentityTest {
 
     @Test
     fun aPeerWithAnotherCertificateGetsNoDataChannelAndTheSessionSaysWhy() =
-        runTest {
+        sessionTest {
             val p = pair(testNet())
             val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
             val sent = async { kindOf { chat.send("secret") } }

@@ -6,7 +6,6 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.TappedIceNetwork
 import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
-import com.ditchoom.datagramsim.serveOn
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceFailureReason
@@ -25,7 +24,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -70,12 +68,12 @@ class RelayedOnlyTest {
 
     @Test
     fun theSessionOpensNoHostEndAsksNoStunServerAndShowsItsPeerOnlyTheRelay() =
-        runTest {
+        sessionTest {
             val scene = scene()
             val net = scene.net
             val bobNet = TappedIceNetwork(net)
-            val alice = NativePeerConnection(backgroundScope, net, relayedOnly())
-            val bob = NativePeerConnection(backgroundScope, bobNet, hostAt("10.0.0.2", 5000))
+            val alice = session(backgroundScope, net, relayedOnly())
+            val bob = session(backgroundScope, bobNet, hostAt("10.0.0.2", 5000))
 
             // Signalling, with a peer that keeps every line it is given.
             val given = ArrayList<String>()
@@ -116,16 +114,16 @@ class RelayedOnlyTest {
 
     @Test
     fun theRelaysOwnEndTakesDatagramsFromItsServerOnlyAndAnswersNobodyElse() =
-        runTest {
+        sessionTest {
             val scene = scene()
             val net = scene.net
-            val alice = NativePeerConnection(backgroundScope, net, relayedOnly())
+            val alice = session(backgroundScope, net, relayedOnly())
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             alice.candidateLines.first()
             val relayEnd = net.everOpened.single { it.ip == local.ip }
 
             val prober = PayloadPeer(addressOf("10.0.0.77", 6000).toPeerKey(), relayEnd.toPeerKey())
-            val loop = net.serveOn(backgroundScope, prober, factory, addressOf("10.0.0.77", 6000))
+            val loop = net.serve(backgroundScope, prober, factory, addressOf("10.0.0.77", 6000))
             val request = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, TransactionId.fresh(), factory).encode()
             val bytes = request.readByteArray(request.remaining()).copyOf() // used once, copied for js where the array is the lent memory
             loop.post(LoopCommand { _, _ -> prober.send(bytes) })
@@ -137,9 +135,9 @@ class RelayedOnlyTest {
 
     @Test
     fun withNoTurnServerThereIsNoCandidateNoEndAndTheSessionFailsWithNoLocalCandidates() =
-        runTest {
+        sessionTest {
             val scene = scene()
-            val alice = NativePeerConnection(backgroundScope, scene.net, relayedOnly(withTurn = false))
+            val alice = session(backgroundScope, scene.net, relayedOnly(withTurn = false))
             val lines = ArrayList<String>()
             backgroundScope.launch { alice.candidateLines.collect { lines += it } }
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)

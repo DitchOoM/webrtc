@@ -18,6 +18,7 @@ import kotlin.test.assertIs
 /** An application whose scope is its main thread's, which it blocks until its connections are closed: in Android's `onDestroy`, for example. */
 class CloseOnTheMainThreadTest {
     private fun closedBy(close: suspend (WebRtc, PeerConnection, PeerConnection) -> Unit) {
+        val memory = SharedMemory()
         val main = Executors.newSingleThreadExecutor()
         try {
             val scope = CoroutineScope(Job() + main.asCoroutineDispatcher())
@@ -26,7 +27,7 @@ class CloseOnTheMainThreadTest {
                     UdpIceNetwork(networkBuffer()),
                     scope,
                     { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf("127.0.0.1", 0))) } },
-                )
+                ) { ownStack { bufferFactory = memory } }
             val a = webRtc.peerConnection()
             val b = webRtc.peerConnection()
             runBlocking {
@@ -38,6 +39,7 @@ class CloseOnTheMainThreadTest {
                 chat.state.first { it is DataChannelState.Open }
             }
             main.submit { runBlocking { close(webRtc, a, b) } }.get(20, TimeUnit.SECONDS)
+            memory.assertAllBack()
             assertIs<PeerConnectionState.Closed>(a.connectionState.value)
             assertIs<PeerConnectionState.Closed>(b.connectionState.value)
             scope.coroutineContext[Job]!!.cancel()

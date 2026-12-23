@@ -79,6 +79,9 @@ public interface ChannelListener {
      * Once, whether it was open before or not. The messages that had arrived can still be received.
      */
     public fun onClosed(ending: ChannelEnding)
+
+    /** Every message that came has been read or given back, and no other comes. On any thread, perhaps more than once, and perhaps before [onClosed]. */
+    public fun onNothingUnread()
 }
 
 /** Hears of the channels the peer opens, on the machine's loop. It must not block. */

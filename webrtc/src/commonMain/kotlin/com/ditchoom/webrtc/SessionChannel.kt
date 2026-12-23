@@ -16,7 +16,9 @@ import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedException
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
 import com.ditchoom.webrtc.sctp.datachannel.WaitingMessages
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -34,10 +36,9 @@ internal class ChannelsOnWire(
 internal class SessionChannel(
     override val config: DataChannelConfig,
     private val connection: StateFlow<PeerConnectionState>,
-    /** Whether this side has begun to close the connection. */
-    private val leaving: () -> Boolean = { false },
+    private val leaving: Leaving = Leaving(),
     private val factory: BufferFactory = BufferFactory.Default,
-    private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Here) },
+    private var endOf: (AssociationEnd) -> ConnectionEnd = NOTHING_ELSE_SAID,
 ) : DataChannel,
     ChannelListener {
     override val bufferedAmount = MutableStateFlow(BufferedAmount.ZERO)
@@ -51,6 +52,9 @@ internal class SessionChannel(
     /** There before the state says open. */
     private val opened = CompletableDeferred<DataChannelConnection>()
 
+    /** What it holds unread goes back when the application leaves. [onNothingUnread] withdraws that, and nothing else does. */
+    private val unread = CompletableDeferred<DisposableHandle>()
+
     fun open(on: ChannelsOnWire) {
         endOf = on.endOf
         on.machine.open(config, this)
@@ -61,11 +65,12 @@ internal class SessionChannel(
 
     override fun onOpened(connection: DataChannelConnection) {
         opened.complete(connection)
+        unread.complete(leaving.atItsBeginning(connection::abandon))
         // Closed before it was open: then nobody uses it.
         if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Open(connection.streamId))) connection.close()
     }
 
-    override fun onClosed(ending: ChannelEnding) =
+    override fun onClosed(ending: ChannelEnding) {
         closed(
             when (ending) {
                 ChannelEnding.ClosedHere -> ChannelEnd.Closed(Side.Here)
@@ -74,11 +79,17 @@ internal class SessionChannel(
                 is ChannelEnding.AssociationOver -> endOf(ending.end).forItsChannels()
             },
         )
+        endOf = NOTHING_ELSE_SAID // it holds the session, which goes while messages of it may stay
+    }
 
     /** The first end stands. */
     private fun closed(end: ChannelEnd) {
         _state.update { if (it is DataChannelState.Closed) it else DataChannelState.Closed(end) }
         waiting.end()
+    }
+
+    override fun onNothingUnread() {
+        if (unread.isCompleted) unread.getCompleted().dispose()
     }
 
     override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
@@ -151,20 +162,9 @@ internal class SessionChannel(
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
         _state.first { it != DataChannelState.Connecting }
-        if (opened.isCompleted) {
-            opened.getCompleted().receive().collect {
-                if (leaving()) {
-                    it.release()
-                } else {
-                    it.lendTo(
-                        lender,
-                        factory,
-                        handle,
-                    )
-                }
-            }
-        }
-        return awaitClosed()
+        if (!opened.isCompleted) return awaitClosed()
+        val reading = opened.getCompleted().receiveEach { it.lendTo(lender, factory, handle) }
+        return reading.of(awaitClosed(), leaving)
     }
 
     override suspend fun close() {
@@ -174,12 +174,36 @@ internal class SessionChannel(
                 when (before) {
                     DataChannelState.Connecting -> DataChannelState.Closed(ChannelEnd.Closed(Side.Here)) // nothing was sent on it
                     is DataChannelState.Open -> DataChannelState.Closing
-                    DataChannelState.Closing, is DataChannelState.Closed -> return
+                    DataChannelState.Closing -> return
+                    is DataChannelState.Closed -> {
+                        if (opened.isCompleted) opened.getCompleted().abandon()
+                        return
+                    }
                 }
             if (!_state.compareAndSet(before, after)) continue
-            if (after == DataChannelState.Closing) opened.getCompleted().close() else waiting.end()
+            if (after == DataChannelState.Closing) {
+                opened.getCompleted().close()
+            } else {
+                waiting.end()
+            }
             return
         }
+    }
+
+    private companion object {
+        val NOTHING_ELSE_SAID: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Here) }
+    }
+}
+
+/** A [channel] the peer opens: the application gets it from [arrived] once it is open. */
+@OptIn(ExternalPeerConnectionImplementation::class)
+internal class ArrivingChannel(
+    private val channel: SessionChannel,
+    private val arrived: SendChannel<DataChannel>,
+) : ChannelListener by channel {
+    override fun onOpened(connection: DataChannelConnection) {
+        channel.onOpened(connection)
+        arrived.trySend(channel)
     }
 }
 

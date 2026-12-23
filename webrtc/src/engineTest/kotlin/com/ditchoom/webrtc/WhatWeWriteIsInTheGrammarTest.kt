@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -48,7 +47,7 @@ class WhatWeWriteIsInTheGrammarTest {
             IceGatheringPolicy {
                 GatherPlan(hosts.map { addressOf(it, port++) }, listOf(stun), listOf(TurnServer(turn, "alice", "secret")), offer)
             }
-        return webRtcOver(hostAt(*hosts.map { addressOf(it, 0).ip }.toTypedArray()), scope, { _, _, _ -> plan }) {
+        return webRtcIn(hostAt(*hosts.map { addressOf(it, 0).ip }.toTypedArray()), scope, { _, _, _ -> plan }) {
             ownStack {
                 hostNames =
                     names
@@ -62,7 +61,7 @@ class WhatWeWriteIsInTheGrammarTest {
             for (offer in listOf(CandidateOffer.All, CandidateOffer.RelayedOnly)) {
                 val told = HashSet<String>()
                 val texts = ArrayList<String>()
-                runTest {
+                sessionTest {
                     val net = net()
                     val alice = net.on(backgroundScope, listOf(ALICE, "fd00::1"), names, offer).peerConnection()
                     val bob = net.on(backgroundScope, listOf(BOB, "fd00::2"), names, CandidateOffer.All).peerConnection()

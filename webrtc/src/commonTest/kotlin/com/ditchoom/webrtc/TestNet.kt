@@ -19,14 +19,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.random.Random
+import kotlin.time.Duration
 
-/** The virtual network on this test's clock. Each datagram is lost with the probability [loss], drawn from [seed] once per datagram. */
+/** The virtual network on this test's clock, for a [sessionTest]. Each datagram is lost with the probability [loss], drawn from [seed] once per datagram. */
 internal fun TestScope.testNet(
     factory: BufferFactory = BufferFactory.Default,
     loss: Double = 0.0,
     seed: Long = 0L,
+    latency: Duration = Duration.ZERO,
 ): VirtualIceNetwork =
-    VirtualIceNetwork(factory, outside = backgroundScope) { currentTime * 1_000_000 }.also {
+    VirtualIceNetwork(factory, latency.inWholeNanoseconds, outside = backgroundScope) { currentTime * 1_000_000 }.also {
+        coroutineContext.held.network(it)
         val random = Random(seed)
         if (loss > 0.0) it.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> random.nextDouble() < loss }
     }
@@ -102,6 +105,8 @@ internal object NoArrivals : ChannelArrivals {
             override fun onOpened(connection: DataChannelConnection) = Unit
 
             override fun onClosed(ending: ChannelEnding) = Unit
+
+            override fun onNothingUnread() = Unit
         }
 
     override fun onNoMoreChannels() = Unit

@@ -4,7 +4,6 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -17,7 +16,7 @@ class PathAnswersAgainTest {
     /** How long nothing arrives when the path is gone for [away] milliseconds. Ten messages a second go each way all the time. */
     private fun silence(away: Long): Long {
         var longest = 0L
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val chat = p.connect()

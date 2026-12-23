@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertNotNull
@@ -63,7 +62,7 @@ class PeerConnectionLossRoundTripTest {
     private fun establishes(
         what: String,
         loses: TestScope.(from: Int, index: Int) -> Boolean,
-    ) = runTest {
+    ) = sessionTest {
         val net = testNet()
         val sent = HashMap<Int, Int>()
         net.net.dropRule =
@@ -72,8 +71,8 @@ class PeerConnectionLossRoundTripTest {
                 sent[from.port] = index + 1
                 loses(from.port, index)
             }
-        val alice = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", ALICE_PORT))
-        val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", BOB_PORT))
+        val alice = session(backgroundScope, net, hostAt("10.0.0.1", ALICE_PORT))
+        val bob = session(backgroundScope, net, hostAt("10.0.0.2", BOB_PORT))
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
         alice.createDataChannel(DataChannelConfig(label = "chat"))

@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -68,8 +67,8 @@ class RefusedRenegotiationTest {
             TwoPeers(
                 backgroundScope,
                 net,
-                NativePeerConnection(backgroundScope, wires.getValue(Refuser.Offerer), GenerationalGathering(ALICE, 4000)),
-                NativePeerConnection(backgroundScope, wires.getValue(Refuser.Answerer), GenerationalGathering(BOB, 5000)),
+                session(backgroundScope, wires.getValue(Refuser.Offerer), GenerationalGathering(ALICE, 4000)),
+                session(backgroundScope, wires.getValue(Refuser.Answerer), GenerationalGathering(BOB, 5000)),
             )
         val heardByAlice = ArrayList<String>()
         val hers = p.connect()
@@ -141,7 +140,7 @@ class RefusedRenegotiationTest {
      */
     @Test
     fun theEndIsBoundedWhateverThePeerDoes() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val hers = p.connect()
             val offer = p.alice.createOffer().sdp
@@ -186,7 +185,7 @@ class RefusedRenegotiationTest {
     /** Closing does not wait for the end of a refused association first. */
     @Test
     fun aCloseInTheMiddleIsBoundedToo() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
             val offer = p.alice.createOffer().sdp
@@ -208,10 +207,10 @@ class RefusedRenegotiationTest {
     /** Between a provisional answer and the final one there is no data channel yet, and what waits for one is told as well. */
     @Test
     fun whatWaitsForTheFirstChannelIsTold() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+            val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
+            val bob = session(backgroundScope, net, hostAt(BOB, 5000))
             val pending = alice.createDataChannel(DataChannelConfig(label = "early"))
             val sent = async { kindOf { pending.send("early") } }
             val none = async { alice.incomingDataChannels.toList() }
@@ -230,7 +229,7 @@ class RefusedRenegotiationTest {
         }
 
     private fun everyDemand(refuser: Refuser) =
-        runTest {
+        sessionTest {
             for (demand in Demand.entries) refused(demand, refuser)
         }
 }

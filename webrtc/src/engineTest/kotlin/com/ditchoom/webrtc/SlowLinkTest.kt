@@ -3,7 +3,6 @@ package com.ditchoom.webrtc
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,7 +30,7 @@ class SlowLinkTest {
 
     private fun twoMinutesOn(link: Link): Cost {
         lateinit var cost: Cost
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val random = Random(7)

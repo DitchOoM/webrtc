@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +26,7 @@ import kotlin.time.Instant
 
 /**
  * The W6 exit fixture: a **full PeerConnection API round-trip** with scripted signaling, over the vnet,
- * under `runTest` virtual time. Two [NativePeerConnection]s negotiate offer/answer, trickle candidates,
+ * under `sessionTest` virtual time. Two [NativePeerConnection]s negotiate offer/answer, trickle candidates,
  * establish ICE + (plaintext) DTLS + SCTP, and exchange data-channel messages both ways — exercising the
  * whole consumer API (ARCHITECTURE §3.1) end to end. The real-DTLS end-to-end is the exit gate once W4 lands.
  */
@@ -37,17 +36,17 @@ class PeerConnectionRoundTripTest {
 
     @Test
     fun full_offer_answer_data_channel_round_trip() =
-        runTest {
+        sessionTest {
             val net = testNet()
 
             val alice =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.1", 4000),
                 )
             val bob =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.2", 5000),
@@ -97,7 +96,7 @@ class PeerConnectionRoundTripTest {
      */
     @Test
     fun closing_one_channel_keeps_its_neighbour_and_recycles_the_stream_id() =
-        runTest {
+        sessionTest {
             val (alice, bob) = connectedPeers()
 
             // The far side is the harness reflector, not a cooperating test peer: for every channel it is
@@ -142,13 +141,13 @@ class PeerConnectionRoundTripTest {
     private suspend fun TestScope.connectedPeers(): Pair<NativePeerConnection, NativePeerConnection> {
         val net = testNet()
         val alice =
-            NativePeerConnection(
+            session(
                 scope = backgroundScope,
                 network = net,
                 gathering = hostAt("10.0.0.1", 4000),
             )
         val bob =
-            NativePeerConnection(
+            session(
                 scope = backgroundScope,
                 network = net,
                 gathering = hostAt("10.0.0.2", 5000),

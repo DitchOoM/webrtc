@@ -2,7 +2,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SignalingState
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -37,7 +36,7 @@ class DescriptionsThatCanNeverWorkTest {
 
     @Test
     fun aFirstOfferIsRefusedAndTheNextOneIsTaken() =
-        runTest {
+        sessionTest {
             for (without in Without.entries) {
                 val p = TwoPeers(backgroundScope, testNet())
                 val chat = p.alice.createDataChannel()
@@ -54,7 +53,7 @@ class DescriptionsThatCanNeverWorkTest {
 
     @Test
     fun aFirstAnswerIsRefusedAndTheRealOneIsTaken() =
-        runTest {
+        sessionTest {
             for (without in Without.entries) {
                 val p = TwoPeers(backgroundScope, testNet())
                 val chat = p.alice.createDataChannel()
@@ -72,7 +71,7 @@ class DescriptionsThatCanNeverWorkTest {
     /** One bad signalling message does not end a session that carries data. */
     @Test
     fun aLaterOneIsRefusedAndTheSessionGoesOn() =
-        runTest {
+        sessionTest {
             for (without in Without.entries) {
                 val p = TwoPeers(backgroundScope, testNet())
                 val chat = p.connect()

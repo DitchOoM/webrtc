@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -21,7 +20,7 @@ class WebRtcOverTest {
         ip: String,
         names: HostNames = HostNames.Default,
     ): WebRtc =
-        webRtcOver(
+        webRtcIn(
             net.hostAt(addressOf(ip, 0).ip),
             backgroundScope,
             { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, 0))) } },
@@ -34,7 +33,7 @@ class WebRtcOverTest {
     private fun aBrowserWhoseNamesAreNotFound(
         first: Side,
         groups: VirtualIceNetwork.() -> Unit,
-    ) = runTest {
+    ) = sessionTest {
         val net = testNet().apply(groups)
         val phone = on(net, ALICE).peerConnection()
         val browser = on(net, BOB, HostNames.Published).peerConnection()
@@ -69,7 +68,7 @@ class WebRtcOverTest {
 
     @Test
     fun noGroupIsJoinedAsLongAsNobodyTellsAName() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val alice = on(net, ALICE).peerConnection()
             val bob = on(net, BOB).peerConnection()
@@ -88,7 +87,7 @@ class WebRtcOverTest {
     /** With names each side has ends for them beside those of its session. They all go with it, whoever ends it. */
     @Test
     fun whatASessionOpenedIsClosedWithItOnBothSides() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val alice = on(net, ALICE, HostNames.Published).peerConnection()
             val bob = on(net, BOB, HostNames.Published).peerConnection()

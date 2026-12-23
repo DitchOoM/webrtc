@@ -5,7 +5,6 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -45,9 +44,16 @@ public class UnreadMessages<M : Any>(
     private sealed interface Reading {
         data object GoesOn : Reading
 
-        /** A reader or [abandon] has ended it. What [abandon] finds is known when it has looked, and then it completes [end]. */
+        /** [inside] calls of [abandon] give back what is here. The first of them ends it as [by], and the last one out knows how and completes [end]. */
+        class Ending(
+            val inside: Int,
+            val by: End.GivenBack,
+            val soFar: End,
+            val end: CompletableDeferred<End>,
+        ) : Reading
+
         class Over(
-            val end: Deferred<End>,
+            val end: End,
         ) : Reading
     }
 
@@ -70,24 +76,55 @@ public class UnreadMessages<M : Any>(
     }
 
     /**
-     * Nobody reads any more, because the application has closed [what]: what is here is given back, and so is what still comes. From any thread. A
-     * reader may take the last message beside it, and then nothing was given back. After the reading is over it does nothing.
+     * Nobody reads any more, because the application has closed [what]: what is here is given back, and so is what still comes. From any thread, also
+     * from several at once: whichever returns first, nothing is unread then and no further block begins. One that runs beside it may still be giving
+     * back the one message it has in hand. A reader may take the last message beside it, and then nothing was given back. After the reading is over
+     * it does nothing.
      */
     public fun abandon(what: End.GivenBack) {
-        val decided = CompletableDeferred<End>()
-        if (!reading.compareAndSet(Reading.GoesOn, Reading.Over(decided))) return
-        val moreCouldCome = messages.close()
-        var end: End = if (moreCouldCome) what else End.AllRead
+        val by = (enter(what) as? Reading.Ending ?: return).by
+        var found: End = End.AllRead
         try {
+            if (messages.close()) found = by // more could have come
             while (true) {
                 val unread = messages.tryReceive().getOrNull() ?: break
-                end = what
+                found = by
                 giveBack(unread)
             }
         } finally {
-            decided.complete(end)
-            news.close()
-            messages.cancel() // gives back the rest when one could not be
+            try {
+                news.close()
+                messages.cancel() // gives back the rest when one could not be
+            } finally {
+                leave(found)
+            }
+        }
+    }
+
+    /** Joins those who give back, unless the reading is over: then nothing is here. */
+    private fun enter(what: End.GivenBack): Reading {
+        while (true) {
+            val before = reading.load()
+            val after =
+                when (before) {
+                    Reading.GoesOn -> Reading.Ending(1, what, End.AllRead, CompletableDeferred())
+                    is Reading.Ending -> Reading.Ending(before.inside + 1, before.by, before.soFar, before.end)
+                    is Reading.Over -> return before
+                }
+            if (reading.compareAndSet(before, after)) return after
+        }
+    }
+
+    /** Only the last one out knows that nobody gives anything back any more. */
+    private fun leave(found: End) {
+        while (true) {
+            val before = reading.load() as? Reading.Ending ?: return
+            val end = if (found == End.AllRead) before.soFar else found
+            val isLast = before.inside == 1
+            val after = if (isLast) Reading.Over(end) else Reading.Ending(before.inside - 1, before.by, end, before.end)
+            if (!reading.compareAndSet(before, after)) continue
+            if (isLast) before.end.complete(end)
+            return
         }
     }
 
@@ -118,9 +155,10 @@ public class UnreadMessages<M : Any>(
 
     /** A reader found nothing, and nothing comes: that was all, unless [abandon] took a part of it. */
     private suspend fun allRead(): End =
-        when (val before = reading.compareAndExchange(Reading.GoesOn, Reading.Over(CompletableDeferred(End.AllRead)))) {
+        when (val before = reading.compareAndExchange(Reading.GoesOn, Reading.Over(End.AllRead))) {
             Reading.GoesOn -> End.AllRead
-            is Reading.Over -> before.end.await()
+            is Reading.Ending -> before.end.await()
+            is Reading.Over -> before.end
         }
 
     /** Inline, because then the waits of one reader share the one continuation it has. */

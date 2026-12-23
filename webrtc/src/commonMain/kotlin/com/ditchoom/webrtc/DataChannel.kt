@@ -50,8 +50,12 @@ public interface DataChannel {
      * Whatever it throws, a cancellation included, the message was not sent and can be sent again without arriving twice. So under
      * `withTimeout` a send that ran into the limit was not sent.
      *
+     * A path can be [lost][PeerConnectionState.Lost] and come back, for example when a phone was asleep for more than half a minute. A send that is
+     * waiting at that moment throws, and so does each one until the path is back. The channel stays open, so wait for
+     * [PeerConnectionState.Connected] and send the same message again; a loop of sends that ends with the first exception stays ended.
+     *
      * @throws WebRtcException when the channel or its connection is over, when the peer takes no message of this size, and while the connection
-     *   is [PeerConnectionState.Lost]: when it is back, the channel sends again.
+     *   is [PeerConnectionState.Lost].
      */
     public suspend fun send(text: CharSequence)
 

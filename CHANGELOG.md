@@ -181,6 +181,15 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `SctpReliability` | `Reliability` |
 | `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |
 
+### Fixed — a connection that stayed up and sent nothing more
+
+- **Data goes on after heavy loss on a path that takes larger packets.** After two timeouts in a row the size of the path is measured; a later
+  timeout could leave a congestion window smaller than one packet of that size, and nothing was sent any more on any channel.
+- **Channels with `maxRetransmits` or `maxPacketLifeTime`**: the notice that a message is given up is repeated until the peer has it, and names the
+  message each time (RFC 3758). A message is given up whole, and takes no message of another channel with it. Before, a lost notice could hold up
+  the channel, and a reliable message that arrived in part behind the one given up was lost.
+- **What waits to be sent goes out** when the peer begins to close, and when the packets get smaller.
+
 ### Changed — negotiation: a description owns what it begins (breaking)
 
 - **`createOffer` and `createAnswer` only write text.** Addresses are opened and candidates gathered when the description is passed to

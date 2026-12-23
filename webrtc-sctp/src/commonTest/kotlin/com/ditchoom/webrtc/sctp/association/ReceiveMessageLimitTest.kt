@@ -268,37 +268,42 @@ class ReceiveMessageLimitTest {
     }
 
     /**
-     * A FORWARD-TSN cuts a span out of the TSN axis, which can take the **front off a held run** — and
-     * the survivor must stop carrying the abandoned bytes. An index left un-rebuilt keeps charging them
-     * to a message that no longer exists, so the next legitimate fragment of the surviving message
-     * aborts a healthy session.
-     *
-     * TSN 1 is deliberately never received: the cumulative point has to stay *below* the held fragments
-     * for the FORWARD-TSN to remove any of them. (Without that gap the fixture is vacuous — the
-     * `sackPrecedes` guard skips the whole removal, and it passes just as green with no rebuild at all.)
+     * A FORWARD-TSN past a fragment that never came ends the message it belongs to (RFC 3758 section 3.6). What was held of it on either side goes,
+     * and its bytes with it: an index that is not rebuilt would charge them to the next message and abort a healthy session.
      */
     @Test
-    fun a_forward_tsn_that_cuts_into_a_run_gives_back_the_abandoned_bytes() {
+    fun a_forward_tsn_past_a_missing_fragment_gives_back_the_bytes_of_its_message() {
         val q = queue()
         val third = CEILING / 3
-        // TSN 1 is lost. TSN 2..3 are one unordered message, two thirds of the ceiling, held above the gap.
-        q.expectAccepted(data(tsn = 2, size = third, unordered = true, beginning = true, ending = false))
+        q.expectAccepted(data(tsn = 1, size = third, unordered = true, beginning = true, ending = false))
         q.expectAccepted(data(tsn = 3, size = third, unordered = true, beginning = false, ending = false))
 
-        // The peer abandons everything up to TSN 2, which takes the run's own first fragment with it.
         q.onForwardTsn(Tsn(2u), emptyList())
-        assertTrue(runsAgreeAfter(q), "the index was rebuilt after the abandoned span cut into the run")
+        assertTrue(runsAgreeAfter(q), "the index was rebuilt after the message was dropped")
+        assertEquals(0, q.bufferedBytes)
 
-        // One third is now held, so a further two thirds is exactly the ceiling and must be ACCEPTED.
-        // Still charging the abandoned third makes it four thirds, and the association aborts — which is
-        // what turns this line red without the rebuild above. The message itself is never delivered
-        // (its `B` fragment was abandoned, so `collectCompleteRuns` will never assemble it), and that is
-        // correct: what is under test is the accounting, not the reassembly.
-        q.expectAccepted(data(tsn = 4, size = third * 2, unordered = true, beginning = false, ending = true))
-
-        // …and the queue is still live afterwards: a fresh complete message of its own delivers.
-        val delivered = q.expectAccepted(data(tsn = 5, size = third, unordered = true, beginning = true, ending = true))
+        val delivered = q.expectAccepted(data(tsn = 4, size = CEILING, unordered = true, beginning = true, ending = true))
         assertEquals(1, delivered.size, "the queue kept working after the abandonment")
+        release(delivered)
+    }
+
+    /**
+     * The point of a FORWARD-TSN also passes what has arrived behind the skipped fragment, which can be the beginning of a message that the peer has
+     * not abandoned. That stays, is still charged, and is delivered when the rest comes.
+     */
+    @Test
+    fun a_forward_tsn_leaves_the_fragments_that_arrived_of_other_messages() {
+        val q = queue()
+        val third = CEILING / 3
+        // TSN 1 is lost, a message of its own. TSN 2 to 4 are another.
+        q.expectAccepted(data(tsn = 2, size = third, unordered = true, beginning = true, ending = false))
+        q.expectAccepted(data(tsn = 3, size = third, unordered = true, beginning = false, ending = false))
+        q.onForwardTsn(Tsn(2u), emptyList())
+        assertTrue(runsAgreeAfter(q))
+        assertEquals(2 * third, q.bufferedBytes)
+
+        val delivered = q.expectAccepted(data(tsn = 4, size = third, unordered = true, beginning = false, ending = true))
+        assertEquals(listOf(CEILING), delivered.map { it.bytes })
         release(delivered)
     }
 

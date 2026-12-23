@@ -44,9 +44,12 @@ class SctpDeepFuzzTest {
 
     @Test
     fun partial_reliability_no_dup_no_hang_deep_sweep() {
+        // A FORWARD-TSN is repeated like data and counts against the same error budget. At six losses in ten both ways ten in a row do happen, and
+        // that the association then ends is another test's subject.
+        val patient = SctpConfig(maxAssociationRetransmits = 40)
         val messages = 20
         for (seed in 0L until 300L) {
-            val sim = SctpSim(seedA = seed * 3 + 7, seedB = seed * 3 + 8)
+            val sim = SctpSim(seedA = seed * 3 + 7, seedB = seed * 3 + 8, config = patient)
             sim.associateA()
             sim.run()
             sim.impairment =
@@ -70,6 +73,11 @@ class SctpDeepFuzzTest {
             val delivered = sim.inboxB.map { it.payload.bytes().first() }
             assertEquals(delivered.size, delivered.toSet().size, "seed $seed no duplicate delivery")
         }
+    }
+
+    @Test
+    fun whoever_owes_something_gets_on_deep_sweep() {
+        for (seed in 0L until 400L) bursts(seed)
     }
 
     // R5-3: multi-FRAGMENT messages under loss/dup/reorder — the case the smoke set never reaches (its

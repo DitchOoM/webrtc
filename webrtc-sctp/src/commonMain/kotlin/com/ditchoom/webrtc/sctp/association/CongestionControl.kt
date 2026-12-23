@@ -65,7 +65,8 @@ internal class RttEstimator(
  * [SctpConfig.maxPayloadBytes], and this controller does not follow it: the initial cwnd stays
  * `initialCwndMtus × maxPayloadBytes`, §7.2.1's per-ack growth stays capped at that unit, and §7.2.3's
  * collapse floors at it. Every one of those errs *small* — a slightly slower ramp and a slightly deeper
- * collapse — so a stale value here costs throughput and can never overshoot the path. Threading the
+ * collapse — so a stale value here costs throughput and can never overshoot the path ([admits] lets a chunk
+ * go that is larger than a window collapsed to that unit). Threading the
  * discovered size in would be strictly better and is a follow-up; it is recorded rather than done because
  * changing congestion arithmetic is not a change to make as a side effect of a PMTU commit.
  */
@@ -98,6 +99,16 @@ internal class CongestionControl(
 
     /** Whether the window was cut for a loss whose flight is not acknowledged yet (RFC 9260 section 7.2.4). */
     val isRecovering: Boolean get() = recovery is FastRecovery.Until
+
+    /**
+     * Whether a chunk of [bytes] may go while [inFlight] bytes are on their way. One always may when nothing is: the window counts in [mtu], the size of
+     * a chunk comes from the path, and a chunk larger than the window would wait for an acknowledgement that nobody owes (RFC 9260 section 6.1,
+     * rule B, lets one packet exceed the window).
+     */
+    fun admits(
+        bytes: Int,
+        inFlight: Int,
+    ): Boolean = inFlight == 0 || inFlight + bytes <= cwnd
 
     /** The peer has everything up to [tsn]. */
     fun onCumulativeAck(tsn: Tsn) {

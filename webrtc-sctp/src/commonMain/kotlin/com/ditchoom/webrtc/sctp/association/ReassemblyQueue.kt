@@ -562,7 +562,7 @@ internal class ReassemblyQueue(
 
     /**
      * FORWARD-TSN (RFC 3758 §3.6): the peer abandoned data up to [newCumulativeTsn]. Advance our
-     * cumulative TSN, drop skipped fragments, bump each ordered stream's expected SSN past the abandoned
+     * cumulative TSN, drop the messages that miss a skipped fragment, bump each ordered stream's expected SSN past the abandoned
      * one, and drain any messages that became deliverable. A FORWARD-TSN always forces an immediate SACK.
      */
     fun onForwardTsn(
@@ -570,20 +570,17 @@ internal class ReassemblyQueue(
         streams: List<ForwardTsnStream>,
     ): List<ReassembledMessage> {
         sackImmediatelyRequested = true
-        val before = cumulativeTsn
-        if (cumulativeTsn.sackPrecedes(newCumulativeTsn)) {
-            // Consume every TSN up to and including the new cumulative point.
-            var t = cumulativeTsn.next()
-            while (t.sackPrecedes(newCumulativeTsn) || t.value == newCumulativeTsn.value) {
-                aboveCumulative.remove(t.value)
-                // The peer abandoned this fragment, so its copy has no reader left: this is its last one.
-                takeFragment(t.value)?.payload?.freeIfNeeded()
-                t = t.next()
-            }
-            cumulativeTsn = newCumulativeTsn
-            advanceCumulative()
-            dropMessagesCutShort(before, newCumulativeTsn)
+        // Out of date (section 3.6): repeated because our SACK was lost. The streams it names may have been reset since.
+        if (!cumulativeTsn.sackPrecedes(newCumulativeTsn)) return emptyList()
+        // Consume every TSN up to and including the new cumulative point.
+        var t = cumulativeTsn.next()
+        while (t.sackPrecedes(newCumulativeTsn) || t.value == newCumulativeTsn.value) {
+            // The point also passes what did arrive, of messages the peer has not abandoned: those stay.
+            if (!aboveCumulative.remove(t.value)) dropMessageMissing(t.value)
+            t = t.next()
         }
+        cumulativeTsn = newCumulativeTsn
+        advanceCumulative()
         for (s in streams) {
             val skipTo = s.streamSequenceNumber.value.toInt() + 1
             val current = nextOrderedSsn[s.streamId] ?: 0
@@ -604,30 +601,24 @@ internal class ReassemblyQueue(
     }
 
     /**
-     * A message whose first fragments arrived and whose next TSN the peer then skipped ([oldCumulative], [newCumulative]] can never
-     * be completed: its fragments are dropped here, or they would wait for a TSN that no longer exists. (A sender that takes a
-     * message back sends it again under new TSNs.)
+     * The peer will not send [skipped] again, which has not arrived: the message it belongs to can never be completed, and what there is of it is
+     * dropped (RFC 3758 section 3.6). (A sender that takes a message back sends it again under new TSNs.)
      */
-    private fun dropMessagesCutShort(
-        oldCumulative: Tsn,
-        newCumulative: Tsn,
-    ) {
-        val tails = ArrayList<UInt>()
-        for ((tsn, fragment) in fragments) {
-            val next = tsn + 1u
-            val skipped = next > oldCumulative.value && next <= newCumulative.value
-            if (skipped && !fragment.flags.ending && !fragments.containsKey(next)) tails += tsn
+    private fun dropMessageMissing(skipped: UInt) {
+        var before = skipped - 1u
+        while (fragments[before]?.flags?.ending == false) {
+            val fragment = takeFragment(before) ?: break
+            fragment.payload.freeIfNeeded()
+            if (fragment.flags.beginning) break
+            before -= 1u
         }
-        for (tail in tails) {
-            var at = tail
-            while (true) {
-                val fragment = takeFragment(at) ?: break
-                fragment.payload.freeIfNeeded()
-                if (fragment.flags.beginning) break
-                at -= 1u
-            }
+        var after = skipped + 1u
+        while (fragments[after]?.flags?.beginning == false) {
+            val fragment = takeFragment(after) ?: break
+            fragment.payload.freeIfNeeded()
+            if (fragment.flags.ending) break
+            after += 1u
         }
-        if (tails.isNotEmpty()) rebuildRuns()
     }
 
     /**

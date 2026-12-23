@@ -15,7 +15,6 @@ import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.EntropyRandom
 import com.ditchoom.webrtc.sctp.ErrorCauseCode
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
-import com.ditchoom.webrtc.sctp.ForwardTsnStream
 import com.ditchoom.webrtc.sctp.InternalSctpApi
 import com.ditchoom.webrtc.sctp.OutboundChecksum
 import com.ditchoom.webrtc.sctp.ReConfigParameter
@@ -278,6 +277,9 @@ public class SctpAssociation internal constructor(
      */
     internal val outstandingReceiveBytes: Long get() = receiveWindow.outstandingBytes
 
+    /** Bytes of messages that are not complete, or wait for an earlier one of their stream: the other half of what the window is charged with. */
+    internal val undeliveredReceiveBytes: Int get() = tcb.liveOrElse { return 0 }.reassembly.bufferedBytes
+
     /**
      * What is measured about the path currently underneath this association — RTT, congestion, the
      * consecutive-error budget, and the epoch that says which path they describe (see [PathRide]).
@@ -348,6 +350,20 @@ public class SctpAssociation internal constructor(
      * does eventually deliver (see [cwndIsTheLimit]).
      */
     internal val congestionWindowBytes: Int get() = ride.congestion.cwnd
+
+    /**
+     * Whether something is owed to the peer: data that is not acknowledged or not sent, or a FORWARD-TSN that is not answered. As long as it is, T3-rtx
+     * or the zero-window probe has to run. Internal for the reason [congestionWindowBytes] is: an association that stands still sends nothing
+     * that could tell of it.
+     */
+    internal val delivery: Delivery
+        get() {
+            val rq = tcb.liveOrElse { return Delivery.NothingOwed }.retransmission
+            if (_state == SctpAssociationState.CookieEchoed) return Delivery.NothingOwed // the handshake's timer is the one that runs
+            if (!rq.awaitsAnswer && pendingSend.isEmpty()) return Delivery.NothingOwed
+            val next = if (deadlines.t3 is Deadline.At) deadlines.t3 else deadlines.zeroWindowProbe
+            return Delivery.Owed(rq.cumulativeAckPoint, next)
+        }
 
     // Retained handshake artifacts (rebuilt-identical retransmits).
     private var localInit: SctpChunk.Init? = null
@@ -1611,7 +1627,7 @@ public class SctpAssociation internal constructor(
         // stays NeedsRetransmit and goes out on the next SACK/timer as cwnd re-opens.
         val again = ArrayList<OutstandingData>()
         for (data in rq.retransmittable()) {
-            if (rq.outstandingBytes > 0 && rq.outstandingBytes + data.bytes > cc.cwnd) break
+            if (!cc.admits(data.bytes, rq.outstandingBytes)) break
             rq.markRetransmitted(data)
             again += data
         }
@@ -1620,7 +1636,7 @@ public class SctpAssociation internal constructor(
         while (pendingSend.isNotEmpty()) {
             val next = pendingSend.first()
             val projected = rq.outstandingBytes + next.bytes
-            val cwndOk = projected <= cc.cwnd
+            val cwndOk = cc.admits(next.bytes, rq.outstandingBytes)
             val windowAdmits = projected.toUInt() <= rq.peerReceiveWindow
             // Rule A's one-chunk exemption: nothing in flight, and the persist timer has not already spent
             // this interval's probe. cwnd still binds — a probe is DATA and RFC 4960 §7.2 governs it.
@@ -1645,7 +1661,7 @@ public class SctpAssociation internal constructor(
             }
         }
 
-        if (rq.outstandingBytes > 0 && deadlines.t3 is Deadline.Unarmed) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
+        if (rq.awaitsAnswer && deadlines.t3 is Deadline.Unarmed) deadlines = deadlines.copy(t3 = Deadline.At(now + ride.rtt.rto))
     }
 
     /**
@@ -1752,7 +1768,7 @@ public class SctpAssociation internal constructor(
         cc: CongestionControl,
     ): Boolean {
         val head = pendingSend.firstOrNull() ?: return false
-        return rq.outstandingBytes + head.bytes > cc.cwnd
+        return !cc.admits(head.bytes, rq.outstandingBytes)
     }
 
     // ────────────────────────────────── the path underneath ──────────────────────────────────
@@ -1807,9 +1823,10 @@ public class SctpAssociation internal constructor(
                 SctpPathProfile.Unassessed -> false
                 is SctpPathProfile.Assessed -> previous.identity != profile.identity
             }
-        if (!migrated) return
-        ride = ride.onNewPath()
-        deadlines = deadlines.copy(t3 = Deadline.Unarmed)
+        if (migrated) {
+            ride = ride.onNewPath()
+            deadlines = deadlines.copy(t3 = Deadline.Unarmed)
+        }
         trySend(now, out)
     }
 
@@ -1949,7 +1966,7 @@ public class SctpAssociation internal constructor(
         // The packets of the chunks that were never sent are done with; the sent ones leave through the queue's own purge.
         reclaim(pending.map { it.packet }, out)
         for (message in stuck) reclaim(message.retired.map { it.packet }, out)
-        if (stuck.isNotEmpty()) flushAbandoned(emptyList(), rq, out)
+        if (stuck.isNotEmpty()) flushAbandoned(rq, out)
         return if (unresolved > 0) OversizedBacklog.Present(unresolved) else OversizedBacklog.None
     }
 
@@ -2589,6 +2606,7 @@ public class SctpAssociation internal constructor(
         val cc = ride.congestion
         reclaim(rq.onSack(shutdown.cumulativeTsnAck, rq.peerReceiveWindow, emptyList(), now, ride.epoch, cc.isRecovering).reclaimed, out)
         cc.onCumulativeAck(shutdown.cumulativeTsnAck)
+        trySend(now, out)
         if (_state == SctpAssociationState.Established || _state == SctpAssociationState.ShutdownPending) {
             transition(SctpAssociationState.ShutdownReceived, out)
         }
@@ -2649,6 +2667,7 @@ public class SctpAssociation internal constructor(
             // measured, so evaluating it as an argument would read it *after* the call that changes it.
             val ceilingBefore = fragmentCeiling
             applyPathMtu(pathMtu.onTimer(now, ride.rtt.rto), ceilingBefore, now, out)
+            trySend(now, out) // a smaller size has cut again what was on its way
         }
     }
 
@@ -2722,11 +2741,12 @@ public class SctpAssociation internal constructor(
                     return
                 }.retransmission
         val cc = ride.congestion
-        val hadOutstanding = rq.onT3Timeout()
-        if (!hadOutstanding) {
+        if (!rq.awaitsAnswer) {
             deadlines = deadlines.copy(t3 = Deadline.Unarmed)
+            trySend(now, out)
             return
         }
+        rq.onT3Timeout()
         cc.onTimeout()
         ride.rtt.backoff()
         if (!excuseWindowProbe()) {
@@ -2835,7 +2855,17 @@ public class SctpAssociation internal constructor(
         val live = tcb.liveOrElse { return }
         val rq = live.retransmission
         if (!live.negotiated.extensions.forwardTsn) return
-        flushAbandoned(rq.abandonExpired(now), rq, out)
+        rq.abandonExpired(now)
+        if (pendingSend.firstOrNull()?.flags?.beginning == false && rq.endsInsideAbandoned()) {
+            val rest = ArrayList<OutstandingData>()
+            do {
+                val data = pendingSend.removeFirst()
+                dequeuePending(data)
+                rest += data
+            } while (!data.flags.ending && pendingSend.isNotEmpty())
+            rq.adoptAbandoned(rest)
+        }
+        flushAbandoned(rq, out)
     }
 
     /**
@@ -2848,16 +2878,12 @@ public class SctpAssociation internal constructor(
      * this would be a second place to get the advanced-ack-point arithmetic wrong.
      */
     private fun flushAbandoned(
-        skips: List<Pair<StreamId, StreamSequenceNumber>>,
         rq: RetransmissionQueue,
         out: MutableList<SctpOutput>,
     ) {
-        val advanced = rq.advancedPeerAckPoint
-        if (skips.isNotEmpty() || rq.cumulativeAckPoint.sackPrecedes(advanced)) {
-            val streams = skips.map { (id, ssn) -> ForwardTsnStream(id, ssn) }
-            emitPacket(listOf(SctpChunk.ForwardTsn(advanced, streams)), peerVerificationTag, out)
-            reclaim(rq.purgeAbandonedThrough(advanced), out)
-        }
+        if (!rq.cumulativeAckPoint.sackPrecedes(rq.advancedPeerAckPoint)) return
+        emitPacket(listOf(rq.forwardTsn()), peerVerificationTag, out)
+        reclaim(rq.purgeAbandonedThrough(rq.advancedPeerAckPoint), out)
     }
 
     /**

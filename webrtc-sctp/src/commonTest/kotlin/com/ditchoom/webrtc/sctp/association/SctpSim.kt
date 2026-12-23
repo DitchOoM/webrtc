@@ -4,6 +4,7 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
+import com.ditchoom.webrtc.sctp.Tsn
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -103,6 +104,9 @@ internal class SctpSim(
         val endpoint = if (toA) a else b
         for (receipt in drained) apply(toA, endpoint.handle(SctpEvent.MessageConsumed(receipt), now))
     }
+
+    private val progressA = Progress("A", config)
+    private val progressB = Progress("B", configB)
 
     /** RFC 4960 §5.2.4 action A notifications, one per peer restart the endpoint adopted. */
     val restartsA = ArrayList<Unit>()
@@ -258,6 +262,7 @@ internal class SctpSim(
                 is SctpOutput.ReclaimRetained -> Unit
             }
         }
+        (if (fromA) progressA else progressB).check(if (fromA) a else b, if (fromA) consumerB else consumerA, now)
         val receipts = consumed ?: return
         val endpoint = if (fromA) a else b
         for (receipt in receipts) apply(fromA, endpoint.handle(SctpEvent.MessageConsumed(receipt), now))
@@ -284,6 +289,34 @@ internal class SctpSim(
     private fun freshView(buf: ReadBuffer): ReadBuffer {
         buf.position(0)
         return buf.slice()
+    }
+}
+
+/**
+ * Asked after every event of an endpoint, in every fixture: whoever owes the peer something has a timer running, and the peer acknowledges more of
+ * it before the error budget (RFC 9260 section 8.1) has run out, or the association has failed. An application that has stopped reading may hold it up
+ * for as long as it likes.
+ */
+private class Progress(
+    private val name: String,
+    config: SctpConfig,
+) {
+    private val bound = config.rtoMax * (config.maxAssociationRetransmits + 1)
+    private var acknowledged: Tsn? = null
+    private var since = Instant.DISTANT_PAST
+
+    fun check(
+        endpoint: SctpAssociation,
+        reader: InboxConsumer,
+        now: Instant,
+    ) {
+        val owed = endpoint.delivery as? Delivery.Owed
+        check(owed == null || owed.next is Deadline.At) { "$name owes data, and no timer runs: ${endpoint.state} at $now, $owed" }
+        if (owed == null || reader == InboxConsumer.Stalled || owed.acknowledged != acknowledged) {
+            acknowledged = owed?.acknowledged
+            since = now
+        }
+        check(now - since <= bound) { "$name has got nothing across since $since: ${endpoint.state} at $now, $owed" }
     }
 }
 

@@ -4,6 +4,8 @@ package com.ditchoom.webrtc.sctp.association
 
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.webrtc.sctp.DataChunkFlags
+import com.ditchoom.webrtc.sctp.ForwardTsnStream
+import com.ditchoom.webrtc.sctp.SctpChunk
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.StreamSequenceNumber
 import com.ditchoom.webrtc.sctp.Tsn
@@ -254,6 +256,9 @@ internal class RetransmissionQueue(
 
     val isEmpty: Boolean get() = outstanding.isEmpty()
 
+    /** Whether the peer still has something to answer: a chunk it has not acknowledged, or the FORWARD-TSN for what was abandoned (RFC 3758 section 3.5). */
+    val awaitsAnswer: Boolean get() = outstanding.isNotEmpty() || cumulativeAckPoint.sackPrecedes(advancedPeerAckPoint)
+
     /**
      * The fragments the cumulative ack passed of a message whose last fragment it has not passed yet. At most one message can be
      * in that state (fragments of two messages do not interleave without I-DATA), so this is the whole cost of being able to send
@@ -420,6 +425,10 @@ internal class RetransmissionQueue(
         }
         if (cumulativeAckPoint.sackPrecedes(cumulativeTsnAck)) cumulativeAckPoint = cumulativeTsnAck
         if (advancedPeerAckPoint.sackPrecedes(cumulativeTsnAck)) advancedPeerAckPoint = cumulativeTsnAck
+        skipped.removeAll { !cumulativeAckPoint.sackPrecedes(it.tsn) }
+
+        // What was abandoned behind a chunk that was still on its way can be skipped now that the peer has that chunk (RFC 3758 section 3.5, rule C2).
+        if (outstanding.values.firstOrNull()?.txState == TxState.Abandoned) recomputeAdvancedAckPoint()
 
         // The highest TSN a gap block acknowledges for the first time. A SACK that repeats what is known, as every duplicate brings, has none.
         var newlyAcked: Tsn = cumulativeTsnAck
@@ -464,33 +473,33 @@ internal class RetransmissionQueue(
         peerReceiveWindow = advertisedReceiverWindow
         if (outstandingBytes < 0) outstandingBytes = 0
         val fastRetransmit = if (marked) FastRetransmit.Marked(outstanding.values.last().tsn) else FastRetransmit.None
-        return SackOutcome(bytesAcked, cumulativeAdvanced, rttSample, fastRetransmit, outstanding.isEmpty(), reclaimed)
+        return SackOutcome(bytesAcked, cumulativeAdvanced, rttSample, fastRetransmit, !awaitsAnswer, reclaimed)
     }
 
     /**
      * T3-rtx expiry (RFC 4960 §6.3.3): mark **all** currently in-flight chunks for retransmission — the
-     * whole flight is presumed lost. Returns true if there was anything to retransmit.
+     * whole flight is presumed lost. When the first chunk that is not acknowledged is one that a gap block reported, the peer has dropped it
+     * since (section 6.2.1 lets it), or it would have acknowledged it: then everything that gap blocks reported goes again too.
      */
-    fun onT3Timeout(): Boolean {
-        var any = false
+    fun onT3Timeout() {
+        val first = outstanding.values.firstOrNull() ?: return
+        val dropped = first.txState == TxState.GapAcked && first.tsn == cumulativeAckPoint.next()
         for (data in outstanding.values) {
             if (data.txState == TxState.InFlight) {
                 data.txState = TxState.NeedsRetransmit
                 outstandingBytes -= data.bytes
-                any = true
+            } else if (dropped && data.txState == TxState.GapAcked) {
+                data.txState = TxState.NeedsRetransmit
             }
         }
         if (outstandingBytes < 0) outstandingBytes = 0
-        return any
     }
 
     /**
      * RFC 3758 §3.5: abandon any partially-reliable chunk whose retransmit or lifetime budget is spent,
-     * advancing [advancedPeerAckPoint] over the abandoned prefix. Returns the per-stream `(streamId,
-     * ssn)` skips a FORWARD-TSN must carry, or empty if nothing was abandoned.
+     * advancing [advancedPeerAckPoint] over the abandoned prefix. What a FORWARD-TSN says about it is [forwardTsn].
      */
-    fun abandonExpired(now: Instant): List<Pair<StreamId, StreamSequenceNumber>> {
-        val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
+    fun abandonExpired(now: Instant) {
         var anyAbandoned = false
         for (data in outstanding.values) {
             if (data.txState == TxState.Abandoned || data.txState == TxState.GapAcked) continue
@@ -502,58 +511,71 @@ internal class RetransmissionQueue(
                     is Reliability.MaxLifetime -> (now - data.enqueuedAt) > r.maxLifetime
                 }
             if (expired) {
-                if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
-                data.txState = TxState.Abandoned
+                abandon(data)
                 anyAbandoned = true
-                // For an ordered stream, the highest abandoned SSN advances the peer's stream state.
-                if (!data.flags.unordered) {
-                    val prev = abandonedStreams[data.streamId]
-                    if (prev == null || prev.value < data.ssn.value) abandonedStreams[data.streamId] = data.ssn
-                }
             }
         }
-        if (anyAbandoned) recomputeAdvancedAckPoint()
+        if (!anyAbandoned) return
+        abandonWholeMessages()
+        recomputeAdvancedAckPoint()
         if (outstandingBytes < 0) outstandingBytes = 0
-        return abandonedStreams.entries.map { it.key to it.value }
+    }
+
+    private fun abandon(data: OutstandingData) {
+        if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
+        data.txState = TxState.Abandoned
+        if (!data.flags.unordered) skipped += Skipped(data.tsn, data.streamId, data.ssn)
+    }
+
+    /** With one fragment goes the message (RFC 3758 section 3.5, rule A3): what the peer has of the others would wait for it for ever. */
+    private fun abandonWholeMessages() {
+        val message = ArrayList<OutstandingData>()
+        for (data in outstanding.values) {
+            if (data.flags.beginning) message.clear()
+            message += data
+            if (message.first().txState == TxState.Abandoned) {
+                if (data.txState != TxState.Abandoned) abandon(data)
+            } else if (data.txState == TxState.Abandoned) {
+                for (part in message) if (part.txState != TxState.Abandoned) abandon(part)
+            }
+        }
+    }
+
+    /** Whether the last chunk that was sent belongs to an abandoned message of which more waits to be sent, see [adoptAbandoned]. */
+    fun endsInsideAbandoned(): Boolean {
+        val last = outstanding.values.lastOrNull() ?: return false
+        return last.txState == TxState.Abandoned && !last.flags.ending
+    }
+
+    private class Skipped(
+        val tsn: Tsn,
+        val streamId: StreamId,
+        val ssn: StreamSequenceNumber,
+    )
+
+    /** The abandoned chunks of ordered messages that the peer has not acknowledged as skipped. */
+    private val skipped = ArrayList<Skipped>()
+
+    /**
+     * What the peer is to be told of the abandoned chunks (RFC 3758 section 3.5, rules C3 and C4), each time until it has answered: the new point, and
+     * for every ordered stream the last message that is skipped up to there. A message beyond the point is not named yet: those before it on its
+     * stream may still arrive.
+     */
+    fun forwardTsn(): SctpChunk.ForwardTsn {
+        val last = LinkedHashMap<StreamId, StreamSequenceNumber>()
+        for (it in skipped) {
+            if (advancedPeerAckPoint.sackPrecedes(it.tsn)) continue
+            val known = last[it.streamId]
+            if (known == null || known.value < it.ssn.value) last[it.streamId] = it.ssn
+        }
+        return SctpChunk.ForwardTsn(advancedPeerAckPoint, last.map { (id, ssn) -> ForwardTsnStream(id, ssn) })
     }
 
     /** How many tracked chunks carry more user data than [maxUserBytes] — the RFC 8899 oversized backlog. */
     fun oversized(maxUserBytes: Int): Int = outstanding.values.count { it.isStuckAbove(maxUserBytes) }
 
     /**
-     * Abandon every chunk larger than [maxUserBytes] — the path MTU dropped underneath them and the bytes
-     * are already encoded, so they cannot be re-fragmented (RFC 4960 §6.1 retains the packet, and RFC 8260
-     * I-DATA, which would allow re-segmentation, is deliberately not implemented here).
-     *
-     * The same mechanism as [abandonExpired] and deliberately so — RFC 3758's FORWARD-TSN is what tells the
-     * peer to stop waiting for a TSN — but the **reason** is different in a way worth stating: an expired
-     * chunk was abandoned because the application said it could be, while these are abandoned because the
-     * path will not carry them at all. Retransmitting them instead is not a slower success, it is the
-     * association's RFC 4960 §8.1 error budget being spent on packets that are dropped by definition.
-     *
-     * Returns the per-stream highest abandoned ordered SSN, exactly as [abandonExpired] does, for the
-     * FORWARD-TSN the caller builds.
-     */
-    fun abandonOversized(maxUserBytes: Int): List<Pair<StreamId, StreamSequenceNumber>> {
-        val abandonedStreams = LinkedHashMap<StreamId, StreamSequenceNumber>()
-        var anyAbandoned = false
-        for (data in outstanding.values) {
-            if (!data.isStuckAbove(maxUserBytes)) continue
-            if (data.txState == TxState.InFlight) outstandingBytes -= data.bytes
-            data.txState = TxState.Abandoned
-            anyAbandoned = true
-            if (!data.flags.unordered) {
-                val prev = abandonedStreams[data.streamId]
-                if (prev == null || prev.value < data.ssn.value) abandonedStreams[data.streamId] = data.ssn
-            }
-        }
-        if (anyAbandoned) recomputeAdvancedAckPoint()
-        if (outstandingBytes < 0) outstandingBytes = 0
-        return abandonedStreams.entries.map { it.key to it.value }
-    }
-
-    /**
-     * Take an **unsent** chunk into the queue already abandoned.
+     * Take the **unsent** [rest] of an abandoned message into the queue, already abandoned.
      *
      * A fragment still in `pendingSend` has had its TSN assigned (RFC 4960 §6.1 assigns at enqueue), so
      * simply dropping it would leave a hole the peer waits on forever — its cumulative TSN can never
@@ -563,9 +585,12 @@ internal class RetransmissionQueue(
      * Callers must adopt in TSN order and only for TSNs above everything already tracked, which is what
      * `pendingSend`'s own ordering guarantees.
      */
-    fun adoptAbandoned(data: OutstandingData) {
-        data.txState = TxState.Abandoned
-        outstanding[data.tsn.value] = data
+    fun adoptAbandoned(rest: List<OutstandingData>) {
+        for (data in rest) {
+            data.txState = TxState.NeedsRetransmit // never in flight
+            abandon(data)
+            outstanding[data.tsn.value] = data
+        }
         recomputeAdvancedAckPoint()
     }
 
@@ -599,6 +624,7 @@ internal class RetransmissionQueue(
         for (data in outstanding.values) reclaimed += data.packet
         releaseStraddle(reclaimed)
         outstanding.clear()
+        skipped.clear()
         outstandingBytes = 0
         return reclaimed
     }

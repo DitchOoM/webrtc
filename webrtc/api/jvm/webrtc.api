@@ -768,6 +768,7 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$TransmitFailed : com/di
 }
 
 public final class com/ditchoom/webrtc/WebRtc {
+	public final fun close (Lcom/ditchoom/transport/Shutdown;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getConfig ()Lcom/ditchoom/webrtc/WebRtcConfig;
 	public final fun peerConnection (Ljava/util/List;)Lcom/ditchoom/webrtc/PeerConnection;

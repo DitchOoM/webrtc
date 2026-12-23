@@ -33,6 +33,7 @@ import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IceOutput
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.Jitter
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
@@ -71,10 +72,10 @@ internal interface SessionEvents : ChannelArrivals {
 
     fun onDiagnostic(diagnostic: SessionDiagnostic)
 
-    /** Nothing comes to the address in use any more, and the host has another one: a restart may help. */
-    fun onStranded()
+    /** A restart may help: nothing comes over the pair in use any more and the host has another address, or one came too late for the last restart. */
+    fun onRestartHelps(why: RestartReason)
 
-    /** The same, and no other address is known. The system may have one and not have said so: a dead Wi-Fi passes for a good one for ten seconds. */
+    /** Nothing comes over the pair in use any more, and no other address is known. The system may have one and not have said so: a dead Wi-Fi passes for a good one for ten seconds. */
     fun onSilent()
 
     /** The peer is verified and [channels] can be opened. */
@@ -119,6 +120,7 @@ internal class SessionMachine(
     dtlsConfig: DtlsConfig,
     limit: CheckLimit,
     private val events: SessionEvents,
+    jitter: Jitter = Jitter.fresh(),
 ) : DatagramMachine,
     GatheringSink,
     LoopEnding {
@@ -168,12 +170,12 @@ internal class SessionMachine(
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice =
         IceMachine(
-            IceAgent(role, config.iceConfig, generation, limit),
+            IceAgent(role, config.iceConfig, generation, limit, jitter),
             slot,
             LOCAL,
             PEER,
             slot::pathMeasured,
-            events::onStranded,
+            { events.onRestartHelps(RestartReason.Silence(usable.ips())) },
             events::onSilent,
         )
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
@@ -233,6 +235,7 @@ internal class SessionMachine(
                 explain = { WebRtcException(endOf(it).kind()) },
                 wake = loop::wake,
                 sending = ice::applicationSends,
+                unanswered = ice::dataUnanswered,
             )
         channels.setPeerMessageLimit(peerLimit)
         events.onChannels(ChannelsOnWire(channels, ::endOf))
@@ -532,7 +535,7 @@ internal class SessionMachine(
         ice.drain(::onIce)
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
-        if (verdict == Verdict.None && restartLacks()) events.onStranded()
+        if (verdict == Verdict.None && restartLacks()) events.onRestartHelps(RestartReason.Addresses(usable.ips()))
         derive()
         val over = endLost(now)
         return sayGoodbye(now).earlier(wake).earlier(refused).earlier(over)

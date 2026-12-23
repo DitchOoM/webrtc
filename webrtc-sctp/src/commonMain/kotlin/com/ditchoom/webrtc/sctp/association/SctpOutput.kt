@@ -80,6 +80,13 @@ public sealed interface SctpOutput {
         public val packet: PlatformBuffer,
     ) : SctpOutput
 
+    /**
+     * The retransmission timer has run out (RFC 9260 section 6.3.3) with a peer that has room for what was sent. The path may be dead, or slow, or has
+     * lost some packets: whoever has a quicker way to find out may ask. The association goes on by itself.
+     */
+    @InternalSctpApi
+    public data object DataUnanswered : SctpOutput
+
     /** The association lifecycle state changed (RFC 4960 §4) — surfaced to the DataChannel/PeerConnection layer. */
     @InternalSctpApi
     public data class StateChanged(

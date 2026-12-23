@@ -725,6 +725,13 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$NameUnresolved : com/di
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/SessionDiagnostic$NetworkMonitorTellsAddressesOnly : com/ditchoom/webrtc/SessionDiagnostic {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/SessionDiagnostic$NetworkMonitorTellsAddressesOnly;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/SessionDiagnostic$NetworkWatcherStopped : com/ditchoom/webrtc/SessionDiagnostic {
 	public fun <init> (Ljava/lang/Throwable;)V
 	public fun equals (Ljava/lang/Object;)Z

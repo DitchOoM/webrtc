@@ -2734,6 +2734,7 @@ public class SctpAssociation internal constructor(
                 fail(SctpFailureReason.RetransmissionLimitReached, out)
                 return
             }
+            out += SctpOutput.DataUnanswered
         }
         // RFC 3758: abandon partially-reliable chunks past their budget before retransmitting.
         abandonExpired(now, out)

@@ -97,6 +97,7 @@ public class DataChannelMachine internal constructor(
     internal val arrivals: ChannelArrivals,
     private val explain: (AssociationEnd) -> Throwable?,
     private val sending: () -> Unit = {},
+    private val unanswered: () -> Unit = {},
     private val wake: () -> Unit,
 ) : DatagramMachine {
     /**
@@ -104,6 +105,7 @@ public class DataChannelMachine internal constructor(
      * @param arrivals hears of the channels the peer opens.
      * @param explain what the layer above has to say of an end: the cause of the exceptions that tell a sender of it. Called on the loop.
      * @param sending called on the loop, inside a flush, for each message the application gives: what the association sends of its own accord is not.
+     * @param unanswered called on the loop, inside a flush, when nothing that was sent has been acknowledged in time ([SctpOutput.DataUnanswered]).
      * @param wake called, on any thread, when a command waits for the next flush.
      */
     public constructor(
@@ -116,8 +118,9 @@ public class DataChannelMachine internal constructor(
         errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
         explain: (AssociationEnd) -> Throwable? = { null },
         sending: () -> Unit = {},
+        unanswered: () -> Unit = {},
         wake: () -> Unit = {},
-    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, arrivals, explain, sending, wake)
+    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, arrivals, explain, sending, unanswered, wake)
 
     // The association is sans-io and owns no transport, so what the transport guarantees has to be handed
     // to it (ARCHITECTURE §5.1). This is the only place both are in scope, which is why the wiring lives
@@ -820,6 +823,7 @@ public class DataChannelMachine internal constructor(
                 // is recorded so a fixture and the session layer can see a black-holed MTU, which is
                 // otherwise indistinguishable from a peer that stopped acknowledging.
                 is SctpOutput.PathMtuChanged -> onPathMtuChanged(output)
+                SctpOutput.DataUnanswered -> unanswered()
             }
         }
         flushReciprocalResets()

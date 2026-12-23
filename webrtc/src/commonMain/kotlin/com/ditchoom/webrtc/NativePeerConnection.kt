@@ -29,6 +29,7 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceGeneration
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.Jitter
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
@@ -112,6 +113,7 @@ import kotlin.time.Instant
  * @param gathering which ends, asked once per ICE generation.
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  * @param limit of the connectivity checks, for all sessions that share it.
+ * @param jitter of the time between checks and between restarts.
  */
 @InternalWebRtcApi
 @OptIn(ExternalPeerConnectionImplementation::class)
@@ -122,6 +124,7 @@ public class NativePeerConnection(
     private val dtls: PureKotlinDtls = PureKotlinDtls(),
     private val config: PeerConnectionConfig = PeerConnectionConfig.Default,
     private val limit: CheckLimit = CheckLimit(),
+    private val jitter: Jitter = Jitter.fresh(),
 ) : PeerConnection {
     /** What became of the data channels. */
     private sealed interface ChannelsUp {
@@ -330,7 +333,7 @@ public class NativePeerConnection(
 
         val ended = CompletableDeferred<Remaining>()
         val gathered = Channel<Gathered>(Channel.UNLIMITED)
-        val stranded = Channel<Unit>(Channel.CONFLATED)
+        val restartHelps = Channel<RestartReason>(Channel.CONFLATED)
         val silent = Channel<Unit>(Channel.CONFLATED)
 
         /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
@@ -354,8 +357,8 @@ public class NativePeerConnection(
             if (voice == Voice.Heard) report(diagnostic)
         }
 
-        override fun onStranded() {
-            stranded.trySend(Unit)
+        override fun onRestartHelps(why: RestartReason) {
+            restartHelps.trySend(why)
         }
 
         override fun onSilent() {
@@ -508,7 +511,7 @@ public class NativePeerConnection(
         val loop =
             try {
                 driveDatagrams(scope, port, config.iceConfig.bufferFactory) { loop ->
-                    machine = SessionMachine(port, loop, role, generation, config, own.key, dtls.config, limit, listener)
+                    machine = SessionMachine(port, loop, role, generation, config, own.key, dtls.config, limit, listener, jitter)
                     Driven(machine, machine)
                 }
             } catch (
@@ -545,18 +548,26 @@ public class NativePeerConnection(
             is IceRestartPolicy.OnNetworkChange -> {
                 val restarts = restartPolicy(wire, generation)
                 wire.helper(::report) { restarts.run() }
-                wire.helper(::report) { for (stranded in listener.stranded) restarts.restartWouldHelp() }
+                wire.helper(::report) { for (why in listener.restartHelps) restarts.restartWouldHelp(why) }
                 wire.helper(::report) {
                     for (silent in listener.silent) {
                         val interfaces = policy.monitor.interfaces()
-                        if (wire.onLoop { _, _ -> wantsRestart(interfaces) }) restarts.restartWouldHelp()
+                        if (wire.onLoop {
+                                _,
+                                _,
+                                ->
+                                wantsRestart(interfaces)
+                            }
+                        ) {
+                            restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
+                        }
                     }
                 }
                 val moves =
                     MovePolicy(
                         now = { wire.onLoop { _, now -> now } },
                         wanted = { wire.onLoop { _, _ -> wantsMove() } },
-                        ask = restarts::restartWouldHelp,
+                        ask = { restarts.restartWouldHelp(RestartReason.Move()) },
                     )
                 wire.helper(::report) { moves.run() }
                 // A restart that was under way may have ended elsewhere.
@@ -1442,11 +1453,9 @@ public class NativePeerConnection(
     ) = RestartPolicy(
         states = connectionState,
         patience = config.lostPathPatience,
-        spread =
-            generation.credentials.ufrag.value
-                .hashCode()
-                .mod(SPREADS) / (SPREADS - 1.0),
+        spread = jitter.next(),
         now = { wire.onLoop { _, now -> now } },
+        holds = { it !is RestartReason.Silence || wire.onLoop { _, _ -> agent.isSilent } },
         ask = { negotiationLock.withLock { requestIceRestart() } },
     )
 
@@ -1464,12 +1473,15 @@ public class NativePeerConnection(
         restarts: RestartPolicy,
         moves: MovePolicy,
     ) {
+        if (monitor !is NetworkImprovements || monitor !is DefaultNetworks) report(SessionDiagnostic.NetworkMonitorTellsAddressesOnly)
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
             launch {
                 (monitor as? NetworkImprovements)?.improvements?.collect {
                     val interfaces = monitor.interfaces()
-                    if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) restarts.restartWouldHelp()
+                    if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) {
+                        restarts.restartWouldHelp(RestartReason.BetterNetwork(interfaces.usable()))
+                    }
                 }
             }
             launch {
@@ -1485,7 +1497,7 @@ public class NativePeerConnection(
                         agent.hintNetworkChanged()
                         wantsRestart(interfaces)
                     }
-                if (wanted) restarts.restartWouldHelp()
+                if (wanted) restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
             }
             coroutineContext.cancelChildren()
         }
@@ -1567,9 +1579,6 @@ public class NativePeerConnection(
         /** 16 lowercase hex digits, well inside RFC 8839 section 5.1's 1 to 32 characters. */
         const val FOUNDATION_RADIX = 16
         const val FOUNDATION_DIGITS = 16
-
-        /** How many different pauses there are before a policy asks again ([RestartPolicy]). */
-        const val SPREADS = 101
 
         /** The offer/answer rules ignore the time they are called with. */
         val JSEP_TIME: Instant = Instant.fromEpochSeconds(0)

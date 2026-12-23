@@ -76,6 +76,16 @@ public sealed interface SessionDiagnostic {
     }
 
     /**
+     * The [NetworkMonitor][com.ditchoom.webrtc.ice.NetworkMonitor] of [IceRestartPolicy.OnNetworkChange] tells which addresses there are and no more. The one
+     * this library makes for the system also hears that the system sends by another network, and that a network is better with the same addresses. A
+     * monitor of your own that wraps that one hides both. Then a phone that is back on its Wi-Fi moves there only when mobile has ended or is silent,
+     * and not while mobile still works.
+     *
+     * Told once, when the watching begins. Nothing is wrong with the session.
+     */
+    public data object NetworkMonitorTellsAddressesOnly : SessionDiagnostic
+
+    /**
      * A trickled remote candidate was deliberately not added to the checklist (RFC 8838 §3.1).
      *
      * Worth surfacing because "the candidate never arrived", "the candidate was malformed" and "the

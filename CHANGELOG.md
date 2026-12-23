@@ -95,13 +95,21 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   the connection stays where it is, as before.
 - **A restart that found no address it may use is asked for again when one comes**, also when the peer had answered it already. Such a connection was
   dead for half a minute.
-- **A network that has died without the system noticing is left after 6 to 8 seconds**, not after half a minute: while the peer is silent and no other
-  address is known, the addresses are read again (`IceRestartPolicy.OnNetworkChange`).
+- **A network that has died without the system noticing is left after 5 to 6 seconds** when the application sends, not after half a minute: data that
+  is not acknowledged in time has the path checked at once, and while the peer is silent and no other address is known the addresses are read again
+  (`IceRestartPolicy.OnNetworkChange`). When nothing is sent it takes 4.5 to 11 seconds, because the next check for consent finds it. A slow or lossy network
+  that works is not left for it: it costs up to 45 checks a minute, and no restart.
+- **An ICE restart is not asked for again and again for the same reason.** The pause between two requests doubles from 1 to 30 seconds, and something
+  new is asked for at once. A network whose addresses are not those the connection stands on could ask every second.
+- **During an ICE restart the old path keeps its consent** (RFC 7675): it is checked, its silence is noticed, and nothing is sent over it 30 seconds after
+  the last answer. A second silence after a first one is noticed as well.
+- **`SessionDiagnostic.NetworkMonitorTellsAddressesOnly`**: a `NetworkMonitor` of your own, also one that wraps the system's, does not tell which network the
+  system sends by. The connection then moves to a better network only when the old one ends or is silent.
 - **Small messages that waited out an outage come at once.** They went one to a packet, hundreds at a time, which overran the peer's socket; the rest came
   after 3, 6, 12 and 24 seconds. They share packets now (RFC 9260 section 6.3.3).
 - **`SctpConfig.rtoInitial` is 1 second**, as RFC 9260 has it, and was 3: that is how long a packet lost right after a move was waited for.
-- **What the peer sent before a restart moved the data still arrives.** The socket it was sent to stays open for three seconds; it was closed at once,
-  and a message that was on its way was late by a repetition.
+- **What the peer sent before a restart moved the data still arrives.** The socket it was sent to stays open until three seconds after the peer's
+  first data over the new path, and for at most 30 seconds; it was closed at once, and a message that was on its way was late by a repetition.
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
   timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
 - **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No

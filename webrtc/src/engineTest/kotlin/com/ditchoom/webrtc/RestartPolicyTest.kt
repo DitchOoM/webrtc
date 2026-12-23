@@ -1,15 +1,23 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.ice.CandidatePair
+import com.ditchoom.webrtc.ice.DefaultNetwork
+import com.ditchoom.webrtc.ice.DefaultNetworks
 import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -167,6 +175,123 @@ class RestartPolicyTest {
                     .first { it is PeerConnectionState.Connected }
                 assertTrue(currentTimeSince(phone) < 1_000, "after $away")
             }
+        }
+
+    private class Policy(
+        test: TestScope,
+        first: PeerConnectionState = PeerConnectionState.Restarting(PATH),
+    ) {
+        val state = MutableStateFlow(first)
+        val asked = ArrayList<Long>()
+        var holds = true
+        val policy =
+            RestartPolicy(
+                states = state,
+                patience = 10.minutes,
+                spread = 0.0,
+                now = { Nanos(test.currentTime * 1_000_000) },
+                holds = { holds },
+                ask = { asked += test.currentTime },
+            )
+
+        init {
+            test.backgroundScope.launch { policy.run() }
+        }
+
+        fun told(vararg ips: String) = policy.restartWouldHelp(RestartReason.Addresses(ips.mapTo(HashSet()) { addressOf(it, 0).ip }))
+    }
+
+    /** A silent pair has the addresses read once a second, and none of them is one the restart stands on: the same reason each time. */
+    @Test
+    fun theSameReasonIsAskedForLessAndLess() =
+        runTest {
+            val phone = Policy(this)
+            repeat(70) {
+                phone.told(MOBILE)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 31_000L, 61_000L), phone.asked)
+        }
+
+    /** Another address comes in the middle of a pause of eight seconds: it is asked for at once, and the pauses begin again. */
+    @Test
+    fun aNewReasonIsAskedForAtOnceAndThePausesBeginAgain() =
+        runTest {
+            val phone = Policy(this)
+            repeat(20) {
+                if (it < 9) phone.told(MOBILE) else phone.told(MOBILE, OPERATORS)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 9_000L, 10_000L, 12_000L, 16_000L), phone.asked)
+        }
+
+    /** After a restart that has brought a pair the same reason is as good as new. */
+    @Test
+    fun aRestartThatWorkedEndsThePauses() =
+        runTest {
+            val phone = Policy(this, PeerConnectionState.Connected(PATH))
+            repeat(4) {
+                phone.told(MOBILE)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 3_000L), phone.asked)
+            phone.state.value = PeerConnectionState.Connected(OTHER_PATH)
+            delay(1.seconds)
+            phone.told(MOBILE)
+            delay(500)
+            phone.told(MOBILE)
+            delay(5.seconds)
+            assertEquals(listOf(0L, 1_000L, 3_000L, 5_000L, 6_000L), phone.asked)
+        }
+
+    /** The pair answers again while the pause lasts, so nobody needs the restart any more. */
+    @Test
+    fun aReasonThatIsOverWhenThePauseIsIsNotAskedFor() =
+        runTest {
+            val phone = Policy(this)
+            phone.told(MOBILE)
+            delay(200)
+            phone.told(MOBILE)
+            phone.holds = false
+            delay(60.seconds)
+            assertEquals(listOf(0L), phone.asked)
+        }
+
+    private suspend fun TestScope.toldOf(monitor: NetworkMonitor): List<SessionDiagnostic> {
+        val diagnostics = ArrayList<SessionDiagnostic>()
+        val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(monitor) })
+        backgroundScope.launch {
+            phone.peers.alice.diagnostics
+                .collect { diagnostics += it }
+        }
+        phone.connect()
+        passes(10.seconds)
+        return diagnostics.filter { it is SessionDiagnostic.NetworkMonitorTellsAddressesOnly }
+    }
+
+    private open class Deaf : NetworkMonitor {
+        override fun interfaces(): List<LocalInterface> = listOf(LocalInterface(NetworkId(WIFI), addressOf(WIFI, 0)))
+
+        override val changes: Flow<List<LocalInterface>> = emptyFlow()
+    }
+
+    /** As the system's own. */
+    private class Hearing :
+        Deaf(),
+        NetworkImprovements,
+        DefaultNetworks {
+        override val improvements: Flow<Unit> = emptyFlow()
+        override val defaultNetwork: Flow<DefaultNetwork> = emptyFlow()
+    }
+
+    /** An application's monitor that wraps the system's one hides what that hears, and the application is told, once. */
+    @Test
+    fun aMonitorThatHidesTheDefaultNetworkIsReported() =
+        runTest {
+            val systems = Hearing()
+            assertEquals(emptyList(), toldOf(systems))
+            val wrapped = object : NetworkMonitor by systems {}
+            assertEquals(listOf<SessionDiagnostic>(SessionDiagnostic.NetworkMonitorTellsAddressesOnly), toldOf(wrapped))
         }
 
     /** What is left of the pause between two requests, whatever they are for. */
@@ -478,6 +603,11 @@ class RestartPolicyTest {
         }
 
     private companion object {
+        fun pathOver(ip: String) =
+            SelectedPath.Known(CandidatePair(IceCandidate.host(addressOf(ip, 4000)), IceCandidate.host(addressOf(BOB, 5000))))
+
+        val PATH = pathOver(WIFI)
+        val OTHER_PATH = pathOver(MOBILE)
         const val WIFI = ALICE
         const val MOBILE = "10.0.0.9"
         const val OPERATORS = "10.0.0.7"

@@ -364,7 +364,7 @@ internal class Dtls12Handshake(
      * to [DtlsState.Closed]. Best-effort per RFC 6347 §4.1 — DTLS does not wait for the peer's reply.
      */
     override fun beginClose(now: Instant): DtlsStep {
-        if (phase is Dtls12Phase.Ended) return DtlsStep(emptyList(), emptyList(), DtlsState.Closed)
+        if (phase is Dtls12Phase.Ended) return step(emptyList(), emptyList())
         val out = mutableListOf<ReadBuffer>()
         (phase as? Dtls12Phase.Established)?.let { established ->
             val alert =
@@ -1315,7 +1315,8 @@ internal class Dtls12Handshake(
                 }
             return when (alert) {
                 TlsAlert.CloseNotify -> end(DtlsState.Closed)
-                TlsAlert.Fatal -> fail(DtlsFailureReason.HandshakeFailure)
+                TlsAlert.Fatal ->
+                    fail(if (phase is Dtls12Phase.Established) DtlsFailureReason.PeerAlert else DtlsFailureReason.HandshakeFailure)
                 TlsAlert.Ignorable -> Unit
             }
         }

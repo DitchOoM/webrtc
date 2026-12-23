@@ -213,9 +213,16 @@ internal class SessionMachine(
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
             farewell != Farewell.NotYet -> ConnectionEnd.Closed(Side.Here)
+            slot.goodbye == SecuredSlot.Goodbye.LinkLost -> ConnectionEnd.Failed(whyNoPath())
             else -> ConnectionEnd.Closed(Side.Peer)
         }
     }
+
+    private fun whyNoPath(): PeerConnectionFailureReason.NoPath =
+        when (val lost = loss) {
+            Loss.None -> PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)
+            is Loss.Of -> lost.why
+        }
 
     private fun openChannels(role: DtlsRole): DataChannelMachine {
         val channels =
@@ -533,7 +540,10 @@ internal class SessionMachine(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
-    ) = gatherer.onLinkLost(on, why, now)
+    ) {
+        gatherer.onLinkLost(on, why, now)
+        loop.wake() // the host may tell this after the flush of its turn
+    }
 
     override fun onFlush(
         out: DatagramOutlet,
@@ -581,7 +591,13 @@ internal class SessionMachine(
         when (val state = published) {
             is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
             is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
-            else -> Unit
+            // Lost while a restart was proposed already, which is all the state says then.
+            else ->
+                if (loss ==
+                    Loss.None
+                ) {
+                    (ice.currentState as? IceConnectionState.Failed)?.let { loss = Loss.Of(tellings.reasonOf(it.reason)) }
+                }
         }
         val lost = loss
         if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {
@@ -623,7 +639,10 @@ internal class SessionMachine(
         }
         val channels = slot.channels
         if (channels == null) {
-            if (slot.peerHasLeft) conclude(endOf(AssociationEnd.LinkLost))
+            when (slot.goodbye) {
+                SecuredSlot.Goodbye.None -> Unit
+                SecuredSlot.Goodbye.ByPeer, SecuredSlot.Goodbye.LinkLost -> conclude(endOf(AssociationEnd.LinkLost))
+            }
             return
         }
         when (channels.state.value) {

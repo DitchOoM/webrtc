@@ -830,7 +830,7 @@ class PeerConnectionRestartTest {
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "consent/terminal"))
             assertEquals("before", echo(channel, "before"))
 
-            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.silence(addressOf(ALICE_IP, ALICE_FIRST_PORT))
 
             assertEquals(
                 PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired),
@@ -858,7 +858,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(channel, "before"))
             val pairBefore = knownPair(f.alice.connectionState.value)
 
-            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.silence(addressOf(ALICE_IP, ALICE_FIRST_PORT))
             awaitLost(f.alice)
             awaitLost(f.bob)
 
@@ -899,7 +899,7 @@ class PeerConnectionRestartTest {
             assertEquals("before", echo(channel, "before"))
             val bobPairBefore = knownPair(f.bob.connectionState.value)
 
-            f.net.takeDown(addressOf(ALICE_IP, ALICE_FIRST_PORT))
+            f.net.silence(addressOf(ALICE_IP, ALICE_FIRST_PORT))
             awaitLost(f.alice)
             // Waiting for BOB's terminal too is load-bearing: restarting while he is still Connected would
             // exercise the ordinary restart path and prove nothing about recovery.

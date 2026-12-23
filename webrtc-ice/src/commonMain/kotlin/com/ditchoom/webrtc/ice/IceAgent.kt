@@ -253,6 +253,9 @@ public class IceAgent internal constructor(
     /** The connection state (RFC 8445 §6.1.2.6): the current generation's, and [IceConnectionState.New] while a restart is proposed. */
     public val state: IceConnectionState get() = stateNow()
 
+    /** The current generation's state, whether a restart is proposed or not. */
+    internal val currentState: IceConnectionState get() = current.state
+
     /** Where application traffic rides right now (RFC 8445 §9 — see [IcePath]). */
     public val path: IcePath get() = pathNow()
 
@@ -304,6 +307,7 @@ public class IceAgent internal constructor(
                 ((current.first as? FirstPair.On)?.entry?.answered as? Answered.Yes)?.let { consider(it.at + config.consentTimeout) }
             }
             is Selection.Nominated -> consider((selection.consent.doubt as? Doubt.Until)?.time)
+            is Selection.EndGone -> Unit
         }
         inUse?.consent?.let {
             // Consent has two independent deadlines and neither gates the other (RFC 7675 §4.1): the
@@ -343,6 +347,7 @@ public class IceAgent internal constructor(
             is IceEvent.Sign -> onSign(event.of, now, out)
             is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
             is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, now, out)
+            is IceEvent.LocalEndLost -> onLocalEndLost(event.base, now, out)
             is IceEvent.Prefer -> onPrefer(event, now)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
             is IceEvent.Restart -> onRestart(event.generation, out)
@@ -432,16 +437,88 @@ public class IceAgent internal constructor(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        val generation = current
-        generation.localCandidates.removeAll { it.base !in kept }
-        for (entry in generation.checklist.toList()) {
-            if (entry.pair.local.base in kept) continue
-            clearTransaction(entry, becomes = CheckState.Failed)
-            generation.checklist.remove(entry)
-        }
+        dropEnds { it !in kept }
         findFirstPairAgain(now)
         maybeComplete(out)
     }
+
+    /** The candidates of the current generation on the bases that are [gone], and their pairs. */
+    private fun dropEnds(gone: (TransportAddress) -> Boolean) {
+        val generation = current
+        generation.localCandidates.removeAll { gone(it.base) }
+        for (entry in generation.checklist.toList()) {
+            if (!gone(entry.pair.local.base)) continue
+            clearTransaction(entry, becomes = CheckState.Failed)
+            generation.checklist.remove(entry)
+        }
+    }
+
+    private fun onLocalEndLost(
+        base: TransportAddress,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val used = inUse
+        val others = listOfNotNull((proposal as? Proposal.Made)?.generation, (retained as? RetainedGeneration.Retained)?.generation)
+        for (generation in others + left.map { it.generation }) generation.localCandidates.removeAll { it.base == base }
+        dropEnds { it == base }
+        when {
+            used == null -> Unit
+            used.entry.pair.local.base != base -> onPathHint(now, out)
+            used.of === current -> leaveLostEnd(used, now, out)
+            else -> {
+                retained = RetainedGeneration.None // the restart goes on, and only it can bring a pair now
+                publishPath(out)
+                if (current.supply == LocalSupply.Ended) endWithoutLocalEnds(now, out)
+            }
+        }
+        findFirstPairAgain(now)
+        nominate(now, out)
+        maybeComplete(out)
+    }
+
+    /**
+     * The end under the pair in use is gone. A pair both sides have agreed on takes its place at once, and the peer is told by a check on it. Any
+     * other needs a restart: a second nomination is not allowed (RFC 8445 section 8.1.1), nor is data on a pair that is not selected (section
+     * 12.1), and a peer that keeps to that would go on sending to the end that is gone.
+     *
+     * Consent on an agreed pair may be too old for data (RFC 7675 section 5.1). Then there is no path until it has answered.
+     */
+    private fun leaveLostEnd(
+        used: Selection.Nominated,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val generation = current
+        generation.selection = Selection.EndGone(used.entry)
+        val agreed = generation.checklist.filter { generation.isAgreed(it) }
+        val next = agreed.filter { it.hasConsent(now) }.maxWithOrNull(bestLast(generation.role))
+        if (next != null) {
+            use(next, now, out)
+            askAgreed(next, now, out)
+            return
+        }
+        transition(IceConnectionState.Failed(IceFailureReason.LocalEndLost(used.entry.pair.local.base)), out)
+        publishPath(out)
+        for (entry in agreed) askAgreed(entry, now, out)
+    }
+
+    /** Whether both sides may use [entry], as far as we know: one nominated it, and it has answered. */
+    private fun Generation.isAgreed(entry: PairEntry): Boolean =
+        entry.state == CheckState.Succeeded && if (role == IceRole.Controlled) entry.nominatedByPeer else entry.nominatedByUs
+
+    /** Asks a pair that [isAgreed] once more, by the check that made it so: if we chose it, with our nomination of it. */
+    private fun askAgreed(
+        entry: PairEntry,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val purpose = if (current.role == IceRole.Controlling) CheckPurpose.Nomination else CheckPurpose.Connectivity
+        startCheck(entry, purpose, now, out)
+    }
+
+    private fun PairEntry.hasConsent(now: Instant): Boolean =
+        (answered as? Answered.Yes)?.let { now < it.at + config.consentTimeout } == true
 
     private fun onCheckNotPermitted(
         event: IceEvent.CheckNotPermitted,
@@ -940,9 +1017,9 @@ public class IceAgent internal constructor(
     }
 
     /**
-     * The peer has nominated another pair beside the selected one, which it does when that one does not answer it. If the selected one is
-     * silent for us too, the best other one the peer nominated takes its place. It comes back when it answers after all and the peer, which
-     * goes on asking for a while, nominates it again: then the peer goes back to it as well. Whether another one was there.
+     * The peer has checked another pair both have agreed on beside the selected one, which it does when that one does not answer it or has lost its
+     * end there. If the selected one is silent for us too, the best other one takes its place. It comes back when it answers after all and is
+     * nominated again: then the peer goes back to it as well. Whether another one was there.
      */
     private fun leaveSilentPair(
         nominated: Selection.Nominated,
@@ -953,9 +1030,10 @@ public class IceAgent internal constructor(
         nominated.consent.doubt = Doubt.None
         val other =
             generation.checklist
-                .filter { it !== nominated.entry && it.nominatedByPeer && it.state == CheckState.Succeeded }
+                .filter { it !== nominated.entry && generation.isAgreed(it) && it.hasConsent(now) }
                 .maxWithOrNull(bestLast(generation.role)) ?: return false
         nominated.entry.nominatedByPeer = false
+        nominated.entry.nominatedByUs = false
         startCheck(nominated.entry, CheckPurpose.Connectivity, now, out)
         use(other, now, out)
         return true
@@ -1181,6 +1259,7 @@ public class IceAgent internal constructor(
         when (val state = entry.state) {
             CheckState.Succeeded -> {
                 if (entry.nominatedByPeer) selectPair(entry, now, out)
+                weighAgainst(entry, request.transactionId, now, out)
                 if (entry.nomination is OurNomination.PutOff) {
                     entry.nomination = OurNomination.Free // the peer asks there itself now, so it wants the pair
                     nominate(now, out)
@@ -1372,6 +1451,7 @@ public class IceAgent internal constructor(
         }
         if (generation.role == IceRole.Controlled && entry.nominatedByPeer) {
             selectPair(entry, now, out)
+            weighAgainst(entry, message.transactionId, now, out)
             return
         }
         nominate(now, out)
@@ -1540,11 +1620,7 @@ public class IceAgent internal constructor(
     /** The first pair carries data as long as it is on the checklist, valid, and has answered in the time of a consent. Else the best such pair does. */
     private fun findFirstPairAgain(now: Instant) {
         val generation = current
-        val usable =
-            generation.checklist.filter {
-                (it.answered as? Answered.Yes)?.let { yes -> now < yes.at + config.consentTimeout } ==
-                    true
-            }
+        val usable = generation.checklist.filter { it.hasConsent(now) }
         val first = (generation.first as? FirstPair.On)?.entry ?: return
         if (first in usable) return
         val other = usable.maxWithOrNull(bestLast(generation.role))
@@ -1586,20 +1662,36 @@ public class IceAgent internal constructor(
     ) {
         val generation = current
         when (val before = generation.selection) {
-            Selection.None -> use(entry, now, out)
+            // After [Selection.EndGone]: the peer nominates another one, or answers our earlier nomination of it. That is a path again.
+            Selection.None, is Selection.EndGone -> useOrAsk(entry, now, out)
             // More than one can be nominated, when the controlling agent got no answer in time. Both agents then take the best of those
             // that answer (as RFC 5245 section 8.1.1.2 has it), whatever order they come in.
             is Selection.Nominated ->
                 when {
-                    entry === before.entry -> Unit
-                    bestLast(generation.role).compare(entry, before.entry) > 0 -> use(entry, now, out)
-                    generation.role == IceRole.Controlled && before.weigh(entry) -> before.consent.ask(now)
+                    entry === before.entry -> maybeComplete(out)
+                    bestLast(generation.role).compare(entry, before.entry) > 0 -> useOrAsk(entry, now, out)
                 }
             // A revoked nomination is not a vacancy. That is the whole of #75: expiry used to null the selected pair, which unlatched this
             // guard and let the next inbound check re-nominate the pair whose consent had just died — and because the resurrection
             // republished `path` as Nominated it erased its own evidence.
             is Selection.Revoked -> Unit
         }
+    }
+
+    /**
+     * The peer has just checked [other], or answered on it: a reason to ask whether the pair in use still answers, when both sides may use [other] as
+     * well. [reason] is that check; its repetitions are none. Without consent [other] could not take over, so it is asked too.
+     */
+    private fun weighAgainst(
+        other: PairEntry,
+        reason: TransactionId,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val used = current.selection as? Selection.Nominated ?: return
+        if (other === used.entry || !current.isAgreed(other) || !used.weigh(other, reason)) return
+        if (used.consent.doubt == Doubt.None) used.consent.ask(now)
+        if (!other.hasConsent(now)) startCheck(other, CheckPurpose.Connectivity, now, out)
     }
 
     /**
@@ -1621,6 +1713,15 @@ public class IceAgent internal constructor(
         doubt = Doubt.Until(now + nominationPatience)
     }
 
+    /** The last answer on a nominated pair may be longer ago than a consent lasts (RFC 7675 section 5.1). Then it is used when it answers again. */
+    private fun useOrAsk(
+        entry: PairEntry,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        if (entry.hasConsent(now)) use(entry, now, out) else startCheck(entry, CheckPurpose.Connectivity, now, out)
+    }
+
     /** [entry] carries the data from now on. */
     private fun use(
         entry: PairEntry,
@@ -1628,14 +1729,14 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         val generation = current
-        // The check that nominated this pair was answered, so the consent clock starts here with a real
-        // round trip behind it (RFC 7675 §4.1) — which is why [Consent.lastResponseAt] need not be nullable.
+        // The pair has answered, so the consent clock starts with a real round trip behind it (RFC 7675 §4.1) — which is why
+        // [Consent.lastResponseAt] need not be nullable.
         generation.selection =
             Selection.Nominated(
                 entry,
                 Consent(
                     since = now,
-                    lastResponseAt = now,
+                    lastResponseAt = (entry.answered as? Answered.Yes)?.at ?: now,
                     nextCheckAt = now + nextConsentDelay(),
                     questions = Questions(entry.budget, jitter),
                 ),
@@ -2319,11 +2420,22 @@ public class IceAgent internal constructor(
                 remote: TransportAddress,
             ): Boolean = entry.pair.local.base == localBase && entry.pair.remote.address == remote
 
-            private val weighed = HashSet<PairEntry>()
+            private val weighed = HashMap<PairEntry, TransactionId>()
 
-            /** Whether the peer nominated [other] beside [entry] for the first time: each is a reason to ask once whether [entry] still answers. */
-            fun weigh(other: PairEntry): Boolean = weighed.add(other)
+            /** Whether [reason] speaks for [other] for the first time: each is a reason to ask once whether [entry] still answers. */
+            fun weigh(
+                other: PairEntry,
+                reason: TransactionId,
+            ): Boolean = weighed.put(other, reason) != reason
         }
+
+        /**
+         * The local end under [entry] is gone, and there was no other pair to go over to. We nominate nothing more in this generation (RFC 8445
+         * section 8.1.1); a pair the peer nominates on another end, or our earlier nomination of one that is answered, ends this.
+         */
+        class EndGone(
+            val entry: PairEntry,
+        ) : Selection
 
         /**
          * Consent on [entry] expired (RFC 7675 §4.1) — **terminal for the generation**. §5.1: *"After

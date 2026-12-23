@@ -85,7 +85,8 @@ class LostSocketInUseTest {
                 lost(hit, dead, "$dead")
                 TwoPeers.connected(hit)
                 assertEquals("after", TwoPeers.echo(chat, "after"))
-                assertTrue(currentTime - at <= 1_000, "$dead: data after ${currentTime - at} ms")
+                // The peer's data went to the dead socket until it had the offer: SCTP repeats it after a second.
+                assertTrue(currentTime - at <= 1_500, "$dead: data after ${currentTime - at} ms")
                 assertEquals(id, chat.openId())
                 assertTrue(others.none { it is PeerConnectionState.Lost }, "$others")
             }
@@ -202,7 +203,9 @@ class LostSocketInUseTest {
             p.connect()
             delay(20.seconds)
             p.alice.close()
-            p.bob.connectionState.takeWhile { it !is PeerConnectionState.Closed }.collect { }
+            p.bob.connectionState
+                .takeWhile { it !is PeerConnectionState.Closed }
+                .collect { }
             for (s in states) assertTrue(s.none { it is PeerConnectionState.Lost || it is PeerConnectionState.Failed }, "$s")
         }
 

@@ -277,7 +277,7 @@ internal class Dtls13Handshake(
     }
 
     override fun beginClose(now: Instant): DtlsStep {
-        if (phase is Dtls13Phase.Ended) return DtlsStep(emptyList(), emptyList(), DtlsState.Closed)
+        if (phase is Dtls13Phase.Ended) return step(emptyList(), emptyList())
         val out = mutableListOf<ReadBuffer>()
         (phase as? Dtls13Phase.Established)?.let { established ->
             val alert =
@@ -486,7 +486,8 @@ internal class Dtls13Handshake(
     private fun onAlert(content: ReadBuffer) {
         when (TlsAlert.parse(content, ProtocolVersion.Dtls13)) {
             TlsAlert.CloseNotify -> end(DtlsState.Closed)
-            TlsAlert.Fatal -> fail(DtlsFailureReason.HandshakeFailure)
+            TlsAlert.Fatal ->
+                fail(if (phase is Dtls13Phase.Established) DtlsFailureReason.PeerAlert else DtlsFailureReason.HandshakeFailure)
             TlsAlert.Ignorable -> Unit
         }
     }

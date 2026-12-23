@@ -94,7 +94,7 @@ class RollbackTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val channel = p.connect()
-            net.takeDown(addressOf(BOB, 5000))
+            net.silence(addressOf(BOB, 5000))
             val why = TwoPeers.lost(p.alice)
             p.alice.restartIce()
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)

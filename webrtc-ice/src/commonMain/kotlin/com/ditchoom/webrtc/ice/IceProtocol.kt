@@ -73,7 +73,7 @@ public sealed interface IceEvent {
     public data object TimerFired : IceEvent
 
     /**
-     * A **hint** that the path may have failed: an ICMP error on the selected pair, a send the system refused, a lost local end. It only has
+     * A **hint** that the path may have failed: an ICMP error on the selected pair, a send the system refused, the loss of another local end. It only has
      * the pair checked, beside the checks for consent, unless it is being checked already; it never fails a pair, revokes consent or ends the
      * connection, because the signal is old by the time it is read and data may still flow. The agent's own timers decide.
      */
@@ -107,6 +107,16 @@ public sealed interface IceEvent {
     @InternalIceApi
     public class LocalEndsFreed(
         public val kept: Set<TransportAddress>,
+    ) : IceEvent
+
+    /**
+     * The local end [base] is gone for good: its socket is closed, or the relay behind it was given up. Its candidates and pairs go with it in
+     * every generation. This is a fact and no hint, so a pair in use on it is left at once: for the best other pair both sides have agreed on, or
+     * for none ([IceFailureReason.LocalEndLost]). While a restart looks for its pair, that one carries the data from now on.
+     */
+    @InternalIceApi
+    public class LocalEndLost(
+        public val base: TransportAddress,
     ) : IceEvent
 
     /**
@@ -218,8 +228,8 @@ public sealed interface IceOutput {
 
     /**
      * The local end [base] is gone: the TURN server refused to keep the allocation it belongs to, or the link under it was lost.
-     * Nothing leaves from [base] any more and nothing arrives on it. This is a report, not a verdict: the pairs through it fail by
-     * their own checks and consent (RFC 7675), and the application decides what to do (gather again, [IceEvent.Restart]).
+     * Nothing leaves from [base] any more and nothing arrives on it. What that means for the connection is in its state
+     * ([IceEvent.LocalEndLost]); the application decides what to do (gather again, [IceEvent.Restart]).
      */
     @InternalIceApi
     public data class LocalEndLost(

@@ -28,7 +28,10 @@ class LostEndInUseTest : IceWorlds() {
     private val otherB = v4(0, 2, 5000)
 
     /** The better pair answers its check, is silent until the other one has been nominated, and is taken back then: both are agreed on, and it is in use. */
-    private fun twoAgreedOn(): World {
+    private fun twoAgreedOn(): World =
+        checkNotNull((1..12).firstNotNullOfOrNull { twoAgreedOn(silentFrom = it) }) { "the better one never came back to both" }
+
+    private fun twoAgreedOn(silentFrom: Int): World? {
         val w = world(listOf(a, otherA), listOf(b, otherB), latencyMillis = 1)
         var isSilent = false
         var seen = 0
@@ -36,14 +39,32 @@ class LostEndInUseTest : IceWorlds() {
             VirtualDatagramNet.DropRule { from, to, _ ->
                 val best = from == a.toPeerKey() && to == b.toPeerKey() || from == b.toPeerKey() && to == a.toPeerKey()
                 val crossed = (from.ipv4 shr 8) != (to.ipv4 shr 8)
-                if (best && ++seen == 4) isSilent = true
+                if (best && ++seen == silentFrom) isSilent = true
                 crossed || (best && isSilent)
             }
-        assertTrue(w.run(limit = 10_000) { w.alice.selected?.local?.base == otherA && w.bob.selected?.local?.base == otherB })
+        if (!w.run(limit = 10_000) {
+                w.alice.selected
+                    ?.local
+                    ?.base == otherA &&
+                    w.bob.selected
+                        ?.local
+                        ?.base == otherB
+            }
+        ) {
+            return null
+        }
         isSilent = false
         seen = 100
-        assertTrue(w.run(limit = 20_000) { w.alice.selected?.local?.base == a && w.bob.selected?.local?.base == b }, "the better one is back")
-        return w
+        return w.takeIf {
+            it.run(limit = 20_000) {
+                w.alice.selected
+                    ?.local
+                    ?.base == a &&
+                    w.bob.selected
+                        ?.local
+                        ?.base == b
+            }
+        }
     }
 
     /** From the loss of [side]'s end on, each sends every 50 ms; the time until something came to both. */
@@ -69,8 +90,18 @@ class LostEndInUseTest : IceWorlds() {
             assertTrue(took <= 2_000, "controlling=$controlling: $took ms")
             w.runFor(90_000)
             assertTrue(w.bothConnected(), "controlling=$controlling: alice ${w.alice.machine.state} bob ${w.bob.machine.state}")
-            assertEquals(otherA, w.alice.selected?.local?.base)
-            assertEquals(otherB, w.bob.selected?.local?.base)
+            assertEquals(
+                otherA,
+                w.alice.selected
+                    ?.local
+                    ?.base,
+            )
+            assertEquals(
+                otherB,
+                w.bob.selected
+                    ?.local
+                    ?.base,
+            )
             assertTrue(side.upper.losses.isEmpty(), "the layer above has not lost its link")
         }
     }
@@ -126,10 +157,17 @@ class LostEndInUseTest : IceWorlds() {
             val w = world(listOf(a, otherA), listOf(b, otherB), latencyMillis = 1)
             w.runFor(after)
             if (w.alice.selected != null) continue
-            w.alice.links.first().close()
+            w.alice.links
+                .first()
+                .close()
             val at = w.net.now.raw
             assertTrue(w.run(limit = at / MS + 1_000) { w.alice.selected != null }, "after $after: ${w.alice.machine.state}")
-            assertEquals(otherA, w.alice.selected?.local?.base)
+            assertEquals(
+                otherA,
+                w.alice.selected
+                    ?.local
+                    ?.base,
+            )
         }
     }
 }

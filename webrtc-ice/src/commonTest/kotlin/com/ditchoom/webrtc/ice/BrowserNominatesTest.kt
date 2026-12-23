@@ -160,8 +160,9 @@ class BrowserNominatesTest {
     private inner class World(
         val peer: Peer,
         ours: List<TransportAddress>,
-        private val dead: Set<TransportAddress> = emptySet(),
+        dead: Set<TransportAddress> = emptySet(),
     ) {
+        private val dead = dead.toMutableSet()
         private val factory = BufferFactory.managed()
         private val agent = IceAgent(IceRole.Controlled, Random(1), IceConfig(bufferFactory = factory))
         private val theirs = IceCredentials(Ufrag("brow"), IcePassword("a-password-of-the-browser"))
@@ -238,6 +239,14 @@ class BrowserNominatesTest {
             elapsed = end
         }
 
+        /** The socket of [end], one of ours, is closed under it. */
+        fun closes(end: TransportAddress) {
+            dead += end
+            take(IceEvent.LocalEndLost(end))
+        }
+
+        val state: IceConnectionState get() = agent.state
+
         /** Where our data goes from. */
         val stands: TransportAddress? get() = agent.selectedPair?.local?.base
     }
@@ -308,6 +317,41 @@ class BrowserNominatesTest {
         assertEquals(emptyList(), browser.destroyed)
         world.runTo(1_700.milliseconds)
         assertEquals(OLD, world.stands)
+    }
+
+    /** One that does what a test says. */
+    private inner class Told : Peer() {
+        override fun nextAt() = Duration.INFINITE
+
+        override fun act() = Unit
+
+        override fun answered(
+            to: TransportAddress,
+            id: TransactionId,
+            answer: Answer,
+        ) = Unit
+
+        override fun checked(to: TransportAddress) = Unit
+
+        override fun uses(): TransportAddress? = null
+    }
+
+    /** We say that there is no path, and take the pair the browser goes over to as soon as it nominates that. */
+    @Test
+    fun aBrowserThatNominatesAnotherPairAfterOurSocketDiedBringsUsBack() {
+        val world = World(Told(), listOf(OLD, THIRD), dead = setOf(PREFERRED))
+        world.runTo(2.seconds)
+        world.check(OLD, world.newId(), nominates = true)
+        world.check(THIRD, world.newId(), nominates = false)
+        assertEquals(OLD, world.stands)
+        world.closes(OLD)
+        assertEquals(IceConnectionState.Failed(IceFailureReason.LocalEndLost(OLD)), world.state)
+        world.runTo(3.seconds)
+        world.check(THIRD, world.newId(), nominates = false)
+        assertEquals(null, world.stands, "it only asks")
+        world.check(THIRD, world.newId(), nominates = true)
+        assertEquals(THIRD, world.stands)
+        assertTrue(world.state is IceConnectionState.Connected || world.state is IceConnectionState.Completed, "${world.state}")
     }
 
     private companion object {

@@ -637,14 +637,11 @@ internal class RetransmissionQueue(
         return reclaimed
     }
 
-    // Advance the Advanced Peer Ack Point over a contiguous run of abandoned/acked chunks from the
-    // current cumulative ack point (RFC 3758 §3.5): the FORWARD-TSN can only skip a gapless prefix. A
-    // TSN that is present-and-abandoned advances it; a TSN already removed (acked) below the highest
-    // outstanding advances it too; a still-live (InFlight/NeedsRetransmit) chunk stops the walk.
     /**
      * RFC 3758 section 3.5, rule C2: over the chunks that are given up, and over unordered messages that gap blocks have reported whole, which the peer
      * has handed up already. Not over any other chunk that has arrived: a receiver may drop everything up to the point that is not handed up yet
      * (dcsctp does, and we did up to 0.35), and what is acknowledged does not come again. The peer's next SACK takes the point over those.
+     * A TSN that is not here any more was acknowledged or given up, and does not stop it.
      */
     private fun recomputeAdvancedAckPoint() {
         val highest = highestOutstandingTsn()

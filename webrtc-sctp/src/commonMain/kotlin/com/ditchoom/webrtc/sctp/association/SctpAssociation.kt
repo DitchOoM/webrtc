@@ -524,7 +524,6 @@ public class SctpAssociation internal constructor(
             override val pending: PendingRequests,
         ) : ReConfigRequester
 
-        /** The same state with a different pending set — the one mutation both variants share. */
         /** The resets of [streamId] that are asked for and not answered. */
         fun resetsOf(streamId: StreamId): Int {
             val waiting = (pending.reset as? PendingReset.Some)?.scope
@@ -532,6 +531,7 @@ public class SctpAssociation internal constructor(
             return (if (waiting != null && streamId in waiting) 1 else 0) + (if (sent != null && streamId in sent) 1 else 0)
         }
 
+        /** The same state with a different pending set — the one mutation both variants share. */
         fun withPending(pending: PendingRequests): ReConfigRequester =
             when (this) {
                 is Ready -> copy(pending = pending)
@@ -1579,7 +1579,10 @@ public class SctpAssociation internal constructor(
             for (message in due) {
                 val id = message.streamId
                 val number = numbers[id] ?: if (performed) 0 else orderedSendSsn[id] ?: 0
-                val ordered = !message.chunks.first().flags.unordered
+                val ordered =
+                    !message.chunks
+                        .first()
+                        .flags.unordered
                 cutAgain(message.chunks, nextTsn, fresh, StreamSequenceNumber((if (ordered) number else 0).toUShort()))
                 if (ordered) numbers[id] = number + 1
             }

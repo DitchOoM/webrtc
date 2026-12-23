@@ -14,7 +14,8 @@ val libraryModules = subprojects.filter { it.name != "webrtc-harness-endpoint" }
 tasks.register("detektAll") {
     description = "Run detekt static analysis across all modules and Kotlin source sets (non-blocking)."
     group = "verification"
-    dependsOn(libraryModules.map { "${it.path}:detekt" })
+    // The samples are no library, and do not apply it.
+    dependsOn(libraryModules.filter { it.name != "webrtc-samples" }.map { "${it.path}:detekt" })
 }
 
 tasks.register("allTests") {

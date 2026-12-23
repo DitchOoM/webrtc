@@ -1,5 +1,4 @@
 @file:OptIn(ExperimentalWasmDsl::class, kotlinx.validation.ExperimentalBCVApi::class)
-@file:Suppress("DEPRECATION") // x64 Apple tiers warn as deprecated but stay for consumer compatibility (matches buffer/socket)
 
 import com.ditchoom.webrtc.gradle.computeNextVersion
 import org.gradle.api.publish.PublishingExtension
@@ -223,10 +222,7 @@ kotlin {
     }
     // Apple targets register on macOS hosts only (compile-faithful locally, runtime-validated on the
     // macOS runner). Linux K/N always registers — the server-side lane and a downstream consumer.
-    // This set MATCHES com.ditchoom:buffer-crypto's Apple matrix (webrtc-dtls depends on it), so every
-    // module resolves: notably watchosArm64 — the 32-bit arm64_32 device — is omitted exactly as
-    // buffer-crypto omits it. The x64 tiers stay (deprecation suppressed file-wide) for consumer
-    // compatibility, matching buffer/socket (ARCHITECTURE §8: same target matrix as socket).
+    // Each is one that buffer-crypto and socket have as well, or a module would not resolve. None of them is for an Intel Mac or its simulators.
     if (HostManager.hostIsMac) {
         macosArm64()
         iosArm64()

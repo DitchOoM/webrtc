@@ -259,12 +259,21 @@ public class DtlsMachine(
         }
         while (toWire.isNotEmpty()) {
             val record = toWire.first()
-            if (out.put(peer, local, record) == Put.Full) break
+            if (out.put(peer, local, record) == Put.Full && !isTooLarge(record, out)) break
             toWire.removeFirst().freeIfNeeded() // put copied it into the host's block
         }
         engine.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
         return wake
     }
+
+    /**
+     * Whether [record] will never leave: a probe for a larger path may be more than the host has room for in one datagram, and that is "no room"
+     * each time. It is lost, as on a path that does not take it, and those behind it go on.
+     */
+    private fun isTooLarge(
+        record: ReadBuffer,
+        out: DatagramOutlet,
+    ): Boolean = out.maxPayload(peer, local).fold(known = { record.remaining() > it.toIntOrThrow() }, unknown = { false })
 
     /** What the upper machine writes through: every datagram is sealed into records, which wait for the wire in [toWire]. */
     private inner class SealingOutlet : DatagramOutlet {

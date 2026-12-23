@@ -33,7 +33,12 @@ internal class PayloadPeer(
     val epochs = ArrayList<PathEpoch>()
     val limits = ArrayList<Int>()
     val refusals = ArrayList<DatagramRefusal>()
-    var lost: Boolean = false
+    val losses = ArrayList<DatagramRefusal.LinkRefusal>()
+    val lost: Boolean get() = losses.isNotEmpty()
+
+    /** What the layer below said of its path, each time it said that it is ready. */
+    val ready = ArrayList<LinkInfo>()
+    var cuts = 0
         private set
 
     fun send(bytes: ByteArray) {
@@ -54,13 +59,17 @@ internal class PayloadPeer(
         on: PeerKey,
         info: LinkInfo,
         now: Nanos,
-    ) = Unit
+    ) {
+        ready += info
+    }
 
     override fun onCut(
         from: PeerKey,
         on: PeerKey,
         now: Nanos,
-    ) = Unit
+    ) {
+        cuts++
+    }
 
     override fun onPeerRefused(
         peer: PeerKey,
@@ -76,7 +85,7 @@ internal class PayloadPeer(
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
-        lost = true
+        losses += why
     }
 
     override fun onFlush(

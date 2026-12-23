@@ -10,6 +10,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.NARROW_SLOTS
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
@@ -70,7 +71,7 @@ internal class SctpStackWorld(
         val dtlsConfig = DtlsConfig(bufferFactory = factory, maxDatagramSize = 1200, random = Random(seed + 100))
         val dtls = DtlsMachine(DtlsEngine(dtlsConfig), role, local, peer, sctp, factory, 1200)
         val link = ImpairedLink(net, net.link(local), factory, impairment)
-        val host = DatagramHost(dtls, factory).also { it.add(local, link) }
+        val host = DatagramHost(dtls, factory, NARROW_SLOTS).also { it.add(local, link) }
         return Side(sctp, dtls, host, link)
     }
 

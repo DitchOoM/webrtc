@@ -5,6 +5,8 @@ package com.ditchoom.webrtc.stun
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.NARROW_SLOTS
+import com.ditchoom.datagramsim.Oversizer
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
@@ -90,6 +92,54 @@ class StunMachineOverVirtualNetTest {
                 .single()
                 .server,
         )
+    }
+
+    /** The transaction ends with what became of the link, once. What is asked afterwards goes over the next link of that end, or is refused. */
+    @Test
+    fun aLostLinkEndsItsTransactionAndOnlyAnotherLinkCarriesTheNext() {
+        val net = VirtualDatagramNet(factory)
+        net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
+        val c = StunClientMachine(client, Random(7))
+        val first = net.link(client)
+        val clientHost = DatagramHost(c, factory).also { it.add(client, first) }
+        val serverHost = DatagramHost(StunServerMachine(), factory).also { it.add(server, net.link(server)) }
+        val hosts = listOf(clientHost, serverHost)
+        c.bindingRequest(server)
+        net.run(hosts, limit = Nanos(700 * MS)) { false }
+        assertEquals(2, c.sentAt.size, "it is being repeated")
+        first.close()
+        net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
+        assertTrue(net.run(hosts) { c.results.isNotEmpty() })
+        net.run(hosts) { false }
+        assertEquals(DatagramRefusal.LinkRefusal.Closed, (c.results.single() as StunResult.Refused).why)
+        assertEquals(2, c.sentAt.size, "nothing repeats it")
+
+        c.bindingRequest(server)
+        assertTrue(net.run(hosts) { c.results.size == 2 })
+        assertEquals(DatagramRefusal.PeerRefusal.NoSuchEnd, (c.results.last() as StunResult.Refused).why)
+
+        clientHost.add(client, net.link(client))
+        c.bindingRequest(server)
+        assertTrue(net.run(hosts) { c.results.size == 3 })
+        assertEquals(clientAddr, (c.results.last() as StunResult.Done).mapped)
+    }
+
+    @Test
+    fun oversizedDatagramsEndNoTransaction() {
+        val net = VirtualDatagramNet(factory, latencyNanos = 10 * MS)
+        val c = StunClientMachine(client, Random(7))
+        val clientHost = DatagramHost(c, factory, NARROW_SLOTS).also { it.add(client, net.link(client)) }
+        val serverHost = DatagramHost(StunServerMachine(), factory, NARROW_SLOTS).also { it.add(server, net.link(server)) }
+        val stranger = Oversizer(net, PeerKey.v4(666, 0xC0000299L))
+        c.bindingRequest(server)
+        repeat(4) {
+            stranger.sendTo(client)
+            stranger.sendTo(server)
+        }
+        assertTrue(net.run(listOf(clientHost, serverHost)) { c.results.isNotEmpty() })
+        assertEquals(clientAddr, (c.results.single() as StunResult.Done).mapped)
+        assertEquals(32L, clientHost.datagramsTruncated)
+        assertEquals(1, c.sentAt.size)
     }
 
     @Test

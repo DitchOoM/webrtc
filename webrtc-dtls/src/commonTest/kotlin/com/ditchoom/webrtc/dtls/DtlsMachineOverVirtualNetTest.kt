@@ -8,11 +8,14 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
+import com.ditchoom.datagramsim.NARROW_SLOTS
+import com.ditchoom.datagramsim.Oversizer
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.arrived
 import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
@@ -21,6 +24,7 @@ import com.ditchoom.sansio.Nanos
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -49,6 +53,7 @@ class DtlsMachineOverVirtualNetTest {
 
     private fun world(
         seed: Int = 1,
+        clientMemory: BufferFactory = factory,
         latencyMillis: Long = 0,
         impairment: Impairment = Impairment.Clean,
         version13: Boolean = true,
@@ -61,12 +66,13 @@ class DtlsMachineOverVirtualNetTest {
             peer: PeerKey,
             n: Int,
         ): Side {
+            val memory = if (role == DtlsRole.Client) clientMemory else factory
             val config =
-                DtlsConfig(bufferFactory = factory, enableDtls13 = version13, maxDatagramSize = 1200, random = Random(seed * 10 + n))
+                DtlsConfig(bufferFactory = memory, enableDtls13 = version13, maxDatagramSize = 1200, random = Random(seed * 10 + n))
             val upper = PayloadPeer(local, peer)
-            val machine = DtlsMachine(DtlsEngine(config), role, local, peer, upper, factory, 1200)
+            val machine = DtlsMachine(DtlsEngine(config), role, local, peer, upper, memory, 1200)
             val link = ImpairedLink(net, net.link(local), factory, impairment)
-            val host = DatagramHost(machine, factory).also { it.add(local, link) }
+            val host = DatagramHost(machine, factory, NARROW_SLOTS).also { it.add(local, link) }
             return Side(machine, upper, host, link)
         }
         return World(net, side(DtlsRole.Client, clientKey, serverKey, 1), side(DtlsRole.Server, serverKey, clientKey, 2))
@@ -220,5 +226,78 @@ class DtlsMachineOverVirtualNetTest {
             w.client.upper.limits
                 .last(),
         )
+    }
+
+    @Test
+    fun theUpperMachineHearsWhoThePeerIsBeforeAnythingElseAndOnce() {
+        val w = world()
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
+        w.client.upper.send(bytesOf(1))
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.server.upper.received.size == 1 })
+        for ((side, other) in listOf(w.client to w.server, w.server to w.client)) {
+            val identity =
+                side.upper.ready
+                    .single()[DtlsMachine.PEER_IDENTITY]
+            assertEquals(other.machine.localFingerprint, assertIs<PeerIdentity.Proven>(identity).fingerprint)
+        }
+    }
+
+    /** At every datagram of the handshake, and with data on its way: the end is said once, and all memory is back without a [DtlsMachine.release]. */
+    @Test
+    fun aLostLinkEndsTheAssociationAndGivesItsMemoryBack() {
+        for (version13 in listOf(true, false)) {
+            for (sent in 1..12) {
+                val tracker = LeakTrackingFactory()
+                val w = world(clientMemory = tracker, latencyMillis = 20, version13 = version13)
+                var asked = 0
+                val at = "1.3=$version13, after $sent datagrams"
+                val got =
+                    w.net.run(w.hosts, impaired = w.links, beforeTurn = { if (w.established()) w.client.upper.send(bytesOf(asked++)) }) {
+                        w.client.link.sent >= sent
+                    }
+                assertTrue(got || w.established(), at)
+                if (w.established()) w.client.upper.send(bytesOf(asked))
+                val wasEstablished = w.client.upper.ready.isNotEmpty()
+                w.client.link.close()
+                w.net.run(w.hosts, impaired = w.links, limit = Nanos(w.net.now.raw + 100 * MS)) { false }
+                assertEquals(DatagramRefusal.LinkRefusal.Closed, assertIs<DtlsState.LinkLost>(w.client.machine.state, at).why)
+                assertEquals(listOf<DatagramRefusal>(DatagramRefusal.LinkRefusal.Closed), w.client.upper.losses, at)
+                assertEquals(if (wasEstablished) 1 else 0, w.client.upper.ready.size, at)
+                tracker.assertPoolDrained(at)
+                w.client.machine.release()
+                tracker.assertPoolDrained("$at, released as well")
+            }
+        }
+    }
+
+    /** From a stranger they are nobody's news, and from the peer's address they are a loss like any other. */
+    @Test
+    fun oversizedDatagramsEndNothingAndTakeNoMemory() {
+        val tracker = LeakTrackingFactory()
+        val w = world(clientMemory = tracker, latencyMillis = 20)
+        val stranger = Oversizer(w.net, PeerKey.v4(666, 0x0A000199L))
+        val flood: (Nanos) -> Unit = {
+            stranger.sendTo(clientKey)
+            stranger.sendTo(serverKey)
+        }
+        var turns = 0
+        val few: (Nanos) -> Unit = { if (turns++ < 20) flood(it) }
+        assertTrue(w.net.run(w.hosts, impaired = w.links, beforeTurn = few) { w.established() }, "a handshake under them")
+        w.net.run(w.hosts, impaired = w.links) { false }
+        val held = tracker.outstandingChunks
+        val taken = tracker.allocations
+        repeat(100) {
+            flood(w.net.now)
+            w.net.run(w.hosts, impaired = w.links) { false }
+        }
+        assertTrue(w.client.host.datagramsTruncated >= 800, "${w.client.host.datagramsTruncated}")
+        assertEquals(taken, tracker.allocations)
+        assertEquals(held, tracker.outstandingChunks)
+        assertEquals(0, w.client.upper.cuts)
+        w.client.machine.onCut(serverKey, clientKey, w.net.now)
+        assertEquals(1, w.client.upper.cuts)
+        w.client.upper.send(bytesOf(1))
+        assertTrue(w.net.run(w.hosts, impaired = w.links) { w.server.upper.received.size == 1 })
+        assertTrue(w.established() && !w.client.upper.lost && !w.server.upper.lost)
     }
 }

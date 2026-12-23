@@ -67,7 +67,7 @@ internal interface SessionEvents : ChannelArrivals {
 
     fun onDiagnostic(diagnostic: SessionDiagnostic)
 
-    /** The system has no way to the peer from the address in use, and the host has another one: a restart may help. */
+    /** Nothing comes to the address in use any more, and the host has another one: a restart may help. */
     fun onStranded()
 
     /** The peer is verified and [channels] can be opened. */
@@ -159,7 +159,8 @@ internal class SessionMachine(
     }
 
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
-    private val ice = IceMachine(IceAgent(role, config.iceConfig, generation, limit), slot, LOCAL, PEER, slot::pathMeasured)
+    private val ice =
+        IceMachine(IceAgent(role, config.iceConfig, generation, limit), slot, LOCAL, PEER, slot::pathMeasured, events::onStranded)
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
@@ -281,6 +282,7 @@ internal class SessionMachine(
     fun wantsRestart(interfaces: List<LocalInterface>): Boolean {
         val before = usable.map { it.address.ip }
         usable = interfaces.filter { it.isGatherable }
+        ice.setUsable(usable)
         val came = usable.filter { it.address.ip !in before }
         return verdict == Verdict.None &&
             usable.isNotEmpty() &&
@@ -289,22 +291,6 @@ internal class SessionMachine(
                     !ice.standsOn(interfaces) ||
                     (hasAssociation && ice.restartLacks(came))
             )
-    }
-
-    private enum class Stranded { No, Told }
-
-    private var stranded = Stranded.No
-
-    /** Tells once, for as long as the pair in use has no way to the peer, that there is an address nothing of ours stands on. */
-    private fun watchWay() {
-        when {
-            !ice.isStranded -> stranded = Stranded.No
-            stranded == Stranded.Told -> Unit
-            usable.any { !ice.standsOn(listOf(it)) } -> {
-                stranded = Stranded.Told
-                events.onStranded()
-            }
-        }
     }
 
     /**
@@ -437,7 +423,6 @@ internal class SessionMachine(
     ): DatagramWake {
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
-        watchWay()
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
         derive()

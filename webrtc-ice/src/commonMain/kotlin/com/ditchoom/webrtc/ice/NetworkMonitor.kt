@@ -25,7 +25,7 @@ public class LocalInterface(
 }
 
 /**
- * Which addresses this host has, and when that changes. A change is a **hint**: it brings a consent check forward and may lead the
+ * Which addresses this host has, and when that changes. A change is a **hint**: it has the pair in use checked once more and may lead the
  * application to restart ICE. It never closes an end or ends a connection; only an unanswered consent check does (RFC 7675).
  */
 public interface NetworkMonitor {

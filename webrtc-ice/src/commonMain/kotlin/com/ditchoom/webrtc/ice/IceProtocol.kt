@@ -73,7 +73,7 @@ public sealed interface IceEvent {
 
     /**
      * A **hint** that the path may have changed or failed: a network change the system reported, an ICMP error on the selected
-     * pair. It only brings the next consent check (RFC 7675) forward to now; it never fails a pair, revokes consent or ends the
+     * pair. It only has the pair checked once more, beside the checks for consent; it never fails a pair, revokes consent or ends the
      * connection, because the signal is old by the time it is read and data may still flow. The agent's own timers decide.
      */
     @InternalIceApi

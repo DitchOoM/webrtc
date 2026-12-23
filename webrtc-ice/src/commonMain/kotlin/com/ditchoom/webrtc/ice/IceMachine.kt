@@ -49,7 +49,7 @@ import kotlin.time.ExperimentalTime
  *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
  * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
- * the next consent check forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
+ * a check of the pair forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
  * timeout, a failed checklist, or the application's close.
  *
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
@@ -63,6 +63,8 @@ public class IceMachine(
     private val upperPeer: PeerKey,
     /** Told the round trip of the pair in use each time a check has measured it, before anything that arrived with it. */
     private val onRoundTrip: (Duration) -> Unit = {},
+    /** Told once when nothing has come over the pair in use for [WAY_GONE], although it was asked for, and the host has another address. */
+    private val onStranded: () -> Unit = {},
 ) : DatagramMachine {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
 
@@ -190,25 +192,20 @@ public class IceMachine(
     /** See [IceAgent.restartLacks]. */
     public fun restartLacks(interfaces: List<LocalInterface>): Boolean = agent.restartLacks(interfaces)
 
-    /** Whether the system knows a way from the pair in use to the peer. */
-    private sealed interface Way {
-        data object Open : Way
+    /** Whether anything still comes over a pair. A restart is owed once it is [Gone], and brings another pair. */
+    private enum class Way { Open, Gone }
 
-        /** It refused what was sent there at [since], and nothing has come from there. Checks go out one RTO apart until something does. */
-        class Refused(
-            val since: Nanos,
-        ) : Way
-
-        data object Gone : Way
-    }
+    private var usable: List<LocalInterface> = emptyList()
 
     /**
-     * The system had no way from the pair in use to the peer, and nothing has come from there for [WAY_GONE]: a hint that another address may do
-     * better. It need not go on refusing. A phone that is back in Wi-Fi takes what is sent from its old address and loses it.
+     * What the host has to stand on, when somebody watches that. With an address among them that the newest generation does not stand on, the pair
+     * in use is asked again when it owes an answer for [ANSWER_DUE]. Without one that would help nobody.
      */
-    public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
+    public fun setUsable(interfaces: List<LocalInterface>) {
+        usable = interfaces
+    }
 
-    /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
+    /** The operating system or the application says the network changed: a hint, it only has the pair in use checked once more. */
     public fun hintNetworkChanged() {
         commands.addLast(IceEvent.PathHint)
     }
@@ -245,7 +242,7 @@ public class IceMachine(
         val next =
             when (val carrier = agent.carrier()) {
                 DataCarrier.None -> Selected.None
-                is DataCarrier.Riding -> Selected.Pair(carrier.path.fromBase.toPeerKey(), carrier.path.to.toPeerKey())
+                is DataCarrier.Riding -> Selected.Pair(carrier.path.fromBase.toPeerKey(), carrier.path.to.toPeerKey(), now)
             }
         if (next == selected) return
         if (selected is Selected.Pair) {
@@ -264,7 +261,7 @@ public class IceMachine(
         val payload = d.payload
         if (payload.remaining() == 0) return
         val pair = selected as? Selected.Pair
-        if (pair != null && pair.way != Way.Open && pair.carries(d.on, from)) pair.way = Way.Open
+        if (pair != null && pair.carries(d.on, from)) pair.heardAt = now
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
             applyCommands(now) // an end of ours that was opened in this turn may have its first check already
@@ -384,14 +381,8 @@ public class IceMachine(
     ) {
         // A hint, never an end: the checks and the consent clock decide (RFC 7675 section 5.1). It only asks the agent to look
         // at the selected pair sooner.
-        val pair = selected as? Selected.Pair
-        if (pair != null && pair.carries(on, peer)) {
+        if (selected.carries(on, peer)) {
             commands.addLast(IceEvent.PathHint)
-            if (why == DatagramRefusal.PeerRefusal.Unreachable.Host ||
-                why == DatagramRefusal.PeerRefusal.Unreachable.Interface
-            ) {
-                if (pair.way == Way.Open) pair.way = Way.Refused(now)
-            }
             upper.onPeerRefused(upperPeer, upperLocal, why, now)
         }
         // Data goes before the nomination, so a pair that carries it may have a check on its way as well.
@@ -400,15 +391,21 @@ public class IceMachine(
         }
     }
 
-    /** Has the pair in use checked while its [Way] is in doubt. The next check is what this is looked at again for. */
-    private fun watchWay(now: Nanos) {
-        val pair = selected as? Selected.Pair ?: return
-        val refused = pair.way as? Way.Refused ?: return
-        if (now.raw - refused.since.raw >= WAY_GONE.inWholeNanoseconds) {
-            pair.way = Way.Gone
-        } else {
-            apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
-        }
+    /** Tells when the pair in use has become silent, and answers when to look again. */
+    private fun watchWay(now: Nanos): DatagramWake {
+        val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
+        if (pair.way == Way.Gone || !agent.awaitsAnswer) return DatagramWake.Idle
+        val since = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
+        if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
+        val due = since.time + ANSWER_DUE
+        if (now.toInstant() < due) return DatagramWake.at(due.toNanos())
+        apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
+        // The agent's own deadlines wake the machine while there is more to ask.
+        val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
+        if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
+        pair.way = Way.Gone
+        onStranded()
+        return DatagramWake.Idle
     }
 
     override fun onLinkLost(
@@ -430,7 +427,7 @@ public class IceMachine(
         applyCommands(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant), now)
-        watchWay(now)
+        val wayAt = watchWay(now)
         forgetOld(now)
         outlet.bind(out, now)
         var wake = DatagramWake.Idle
@@ -449,6 +446,7 @@ public class IceMachine(
             }
         }
         agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
+        wake = wake.earlier(wayAt)
         unvouched.firstOrNull()?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.since.raw + WAIT.inWholeNanoseconds))) }
         return wake
     }
@@ -471,11 +469,19 @@ public class IceMachine(
             ): Boolean = false
         }
 
+        /** Equal to another when it is between the same ends. */
         data class Pair(
             val local: PeerKey,
             val remote: PeerKey,
         ) : Selected {
+            constructor(local: PeerKey, remote: PeerKey, now: Nanos) : this(local, remote) {
+                heardAt = now
+            }
+
             var way: Way = Way.Open
+
+            /** When anything came over it last. It is chosen because a check was answered. */
+            var heardAt: Nanos = Nanos(0)
 
             override fun isTo(remote: PeerKey): Boolean = this.remote == remote
 
@@ -551,8 +557,8 @@ public class IceMachine(
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds
 
-        /** Four checks one RTO apart. An address that is being set up, or a neighbour that is asked for, is refused for less. */
-        private val WAY_GONE = 2.seconds
+        /** The round trip is seldom as long, and a check that is late once is no reason to ask again. */
+        private val ANSWER_DUE = 1.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

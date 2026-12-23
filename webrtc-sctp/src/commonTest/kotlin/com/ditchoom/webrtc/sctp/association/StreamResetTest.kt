@@ -24,7 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -238,9 +238,9 @@ class StreamResetTest {
         sim.post(toA = true, SctpEvent.ResetStreams(scope))
         sim.dropFilter = null
 
-        // Long enough for the RE-CONFIG to arrive and be answered, but well short of the 3s initial RTO
+        // Long enough for the RE-CONFIG to arrive and be answered, but short of the initial RTO of a second
         // that recovers the dropped DATA.
-        sim.runUntil(sim.now + 1.seconds)
+        sim.runUntil(sim.now + 900.milliseconds)
         assertTrue(sim.inboxB.isEmpty(), "the dropped message has not been recovered yet")
         assertTrue(sim.incomingResetsB.isEmpty(), "so the reset is deferred, not performed (RFC 6525 §5.2.2)")
         assertTrue(sim.outgoingResetsA.isEmpty(), "and the requester is still waiting: 'In progress' is not an answer")

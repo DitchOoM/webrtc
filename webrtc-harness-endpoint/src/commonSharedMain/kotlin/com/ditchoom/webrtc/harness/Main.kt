@@ -244,7 +244,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
                         // …and, on that same lane, publish OUR host candidates as `.local` names too, so the
                         // browser has to resolve one of ours (issue #88). Disabled everywhere else.
                         .withMdnsAdvertising(mdnsAdvertising)
-                        // Fast SCTP RTO for the harness's low-RTT network: the default 3s initial RTO
+                        // Fast SCTP RTO for the harness's low-RTT network: the default 1s initial RTO
                         // (RFC 4960, tuned for the internet) means a single lost DATA chunk — e.g. the
                         // echo pong under the impaired lane's loss — waits 3s before the first retransmit,
                         // which races the answerer's teardown. Sub-second recovery makes loss reliable here.

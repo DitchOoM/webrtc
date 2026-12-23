@@ -57,7 +57,8 @@ internal class VirtualIceNetwork(
     private val outside: CoroutineScope? = null,
     private val clockNanos: () -> Long,
 ) : IceNetwork {
-    val net = VirtualDatagramNet(factory, latencyNanos)
+    // About as many small datagrams as the memory of a socket holds by default.
+    val net = VirtualDatagramNet(factory, latencyNanos, slots = 256)
     private val loops = ArrayList<Loop>()
     private val open = HashMap<TransportAddress, DatagramLink>()
     private var nextPort = 40_000

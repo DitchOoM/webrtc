@@ -1609,11 +1609,13 @@ public class SctpAssociation internal constructor(
         // MTU we must not dump 100 outstanding chunks back onto the wire at once. Always send at least the
         // earliest one (flight size is 0 right after a T3 marked everything for retransmit); the remainder
         // stays NeedsRetransmit and goes out on the next SACK/timer as cwnd re-opens.
+        val again = ArrayList<OutstandingData>()
         for (data in rq.retransmittable()) {
             if (rq.outstandingBytes > 0 && rq.outstandingBytes + data.bytes > cc.cwnd) break
             rq.markRetransmitted(data)
-            out += SctpOutput.Transmit.Retained(data.wirePacket())
+            again += data
         }
+        sendBundled(again, out)
 
         while (pendingSend.isNotEmpty()) {
             val next = pendingSend.first()
@@ -1624,10 +1626,13 @@ public class SctpAssociation internal constructor(
             // this interval's probe. cwnd still binds — a probe is DATA and RFC 4960 §7.2 governs it.
             val probing = !windowAdmits && rq.outstandingBytes == 0 && deadlines.zeroWindowProbe is Deadline.Unarmed
             if (!cwndOk || !(windowAdmits || probing)) break
-            val packet = packetOf(next)
-            pendingSend.removeFirst()
-            dequeuePending(next)
-            rq.onSent(next, now, ride.epoch)
+            val together = if (probing) 1 else fittingTogether(rq, cc)
+            val packet = packetOf(together)
+            repeat(together) {
+                val sent = pendingSend.removeFirst()
+                dequeuePending(sent)
+                rq.onSent(sent, now, ride.epoch)
+            }
             out += packet
             if (probing) {
                 // No SACK has arrived *since probing began*, so the first expiry is charged (RFC 8540
@@ -1644,16 +1649,67 @@ public class SctpAssociation internal constructor(
     }
 
     /**
-     * The packet [data] goes out in. It takes a SACK along that is owed and has room (RFC 9260 section 6.2), and the last one before a SHUTDOWN
-     * asks for its own, for which the shutdown waits (RFC 7053 section 4). Then it is a packet for this one time; the one that is kept has
-     * neither.
+     * [chunks] in as few packets as hold them (RFC 9260 section 6.3.3, rule E3). An outage leaves hundreds of small messages, and one packet for each
+     * is a burst that overruns the peer's socket.
      */
-    private fun packetOf(data: OutstandingData): SctpOutput.Transmit {
-        val sack = owedSack(room = fragmentCeiling - padded(data.bytes))
-        val last = _state == SctpAssociationState.ShutdownPending && pendingSend.size == 1
-        if (sack.isEmpty() && !last) return SctpOutput.Transmit.Retained(data.wirePacket())
+    private fun sendBundled(
+        chunks: List<OutstandingData>,
+        out: MutableList<SctpOutput>,
+    ) {
+        var from = 0
+        while (from < chunks.size) {
+            var room = fragmentCeiling - padded(chunks[from].bytes)
+            var until = from + 1
+            while (until < chunks.size && padded(DATA_CHUNK_HEADER_BYTES + chunks[until].bytes) <= room) {
+                room -= padded(DATA_CHUNK_HEADER_BYTES + chunks[until].bytes)
+                until++
+            }
+            out +=
+                if (until == from + 1) {
+                    SctpOutput.Transmit.Retained(chunks[from].wirePacket())
+                } else {
+                    SctpOutput.Transmit.Owned(withData(chunks.subList(from, until)) { encodePacket(it, peerVerificationTag) })
+                }
+            from = until
+        }
+    }
+
+    /** How many of the waiting chunks one packet and both windows take, the first of which they do take. */
+    private fun fittingTogether(
+        rq: RetransmissionQueue,
+        cc: CongestionControl,
+    ): Int {
+        var room = fragmentCeiling - padded(pendingSend[0].bytes)
+        var flight = rq.outstandingBytes.toLong() + pendingSend[0].bytes
+        val allowed = minOf(cc.cwnd.toLong(), rq.peerReceiveWindow.toLong())
+        var count = 1
+        while (count < pendingSend.size) {
+            val next = pendingSend[count]
+            room -= padded(DATA_CHUNK_HEADER_BYTES + next.bytes)
+            flight += next.bytes
+            if (room < 0 || flight > allowed) break
+            count++
+        }
+        return count
+    }
+
+    /**
+     * The packet that the first [count] waiting chunks go out in. It takes a SACK along that is owed and has room (RFC 9260 section 6.2), and the
+     * last one before a SHUTDOWN asks for its own, for which the shutdown waits (RFC 7053 section 4). Then, and with more than one chunk, it is a
+     * packet for this one time; the one that is kept has one chunk and nothing else.
+     */
+    private fun packetOf(count: Int): SctpOutput.Transmit {
+        val sent = pendingSend.subList(0, count)
+        val sack =
+            owedSack(
+                room =
+                    SCTP_DATA_PACKET_OVERHEAD - SCTP_COMMON_HEADER_BYTES + fragmentCeiling -
+                        sent.sumOf { padded(DATA_CHUNK_HEADER_BYTES + it.bytes) },
+            )
+        val last = _state == SctpAssociationState.ShutdownPending && pendingSend.size == count
+        if (count == 1 && sack.isEmpty() && !last) return SctpOutput.Transmit.Retained(sent[0].wirePacket())
         val packet =
-            withData(listOf(data)) { chunks -> encodePacket(sack + if (last) chunks.map(::askingForSack) else chunks, peerVerificationTag) }
+            withData(sent) { chunks -> encodePacket(sack + if (last) chunks.map(::askingForSack) else chunks, peerVerificationTag) }
         if (sack.isNotEmpty()) sackSent()
         return SctpOutput.Transmit.Owned(packet)
     }

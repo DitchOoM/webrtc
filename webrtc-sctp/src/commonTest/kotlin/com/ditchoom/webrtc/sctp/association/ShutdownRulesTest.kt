@@ -85,7 +85,7 @@ class ShutdownRulesTest {
             assertEquals(listOf("Shutdown"), shutdown.single().names)
             return sim.a.nextDeadline(now)!! - now
         }
-        assertEquals(3.seconds, armedAfter(closing = true), "RTO.Initial: nothing was measured")
+        assertEquals(1.seconds, armedAfter(closing = true), "RTO.Initial: nothing was measured")
         assertEquals(8_400.milliseconds, armedAfter(closing = false), "three times the 2.8 seconds it took")
     }
 
@@ -99,7 +99,7 @@ class ShutdownRulesTest {
                 .single()
                 .names,
         )
-        assertEquals(3.seconds, sim.a.nextDeadline(now)!! - now)
+        assertEquals(1.seconds, sim.a.nextDeadline(now)!! - now)
         now += 900.milliseconds
         assertEquals(
             listOf("Sack", "Shutdown"),
@@ -108,7 +108,7 @@ class ShutdownRulesTest {
                 .single()
                 .names,
         )
-        assertEquals(3.seconds, sim.a.nextDeadline(now)!! - now)
+        assertEquals(1.seconds, sim.a.nextDeadline(now)!! - now)
     }
 
     /** RFC 9260 section 9.2, T5-shutdown-guard: five times RTO.Max, whatever the peer still sends. */

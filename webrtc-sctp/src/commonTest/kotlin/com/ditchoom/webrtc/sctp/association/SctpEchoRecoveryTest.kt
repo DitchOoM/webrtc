@@ -88,13 +88,13 @@ class SctpEchoRecoveryTest {
 
     @Test
     fun rfc_default_rto_misses_the_low_rtt_echo_budget() {
-        // Same single loss, RFC 4960 defaults (3 s initial): this is the *witness* for why the default was wrong.
-        val (sim, sentAt) = echoWithFirstPongDropped(SctpConfig()) // rtoInitial = 3 s
+        // Same single loss, the RFC's defaults (1 s initial): this is the *witness* for why the default was wrong.
+        val (sim, sentAt) = echoWithFirstPongDropped(SctpConfig()) // rtoInitial = 1 s
 
         sim.runUntil(sentAt + echoBudget)
         assertEquals(0, sim.inboxA.size, "with the RFC default RTO the lost pong has NOT retransmitted within the budget")
 
-        // But the transport is still correct: given unbounded time the 3 s retransmit lands. Tuning, not a bug.
+        // But the transport is still correct: given unbounded time the 1 s retransmit lands. Tuning, not a bug.
         sim.run()
         assertEquals(1, sim.inboxA.size, "the pong is eventually delivered — a tuning issue, not a correctness bug")
     }

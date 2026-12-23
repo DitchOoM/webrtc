@@ -48,7 +48,7 @@ class PathAnsweredTest {
     fun theOldestChunkGoesAloneAndTheTimerStartsAnew() {
         val all = numbers((1..40).flatMap { say() })
         timeOut(4)
-        assertEquals(48.seconds, checkNotNull(a.nextDeadline(now)) - now, "3 seconds, doubled four times")
+        assertEquals(16.seconds, checkNotNull(a.nextDeadline(now)) - now, "a second, doubled four times")
         now += 5.seconds
         val window = a.congestionWindowBytes
         assertEquals(listOf(all.first()), numbers(sent(answered)))

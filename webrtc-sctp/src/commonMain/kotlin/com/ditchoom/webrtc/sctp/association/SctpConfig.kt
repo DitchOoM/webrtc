@@ -22,8 +22,8 @@ import kotlin.time.ExperimentalTime
 public class SctpConfig
     @InternalSctpApi
     constructor(
-        /** RTO.Initial (RFC 4960 §15) — the retransmission timeout before any RTT sample. */
-        public val rtoInitial: Duration = 3.seconds,
+        /** RTO.Initial (RFC 9260 section 16) — the retransmission timeout before any RTT sample. */
+        public val rtoInitial: Duration = 1.seconds,
         /** RTO.Min (RFC 4960 §15) — the floor an RTT-derived RTO is clamped to. */
         public val rtoMin: Duration = 1.seconds,
         /** RTO.Max (RFC 4960 §15) — the ceiling for an RTO after exponential backoff. */

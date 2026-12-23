@@ -211,12 +211,22 @@ internal class SessionMachine(
             broken is SecuredSlot.Broken.By -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(broken.reason))
             refused is Refusal.Closing -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
-            how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
+            // Whoever closes has closed, whether the peer answers it or not.
             farewell != Farewell.NotYet -> ConnectionEnd.Closed(Side.Here)
+            how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
+            how.saidByPeer -> ConnectionEnd.Closed(Side.Peer)
             slot.goodbye == SecuredSlot.Goodbye.LinkLost -> ConnectionEnd.Failed(whyNoPath())
             else -> ConnectionEnd.Closed(Side.Peer)
         }
     }
+
+    /** Whether the association ended with a goodbye, which is the peer's when it was not ours. */
+    private val AssociationEnd.saidByPeer: Boolean
+        get() =
+            when (this) {
+                AssociationEnd.InOrder, AssociationEnd.PeerLeft -> true
+                AssociationEnd.LinkLost, is AssociationEnd.Failed -> false
+            }
 
     private fun whyNoPath(): PeerConnectionFailureReason.NoPath =
         when (val lost = loss) {
@@ -583,8 +593,8 @@ internal class SessionMachine(
 
     private var loss: Loss = Loss.None
 
-    /** What was lost while a restart was proposed already, which is all that the state says then. */
-    private fun lossBehindARestart(): Loss =
+    /** What the path is lost for. While a restart is proposed the state of the connection does not say it. */
+    private fun lossNow(): Loss =
         when (val current = ice.currentState) {
             is IceConnectionState.Failed -> Loss.Of(tellings.reasonOf(current.reason))
             else -> Loss.None
@@ -598,7 +608,7 @@ internal class SessionMachine(
         when (val state = published) {
             is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
             is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
-            else -> if (loss == Loss.None) loss = lossBehindARestart()
+            else -> if (loss == Loss.None) loss = lossNow()
         }
         val lost = loss
         if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {
@@ -653,8 +663,11 @@ internal class SessionMachine(
         }
         channels.ending(running = Unit) { how ->
             // An association that dies while there is no path dies of that.
-            conclude((published as? PeerConnectionState.Lost)?.let { ConnectionEnd.Failed(it.why) } ?: endOf(how))
+            val lost = published as? PeerConnectionState.Lost
+            conclude(if (lost == null || how.saidByPeer) endOf(how) else ConnectionEnd.Failed(lost.why))
         }
+        // It has said goodbye and is gone: nothing brings the path back, and nobody waits for that.
+        if (channels.state.value == SctpAssociationState.ShutdownReceived && lossNow() is Loss.Of) conclude(endOf(AssociationEnd.PeerLeft))
     }
 
     /** The connection's state, from what the layers are now. */

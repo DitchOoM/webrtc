@@ -30,6 +30,7 @@ import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
 import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
+import com.ditchoom.webrtc.sctp.datachannel.endedBy
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -65,6 +66,9 @@ public class SctpMachine(
     }
 
     private var life: Life = Life.Running
+
+    /** The state its outputs have told of so far: when it says that it failed, the one it failed in. */
+    private var told: SctpAssociationState = association.state
 
     /** How the association ended, the first end it had, or [running] while it has not. */
     public fun <T> ending(
@@ -116,10 +120,11 @@ public class SctpMachine(
                 is SctpOutput.Transmit -> transmits.addLast(o)
                 is SctpOutput.ReclaimRetained -> o.packet.freeIfNeeded()
                 is SctpOutput.Aborted -> {
-                    end(AssociationEnd.Failed(o.reason))
+                    end(told.endedBy(AssociationEnd.Failed(o.reason)))
                     outputs.addLast(o)
                 }
                 is SctpOutput.StateChanged -> {
+                    told = o.state
                     if (o.state == SctpAssociationState.Closed) end(AssociationEnd.InOrder)
                     outputs.addLast(o)
                 }
@@ -171,7 +176,7 @@ public class SctpMachine(
         now: Nanos,
     ) {
         if (on != local) return
-        end(AssociationEnd.LinkLost)
+        end(told.endedBy(AssociationEnd.LinkLost))
         commands.clear() // a message is its sender's until the association has read it
         while (transmits.isNotEmpty()) transmits.removeFirst().packet.freeIfNeeded()
         apply(association.close())

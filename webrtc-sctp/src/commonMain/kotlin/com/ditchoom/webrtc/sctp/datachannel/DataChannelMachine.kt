@@ -159,6 +159,12 @@ public class DataChannelMachine internal constructor(
     private sealed interface Life {
         data object Running : Life
 
+        /**
+         * Over for the channels, since both sides have said goodbye and acknowledged everything. The association alone goes on, to repeat its
+         * SHUTDOWN ACK until the peer has it: for as long as the host lets it, and not beyond its own limit.
+         */
+        data object LastWord : Life
+
         class Over(
             val end: AssociationEnd,
         ) : Life
@@ -166,8 +172,11 @@ public class DataChannelMachine internal constructor(
 
     private var life: Life = Life.Running
 
-    /** Read by callers on any thread too; what they find when it is late is a closed inbox. */
-    private val closed: Boolean get() = life is Life.Over
+    /** Whether the channels are over. Read by callers on any thread too; what they find when it is late is a closed inbox. */
+    private val closed: Boolean get() = life != Life.Running
+
+    /** Whether the association is over as well. */
+    private val silent: Boolean get() = life is Life.Over
 
     /** How the association ended, or [running] while it has not. Read on the loop. */
     public fun <T> ending(
@@ -176,6 +185,7 @@ public class DataChannelMachine internal constructor(
     ): T =
         when (val l = life) {
             Life.Running -> running
+            Life.LastWord -> over(AssociationEnd.InOrder)
             is Life.Over -> over(l.end)
         }
 
@@ -374,7 +384,7 @@ public class DataChannelMachine internal constructor(
         val from = d.from
         val on = d.on
         val payload = d.payload
-        if (closed || from != peer || on != local) return
+        if (silent || from != peer || on != local) return
         this.now = now.toInstant()
         begin() // so that an INIT which is there already is answered for the association we begin ourselves
         apply(association.handle(SctpEvent.DatagramReceived(payload), this.now))
@@ -408,7 +418,7 @@ public class DataChannelMachine internal constructor(
         if (on != local) return
         this.now = now.toInstant()
         linkGone = true
-        tearDown(AssociationEnd.LinkLost)
+        tearDown(_state.value.endedBy(AssociationEnd.LinkLost))
         while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded()
     }
 
@@ -416,7 +426,7 @@ public class DataChannelMachine internal constructor(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
-        if (closed) {
+        if (silent) {
             sendQueued(out)
             while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded() // no room now, and no later flush to wait for
             return DatagramWake.Idle
@@ -453,13 +463,13 @@ public class DataChannelMachine internal constructor(
                 throw threw
             }
         }
-        if (!closed) {
+        if (!silent) {
             val due = association.nextDeadline(this.now)
             if (due != null && due <= this.now) apply(association.handle(SctpEvent.TimerFired, this.now))
             afterEvent()
         }
         sendQueued(out)
-        if (closed) return DatagramWake.Idle
+        if (silent) return DatagramWake.Idle
         var wake = DatagramWake.Idle
         association.nextDeadline(this.now)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
         return wake
@@ -826,8 +836,10 @@ public class DataChannelMachine internal constructor(
                     capacityGrew = true
                 }
                 is SctpOutput.OutgoingStreamsAdded -> onOutgoingStreamsAdded(output.outcome)
-                is SctpOutput.MessageReceived -> onMessage(output)
-                is SctpOutput.Aborted -> tearDown(AssociationEnd.Failed(output.reason))
+                // After its SHUTDOWN a peer has nothing to say, and there is no channel left to hear it.
+                is SctpOutput.MessageReceived -> if (closed) relinquish(output.payload, output.receipt) else onMessage(output)
+                // The state is told after it, so the one that is known here is the one the association failed in.
+                is SctpOutput.Aborted -> tearDown(_state.value.endedBy(AssociationEnd.Failed(output.reason)))
                 // The association survived the peer's restart, but every channel on it did not: the peer
                 // has forgotten each stream, so continuing would be a lie. Tear down with a typed reason
                 // and let the session renegotiate (RFC 4960 §5.2.4 action A — see SctpOutput.PeerRestarted).
@@ -938,6 +950,7 @@ public class DataChannelMachine internal constructor(
         _state.value = state
         if (association.takesMessages) while (pendingOpens.isNotEmpty()) dispatchOpen(pendingOpens.removeFirst())
         if (state == SctpAssociationState.Established) tellOpened()
+        if (state == SctpAssociationState.ShutdownAckSent) endChannels(AssociationEnd.InOrder, Life.LastWord)
         if (state == SctpAssociationState.Closed) {
             // An association that failed has said so before ([SctpOutput.Aborted]). This one has shut down, for which every message was
             // acknowledged first.
@@ -1250,8 +1263,27 @@ public class DataChannelMachine internal constructor(
     // exceptionally — otherwise an open()/send()/shutdown() awaiting a command that will now never be
     // processed suspends its caller coroutine forever (the leak the review caught).
     private fun tearDown(end: AssociationEnd) {
+        if (silent) return
+        // The first end is the one that was told.
+        if (closed) life = Life.Over(ending(end) { it }) else endChannels(end, Life.Over(end))
+        // Everything the association still owns — the retransmission queue, unsent messages, the retained
+        // COOKIE ECHO, the reassembly state. Queued rather than freed on the spot, and queued BEFORE the
+        // close: the writer is still the only thing allowed to release, so these land behind any send of
+        // the same bytes exactly as they do mid-session. Closing then ends the writer once it has drained.
+        for (output in association.close()) {
+            if (output is SctpOutput.ReclaimRetained) enqueue(OutboundItem.Release(output.packet))
+        }
+        // What is queued keeps its order and goes out in the flush that ends this turn (an ABORT is among it), unless the link is gone.
+        if (linkGone) while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded()
+    }
+
+    /** Ends every channel and every command with [end], once; [then] is what is left. */
+    private fun endChannels(
+        end: AssociationEnd,
+        then: Life,
+    ) {
         if (closed) return
-        life = Life.Over(end)
+        life = then
         for (connection in channels.values + closing.values) connection.end(ChannelEnding.AssociationOver(end))
         channels.clear()
         closing.clear()
@@ -1274,15 +1306,6 @@ public class DataChannelMachine internal constructor(
         for (command in opensAwaitingCapacity) failCommand(command, end)
         opensAwaitingCapacity.clear()
         arrivals.onNoMoreChannels()
-        // Everything the association still owns — the retransmission queue, unsent messages, the retained
-        // COOKIE ECHO, the reassembly state. Queued rather than freed on the spot, and queued BEFORE the
-        // close: the writer is still the only thing allowed to release, so these land behind any send of
-        // the same bytes exactly as they do mid-session. Closing then ends the writer once it has drained.
-        for (output in association.close()) {
-            if (output is SctpOutput.ReclaimRetained) enqueue(OutboundItem.Release(output.packet))
-        }
-        // What is queued keeps its order and goes out in the flush that ends this turn (an ABORT is among it), unless the link is gone.
-        if (linkGone) while (outbound.isNotEmpty()) outbound.removeFirst().packet.freeIfNeeded()
         inbox.close()
         // Fail every command still queued (and thus every caller suspended on its deferred), and release
         // every packet still queued. Closing the inbox does not free what is sitting in it, and an

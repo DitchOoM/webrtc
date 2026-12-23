@@ -459,7 +459,7 @@ internal class SessionMachine(
                 Something -> PeerConnectionFailureReason.Ice(ice)
                 is Withheld ->
                     // A path that was there and is gone is not a matter of what was told.
-                    if (ice == IceFailureReason.ConsentExpired) {
+                    if (ice == IceFailureReason.ConsentExpired || ice is IceFailureReason.LocalEndLost) {
                         PeerConnectionFailureReason.Ice(ice)
                     } else {
                         PeerConnectionFailureReason.HostAddressesWithheld(why, ice)

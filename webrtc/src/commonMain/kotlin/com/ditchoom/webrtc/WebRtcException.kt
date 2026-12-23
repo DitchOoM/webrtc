@@ -221,6 +221,7 @@ internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
                 DtlsFailureReason.FingerprintMismatch,
                 DtlsFailureReason.RoleChangeOnRenegotiation,
                 DtlsFailureReason.NewAssociationRequested,
+                DtlsFailureReason.PeerAlert,
                 DtlsFailureReason.RecordLayerError,
                 DtlsFailureReason.DowngradeDetected,
                 -> WebRtcErrorKind.Peer.Failed(this)

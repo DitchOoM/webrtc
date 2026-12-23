@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.jvm.JvmInline
 
 /** ICE username fragment, wrapped so it cannot be swapped with a password or any other credential. */
@@ -129,6 +130,20 @@ public sealed interface IceFailureReason {
     public data object NoLocalCandidates : IceFailureReason
 
     public data object ConsentExpired : IceFailureReason
+
+    /**
+     * The local end the pair in use stood on, [end], is gone: its socket was closed under it, or a TURN server gave the relay up. No other pair
+     * the two sides had agreed on was left. A restart gathers anew.
+     */
+    public class LocalEndLost(
+        public val end: TransportAddress,
+    ) : IceFailureReason {
+        override fun equals(other: Any?): Boolean = other is LocalEndLost && other.end == end
+
+        override fun hashCode(): Int = end.hashCode()
+
+        override fun toString(): String = "LocalEndLost(end=$end)"
+    }
 
     public class AllPairsFailed(
         public val pairsTried: Int,

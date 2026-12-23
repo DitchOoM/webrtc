@@ -169,8 +169,14 @@ class IceLimitsTest {
         alice.handle(IceEvent.AddLocalCandidate(IceCandidate.host(at)), now)
         bob.handle(IceEvent.AddLocalCandidate(IceCandidate.host(nominated)), now)
         bob.handle(IceEvent.SetRemoteCredentials(alice.localCredentials), now)
+        // A copy: it comes 150 times, and the agent takes its buffer back when the answer is there.
         val check =
-            (bob.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(at)), now) + bob.handle(IceEvent.TimerFired, now)).transmitted().copied() // it comes 150 times, and is the agent's only until its answer is there
+            (
+                bob.handle(
+                    IceEvent.AddRemoteCandidate(IceCandidate.host(at)),
+                    now,
+                ) + bob.handle(IceEvent.TimerFired, now)
+            ).transmitted().copied()
         val answer = alice.handle(IceEvent.DatagramReceived(at, nominated, check.slice()), now).transmitted()
         val nomination = bob.handle(IceEvent.DatagramReceived(nominated, at, answer.slice()), now).transmitted()
         alice.handle(IceEvent.DatagramReceived(at, nominated, nomination.slice()), now)

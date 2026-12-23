@@ -1430,7 +1430,7 @@ public class NativePeerConnection(
 
     /**
      * Asks for a restart when there is an address to go on from and what carries data, or is to, stands on none that is left. Any other change
-     * only brings the next consent check forward: a signal from the system is a hint and ends nothing.
+     * only has the pair in use checked once more: a signal from the system is a hint and ends nothing.
      *
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
      */

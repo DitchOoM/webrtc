@@ -7,6 +7,7 @@ import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
@@ -15,6 +16,7 @@ import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.RoundTrip
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -218,9 +220,72 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         assertTrue(gaps.toSet().size > 1, "the intervals are randomized, not a fixed cadence: $gaps")
     }
 
-    /** When the host has somewhere else to go, a check without an answer is followed by others at once: for three seconds, and then no more. */
+    /** When the host has somewhere else to go, what is silent is asked by one more check, of four datagrams, and then by no other. */
     @Test
-    fun withAnotherAddressAnUnansweredCheckIsLookedIntoForThreeSeconds() {
+    fun aPairThatIsSilentIsAskedFourTimesMoreAndNotAgain() {
+        val s = scene()
+        s.connect()
+        s.w.alice.machine
+            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
+        repeat(3) { silence ->
+            s.bobHears = true
+            s.runForSeconds(20)
+            val from = s.aliceSent.size
+            s.bobHears = false
+            // Every reason there is asks for the same check.
+            repeat(200) {
+                s.w.alice.machine
+                    .hintNetworkChanged()
+                s.w.net.advanceTo(Nanos(s.w.net.now.raw + 100 * MS))
+                s.w.alice.host
+                    .turn(s.w.net.now)
+            }
+            val times = s.aliceSent.drop(from).map { it.at / MS }
+            val asked = listOf(0L, 500L, 1_500L, 3_500L).map { it + times.first() }
+            assertTrue(times.containsAll(asked), "silence $silence: $times")
+            val forConsent = (times - asked.toSet()).zipWithNext { a, b -> b - a }
+            assertTrue(forConsent.size in 2..4 && forConsent.all { it in 4_000..6_100 }, "silence $silence: $times")
+        }
+    }
+
+    /** An answered check is over: nothing of it goes out again, and the next reason has one of its own. */
+    @Test
+    fun aHintIsOneCheckWhenItIsAnswered() {
+        val s = scene(latencyMillis = 20)
+        s.connect()
+        s.w.runFor(500) // the first check for consent is at least four seconds away
+        val from = s.aliceSent.size
+        repeat(3) {
+            s.w.alice.machine
+                .hintNetworkChanged()
+            s.w.alice.host
+                .turn(s.w.net.now)
+            s.w.runFor(1_000)
+            assertEquals(it + 1, s.aliceSent.size - from)
+        }
+    }
+
+    /** The answer to a check that went out twice may be to the first or to the second, so it says nothing about the round trip. */
+    @Test
+    fun aCheckThatWentOutTwiceMeasuresNoRoundTrip() {
+        val s = scene(latencyMillis = 20)
+        s.connect()
+        s.w.runFor(500)
+        val before = s.w.alice.agent.roundTrip
+        assertIs<RoundTrip.Measured>(before)
+        s.bobHears = false
+        s.w.alice.machine
+            .hintNetworkChanged()
+        s.w.alice.host
+            .turn(s.w.net.now)
+        s.bobHears = true
+        s.w.runFor(1_000)
+        assertEquals(before.time, assertIs<RoundTrip.Measured>(s.w.alice.agent.roundTrip).time)
+    }
+
+    /** Nobody gave a hint: the check for consent is the first, and the others follow when its answer is due. */
+    @Test
+    fun withAnotherAddressAnUnansweredCheckIsLookedInto() {
         val s = scene()
         s.connect()
         s.w.alice.machine
@@ -229,9 +294,11 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         val from = s.aliceSent.size
         s.bobHears = false
         s.waitForFailure()
-        val gaps = s.aliceSent.drop(from).zipWithNext { a, b -> (b.at - a.at) / MS }
-        assertEquals(listOf(1_000L, 500L, 500L, 500L, 500L), gaps.take(5), "$gaps")
-        assertTrue(gaps.drop(5).all { it >= 4_000 }, "$gaps")
+        val times = s.aliceSent.drop(from).map { it.at / MS }
+        val asked = listOf(1_000L, 1_500L, 2_500L, 4_500L).map { it + times.first() }
+        assertTrue(times.containsAll(asked), "$times")
+        val forConsent = (times - asked.toSet()).zipWithNext { a, b -> b - a }
+        assertTrue(forConsent.all { it in 4_000..6_000 }, "$times")
     }
 
     /** A slow answer is an answer. */

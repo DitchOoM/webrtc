@@ -49,7 +49,7 @@ import kotlin.time.ExperimentalTime
  *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
  * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
- * the next consent check forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
+ * a check of the pair forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
  * timeout, a failed checklist, or the application's close.
  *
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
@@ -192,30 +192,20 @@ public class IceMachine(
     /** See [IceAgent.restartLacks]. */
     public fun restartLacks(interfaces: List<LocalInterface>): Boolean = agent.restartLacks(interfaces)
 
-    /** Whether the peer can be reached over the pair in use, as far as is known. */
-    private sealed interface Way {
-        data object Open : Way
-
-        /** A check that went out at [since] has no answer. One that the system refused has none either. More go out one RTO apart until something comes. */
-        class InDoubt(
-            val since: Nanos,
-        ) : Way
-
-        data object Gone : Way
-    }
+    /** Whether anything still comes over a pair. A restart is owed once it is [Gone], and brings another pair. */
+    private enum class Way { Open, Gone }
 
     private var usable: List<LocalInterface> = emptyList()
 
     /**
      * What the host has to stand on, when somebody watches that. With an address among them that the newest generation does not stand on, the pair
-     * in use is looked at closely as soon as a check has no answer. Without one that would help nobody, and the checks keep the distance RFC 7675
-     * section 5.1 asks for.
+     * in use is asked again when it owes an answer for [ANSWER_DUE]. Without one that would help nobody.
      */
     public fun setUsable(interfaces: List<LocalInterface>) {
         usable = interfaces
     }
 
-    /** The operating system or the application says the network changed: a hint, it only brings the next consent check forward. */
+    /** The operating system or the application says the network changed: a hint, it only has the pair in use checked once more. */
     public fun hintNetworkChanged() {
         commands.addLast(IceEvent.PathHint)
     }
@@ -271,7 +261,7 @@ public class IceMachine(
         val payload = d.payload
         if (payload.remaining() == 0) return
         val pair = selected as? Selected.Pair
-        if (pair != null && pair.carries(d.on, from)) pair.heard(now)
+        if (pair != null && pair.carries(d.on, from)) pair.heardAt = now
         val first = payload.get(payload.position()).toInt() and 0xFF
         if (first <= STUN_LAST_FIRST_BYTE) {
             applyCommands(now) // an end of ours that was opened in this turn may have its first check already
@@ -393,25 +383,21 @@ public class IceMachine(
         }
     }
 
-    /** Has the pair in use checked while its [Way] is in doubt. Returns when to look again, if the next check is not reason enough. */
+    /** Tells when the pair in use has become silent, and answers when to look again. */
     private fun watchWay(now: Nanos): DatagramWake {
         val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
-        if (pair.way == Way.Open) {
-            if (!agent.awaitsConsent) return DatagramWake.Idle
-            val asked = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.LastCheck.At ?: return DatagramWake.Idle
-            val doubtAt = Nanos(asked.time.toNanos().raw + ANSWER_DUE.inWholeNanoseconds)
-            if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
-            if (now.raw < doubtAt.raw) return DatagramWake.at(doubtAt)
-            pair.way = Way.InDoubt(asked.time.toNanos())
-        }
-        val doubt = pair.way as? Way.InDoubt ?: return DatagramWake.Idle
-        if (now.raw - doubt.since.raw >= WAY_GONE.inWholeNanoseconds) {
+        if (pair.way == Way.Gone || !agent.awaitsAnswer) return DatagramWake.Idle
+        val since = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
+        if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
+        val waited = now.toInstant() - since.time
+        if (waited >= WAY_GONE) {
             pair.way = Way.Gone
             onStranded()
-        } else {
-            apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
+            return DatagramWake.Idle
         }
-        return DatagramWake.Idle
+        if (waited < ANSWER_DUE) return DatagramWake.at((since.time + ANSWER_DUE).toNanos())
+        apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
+        return DatagramWake.at((since.time + WAY_GONE).toNanos())
     }
 
     override fun onLinkLost(
@@ -488,12 +474,6 @@ public class IceMachine(
 
             /** When anything came over it last. It is chosen because a check was answered. */
             var heardAt: Nanos = Nanos(0)
-                private set
-
-            fun heard(now: Nanos) {
-                heardAt = now
-                way = Way.Open
-            }
 
             override fun isTo(remote: PeerKey): Boolean = this.remote == remote
 
@@ -572,8 +552,11 @@ public class IceMachine(
         /** The round trip is seldom as long, and a check that is late once is no reason to ask again. */
         private val ANSWER_DUE = 1.seconds
 
-        /** Five checks. An address that is being set up, a neighbour that is asked for and a lift take less. */
-        private val WAY_GONE = 3.seconds
+        /**
+         * After a hint the pair has been asked four times by then, the last time after 3.5 seconds; without one four times as well, the last time
+         * after 2.5. An address that is being set up, a lift and most gaps of a radio take less.
+         */
+        private val WAY_GONE = 4.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

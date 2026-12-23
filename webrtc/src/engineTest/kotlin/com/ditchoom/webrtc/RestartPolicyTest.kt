@@ -300,7 +300,7 @@ class RestartPolicyTest {
             phone.peers.alice.connectionState
                 .first { it is PeerConnectionState.Connected }
             assertEquals(1, phone.asked.size)
-            assertTrue(currentTimeSince(phone) < 4_000, "it took ${currentTimeSince(phone)} ms")
+            assertTrue(currentTimeSince(phone) < 5_000, "it took ${currentTimeSince(phone)} ms")
         }
 
     /** The system refuses nothing, and nothing comes any more. */
@@ -319,8 +319,8 @@ class RestartPolicyTest {
                 phone.peers.alice.connectionState
                     .first { it is PeerConnectionState.Connected }
                 assertEquals(1, phone.asked.size, "from $from")
-                // The next consent check is at most six seconds away (RFC 7675 section 5.1), and has three to be answered.
-                assertTrue(currentTimeSince(phone) < 9_500, "from $from it took ${currentTimeSince(phone)} ms")
+                // The next consent check is at most six seconds away (RFC 7675 section 5.1), and has four to be answered.
+                assertTrue(currentTimeSince(phone) < 10_500, "from $from it took ${currentTimeSince(phone)} ms")
             }
         }
 
@@ -342,7 +342,7 @@ class RestartPolicyTest {
             assertEquals(emptyList(), phone.asked)
         }
 
-    /** Less than three seconds of silence are a lift or a tunnel. */
+    /** A lift or a tunnel, also when it comes with a signal of the network, as here each time. */
     @Test
     fun aShortSilenceIsNoReasonToMove() =
         runTest {

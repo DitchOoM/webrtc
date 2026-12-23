@@ -104,6 +104,26 @@ class MoveEarlyTest {
             assertEquals(1, world.phone.asked.size)
         }
 
+    /** On the phone: what the system said of the addresses came before what it said of the network, and mobile had none for an instant. */
+    @Test
+    fun theNetworkBeforeLosesItsAddressesFirst() =
+        runTest {
+            val world = RoamWorld(this)
+            world.connected()
+            val at = currentTime
+            world.phone.addresses.value = listOf(MOBILE, WIFI)
+            world.phone.defaultIs(MOBILE)
+            delay(1)
+            world.phone.defaultIs("wifi", WIFI)
+            delay(MOBILE_STAYS)
+            world.dies(MOBILE)
+            delay(20_000)
+            assertEquals(WIFI, world.phone.local())
+            assertEquals(listOf(1L), world.phone.asked.map { it - at })
+            assertTrue(world.peer.longestSilence(at) <= 300)
+            world.nothingLostOrTwice()
+        }
+
     /** The first address leads nowhere, the second one does, and the restart for the first has already ended on mobile. */
     @Test
     fun aSecondAddressIsTriedWhenTheFirstDidNotHelp() =

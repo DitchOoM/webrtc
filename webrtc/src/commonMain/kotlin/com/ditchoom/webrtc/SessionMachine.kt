@@ -343,8 +343,13 @@ internal class SessionMachine(
         default = network
         if (network !is DefaultNetwork.Is) return
         val before = latest
+        if (before is DefaultNetwork.Is && before.id == network.id) {
+            // All it ever had: the system may take its addresses back before it names the next network, and the pair in use is on one of them.
+            latest = network.copy(addresses = before.addresses + network.addresses)
+            return
+        }
         latest = network
-        if (before is DefaultNetwork.Is && before.id != network.id) {
+        if (before is DefaultNetwork.Is) {
             former = before
             askedFor = emptySet()
         }

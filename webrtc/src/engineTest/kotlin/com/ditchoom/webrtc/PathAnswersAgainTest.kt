@@ -49,8 +49,9 @@ class PathAnswersAgainTest {
 
     @Test
     fun theOldestMessageGoesWithTheFirstAnsweredCheck() {
-        // Consent expires 30 seconds after the last answer, which can be 6 seconds old when the path goes.
-        for (away in listOf(8_000L, 12_000L, 16_000L, 20_000L, 23_000L)) {
+        // Consent expires 30 seconds after the last answer, which can be 6 seconds old when the path goes, and the next check comes up to 6 after
+        // the path is back: beyond 18 seconds it is a matter of luck.
+        for (away in listOf(8_000L, 12_000L, 16_000L, 17_500L)) {
             val silence = silence(away)
             assertTrue(silence <= away + LONGEST_BETWEEN_CHECKS + 300, "away for $away ms, silent for $silence ms")
         }

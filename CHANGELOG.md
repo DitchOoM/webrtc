@@ -53,7 +53,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   the longer proposal counts; a peer that says nothing, as browsers do, is checked every 50 ms as before. All connections of one `WebRtc` together
   start one check from their lists every 5 ms at most (RFC 8445 section 14.2).
 - **All connections of a `WebRtc` share two threads at most**, where each held one of its own. 200 pairs of connections opened at once on one
-  machine are all open after 2.3 seconds instead of 17.7. The threads end with the `WebRtc`.
+  machine are all open after 2.3 seconds instead of 17.7. That was measured with four threads; on another machine two take as long as four
+  (6.1 and 6.3 seconds). The threads end with the `WebRtc`.
   `close()` needs nothing of the thread of the scope, so `runBlocking { webRtc.close() }` on a main thread returns.
 - **A connection comes about with a peer that makes the offer and has only DTLS 1.2.** It did not before: the answerer is the
   DTLS client, and ours offered the cipher suite of 1.3 alone, although it named both versions. It now offers both, goes on in the version the server

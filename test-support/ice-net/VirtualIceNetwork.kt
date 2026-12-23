@@ -12,13 +12,13 @@ import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkFacts
 import com.ditchoom.io.datagram.LinkGroupReach
-import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.datagram.Via
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven

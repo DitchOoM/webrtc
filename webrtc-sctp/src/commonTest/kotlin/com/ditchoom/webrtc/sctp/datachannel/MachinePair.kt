@@ -27,8 +27,6 @@ import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
-import kotlin.random.Random
-import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -36,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlin.random.Random
+import kotlin.time.Duration
 
 /**
  * Two [DataChannelMachine]s on socket's virtual datagram network, one host each, driven from a coroutine on the test scheduler's

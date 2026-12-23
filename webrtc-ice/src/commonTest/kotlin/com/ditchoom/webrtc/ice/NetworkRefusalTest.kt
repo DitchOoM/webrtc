@@ -51,8 +51,10 @@ class NetworkRefusalTest {
                 DatagramRefusal.LinkRefusal.Broken.Unsupported to NetworkRefusal.Unsupported,
                 DatagramRefusal.LinkRefusal.Broken.Invalid to NetworkRefusal.InvalidRequest,
                 DatagramRefusal.LinkRefusal.Broken.Io to NetworkRefusal.InputOutput,
-                DatagramRefusal.LinkRefusal.Broken.Os.of(-1) to NetworkRefusal.Unmapped(SystemErrorCode.NotGiven),
-                DatagramRefusal.LinkRefusal.Broken.Os.of(97) to NetworkRefusal.Unmapped(SystemErrorCode.Errno(97)),
+                DatagramRefusal.LinkRefusal.Broken.Os
+                    .of(-1) to NetworkRefusal.Unmapped(SystemErrorCode.NotGiven),
+                DatagramRefusal.LinkRefusal.Broken.Os
+                    .of(97) to NetworkRefusal.Unmapped(SystemErrorCode.Errno(97)),
                 DatagramRefusal.LinkRefusal.Broken.Aborted to NetworkRefusal.Closed,
                 DatagramRefusal.LinkRefusal.Layer(NotEncoded(IllegalStateException())) to NetworkRefusal.Closed,
                 DatagramRefusal.PeerRefusal.SendFailed(DatagramRefusal.LinkRefusal.Broken.Invalid) to NetworkRefusal.InvalidRequest,

@@ -257,7 +257,9 @@ class DtlsMachineOverVirtualNetTest {
                     }
                 assertTrue(got || w.established(), at)
                 if (w.established()) w.client.upper.send(bytesOf(asked))
-                val wasEstablished = w.client.upper.ready.isNotEmpty()
+                val wasEstablished =
+                    w.client.upper.ready
+                        .isNotEmpty()
                 w.client.link.close()
                 w.net.run(w.hosts, impaired = w.links, limit = Nanos(w.net.now.raw + 100 * MS)) { false }
                 assertEquals(DatagramRefusal.LinkRefusal.Closed, assertIs<DtlsState.LinkLost>(w.client.machine.state, at).why)

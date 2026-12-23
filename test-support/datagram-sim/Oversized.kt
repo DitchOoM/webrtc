@@ -10,8 +10,10 @@ import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramSlots
 import com.ditchoom.io.datagram.HostOptions
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.Put
 
 /** The standard number of slots, which hold everything the protocols here send, and nothing of what [Oversizer] does. */
 internal val NARROW_SLOTS: HostOptions = HostOptions.Default.withSlots(DatagramSlots.of(16, 1300.bytes))
@@ -32,10 +34,10 @@ internal class Oversizer(
     /** Eight of them to [to], which arrive like any other datagram. */
     fun sendTo(to: PeerKey) {
         repeat(8) {
-            val _ = outbox.put(to, link.local, payload)
+            check(outbox.put(to, link.local, payload) != Put.Full)
             payload.position(0)
         }
-        val _ = link.send(outbox)
+        check(link.send(outbox) is SendResult.Took)
         outbox.consume(outbox.count)
     }
 

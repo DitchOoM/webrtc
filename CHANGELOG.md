@@ -17,7 +17,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   first, everything that was sent before it has arrived. A message is lent for the block, and nothing has to be released.
 - **`DataChannelState.Closing`**, and `Closed` by this side only when the peer has everything that was sent. `channel.close()` and then
   `channel.awaitClosed()` is how a sender learns that all of it arrived. `bufferedAmount` counts on while a channel closes.
-- **No `receiveEach` block begins after a `close()`** of the channel or the connection on this side, also from inside a block.
+- **No `receiveEach` block begins after a `close()`** of the channel or the connection on this side, also from inside a block, and when several
+  closes run at once, after whichever returns first.
 - **What had arrived when the peer closed the connection can still be read**, also by a reader that comes late, until this side closes it. Closing the
   connection or its `WebRtc`, or cancelling the scope, gives back what is unread. `receiveEach` then ends by `Side.Here`, whoever had ended the
   connection before, and stays with that answer; by `Side.Peer` it says that everything was handed over.

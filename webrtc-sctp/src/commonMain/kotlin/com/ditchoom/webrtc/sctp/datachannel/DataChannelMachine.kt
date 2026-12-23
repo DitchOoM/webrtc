@@ -23,6 +23,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.DeliveryOrder
@@ -55,10 +56,6 @@ import com.ditchoom.webrtc.sctp.dcep.ChannelType
 import com.ditchoom.webrtc.sctp.dcep.ChannelTypeReliability
 import com.ditchoom.webrtc.sctp.dcep.DataChannelDecodeResult
 import com.ditchoom.webrtc.sctp.dcep.DataChannelMessage
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -66,6 +63,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A WebRTC **data-channel multiplexer** (RFC 8831 + DCEP RFC 8832) as a socket [DatagramMachine]: every datagram is one SCTP packet
@@ -359,6 +360,13 @@ public class DataChannelMachine internal constructor(
 
     private var answered: PathAnswer = PathAnswer.None
 
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit // the first datagram or flush begins; the path is read from the outlet, where it may change
+
     override fun onDatagram(
         d: Arrived,
         now: Nanos,
@@ -378,6 +386,12 @@ public class DataChannelMachine internal constructor(
         started = true
         apply(association.handle(SctpEvent.Associate, now))
     }
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = Unit // the packet is lost, and SCTP repairs that
 
     override fun onPeerRefused(
         peer: PeerKey,

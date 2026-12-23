@@ -16,6 +16,7 @@ import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import kotlin.random.Random
 import kotlin.test.Test
@@ -97,9 +98,9 @@ class DtlsMachineOverVirtualNetTest {
         )
     }
 
-    /** The host may deliver before it flushes for the first time: the peer was faster. */
+    /** The host may deliver before it flushes for the first time, when the peer was faster, but never before it says that the link is ready. */
     @Test
-    fun aDatagramBeforeTheFirstFlushStartsTheMachine() {
+    fun aDatagramMayComeBeforeTheFirstFlush() {
         for (role in listOf(DtlsRole.Server, DtlsRole.Client)) {
             val (local, peer) = if (role == DtlsRole.Server) serverKey to clientKey else clientKey to serverKey
             val machine =
@@ -114,6 +115,7 @@ class DtlsMachineOverVirtualNetTest {
                 )
             val other = DtlsEngine(DtlsConfig(bufferFactory = factory, random = Random(4)))
             val hello = other.start(DtlsRole.Client, Nanos(0).toInstant()).records.single()
+            machine.onReady(peer, local, LinkInfo.Nothing, Nanos(0))
             machine.onDatagram(arrived(peer, local, hello), Nanos(0))
             // Both have begun: the server takes the hello, and a client, to which it is no answer, drops it.
             assertTrue(machine.state is DtlsState.Handshaking, "$role was ${machine.state}")
@@ -130,6 +132,7 @@ class DtlsMachineOverVirtualNetTest {
                     1200,
                 )
             closedFirst.close(Nanos(0))
+            closedFirst.onReady(peer, local, LinkInfo.Nothing, Nanos(0))
             closedFirst.onDatagram(arrived(peer, local, other.onTimeout(Nanos(2_000_000_000).toInstant()).records.single()), Nanos(0))
             assertTrue(closedFirst.state is DtlsState.Closed, "$role was ${closedFirst.state}")
             closedFirst.release()

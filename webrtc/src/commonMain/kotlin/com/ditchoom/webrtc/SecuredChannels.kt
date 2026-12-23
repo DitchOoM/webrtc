@@ -6,6 +6,7 @@ import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsCertificate
@@ -17,6 +18,7 @@ import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.dtls.ExpectedPeer
+import com.ditchoom.webrtc.dtls.PeerIdentity
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import kotlin.time.Duration
 
@@ -42,13 +44,12 @@ internal class VerifiedPeer private constructor() {
 }
 
 /**
- * The layer between DTLS and the data channels, which are not there until the peer is verified: the first call from below compares
- * the certificate the handshake ended with against the ones that were [promised], before a byte or a flush goes up. A peer that is
+ * The layer between DTLS and the data channels, which are not there until the peer is verified: when the link is ready, who the peer has
+ * proven to be ([PeerIdentity]) is compared with the certificates that were [promised], before a byte or a flush goes up. A peer that is
  * someone else gets nothing and is told nothing.
  */
 internal class VerifiedPeerGate(
     private val promised: PromisedFingerprints,
-    private val handshake: () -> DtlsState,
     private val open: (VerifiedPeer) -> DataChannelMachine,
 ) : DatagramMachine {
     sealed interface Stage {
@@ -64,21 +65,31 @@ internal class VerifiedPeerGate(
     var stage: Stage = Stage.Unproven
         private set
 
-    private fun prove(): Stage {
-        if (stage != Stage.Unproven) return stage
-        val established = handshake() as? DtlsState.Established ?: return stage
-        stage =
-            when (val comparison = VerifiedPeer.compare(promised, established.peerFingerprint)) {
-                is VerifiedPeer.Comparison.Same -> Stage.Proven(open(comparison.peer))
-                VerifiedPeer.Comparison.Different -> Stage.Refused
-            }
-        return stage
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) {
+        if (stage != Stage.Unproven) return
+        when (val identity = info[DtlsMachine.PEER_IDENTITY]) {
+            PeerIdentity.Unproven -> Unit
+            is PeerIdentity.Proven ->
+                when (val comparison = VerifiedPeer.compare(promised, identity.fingerprint)) {
+                    is VerifiedPeer.Comparison.Same -> {
+                        val channels = open(comparison.peer)
+                        stage = Stage.Proven(channels)
+                        channels.onReady(peer, on, info, now)
+                    }
+                    VerifiedPeer.Comparison.Different -> stage = Stage.Refused
+                }
+        }
     }
 
     override fun onDatagram(
         d: Arrived,
         now: Nanos,
-    ) = when (val s = prove()) {
+    ) = when (val s = stage) {
         is Stage.Proven -> s.channels.onDatagram(d, now)
         Stage.Unproven, Stage.Refused -> Unit
     }
@@ -115,7 +126,7 @@ internal class VerifiedPeerGate(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake =
-        when (val s = prove()) {
+        when (val s = stage) {
             is Stage.Proven -> s.channels.onFlush(out, now)
             Stage.Unproven, Stage.Refused -> DatagramWake.Idle
         }
@@ -145,11 +156,35 @@ internal class SecuredSlot(
             val gate: VerifiedPeerGate,
         ) : Stage {
             var limit: Limit = Limit.NotCounting
+            var path: Path = Path.Untold
         }
 
         class Failed(
             val reason: DtlsFailureReason,
         ) : Stage
+    }
+
+    /** Whether [Stage.Running.dtls] was told that the pair below can carry it. */
+    enum class Path { Untold, Told }
+
+    /** What ICE has said of the path. It is said once, and a handshake may be begun after it, or a second time ([changeRole]). */
+    private sealed interface Below {
+        data object NotReady : Below
+
+        class Ready(
+            val info: LinkInfo,
+        ) : Below
+    }
+
+    private var below: Below = Below.NotReady
+
+    private fun Stage.Running.toldOfPath(now: Nanos): DtlsMachine {
+        val ready = below
+        if (path == Path.Untold && ready is Below.Ready) {
+            path = Path.Told
+            dtls.onReady(peer, local, ready.info, now)
+        }
+        return dtls
     }
 
     /** When the handshake must be over; counted from the first flush, which is when a pair can carry it. */
@@ -210,10 +245,9 @@ internal class SecuredSlot(
         role: DtlsRole,
         promised: PromisedFingerprints,
     ): Stage.Running {
-        lateinit var dtls: DtlsMachine
-        val gate = VerifiedPeerGate(promised, { dtls.state }) { open(it, role) }
+        val gate = VerifiedPeerGate(promised) { open(it, role) }
         val engine = DtlsEngine(config, certificate).also { it.expect(ExpectedPeer.OneOf(promised.digests)) }
-        dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
+        val dtls = DtlsMachine(engine, role, local, peer, gate, config.bufferFactory, config.maxDatagramSize)
         (roundTrip as? PathRoundTrip.Measured)?.let { dtls.pathMeasured(it.time) }
         return Stage.Running(role, promised, dtls, gate)
     }
@@ -281,11 +315,20 @@ internal class SecuredSlot(
     /** Gives every layer's memory and the keys back. Call once, after the host stopped calling. */
     fun release(now: Nanos) = free(stage, now)
 
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) {
+        below = Below.Ready(info)
+    }
+
     override fun onDatagram(
         d: Arrived,
         now: Nanos,
     ) {
-        (stage as? Stage.Running)?.dtls?.onDatagram(d, now)
+        (stage as? Stage.Running)?.toldOfPath(now)?.onDatagram(d, now)
     }
 
     override fun onCut(
@@ -319,14 +362,14 @@ internal class SecuredSlot(
     ): DatagramWake {
         val s = stage as? Stage.Running ?: return DatagramWake.Idle
         val until = s.limitFrom(now)
-        val wake = s.dtls.onFlush(out, now)
+        val wake = s.toldOfPath(now).onFlush(out, now)
         when (val state = s.dtls.state) {
             DtlsState.Handshaking ->
                 if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
                 if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
-            // The peer said goodbye: nothing more will come for the channels.
-            DtlsState.Closed -> s.gate.onLinkLost(local, DatagramRefusal.LinkRefusal.Closed, now)
+            // It has told the channels: nothing more will come for them.
+            DtlsState.Closed, is DtlsState.LinkLost -> Unit
             is DtlsState.Failed -> fail(state.reason, now)
         }
         return DatagramWake.Idle

@@ -12,7 +12,7 @@ import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkFacts
 import com.ditchoom.io.datagram.LinkGroupReach
-import com.ditchoom.io.datagram.LinkInfo
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
@@ -235,7 +235,7 @@ internal class VirtualIceNetwork(
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
         private val ip = local.toTransportAddress().ip
-        override val info: LinkInfo = LinkInfo.Builder().put(LinkFacts.Groups, groupsNeed).build()
+        override val info: LinkInfo = LinkInfo.Nothing.with(LinkFacts.Groups, groupsNeed)
         private val copies = DatagramOutbox(inner, factory, 64, 1500)
 
         override fun send(records: SendRecords): SendResult {

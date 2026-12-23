@@ -8,6 +8,7 @@ import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.after
 import com.ditchoom.webrtc.stun.IpAddress
@@ -81,6 +82,13 @@ public class IceGatherer(
     private class Step(
         var next: DatagramMachine,
     ) : DatagramMachine {
+        override fun onReady(
+            peer: PeerKey,
+            on: PeerKey,
+            info: LinkInfo,
+            now: Nanos,
+        ) = next.onReady(peer, on, info, now)
+
         override fun onDatagram(
             d: Arrived,
             now: Nanos,
@@ -494,6 +502,13 @@ public class IceGatherer(
     }
 
     // ------------------------------------------------------------------------------------------------ turns
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = bottom.onReady(peer, on, info, now)
 
     override fun onDatagram(
         d: Arrived,

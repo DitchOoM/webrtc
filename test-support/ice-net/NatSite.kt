@@ -12,7 +12,7 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
-import com.ditchoom.io.datagram.LinkInfo
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.io.datagram.LinkWaits
 import com.ditchoom.io.datagram.LoopWake
 import com.ditchoom.io.datagram.PathEpoch

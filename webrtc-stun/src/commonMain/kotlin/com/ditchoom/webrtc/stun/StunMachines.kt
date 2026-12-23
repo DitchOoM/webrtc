@@ -12,6 +12,7 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import kotlin.random.Random
@@ -66,7 +67,13 @@ public class StunClientMachine internal constructor(
 
     private val live = LinkedHashMap<TransactionId, Live>()
     private val finished = ArrayList<StunResult>()
-    private val sends = ArrayList<Pair<PeerKey, ReadBuffer>>()
+
+    private class Send(
+        val of: Live,
+        val request: ReadBuffer,
+    )
+
+    private val sends = ArrayDeque<Send>()
 
     /** Every result so far, oldest first. */
     public val results: List<StunResult> get() = finished
@@ -90,7 +97,7 @@ public class StunClientMachine internal constructor(
     ) {
         for (o in outs) {
             when (o) {
-                is StunTransactionOutput.SendRequest -> sends += l.server to o.datagram
+                is StunTransactionOutput.SendRequest -> sends.addLast(Send(l, o.datagram))
                 is StunTransactionOutput.Completed -> {
                     // The message is a view over the lent datagram, so what is needed is read now.
                     val mapped = o.response.firstOrNull(StunAttributeType.XorMappedAddress)?.asXorMappedAddress(o.response.transactionId)
@@ -101,6 +108,13 @@ public class StunClientMachine internal constructor(
             }
         }
     }
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit // a request may wait for its link, and goes out with the first flush
 
     override fun onDatagram(
         d: Arrived,
@@ -117,6 +131,12 @@ public class StunClientMachine internal constructor(
         apply(l, l.tx.handle(StunTransactionEvent.ResponseReceived(message), now.toInstant()), now)
     }
 
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = Unit // the id that says which transaction it answered is gone with it: the request is sent again in its time
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
@@ -131,17 +151,24 @@ public class StunClientMachine internal constructor(
         }
     }
 
+    /**
+     * Ends every transaction, and none is tried again: what is asked afterwards goes over the link that is hosted under this end then, and is
+     * refused when there is none.
+     */
     override fun onLinkLost(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
+        if (on != local) return
+        while (sends.isNotEmpty()) sends.removeFirst().request.freeIfNeeded()
         for (l in live.values) {
             if (!l.tx.isTerminal) {
                 l.tx.abandon()
                 finished += StunResult.Refused(l.server, why, now)
             }
         }
+        live.clear()
     }
 
     override fun onFlush(
@@ -158,13 +185,13 @@ public class StunClientMachine internal constructor(
             val due = l.tx.nextDeadline()
             if (due != null && due.toNanos().raw <= now.raw) apply(l, l.tx.handle(StunTransactionEvent.TimerExpired, instant), now)
         }
-        val it = sends.iterator()
-        while (it.hasNext()) {
-            val (server, bytes) = it.next()
-            if (out.put(server, local, bytes) != Put.Full) {
-                sentTimes += now.raw
-                it.remove()
-                bytes.freeIfNeeded() // put copied it into the host's block
+        repeat(sends.size) {
+            val s = sends.removeFirst()
+            if (!s.of.tx.isTerminal && out.put(s.of.server, local, s.request) == Put.Full) {
+                sends.addLast(s)
+            } else {
+                if (!s.of.tx.isTerminal) sentTimes += now.raw
+                s.request.freeIfNeeded() // put copied it into the host's block
             }
         }
         live.values.removeAll { it.tx.isTerminal }
@@ -184,6 +211,8 @@ public class StunServerMachine(
     private class Reply(
         val to: PeerKey,
         val from: PeerKey,
+        /** The end the link is hosted under, which [from] is an address of. */
+        val link: PeerKey,
         val bytes: ReadBuffer,
     )
 
@@ -192,6 +221,13 @@ public class StunServerMachine(
     /** How many Binding requests were answered. */
     public var served: Int = 0
         private set
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit // it speaks when it is spoken to
 
     override fun onDatagram(
         d: Arrived,
@@ -209,12 +245,18 @@ public class StunServerMachine(
             integrityKey?.let { b.addMessageIntegrity(it()) }
             if (withFingerprint) b.addFingerprint()
             // The reply leaves from the end the request arrived on (`on`), which matters for a wildcard-bound server.
-            replies += Reply(from, on, b.encode())
+            replies += Reply(from, on, d.wireOn, b.encode())
             served++
         } finally {
             m.release()
         }
     }
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = Unit // no Binding request is that large
 
     override fun onPeerRefused(
         peer: PeerKey,
@@ -223,11 +265,16 @@ public class StunServerMachine(
         now: Nanos,
     ): Unit = Unit
 
+    /** What was to leave by it is dropped: its clients ask again. */
     override fun onLinkLost(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
-    ): Unit = Unit
+    ) {
+        val stranded = replies.filter { it.link == on }
+        replies.removeAll(stranded)
+        for (r in stranded) r.bytes.freeIfNeeded()
+    }
 
     override fun onFlush(
         out: DatagramOutlet,

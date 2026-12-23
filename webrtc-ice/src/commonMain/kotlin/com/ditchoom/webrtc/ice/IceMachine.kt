@@ -13,11 +13,14 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.EndCarried
+import com.ditchoom.io.datagram.PassingLayer
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.stun.IpAddress
@@ -46,6 +49,8 @@ import kotlin.time.ExperimentalTime
  *   link under the selected end changes its own, so a layer above that sized datagrams or timed round trips over the old route
  *   starts again (RFC 8261 section 6.1 for SCTP, RFC 9147 section 4 for DTLS PMTU).
  *
+ * - [upper] is told once that its path is ready: before the first datagram it is given or the first flush, whichever comes first. What the links
+ *   say of themselves is kept from it, because the pair that carries its data changes; it reads what it needs from the outlet.
  * - Data may overtake the first check from its address. A datagram from an address nothing vouches for yet, signalled or not, waits for that
  *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
@@ -59,7 +64,7 @@ import kotlin.time.ExperimentalTime
 @InternalIceApi
 public class IceMachine(
     private val agent: IceAgent,
-    private val upper: DatagramMachine,
+    upper: DatagramMachine,
     private val upperLocal: PeerKey,
     private val upperPeer: PeerKey,
     /** Told the round trip of the pair in use each time a check has measured it, before anything that arrived with it. */
@@ -68,7 +73,7 @@ public class IceMachine(
     private val onStranded: () -> Unit = {},
     /** The same when no other address is known, and again with the questions that follow, whatever is known: whoever can read the addresses may find one. */
     private val onSilent: () -> Unit = {},
-) : DatagramMachine {
+) : PassingLayer(upper) {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
 
     private val commands = ArrayDeque<IceEvent>()
@@ -315,6 +320,24 @@ public class IceMachine(
         outlet.moved()
     }
 
+    /** An end is known from its candidate ([addLocalCandidate]), and whether it reaches the peer from the checks. */
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit
+
+    private enum class Above { NotReady, Ready }
+
+    private var above = Above.NotReady
+
+    private fun tellReady(now: Nanos) {
+        if (above == Above.Ready) return
+        above = Above.Ready
+        upper.onReady(upperPeer, upperLocal, LinkInfo.Nothing, now)
+    }
+
     override fun onDatagram(
         d: Arrived,
         now: Nanos,
@@ -424,6 +447,7 @@ public class IceMachine(
         arrivedOn = d.on
         arrivedFrom = d.from
         up.relay(d, upperPeer, upperLocal, d.payload)
+        tellReady(now)
         upper.onDatagram(up, now)
         arrivedOn = PeerKey.Unknown
         arrivedFrom = PeerKey.Unknown
@@ -434,7 +458,7 @@ public class IceMachine(
         on: PeerKey,
         now: Nanos,
     ) {
-        if (isPeers(from)) upper.onCut(upperPeer, upperLocal, now)
+        if (above == Above.Ready && isPeers(from)) upper.onCut(upperPeer, upperLocal, now)
     }
 
     override fun onPeerRefused(
@@ -506,6 +530,7 @@ public class IceMachine(
         var wake = DatagramWake.Idle
         if (selected is Selected.Pair) {
             outlet.observeLinkEpoch()
+            tellReady(now)
             wake = upper.onFlush(outlet, now)
         }
         applySigns(now)
@@ -620,7 +645,7 @@ public class IceMachine(
 
         private fun pair(): Selected.Pair? = selected as? Selected.Pair
 
-        override fun buffer(from: PeerKey): WriteBuffer = below.buffer(pair()?.local ?: PeerKey.Unknown)
+        override fun buffer(on: PeerKey): WriteBuffer = below.buffer(pair()?.local ?: PeerKey.Unknown)
 
         override fun cut(
             to: PeerKey,
@@ -629,17 +654,20 @@ public class IceMachine(
 
         override fun put(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
             payload: ReadBuffer,
             with: SendOptions,
         ): Put = pair()?.let { it.offered(below.put(it.remote, it.local, payload, with)) } ?: Put.Full
 
         override fun maxPayload(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
         ): PayloadLimit = pair()?.let { below.maxPayload(it.remote, it.local) } ?: PayloadLimit.Unknown
 
-        override fun pathEpoch(from: PeerKey): PathEpoch = epoch
+        override fun pathEpoch(on: PeerKey): PathEpoch = epoch
+
+        /** Its own end lives as long as the agent: a pair that lost its socket leaves no room for now, and another one may carry. */
+        override fun carries(end: PeerKey): EndCarried = if (end == upperLocal) EndCarried.Yes else EndCarried.NoSuchEnd
     }
 
     internal companion object {

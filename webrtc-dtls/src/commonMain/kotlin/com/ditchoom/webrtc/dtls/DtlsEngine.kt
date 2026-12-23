@@ -6,6 +6,8 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.crypto.secureRandom
+import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.handshake.Answers
 import com.ditchoom.webrtc.dtls.handshake.ClearTextNumbers
@@ -122,6 +124,12 @@ public sealed interface DtlsState {
     @InternalDtlsApi
     public class Failed(
         public val reason: DtlsFailureReason,
+    ) : DtlsState
+
+    /** The one local end the association had is gone, for [why]; terminal. Said by a [DtlsMachine]: the engine knows no link. */
+    @InternalDtlsApi
+    public class LinkLost(
+        public val why: DatagramRefusal.LinkRefusal,
     ) : DtlsState
 }
 

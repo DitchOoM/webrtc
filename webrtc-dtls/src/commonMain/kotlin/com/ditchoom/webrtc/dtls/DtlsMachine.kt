@@ -15,11 +15,15 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.EndCarried
+import com.ditchoom.io.datagram.PassingLayer
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
+import com.ditchoom.sansio.LinkKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import kotlin.time.Duration
@@ -27,13 +31,34 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
+/** Who the peer of a link has proven to be. */
+@InternalDtlsApi
+public sealed interface PeerIdentity {
+    /** The link says nothing of it. */
+    @InternalDtlsApi
+    public data object Unproven : PeerIdentity
+
+    /** It holds the key of the certificate with [fingerprint]. Whether that is the one that was promised is for whoever knows the promise. */
+    @InternalDtlsApi
+    public class Proven(
+        public val fingerprint: CertificateFingerprint,
+    ) : PeerIdentity {
+        override fun toString(): String = "Proven(fingerprint=${fingerprint.sha256Hex})"
+    }
+}
+
 /**
  * A DTLS endpoint as a socket [DatagramMachine]: the [DtlsEngine] core between one peer on the datagram link below and an
  * [upper] machine above, which is itself a [DatagramMachine] and sees the decrypted datagrams as datagrams from [peer] to
  * [local]. What the upper machine writes in its flush is sealed into records and sent to [peer].
  *
- * Point to point: a datagram from any other source or to any other local end is dropped. The upper machine is called only
- * while the handshake is [DtlsState.Established]; a failed or closed channel tells it its link is lost.
+ * Point to point: a datagram from any other source or to any other local end is dropped. The handshake begins when the link below is
+ * ready. The upper machine is told that its own is when the handshake is [DtlsState.Established], with who the peer has proven to be
+ * ([PEER_IDENTITY]), and is called only while it is. It is told once that its link is lost: when the channel has failed or is
+ * closed, or when the link below is.
+ *
+ * [local] is the one end this association has. When that is lost the association is over ([DtlsState.LinkLost]) and gives its keys and its
+ * memory back at once.
  *
  * The record overhead is taken off [DatagramOutlet.maxPayload] before the upper machine sees it, and its path epoch is the
  * link's, so a layer above that sizes packets (SCTP) learns of a route change through the same two calls.
@@ -44,13 +69,31 @@ public class DtlsMachine(
     private val role: DtlsRole,
     private val local: PeerKey,
     private val peer: PeerKey,
-    private val upper: DatagramMachine,
+    upper: DatagramMachine,
     bufferFactory: BufferFactory,
     maxDatagramBytes: Int = 1500,
-) : DatagramMachine {
-    private var started = false
+) : PassingLayer(upper) {
+    private sealed interface Below {
+        /** Nothing said that it can carry anything. */
+        data object NotReady : Below
+
+        /** The handshake has begun over the link that says [info] of itself. */
+        class Begun(
+            val info: LinkInfo,
+        ) : Below
+
+        data object Lost : Below
+    }
+
+    /** What the upper machine knows of its link. */
+    private enum class Above { NotReady, Ready, Lost }
+
+    private enum class Memory { Held, GivenBack }
+
+    private var below: Below = Below.NotReady
+    private var above = Above.NotReady
+    private var memory = Memory.Held
     private var closing = false
-    private var lost = false
 
     /** The handshake state as the engine last reported it. */
     public var state: DtlsState = DtlsState.Handshaking
@@ -83,8 +126,10 @@ public class DtlsMachine(
         take(engine.beginClose(now.toInstant()))
     }
 
-    /** Frees the core's key material and the scratch memory. Call once, after the host stopped calling. */
+    /** Frees the core's key material and the scratch memory, unless a lost link did. Call after the host stopped calling. */
     public fun release() {
+        if (memory == Memory.GivenBack) return
+        memory = Memory.GivenBack
         engine.close()
         scratch.freeNativeMemory()
         while (toWire.isNotEmpty()) toWire.removeFirst().freeIfNeeded()
@@ -94,18 +139,39 @@ public class DtlsMachine(
         d: Arrived,
         now: Nanos,
     ) {
-        if (lost || d.from != peer || d.on != local) return
-        begin(now)
-        if (!started) return // closed before it began
+        if (below !is Below.Begun || state is DtlsState.Failed || d.from != peer || d.on != local) return
         take(engine.onDatagram(d.payload, now.toInstant()))
+        tellReady(now)
         deliver(d, now)
     }
 
-    /** Starts the handshake with the host's first call, whichever it is; not after [close]. */
-    private fun begin(now: Nanos) {
-        if (started || closing) return
-        started = true
+    /** Starts the handshake, not after [close]. */
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) {
+        if (on != local || below != Below.NotReady || closing) return
+        below = Below.Begun(info)
         take(engine.start(role, now.toInstant()))
+    }
+
+    private fun tellReady(now: Nanos) {
+        val link = below as? Below.Begun ?: return
+        val established = state as? DtlsState.Established ?: return
+        if (above != Above.NotReady) return
+        above = Above.Ready
+        upper.onReady(peer, local, link.info.with(PEER_IDENTITY, PeerIdentity.Proven(established.peerFingerprint)), now)
+    }
+
+    private fun tellLost(
+        why: DatagramRefusal.LinkRefusal,
+        now: Nanos,
+    ) {
+        if (above == Above.Lost) return
+        above = Above.Lost
+        upper.onLinkLost(local, why, now)
     }
 
     private var plaintext = ArrayList<ReadBuffer>()
@@ -127,7 +193,7 @@ public class DtlsMachine(
         val batch = plaintext
         plaintext = ArrayList()
         for (d in batch) {
-            if (state is DtlsState.Established || state is DtlsState.Closed) {
+            if (above == Above.Ready) {
                 up.relay(below, peer, local, d)
                 upper.onDatagram(up, now)
             }
@@ -144,7 +210,8 @@ public class DtlsMachine(
         on: PeerKey,
         now: Nanos,
     ) {
-        if (from == peer && on == local) upper.onCut(from, on, now)
+        // A handshake's own datagram comes again when nobody answers it.
+        if (above == Above.Ready && from == peer && on == local) upper.onCut(from, on, now)
     }
 
     override fun onPeerRefused(
@@ -155,7 +222,7 @@ public class DtlsMachine(
     ) {
         if (peer == this.peer && on == local) {
             lastRefusal = why
-            upper.onPeerRefused(peer, on, why, now)
+            if (above == Above.Ready) upper.onPeerRefused(peer, on, why, now)
         }
     }
 
@@ -164,27 +231,31 @@ public class DtlsMachine(
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
-        if (on != local || lost) return
-        lost = true
-        upper.onLinkLost(on, why, now)
+        if (on != local || below == Below.Lost) return
+        below = Below.Lost
+        // The first end stands: a channel that was closed or had failed stays that.
+        if (state == DtlsState.Handshaking || state is DtlsState.Established) state = DtlsState.LinkLost(why)
+        tellLost(why, now)
+        release()
     }
 
     override fun onFlush(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
+        if (memory == Memory.GivenBack) return DatagramWake.Idle
         val instant = now.toInstant()
-        begin(now)
         val due = engine.nextDeadline(instant)
         if (due != null && due <= instant) take(engine.onTimeout(instant))
         var wake = DatagramWake.Idle
-        if (state is DtlsState.Failed && !lost) {
-            lost = true
-            upper.onLinkLost(local, DatagramRefusal.LinkRefusal.Closed, now)
-        }
-        if (state is DtlsState.Established && !lost) {
-            inner.bind(out, now)
-            wake = upper.onFlush(inner, now)
+        tellReady(now)
+        when (state) {
+            DtlsState.Handshaking, is DtlsState.LinkLost -> Unit
+            is DtlsState.Established -> {
+                inner.bind(out, now)
+                wake = upper.onFlush(inner, now)
+            }
+            DtlsState.Closed, is DtlsState.Failed -> tellLost(DatagramRefusal.LinkRefusal.Closed, now)
         }
         while (toWire.isNotEmpty()) {
             val record = toWire.first()
@@ -210,13 +281,13 @@ public class DtlsMachine(
 
         private fun roomed(): Boolean = toWire.size < MAX_QUEUED_RECORDS
 
-        override fun buffer(from: PeerKey): WriteBuffer {
+        override fun buffer(on: PeerKey): WriteBuffer {
             scratch.resetForWrite()
             if (!roomed()) {
                 scratch.setLimit(0)
                 return scratch
             }
-            val room = maxPayload(peer, from).fold({ minOf(it.toIntOrThrow(), scratch.capacity) }, { scratch.capacity })
+            val room = maxPayload(peer, on).fold({ minOf(it.toIntOrThrow(), scratch.capacity) }, { scratch.capacity })
             scratch.setLimit(room)
             return scratch
         }
@@ -236,7 +307,7 @@ public class DtlsMachine(
 
         override fun put(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
             payload: ReadBuffer,
             with: SendOptions,
         ): Put {
@@ -247,20 +318,26 @@ public class DtlsMachine(
 
         override fun maxPayload(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
         ): PayloadLimit =
             below.maxPayload(peer, local).fold(
                 known = { PayloadLimit.of(maxOf(1, it.toIntOrThrow() - RECORD_OVERHEAD_BYTES)) },
                 unknown = { PayloadLimit.Unknown },
             )
 
-        override fun pathEpoch(from: PeerKey): PathEpoch = below.pathEpoch(local)
+        override fun pathEpoch(on: PeerKey): PathEpoch = below.pathEpoch(local)
+
+        override fun carries(end: PeerKey): EndCarried = if (end == local) below.carries(local) else EndCarried.NoSuchEnd
     }
 
-    private companion object {
+    @InternalDtlsApi
+    public companion object {
+        /** Who is at the other side, by the handshake: what this layer adds to what the link below says of itself. */
+        public val PEER_IDENTITY: LinkKey<PeerIdentity> = LinkKey("dtls peer", PeerIdentity.Unproven)
+
         /** Header, explicit nonce and tag of a DTLS 1.2 AES-GCM record (the largest of the two versions). */
-        const val RECORD_OVERHEAD_BYTES = 37
-        const val MAX_QUEUED_RECORDS = 64
+        private const val RECORD_OVERHEAD_BYTES = 37
+        private const val MAX_QUEUED_RECORDS = 64
     }
 }
 

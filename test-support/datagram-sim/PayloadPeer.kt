@@ -11,6 +11,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 
@@ -47,6 +48,19 @@ internal class PayloadPeer(
         val payload = d.payload
         received += Arrival(payload.readByteArray(payload.remaining()).copyOf(), now) // on js the array is the lent memory itself
     }
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) = Unit
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) = Unit
 
     override fun onPeerRefused(
         peer: PeerKey,

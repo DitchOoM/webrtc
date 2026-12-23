@@ -135,10 +135,12 @@ public sealed interface SystemErrorCode {
 public fun DatagramRefusal.asNetworkRefusal(): NetworkRefusal =
     when (this) {
         is DatagramRefusal.PeerRefusal -> asNetworkRefusal()
-        DatagramRefusal.LinkRefusal.Closed -> NetworkRefusal.Closed
+        // A layer's own end is told by that layer; whoever is above it has no link any more.
+        DatagramRefusal.LinkRefusal.Closed, is DatagramRefusal.LinkRefusal.Layer -> NetworkRefusal.Closed
         DatagramRefusal.LinkRefusal.NetworkGone -> NetworkRefusal.NoRoute
         is DatagramRefusal.LinkRefusal.Broken -> asNetworkRefusal()
-        DatagramRefusal.NotNow.WouldBlock, DatagramRefusal.NotNow.NoBuffers -> NetworkRefusal.Exhausted(SystemResource.SendBuffers)
+        is DatagramRefusal.NotNow.ReadFailed -> why.asNetworkRefusal()
+        is DatagramRefusal.NotNow -> NetworkRefusal.Exhausted(SystemResource.SendBuffers)
         is DatagramRefusal.OpenRefusal -> asNetworkRefusal()
     }
 
@@ -146,34 +148,34 @@ private fun DatagramRefusal.PeerRefusal.asNetworkRefusal(): NetworkRefusal =
     when (this) {
         DatagramRefusal.PeerRefusal.TooLarge.LimitUnknown -> NetworkRefusal.TooLarge.LimitUnknown
         is DatagramRefusal.PeerRefusal.TooLarge.Over -> NetworkRefusal.TooLarge.Over(limit.inWholeBytes)
-        DatagramRefusal.PeerRefusal.Unreachable.Port, DatagramRefusal.PeerRefusal.Unreachable.Protocol -> NetworkRefusal.PeerNotListening
-        DatagramRefusal.PeerRefusal.Unreachable.Host,
-        DatagramRefusal.PeerRefusal.Unreachable.Network,
-        DatagramRefusal.PeerRefusal.Unreachable.Interface,
-        DatagramRefusal.PeerRefusal.Unreachable.HeaderRefused,
-        -> NetworkRefusal.NoRoute
+        DatagramRefusal.PeerRefusal.Unreachable.HeaderRefused, is DatagramRefusal.PeerRefusal.Unreachable.NoRoute -> NetworkRefusal.NoRoute
+        is DatagramRefusal.PeerRefusal.Unreachable.NobodyListens, is DatagramRefusal.PeerRefusal.Unreachable.Rejected ->
+            NetworkRefusal.PeerNotListening
         DatagramRefusal.PeerRefusal.NotPermitted -> NetworkRefusal.NotPermitted
+        is DatagramRefusal.PeerRefusal.SendFailed -> why.asNetworkRefusal()
         DatagramRefusal.PeerRefusal.NoSuchEnd -> NetworkRefusal.Closed
     }
 
 private fun DatagramRefusal.LinkRefusal.Broken.asNetworkRefusal(): NetworkRefusal =
     when (this) {
-        is DatagramRefusal.LinkRefusal.Broken.CallRefused, DatagramRefusal.LinkRefusal.Broken.Unsupported -> NetworkRefusal.Unsupported
+        is DatagramRefusal.LinkRefusal.Broken.Taken -> NetworkRefusal.Closed
         DatagramRefusal.LinkRefusal.Broken.Invalid -> NetworkRefusal.InvalidRequest
+        is DatagramRefusal.LinkRefusal.Broken.NotOffered -> NetworkRefusal.Unsupported
         DatagramRefusal.LinkRefusal.Broken.OutOfMemory -> NetworkRefusal.Exhausted(SystemResource.Memory)
         DatagramRefusal.LinkRefusal.Broken.Io -> NetworkRefusal.InputOutput
-        is DatagramRefusal.LinkRefusal.Broken.Os ->
-            NetworkRefusal.Unmapped(if (errno < 0) SystemErrorCode.NotGiven else SystemErrorCode.Errno(errno))
+        is DatagramRefusal.LinkRefusal.Broken.Os -> NetworkRefusal.Unmapped(SystemErrorCode.Errno(errno))
         is DatagramRefusal.LinkRefusal.Broken.Platform -> NetworkRefusal.Unmapped(SystemErrorCode.Framework(domain.name, code))
+        is DatagramRefusal.LinkRefusal.Broken.Failed -> NetworkRefusal.Unmapped(SystemErrorCode.NotGiven)
     }
 
 private fun DatagramRefusal.OpenRefusal.asNetworkRefusal(): NetworkRefusal =
     when (this) {
-        DatagramRefusal.LinkRefusal.NetworkGone -> NetworkRefusal.NoRoute
+        DatagramRefusal.LinkRefusal.NetworkGone, DatagramRefusal.Pin.NetworkGone -> NetworkRefusal.NoRoute
         is DatagramRefusal.LinkRefusal.Broken -> asNetworkRefusal()
         DatagramRefusal.Address.InUse -> NetworkRefusal.AddressInUse
         DatagramRefusal.Address.Unavailable -> NetworkRefusal.AddressNotLocal
-        DatagramRefusal.Address.NotPermitted, DatagramRefusal.Group.NotPermitted -> NetworkRefusal.NotPermitted
+        DatagramRefusal.Address.NotPermitted, DatagramRefusal.Group.NotPermitted, DatagramRefusal.Pin.NotPermitted ->
+            NetworkRefusal.NotPermitted
         DatagramRefusal.Address.FamilyUnsupported, DatagramRefusal.Address.DualStackOnly -> NetworkRefusal.FamilyUnsupported
         DatagramRefusal.Group.NotAGroup,
         DatagramRefusal.Group.NoSuchInterface,
@@ -181,8 +183,7 @@ private fun DatagramRefusal.OpenRefusal.asNetworkRefusal(): NetworkRefusal =
         DatagramRefusal.Group.NotJoined,
         -> NetworkRefusal.InvalidRequest
         DatagramRefusal.Group.TooMany -> NetworkRefusal.Exhausted(SystemResource.GroupMemberships)
-        is DatagramRefusal.Group.Os ->
-            NetworkRefusal.Unmapped(if (errno < 0) SystemErrorCode.NotGiven else SystemErrorCode.Errno(errno))
+        is DatagramRefusal.Group.Os -> NetworkRefusal.Unmapped(SystemErrorCode.Errno(errno))
         DatagramRefusal.Group.SourceNotSupported,
         DatagramRefusal.Pin.Unpinnable,
         DatagramRefusal.IoUringUnavailable,
@@ -191,4 +192,6 @@ private fun DatagramRefusal.OpenRefusal.asNetworkRefusal(): NetworkRefusal =
         is DatagramRefusal.NativeAccessClosed -> NetworkRefusal.NativeAccessClosed(flag)
         DatagramRefusal.Descriptors.Process -> NetworkRefusal.Exhausted(SystemResource.ProcessDescriptors)
         DatagramRefusal.Descriptors.System -> NetworkRefusal.Exhausted(SystemResource.SystemDescriptors)
+        // One that socket has got since: it is told as an error without a name, never as one it is not.
+        else -> NetworkRefusal.Unmapped(SystemErrorCode.NotGiven)
     }

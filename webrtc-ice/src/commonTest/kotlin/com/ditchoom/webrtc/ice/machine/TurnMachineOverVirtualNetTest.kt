@@ -19,6 +19,7 @@ import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.ice.TurnFailure
@@ -63,6 +64,19 @@ private class RelayUser : DatagramMachine {
         val payload = d.payload
         received += Arrival(from, on, payload.readByteArray(payload.remaining()).copyOf())
     }
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) = Unit
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ) = Unit
 
     override fun onPeerRefused(
         peer: PeerKey,

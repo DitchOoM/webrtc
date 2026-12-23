@@ -4,6 +4,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.io.datagram.BatchCall
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.PlatformDomain
+import com.ditchoom.outcome.NotEncoded
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -41,15 +42,22 @@ class NetworkRefusalTest {
                 DatagramRefusal.Group.TooMany to NetworkRefusal.Exhausted(SystemResource.GroupMemberships),
                 DatagramRefusal.Group.NotPermitted to NetworkRefusal.NotPermitted,
                 DatagramRefusal.Pin.Unpinnable to NetworkRefusal.Unsupported,
-                DatagramRefusal.Pin.Refused(DatagramRefusal.LinkRefusal.NetworkGone) to NetworkRefusal.NoRoute,
+                DatagramRefusal.Pin.NetworkGone to NetworkRefusal.NoRoute,
+                DatagramRefusal.Pin.NotPermitted to NetworkRefusal.NotPermitted,
+                DatagramRefusal.Pin.Refused(DatagramRefusal.LinkRefusal.Broken.Io) to NetworkRefusal.InputOutput,
                 DatagramRefusal.IoUringUnavailable to NetworkRefusal.Unsupported,
                 DatagramRefusal.NativeAccessClosed("--flag") to NetworkRefusal.NativeAccessClosed("--flag"),
                 DatagramRefusal.LinkRefusal.Broken.CallRefused(BatchCall.SendSeveral) to NetworkRefusal.Unsupported,
                 DatagramRefusal.LinkRefusal.Broken.Unsupported to NetworkRefusal.Unsupported,
                 DatagramRefusal.LinkRefusal.Broken.Invalid to NetworkRefusal.InvalidRequest,
                 DatagramRefusal.LinkRefusal.Broken.Io to NetworkRefusal.InputOutput,
-                DatagramRefusal.LinkRefusal.Broken.Os(-1) to NetworkRefusal.Unmapped(SystemErrorCode.NotGiven),
-                DatagramRefusal.LinkRefusal.Broken.Os(97) to NetworkRefusal.Unmapped(SystemErrorCode.Errno(97)),
+                DatagramRefusal.LinkRefusal.Broken.Os.of(-1) to NetworkRefusal.Unmapped(SystemErrorCode.NotGiven),
+                DatagramRefusal.LinkRefusal.Broken.Os.of(97) to NetworkRefusal.Unmapped(SystemErrorCode.Errno(97)),
+                DatagramRefusal.LinkRefusal.Broken.Aborted to NetworkRefusal.Closed,
+                DatagramRefusal.LinkRefusal.Layer(NotEncoded(IllegalStateException())) to NetworkRefusal.Closed,
+                DatagramRefusal.PeerRefusal.SendFailed(DatagramRefusal.LinkRefusal.Broken.Invalid) to NetworkRefusal.InvalidRequest,
+                DatagramRefusal.NotNow.ReadFailed(DatagramRefusal.LinkRefusal.Broken.Io) to NetworkRefusal.InputOutput,
+                DatagramRefusal.Group.Unnamed to NetworkRefusal.Unmapped(SystemErrorCode.NotGiven),
                 DatagramRefusal.LinkRefusal.Broken.Platform(PlatformDomain.NetworkFramework, 50) to
                     NetworkRefusal.Unmapped(SystemErrorCode.Framework("NetworkFramework", 50)),
             )

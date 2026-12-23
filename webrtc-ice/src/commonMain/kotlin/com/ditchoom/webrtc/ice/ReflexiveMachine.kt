@@ -10,6 +10,7 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.PassingLayer
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
@@ -59,11 +60,11 @@ internal sealed interface ReflexiveAnswer {
  * transaction id; every other datagram, every write and every refusal passes untouched.
  */
 internal class ReflexiveMachine internal constructor(
-    private val upper: DatagramMachine,
+    upper: DatagramMachine,
     private val factory: BufferFactory,
     private val random: Random,
     private val policy: StunRetransmitPolicy,
-) : DatagramMachine {
+) : PassingLayer(upper) {
     public constructor(
         upper: DatagramMachine,
         factory: BufferFactory,
@@ -159,12 +160,6 @@ internal class ReflexiveMachine internal constructor(
         }
     }
 
-    override fun onCut(
-        from: PeerKey,
-        on: PeerKey,
-        now: Nanos,
-    ) = upper.onCut(from, on, now)
-
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
@@ -194,6 +189,9 @@ internal class ReflexiveMachine internal constructor(
             questions.remove(q)
             answers += ReflexiveAnswer.Missing(on, q.server, ReflexiveFailure.EndLost)
         }
+        val stranded = sends.filter { it.question.local == on }
+        sends.removeAll(stranded)
+        for (s in stranded) s.request.freeIfNeeded()
         upper.onLinkLost(on, why, now)
     }
 

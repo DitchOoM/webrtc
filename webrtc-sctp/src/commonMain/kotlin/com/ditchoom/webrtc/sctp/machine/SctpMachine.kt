@@ -14,6 +14,7 @@ import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.InternalSctpApi
@@ -22,11 +23,13 @@ import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathIdentity
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpAssociation
+import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpEvent
 import com.ditchoom.webrtc.sctp.association.SctpOutput
 import com.ditchoom.webrtc.sctp.association.SctpPacketLimit
 import com.ditchoom.webrtc.sctp.association.SctpPathProfile
 import com.ditchoom.webrtc.sctp.association.SctpSendOptions
+import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -52,6 +55,26 @@ public class SctpMachine(
     private val outputs = ArrayDeque<SctpOutput>()
     private var seenEpoch: PathEpoch? = null
     private var pathCount = 0u
+
+    private sealed interface Life {
+        data object Running : Life
+
+        class Over(
+            val end: AssociationEnd,
+        ) : Life
+    }
+
+    private var life: Life = Life.Running
+
+    /** How the association ended, the first end it had, or [running] while it has not. */
+    public fun <T> ending(
+        running: T,
+        over: (AssociationEnd) -> T,
+    ): T =
+        when (val l = life) {
+            Life.Running -> running
+            is Life.Over -> over(l.end)
+        }
 
     /** The association, for its state. Drive it only through this machine. */
     public val state: com.ditchoom.webrtc.sctp.association.SctpAssociationState get() = association.state
@@ -92,10 +115,29 @@ public class SctpMachine(
             when (o) {
                 is SctpOutput.Transmit -> transmits.addLast(o)
                 is SctpOutput.ReclaimRetained -> o.packet.freeIfNeeded()
+                is SctpOutput.Aborted -> {
+                    end(AssociationEnd.Failed(o.reason))
+                    outputs.addLast(o)
+                }
+                is SctpOutput.StateChanged -> {
+                    if (o.state == SctpAssociationState.Closed) end(AssociationEnd.InOrder)
+                    outputs.addLast(o)
+                }
                 else -> outputs.addLast(o)
             }
         }
     }
+
+    private fun end(how: AssociationEnd) {
+        if (life == Life.Running) life = Life.Over(how)
+    }
+
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit // [associate] begins, and a flush reads the path from the outlet, where it may change
 
     override fun onDatagram(
         d: Arrived,
@@ -104,9 +146,15 @@ public class SctpMachine(
         val from = d.from
         val on = d.on
         val payload = d.payload
-        if (from != peer || on != local) return
+        if (life is Life.Over || from != peer || on != local) return
         apply(association.handle(SctpEvent.DatagramReceived(payload), now.toInstant()))
     }
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = Unit // the packet is lost, and SCTP repairs that
 
     override fun onPeerRefused(
         peer: PeerKey,
@@ -122,13 +170,18 @@ public class SctpMachine(
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
-        if (on == local) apply(association.close())
+        if (on != local) return
+        end(AssociationEnd.LinkLost)
+        commands.clear() // a message is its sender's until the association has read it
+        while (transmits.isNotEmpty()) transmits.removeFirst().packet.freeIfNeeded()
+        apply(association.close())
     }
 
     override fun onFlush(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
+        if (ending(running = false) { it == AssociationEnd.LinkLost }) return DatagramWake.Idle
         val instant = now.toInstant()
         val epoch = out.pathEpoch(local)
         if (seenEpoch != epoch) {

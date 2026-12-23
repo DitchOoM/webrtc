@@ -125,6 +125,7 @@ class DtlsLossReproductionTest {
             is DtlsState.Handshaking -> "Handshaking"
             is DtlsState.Failed -> "Failed"
             is DtlsState.Closed -> "Closed"
+            is DtlsState.LinkLost -> "LinkLost"
         }
 
     /**

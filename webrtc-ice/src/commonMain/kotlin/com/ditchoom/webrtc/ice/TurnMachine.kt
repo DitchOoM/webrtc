@@ -17,12 +17,15 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
+import com.ditchoom.io.datagram.EndCarried
+import com.ditchoom.io.datagram.PassingLayer
 import com.ditchoom.io.datagram.PathEpoch
 import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.stun.EntropyRandom
@@ -136,7 +139,7 @@ internal sealed interface TurnChannels {
  * server's own answer (a refused Refresh) or a lost local end removes the allocation.
  */
 internal class TurnMachine internal constructor(
-    private val upper: DatagramMachine,
+    upper: DatagramMachine,
     private val local: PeerKey,
     private val server: PeerKey,
     private val username: String,
@@ -146,7 +149,7 @@ internal class TurnMachine internal constructor(
     private val maintenance: TurnMaintenance = TurnMaintenance.Renewing(),
     private val channels: TurnChannels = TurnChannels.Bind,
     private val policy: StunRetransmitPolicy = StunRetransmitPolicy(),
-) : DatagramMachine {
+) : PassingLayer(upper) {
     public constructor(
         upper: DatagramMachine,
         local: PeerKey,
@@ -431,6 +434,7 @@ internal class TurnMachine internal constructor(
                 state = TurnState.Allocated(relayed)
                 scheduleRefresh(at)
                 schedulePermissions(at)
+                upper.onReady(PeerKey.Unknown, relayedKey, LinkInfo.Nothing, at)
             }
             is Kind.Refresh -> {
                 if (kind.seconds == 0) {
@@ -604,6 +608,16 @@ internal class TurnMachine internal constructor(
         }
     }
 
+    /** The end the server is asked over is this layer's own. The relayed one is ready when the server has given it. */
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ) {
+        if (on != local) upper.onReady(peer, on, info, now)
+    }
+
     /** Of a datagram the server relayed, the part that says whose it was is gone with the rest. */
     override fun onCut(
         from: PeerKey,
@@ -635,10 +649,13 @@ internal class TurnMachine internal constructor(
         if (on == local) {
             for (r in requests.values) r.tx.abandon()
             requests.clear()
+            for (s in sends) s.freeIfNeeded()
+            sends.clear()
+            val isTold = state is TurnState.Failed // that the relayed end is gone, if there was one
             if (state is TurnState.Allocated || state == TurnState.Allocating) state = TurnState.Failed(TurnFailure.LinkLost)
             refreshDue = Due.Never
             permissionDue = Due.Never
-            if (relayedKey != PeerKey.Unknown) upper.onLinkLost(relayedKey, why, now)
+            if (relayedKey != PeerKey.Unknown && !isTold) upper.onLinkLost(relayedKey, why, now)
         } else {
             upper.onLinkLost(on, why, now)
         }
@@ -849,10 +866,10 @@ internal class TurnMachine internal constructor(
 
         private fun relayed(from: PeerKey): Boolean = relayedKey != PeerKey.Unknown && from == relayedKey && state is TurnState.Allocated
 
-        override fun buffer(from: PeerKey): WriteBuffer {
-            if (!relayed(from)) {
+        override fun buffer(on: PeerKey): WriteBuffer {
+            if (!relayed(on)) {
                 lent = Lent.Below
-                return below.buffer(from)
+                return below.buffer(on)
             }
             lent = Lent.Scratch
             scratch.resetForWrite()
@@ -883,10 +900,10 @@ internal class TurnMachine internal constructor(
 
         override fun put(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
             payload: ReadBuffer,
             with: SendOptions,
-        ): Put = if (relayed(from)) sendRelayed(to, payload, with) else below.put(to, from, payload, with)
+        ): Put = if (relayed(on)) sendRelayed(to, payload, with) else below.put(to, on, payload, with)
 
         private fun sendRelayed(
             to: PeerKey,
@@ -901,10 +918,10 @@ internal class TurnMachine internal constructor(
 
         override fun maxPayload(
             to: PeerKey,
-            from: PeerKey,
+            on: PeerKey,
         ): PayloadLimit =
-            if (!relayed(from)) {
-                below.maxPayload(to, from)
+            if (!relayed(on)) {
+                below.maxPayload(to, on)
             } else {
                 below.maxPayload(server, local).fold(
                     known = { PayloadLimit.of(maxOf(1, it.toIntOrThrow() - overhead(to))) },
@@ -912,8 +929,10 @@ internal class TurnMachine internal constructor(
                 )
             }
 
-        override fun pathEpoch(from: PeerKey): PathEpoch {
-            if (!relayed(from)) return below.pathEpoch(from)
+        override fun carries(end: PeerKey): EndCarried = below.carries(if (relayed(end)) local else end)
+
+        override fun pathEpoch(on: PeerKey): PathEpoch {
+            if (!relayed(on)) return below.pathEpoch(on)
             // The relay's own epoch moves with each new allocation, and with the route of the link the server is reached over.
             val under = below.pathEpoch(local)
             if (under != seenBelow) {

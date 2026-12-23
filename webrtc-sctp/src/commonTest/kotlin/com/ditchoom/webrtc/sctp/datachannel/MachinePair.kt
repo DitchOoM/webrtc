@@ -19,6 +19,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
@@ -26,6 +27,8 @@ import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.association.SctpPathShape
+import kotlin.random.Random
+import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -33,8 +36,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.test.TestCoroutineScheduler
-import kotlin.random.Random
-import kotlin.time.Duration
 
 /**
  * Two [DataChannelMachine]s on socket's virtual datagram network, one host each, driven from a coroutine on the test scheduler's
@@ -202,6 +203,19 @@ internal class MachinePair(
 
                 override fun onDatagram(
                     d: Arrived,
+                    now: Nanos,
+                ) = Unit
+
+                override fun onReady(
+                    peer: PeerKey,
+                    on: PeerKey,
+                    info: LinkInfo,
+                    now: Nanos,
+                ) = Unit
+
+                override fun onCut(
+                    from: PeerKey,
+                    on: PeerKey,
                     now: Nanos,
                 ) = Unit
 

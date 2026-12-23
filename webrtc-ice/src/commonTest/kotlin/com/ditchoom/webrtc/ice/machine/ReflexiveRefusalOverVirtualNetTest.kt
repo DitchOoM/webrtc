@@ -16,6 +16,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.ReflexiveAnswer
 import com.ditchoom.webrtc.ice.ReflexiveFailure
@@ -50,6 +51,19 @@ class ReflexiveRefusalOverVirtualNetTest {
         var refusals = 0
             private set
 
+        override fun onReady(
+            peer: PeerKey,
+            on: PeerKey,
+            info: LinkInfo,
+            now: Nanos,
+        ) = Unit
+
+        override fun onCut(
+            from: PeerKey,
+            on: PeerKey,
+            now: Nanos,
+        ) = Unit
+
         override fun onPeerRefused(
             peer: PeerKey,
             on: PeerKey,
@@ -64,6 +78,19 @@ class ReflexiveRefusalOverVirtualNetTest {
     private class Idle : DatagramMachine {
         override fun onDatagram(
             d: Arrived,
+            now: Nanos,
+        ) = Unit
+
+        override fun onReady(
+            peer: PeerKey,
+            on: PeerKey,
+            info: LinkInfo,
+            now: Nanos,
+        ) = Unit
+
+        override fun onCut(
+            from: PeerKey,
+            on: PeerKey,
             now: Nanos,
         ) = Unit
 

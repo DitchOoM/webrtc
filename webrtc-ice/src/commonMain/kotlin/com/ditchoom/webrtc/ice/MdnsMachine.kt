@@ -12,6 +12,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.io.datagram.Via
+import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Put
 import com.ditchoom.webrtc.stun.toTransportAddress
@@ -243,6 +244,19 @@ internal class MdnsMachine(
         return Put.Taken
     }
 
+    override fun onReady(
+        peer: PeerKey,
+        on: PeerKey,
+        info: LinkInfo,
+        now: Nanos,
+    ): Unit = Unit // [joined] says which groups an end hears
+
+    override fun onCut(
+        from: PeerKey,
+        on: PeerKey,
+        now: Nanos,
+    ): Unit = Unit // like a question or an answer that was lost
+
     override fun onPeerRefused(
         peer: PeerKey,
         on: PeerKey,
@@ -256,6 +270,9 @@ internal class MdnsMachine(
         now: Nanos,
     ) {
         groups.remove(on)
+        val stranded = sends.filter { it.from == on }
+        sends.removeAll(stranded)
+        for (s in stranded) s.message.freeIfNeeded()
         answer(queries.filter { it.on == on }, MdnsResolution.Unresolved(MdnsUnresolvedReason.GroupUnavailable))
         tell(watches.filter { it.on == on }, heard = false)
     }

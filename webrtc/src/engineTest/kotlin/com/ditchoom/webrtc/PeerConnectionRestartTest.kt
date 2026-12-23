@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,7 +75,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun ice_restart_moves_to_a_new_pair_without_dropping_the_association() =
-        runTest {
+        sessionTest {
             val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/chat"))
             val streamId = channel.openId()
@@ -119,7 +118,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_restart_that_moves_the_route_reports_exactly_one_data_path_migration() =
-        runTest {
+        sessionTest {
             // RFC 8261 §6.1 at the session seam: the SCTP association must be TOLD the path moved, and the
             // app must be able to see that it was. Before this the session collected `d.path` and wrote
             // only `_connectionState` — so the association carried the retired path's congestion window,
@@ -179,7 +178,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun data_keeps_flowing_on_the_old_pair_during_the_restart() =
-        runTest {
+        sessionTest {
             // The RFC 8445 §9 continuity claim, pinned. Before [IcePath] this worked only because a stale
             // field was never cleared — right behaviour, arrived at by a bug, untested and one refactor from
             // vanishing. Here the restart is applied and the peer has NOT yet seen the offer, so the only
@@ -202,7 +201,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_rolled_back_restart_offer_restores_the_previous_ice_generation() =
-        runTest {
+        sessionTest {
             val f = connectedPeers()
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/rollback"))
             assertEquals("before", echo(channel, "before"))
@@ -229,7 +228,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_peer_initiated_restart_is_detected_from_new_remote_credentials() =
-        runTest {
+        sessionTest {
             // Bob never calls restartIce(). The only evidence he gets is an offer whose ufrag AND pwd both
             // changed (RFC 8445 §9 requires both) — and if he did not act on it his checklist would stay
             // bound to the old password and every check he sent would be discarded by an agent that no
@@ -255,7 +254,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun the_old_interface_going_away_mid_restart_still_converges() =
-        runTest {
+        sessionTest {
             // The realistic mobile case: Wi-Fi does not politely wait for the new path to come up. Continuity
             // is lost here — that is what losing the interface *means* — but the session must still reconverge
             // on the new one rather than wedging on a pair whose socket has evaporated.
@@ -287,7 +286,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun losing_the_selected_pairs_interface_restarts_automatically() =
-        runTest {
+        sessionTest {
             // No explicit restartIce() anywhere in this fixture: the policy notices, and tells the app a
             // round is owed. It cannot renegotiate by itself — it does not own the signaling channel — so
             // "restarts automatically" means exactly this handshake, and the signal is the load-bearing half.
@@ -318,7 +317,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun the_network_hears_of_a_change_before_anything_is_opened_again() =
-        runTest {
+        sessionTest {
             val net = testNet()
             var heard = 0
             val listening =
@@ -329,8 +328,8 @@ class PeerConnectionRestartTest {
                 }
             val monitor = ScriptedMonitor(listOf(iface("wifi", ALICE_IP)))
             val config = PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnNetworkChange(monitor))
-            val alice = NativePeerConnection(backgroundScope, listening, GenerationalGathering(ALICE, 4000), config = config)
-            val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+            val alice = session(backgroundScope, listening, GenerationalGathering(ALICE, 4000), config = config)
+            val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             TwoPeers(backgroundScope, net, alice, bob).connect()
             val before = heard // this monitor tells what there is at first as well
             monitor.emit(listOf(iface("cellular", "10.0.0.9")))
@@ -340,7 +339,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun the_production_monitor_drives_the_same_automatic_restart() =
-        runTest {
+        sessionTest {
             // The same scenario as above, but through the REAL SystemNetworkMonitor (#69) instead of a
             // hand-written double — with only the one-call platform edge (InterfaceEnumerator) scripted.
             // Until this fixture existed, every automatic-restart test drove a NetworkMonitor written by
@@ -375,7 +374,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_monitor_that_cannot_watch_disables_automatic_restart_without_taking_the_session_down() =
-        runTest {
+        sessionTest {
             // The ACCESS_NETWORK_STATE residue, at the level where it actually costs something. On
             // Android the trigger must decide Signalled from `hasAndroidApplicationContext()` — the only
             // question answerable without registering a callback — so a stripped permission cannot be
@@ -431,7 +430,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_candidate_for_a_superseded_generation_is_reported_rather_than_vanishing() =
-        runTest {
+        sessionTest {
             // The third diagnostic (webrtc#106), on the path that produces it in the field. A peer that
             // is still trickling when our restart offer lands sends candidates tagged with the generation
             // we have just left; the core refuses them by design (RFC 8838 §3.1) and the driver has
@@ -481,7 +480,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_failed_interface_probe_does_not_restart_a_healthy_session() =
-        runTest {
+        sessionTest {
             // The production monitor's failure mode, at the level where it would actually hurt. A
             // getifaddrs/NetworkInterface failure reported as an *empty* interface set reads, to
             // IceAgentDriver.pathRidesOneOf, as "the interface carrying our selected pair is gone" — so a
@@ -526,7 +525,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun an_unrelated_interface_appearing_does_not_restart() =
-        runTest {
+        sessionTest {
             // The guard against restart churn. A VPN or virtual adapter coming up changes the interface set
             // on a perfectly healthy session; a policy that restarted on *any* change would tear a working
             // path down for it, repeatedly, on exactly the mobile devices this feature exists to serve.
@@ -548,7 +547,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun we_answer_the_peers_restart_offer_without_re_deciding_our_dtls_role() =
-        runTest {
+        sessionTest {
             // The direction the fixtures above never ran: the ROUND-0 OFFERER answering a restart offer.
             // Bob (round-0 answerer, DTLS client) restarts and re-offers `a=setup:actpass`, which RFC 8842
             // §5.5 is explicit is what an endpoint keeping its association offers — continuity is signalled
@@ -585,7 +584,7 @@ class PeerConnectionRestartTest {
      */
     @Test
     fun a_restart_with_firefox_as_the_dtls_server_keeps_the_association() =
-        runTest {
+        sessionTest {
             val f = connectedPeers(signal = ::withoutTlsId)
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/firefox"))
             assertEquals("before", echo(channel, "before"))
@@ -609,7 +608,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_re_answer_that_flips_the_dtls_role_is_refused() =
-        runTest {
+        sessionTest {
             // RFC 8842 §5.5: an endpoint that wants to keep its DTLS association re-offers `a=setup:actpass`
             // and keeps its fingerprint — the roles are fixed for the association's lifetime. A re-answer
             // implying the opposite role is asking for a NEW association, which we do not do underneath an
@@ -639,7 +638,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun the_tls_id_is_stable_across_an_ice_restart_and_the_association_survives() =
-        runTest {
+        sessionTest {
             // RFC 8842 §5.3: a tls-id names a DTLS ASSOCIATION and changes only when a new one is intended.
             // A restart intends the opposite — §5.5 is the whole reason the association outlives it — so the
             // one thing our own tls-id must never do is move when the ICE credentials do. If it did, every
@@ -671,7 +670,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_re_answer_carrying_a_new_tls_id_is_refused_as_a_new_association() =
-        runTest {
+        sessionTest {
             // The point of honouring the attribute (issue #72): a peer asking for a NEW DTLS association can
             // now say so outright, instead of us inferring it from a role flip. We refuse either way — an ICE
             // restart runs underneath a DTLS/SCTP session that never renegotiates — but the refusal is now
@@ -699,7 +698,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_re_answer_whose_tls_id_is_unchanged_keeps_the_association() =
-        runTest {
+        sessionTest {
             // The control for the fixture above, and the guard that makes the refusal narrow rather than
             // "any renegotiation fails". Identical script; the ONLY difference is that the tls-id is the one
             // the peer already declared. Without this, a comparison bug that failed every re-answer would
@@ -725,7 +724,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_peer_that_never_sends_a_tls_id_negotiates_exactly_as_before() =
-        runTest {
+        sessionTest {
             // The compatibility floor, and the reason this feature cannot break the interop lanes: Chrome,
             // Firefox, WebKit, Pion and werift emit no a=tls-id at all. A session where the attribute never
             // appears in either direction must establish, restart, and keep its association on the unchanged
@@ -752,7 +751,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_malformed_tls_id_falls_back_to_fingerprint_inference_rather_than_failing_the_session() =
-        runTest {
+        sessionTest {
             // A deliberate leniency, not an oversight. The SDP layer reports a malformed value as a typed
             // reject (`TlsIdAttribute.Malformed`, pinned in SdpTlsIdTest) — but at the session layer, failing
             // on it would mean a peer whose tls-id merely trips OUR reading of the §5.3 grammar loses a
@@ -782,7 +781,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_tls_id_change_before_the_association_is_committed_is_adopted_not_refused() =
-        runTest {
+        sessionTest {
             // Where the refusal starts, exactly. A tls-id names an association; before a DTLS role is
             // resolved there is no association to keep, so a peer that re-derives its value mid-first-
             // negotiation (a glare re-offer, a signaling retry) is asking for nothing we are not already
@@ -822,7 +821,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_consent_revoked_session_fails_and_nothing_but_a_restart_brings_it_back() =
-        runTest {
+        sessionTest {
             // The premise every fixture below rests on, asserted first so the rest cannot be vacuous: when
             // the path dies, the session really does reach a TERMINAL failure and really does stay there.
             // (`IceConsentTerminalTest` proves the same at the agent; this is the session's own statement,
@@ -846,7 +845,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun restart_ice_recovers_a_consent_revoked_session_with_the_association_intact() =
-        runTest {
+        sessionTest {
             // The issue itself (#81): RFC 7675 §5.1's remedy, reachable from the session API. The sharp part
             // is not that ICE reconverges — that was already true at the agent — but that the association
             // comes back with it. A restart renegotiates ICE and NOTHING else (RFC 8842 §5.5), so a stack
@@ -891,7 +890,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun the_peers_restart_alone_revives_a_session_whose_own_consent_died() =
-        runTest {
+        sessionTest {
             // Bob never calls restartIce(): his side is revived by the offer alone. That matters because the
             // two peers revoke independently — whoever notices first restarts, and the other must come back
             // off new remote credentials rather than sitting terminal until its own app happens to act.
@@ -920,7 +919,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun a_failure_an_ice_restart_cannot_mend_stays_failed() =
-        runTest {
+        sessionTest {
             // The limit, and the reason recovery discriminates on the typed reason instead of just leaving
             // Failed on any restart. A re-answer that flips the DTLS role is REFUSED on purpose (RFC 8842
             // §5.5) — and the association underneath is still perfectly up, so a recovery that did not ask
@@ -954,7 +953,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun an_ice_failure_before_the_association_exists_is_recoverable_too() =
-        runTest {
+        sessionTest {
             // Recovery is not only for sessions that once worked. A first negotiation whose candidates never
             // reached the peer fails with a typed ICE reason before DTLS is ever attempted; the restart then
             // has to run the WHOLE establishment — handshake and association included — rather than re-ride
@@ -993,7 +992,7 @@ class PeerConnectionRestartTest {
 
     @Test
     fun losing_an_interface_restarts_a_consent_dead_session_automatically() =
-        runTest {
+        sessionTest {
             // The automatic policy's blind spot, closed. `pathRidesOneOf` answers true whenever nothing is
             // nominated — right for a session still converging, exactly wrong for one whose pair was revoked,
             // and the two are the same unnominated path. So the policy never fired on the failure mode it is
@@ -1133,7 +1132,7 @@ class PeerConnectionRestartTest {
         net: VirtualIceNetwork,
         gathering: IceGatheringPolicy,
         config: PeerConnectionConfig = PeerConnectionConfig.Default,
-    ) = NativePeerConnection(
+    ) = session(
         scope = backgroundScope,
         network = net,
         gathering = gathering,

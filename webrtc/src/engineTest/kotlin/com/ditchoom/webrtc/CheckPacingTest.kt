@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -40,7 +39,7 @@ class CheckPacingTest {
             ip: String,
             ends: Int,
         ): WebRtc =
-            webRtcOver(
+            webRtcIn(
                 net.hostAt(addressOf(ip, 0).ip),
                 test.backgroundScope,
                 { _, _, _ -> IceGatheringPolicy { GatherPlan((1..ends).map { addressOf(ip, nextPort++) }) } },
@@ -73,7 +72,7 @@ class CheckPacingTest {
 
     private fun intervals(answer: (String) -> String): List<Long> {
         val seen = ArrayList<Long>()
-        runTest {
+        sessionTest {
             val world = World(this)
             world.session(this, answer)
             advanceTimeBy(2_000)
@@ -95,7 +94,7 @@ class CheckPacingTest {
 
     @Test
     fun theSessionsOfOneWebRtcShareOneLimit() =
-        runTest {
+        sessionTest {
             val world = World(this)
             repeat(10) { world.session(this) }
             advanceTimeBy(2_000)

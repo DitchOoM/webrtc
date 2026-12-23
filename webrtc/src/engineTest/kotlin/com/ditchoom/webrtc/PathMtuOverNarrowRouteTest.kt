@@ -7,7 +7,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -25,8 +24,8 @@ class PathMtuOverNarrowRouteTest {
         val net = testNet()
         val ways = List(2) { NarrowRoute(net, limit) }
         val config = PeerConnectionConfig.Default.withSctp(SctpConfig(pathMtu = policy))
-        val alice = NativePeerConnection(backgroundScope, ways[0], GenerationalGathering(ALICE, 4000), config = config)
-        val bob = NativePeerConnection(backgroundScope, ways[1], GenerationalGathering(BOB, 5000), config = config)
+        val alice = session(backgroundScope, ways[0], GenerationalGathering(ALICE, 4000), config = config)
+        val bob = session(backgroundScope, ways[1], GenerationalGathering(BOB, 5000), config = config)
         val p = TwoPeers(backgroundScope, net, alice, bob)
         val channel = alice.createDataChannel(DataChannelConfig(label = "large"))
         p.negotiate()
@@ -47,7 +46,7 @@ class PathMtuOverNarrowRouteTest {
 
     @Test
     fun aSessionThatMeasuresFindsWhatTheWayTakes() =
-        runTest {
+        sessionTest {
             val way = sizesWith(PathMtuPolicy.Discover(), LIMIT)
             assertEquals(0, way.cut, "nothing is cut on the way")
             assertTrue(way.lost > 0, "it has tried more than the way takes")
@@ -56,7 +55,7 @@ class PathMtuOverNarrowRouteTest {
 
     @Test
     fun aSessionThatDoesNotMeasureGetsThroughANarrowerWay() =
-        runTest {
+        sessionTest {
             val way = sizesWith(PathMtuPolicy.Fixed, limit = 600)
             assertTrue(way.cut > 0)
             assertEquals(0, way.lost)

@@ -14,7 +14,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,9 +29,9 @@ class GatheringNothingTest {
 
     @Test
     fun aPolicyThatThrowsFailsTheSessionAndNotTheApplicationsScope() =
-        runTest {
+        sessionTest {
             val app = CoroutineScope(coroutineContext + Job(coroutineContext.job))
-            val pc = NativePeerConnection(app, testNet(), IceGatheringPolicy { error("no such interface") })
+            val pc = session(app, testNet(), IceGatheringPolicy { error("no such interface") })
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
@@ -43,10 +42,10 @@ class GatheringNothingTest {
 
     @Test
     fun aPlanNoneOfWhoseAddressesCanBeOpenedFailsTheSession() =
-        runTest {
+        sessionTest {
             val net = testNet()
             net.refuses = { true }
-            val pc = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", 4000))
+            val pc = session(backgroundScope, net, hostAt("10.0.0.1", 4000))
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
@@ -54,18 +53,18 @@ class GatheringNothingTest {
 
     @Test
     fun anEmptyPlanFailsTheSession() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
         }
 
     @Test
     fun losingEveryEndBeforeThereIsAPairFailsTheSessionAndLosingOneOfTwoDoesNot() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val two = IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.1", 4000), addressOf("10.0.0.1", 4001))) }
-            val pc = NativePeerConnection(backgroundScope, net, two)
+            val pc = session(backgroundScope, net, two)
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             pc.candidateLines.first()
             net.takeDown(addressOf("10.0.0.1", 4000))
@@ -79,8 +78,8 @@ class GatheringNothingTest {
         net: com.ditchoom.datagramsim.VirtualIceNetwork,
         alicesPolicy: IceGatheringPolicy,
     ): Pair<NativePeerConnection, NativePeerConnection> {
-        val alice = NativePeerConnection(backgroundScope, net, alicesPolicy)
-        val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering("10.0.0.2", 5000))
+        val alice = session(backgroundScope, net, alicesPolicy)
+        val bob = session(backgroundScope, net, GenerationalGathering("10.0.0.2", 5000))
         backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
         backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
         return alice to bob
@@ -110,7 +109,7 @@ class GatheringNothingTest {
 
     @Test
     fun aRestartThatGathersNothingKeepsTheOldPairWorkingForAWhileThenFailsAndAnotherRestartMendsIt() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val (alice, bob) = pair(net, NothingTheSecondTime())
             backgroundScope.launch {

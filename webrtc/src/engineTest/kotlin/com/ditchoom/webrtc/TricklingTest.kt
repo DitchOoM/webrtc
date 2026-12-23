@@ -19,7 +19,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -37,10 +36,10 @@ class TricklingTest {
 
     @Test
     fun aCandidateSaysWhatItBelongsToAndTheEndComesLastInEachGeneration() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
-            val pc = NativePeerConnection(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 4000))
+            val pc = session(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 4000))
             val told = told(pc)
             val first = CandidateGeneration.Tagged(Ufrag(ufragOf(pc.setLocalDescription().sdp)))
             testScheduler.runCurrent()
@@ -59,10 +58,10 @@ class TricklingTest {
     /** The servers decide when: one that never answers has its time, and only then is it the end. */
     @Test
     fun theEndWaitsForTheServers() =
-        runTest {
+        sessionTest {
             val silent = addressOf("10.0.0.91", 3478)
             val pc =
-                NativePeerConnection(
+                session(
                     backgroundScope,
                     testNet(),
                     IceGatheringPolicy {
@@ -87,8 +86,8 @@ class TricklingTest {
 
     @Test
     fun aGenerationWithoutCandidatesHasAnEndToo() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
             val told = told(pc)
             pc.setLocalDescription()
             testScheduler.runCurrent()
@@ -97,10 +96,10 @@ class TricklingTest {
 
     @Test
     fun aCandidateForAnotherTransportIsReportedAndNotUsed() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000))
+            val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
+            val bob = session(backgroundScope, net, hostAt(BOB, 5000))
             val dropped = ArrayList<SessionDiagnostic>()
             backgroundScope.launch { bob.diagnostics.collect { dropped += it } }
             val line = "candidate:1 1 udp 2130706431 $ALICE 4000 typ host"
@@ -125,9 +124,9 @@ class TricklingTest {
     /** Two readers share them out, as with any channel; the second disturbs neither the first nor the application's scope. */
     @Test
     fun aSecondReaderHarmsNobody() =
-        runTest {
+        sessionTest {
             val app = CoroutineScope(coroutineContext + Job(coroutineContext.job)) // an ordinary one: whatever fails in it cancels it
-            val pc = NativePeerConnection(app, testNet(), GenerationalGathering(ALICE, 4000))
+            val pc = session(app, testNet(), GenerationalGathering(ALICE, 4000))
             val told = ArrayList<IceTrickle>()
             repeat(2) { app.launch { for (candidate in pc.localIceCandidates) told += candidate } }
             testScheduler.runCurrent()
@@ -145,8 +144,8 @@ class TricklingTest {
     /** What happened before anybody read is kept, and who reads next goes on where the last one stopped. */
     @Test
     fun readersTakeTurns() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
             pc.setLocalDescription()
             testScheduler.runCurrent()
             assertIs<IceTrickle.Candidate>(pc.localIceCandidates.receive())
@@ -161,9 +160,9 @@ class TricklingTest {
     /** A restart that is rolled back takes back what it gathered and nobody read. What the session has in use stays, in its order. */
     @Test
     fun aRestartThatIsRolledBackLeavesTheOthers() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
-            val pc = NativePeerConnection(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 6000))
+            val pc = session(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 6000))
             pc.createDataChannel()
             val offer = pc.setLocalDescription()
             p.bob.setRemoteDescription(offer)

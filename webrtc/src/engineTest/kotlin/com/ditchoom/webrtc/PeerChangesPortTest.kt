@@ -7,7 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,10 +32,10 @@ class PeerChangesPortTest {
     fun nothingIsLostWhenThePortChangesAtTheLatestTimeOfACheck() = portChangesAfter(6000)
 
     private fun portChangesAfter(offset: Long) =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.1", 4000))
-            val bob = NativePeerConnection(backgroundScope, net, hostAt("10.0.0.2", 5000))
+            val alice = session(backgroundScope, net, hostAt("10.0.0.1", 4000))
+            val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
             backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
             backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
             val channel = alice.createDataChannel(DataChannelConfig(label = "rebind"))

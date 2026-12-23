@@ -5,7 +5,6 @@ import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -117,7 +116,7 @@ class RecordedWalksTest {
         val wrong = ArrayList<String>()
         for (walk in RECORDED_WALKS) {
             for (left in Left.entries) {
-                runTest {
+                sessionTest {
                     val world = RoamWorld(this, hearing = hearing)
                     world.connected()
                     val s = world.play(walk, left)

@@ -18,11 +18,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,7 +62,7 @@ class PeerConnectionMdnsPrivacyTest {
      */
     @Test
     fun with_multicast_mdns_wires_the_resolver_and_the_advertiser_from_one_endpoint() =
-        runTest {
+        sessionTest {
             val endpoint = MdnsEndpoint(backgroundScope, testNet())
 
             val config = PeerConnectionConfig.Default.withMulticastMdns(endpoint)
@@ -81,7 +79,7 @@ class PeerConnectionMdnsPrivacyTest {
 
     @Test
     fun an_advertising_session_publishes_a_name_its_peer_resolves_and_never_its_address() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true)
             f.negotiate()
 
@@ -100,7 +98,7 @@ class PeerConnectionMdnsPrivacyTest {
 
     @Test
     fun with_advertising_disabled_the_same_session_publishes_the_address() =
-        runTest {
+        sessionTest {
             // The causality proof: identical script, one config value different. Without it the assertion
             // above could be satisfied by a session that simply never gathered a host candidate.
             val f = peers(advertise = false)
@@ -113,7 +111,7 @@ class PeerConnectionMdnsPrivacyTest {
 
     @Test
     fun a_host_address_that_can_get_no_name_is_left_out_and_reported_and_never_published() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true, groupAvailable = false)
             val signalled = mutableListOf<String>()
             backgroundScope.launch { f.alice.candidateLines.collect { signalled += it } }
@@ -138,7 +136,7 @@ class PeerConnectionMdnsPrivacyTest {
     /** "No pair worked" would send the reader looking at the network. */
     @Test
     fun a_session_that_could_tell_no_address_fails_with_that_as_its_reason() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true, groupAvailable = false)
             val offer = f.alice.setLocalDescription() // and nobody ever answers from an address she knows
             f.alice.setRemoteDescription(answerTo(offer))
@@ -153,7 +151,7 @@ class PeerConnectionMdnsPrivacyTest {
     /** The peer got names, and nobody on its side could make anything of them. "No candidate pairs" would say nothing of that. */
     @Test
     fun a_session_that_told_only_names_and_was_not_found_says_that() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true)
             f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
             val lost = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
@@ -165,7 +163,7 @@ class PeerConnectionMdnsPrivacyTest {
 
     @Test
     fun a_session_whose_addresses_were_told_fails_with_the_reason_of_ice() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = false)
             f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
             val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
@@ -174,14 +172,14 @@ class PeerConnectionMdnsPrivacyTest {
 
     /** The answer of a peer on another net, which nothing reaches. */
     private suspend fun TestScope.answerTo(offer: Description): Description {
-        val far = NativePeerConnection(backgroundScope, testNet(), hostAt(BOB_IP, BOB_PORT))
+        val far = session(backgroundScope, testNet(), hostAt(BOB_IP, BOB_PORT))
         far.setRemoteDescription(offer)
         return far.setLocalDescriptionWithCandidates().description
     }
 
     @Test
     fun names_nobody_can_ask_for_are_reported_after_the_candidate_went_out_and_the_address_is_never_told() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true, groupCarries = false)
             val signalled = mutableListOf<Pair<Long, String>>()
             backgroundScope.launch { f.alice.candidateLines.collect { signalled += currentTime to it } }
@@ -206,7 +204,7 @@ class PeerConnectionMdnsPrivacyTest {
 
     @Test
     fun names_that_work_are_not_reported() =
-        runTest {
+        sessionTest {
             val f = peers(advertise = true)
             val seen = mutableListOf<SessionDiagnostic>()
             backgroundScope.launch { f.alice.diagnostics.collect { seen += it } }
@@ -269,7 +267,7 @@ class PeerConnectionMdnsPrivacyTest {
         val bobResolutions = Resolutions(bobMdns)
 
         val alice =
-            NativePeerConnection(
+            session(
                 scope = scope,
                 network = net,
                 gathering = hostAt(ALICE_IP, ALICE_PORT),
@@ -279,7 +277,7 @@ class PeerConnectionMdnsPrivacyTest {
                     ),
             )
         val bob =
-            NativePeerConnection(
+            session(
                 scope = scope,
                 network = net,
                 gathering = hostAt(BOB_IP, BOB_PORT),
@@ -287,7 +285,7 @@ class PeerConnectionMdnsPrivacyTest {
             )
         // Bob's candidates flow to alice unconditionally; alice's are fed to bob by each test, because the
         // line alice publishes IS what those tests are about.
-        scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
+        scope.launch { alice.hearAll(bob.localIceCandidates) }
         return Peers(alice, bob, bobResolutions)
     }
 
@@ -295,7 +293,7 @@ class PeerConnectionMdnsPrivacyTest {
         scope: CoroutineScope,
         net: VirtualIceNetwork,
         ip: String,
-    ): MdnsEndpoint = MdnsEndpoint(scope, net.hostAt(addressOf(ip, 0).ip), listOf(IpFamily.V4))
+    ): MdnsEndpoint = MdnsEndpoint(scope.untilTheEnd(), net.hostAt(addressOf(ip, 0).ip), listOf(IpFamily.V4))
 
     private companion object {
         const val ALICE_IP = "10.0.0.1"

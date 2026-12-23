@@ -17,7 +17,6 @@ import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -30,12 +29,12 @@ class LocalAddressSignallingTest {
 
     @Test
     fun with_names_on_a_server_reflexive_line_hides_the_local_address_it_was_learned_on() =
-        runTest {
+        sessionTest {
             val net = testNet()
             net.serve(backgroundScope, StunServerMachine(), BufferFactory.Default, stun)
-            val names = MdnsEndpoint(backgroundScope, net.hostAt(local.ip), listOf(IpFamily.V4))
+            val names = MdnsEndpoint(backgroundScope.untilTheEnd(), net.hostAt(local.ip), listOf(IpFamily.V4))
             val pc =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = IceGatheringPolicy { GatherPlan(listOf(local), listOf(stun)) },

@@ -3,9 +3,11 @@ package com.ditchoom.webrtc.sctp.datachannel
 import com.ditchoom.buffer.ReadBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 /** Hands a channel over when it opens, and remembers how it ended. */
 internal class RecordingListener(
@@ -34,6 +36,8 @@ internal class RecordingListener(
         check(ended.complete(ending)) { "told twice" }
         refused(SctpClosedException(ending))
     }
+
+    override fun onNothingUnread() = Unit
 }
 
 /** Keeps the channels the peer opens until a test takes them. */
@@ -60,6 +64,9 @@ internal suspend fun DataChannelMachine.open(config: DataChannelConfig): DataCha
 internal suspend fun DataChannelConnection.send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
 
 internal suspend fun DataChannelConnection.send(text: String) = send(DataChannelPayload.Text(text))
+
+/** What arrives, for a test that collects. Each message is the collector's. */
+internal fun DataChannelConnection.receive(): Flow<DataChannelPayload> = flow { receiveEach { emit(it) } }
 
 /** How it ended, once it has. */
 internal suspend fun DataChannelConnection.ending(): ChannelEnding = (listener as RecordingListener).ended.await()

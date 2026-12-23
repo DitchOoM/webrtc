@@ -3,7 +3,6 @@ package com.ditchoom.webrtc
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,10 +14,10 @@ class CancelledNegotiationTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aDescriptionThatWasAppliedIsReturnedWheneverItsCallerIsCancelled() =
-        runTest {
+        sessionTest {
             val outcomes = HashSet<Boolean>()
             for (steps in 0..40) {
-                val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
+                val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
                 pc.createDataChannel("chat")
                 var returned: Description? = null
                 val asking = launch(start = CoroutineStart.UNDISPATCHED) { returned = pc.setLocalDescription() }
@@ -36,8 +35,8 @@ class CancelledNegotiationTest {
     /** While another call has the turn nothing has begun, and a cancellation is one. */
     @Test
     fun aCallThatWaitsForItsTurnDoesNothingWhenItIsCancelled() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
             val first = launch { pc.setLocalDescription() }
             var returned: Description? = null
             val second = launch { returned = pc.setLocalDescription() }
@@ -49,7 +48,7 @@ class CancelledNegotiationTest {
 
     @Test
     fun aRemoteDescriptionThatWasAppliedReturnsAsWell() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val offer = p.alice.setLocalDescription()
             var returned = false

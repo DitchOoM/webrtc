@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -99,8 +98,8 @@ class NatTraversalTest {
         bob: IceNetwork,
         bobGathering: IceGatheringPolicy,
     ): CandidatePair {
-        val a = NativePeerConnection(scope.backgroundScope, alice, aliceGathering)
-        val b = NativePeerConnection(scope.backgroundScope, bob, bobGathering)
+        val a = session(scope.backgroundScope, alice, aliceGathering)
+        val b = session(scope.backgroundScope, bob, bobGathering)
         scope.backgroundScope.launch { a.localIceCandidates.receiveAsFlow().collect { b.addIceCandidate(it) } }
         scope.backgroundScope.launch { b.localIceCandidates.receiveAsFlow().collect { a.addIceCandidate(it) } }
         val offer = a.createOffer().sdp
@@ -136,7 +135,7 @@ class NatTraversalTest {
 
     @Test
     fun twoFullConeNatsMeetOnTheirServerReflexiveAddressesAndNothingIsRelayed() =
-        runTest {
+        sessionTest {
             val pair = behind(NatProfile.FullCone, NatProfile.FullCone)
             assertFalse(pair.traversesRelay(), "the hosts sit on isolated LANs and the mappings are endpoint independent: $pair")
             assertEquals(CandidateType.ServerReflexive, pair.remote.type, "the peer is reached on its server-reflexive address")
@@ -144,14 +143,14 @@ class NatTraversalTest {
 
     @Test
     fun twoPortRestrictedConesPunchHolesAndNothingIsRelayed() =
-        runTest {
+        sessionTest {
             val pair = behind(NatProfile.PortRestrictedCone, NatProfile.PortRestrictedCone)
             assertFalse(pair.traversesRelay(), "both mappings are endpoint independent, so the checks punch through: $pair")
         }
 
     @Test
     fun twoAddressRestrictedConesMeetWithoutARelay() =
-        runTest {
+        sessionTest {
             val pair = behind(NatProfile.AddressRestrictedCone, NatProfile.AddressRestrictedCone)
             assertFalse(pair.traversesRelay(), "endpoint-independent mapping, address filtering: the checks open the way: $pair")
         }
@@ -161,29 +160,29 @@ class NatTraversalTest {
         // The replay precondition: nothing in the run is drawn from the clock or the system, so a scenario gives the same pair twice.
         var first: CandidatePair? = null
         var second: CandidatePair? = null
-        runTest { first = behind(NatProfile.FullCone, NatProfile.FullCone) }
-        runTest { second = behind(NatProfile.FullCone, NatProfile.FullCone) }
+        sessionTest { first = behind(NatProfile.FullCone, NatProfile.FullCone) }
+        sessionTest { second = behind(NatProfile.FullCone, NatProfile.FullCone) }
         assertEquals(first!!.local.address, second!!.local.address)
         assertEquals(first!!.remote.address, second!!.remote.address)
     }
 
     @Test
     fun twoSymmetricNatsConnectOnlyThroughARelay() =
-        runTest {
+        sessionTest {
             val pair = behind(NatProfile.Symmetric, NatProfile.Symmetric)
             assertTrue(pair.traversesRelay(), "srflx is per destination and filtered at both ends, so only a relay bridges: $pair")
         }
 
     @Test
     fun aSymmetricNatAgainstAPortRestrictedConeFallsBackToTheRelay() =
-        runTest {
+        sessionTest {
             val pair = behind(NatProfile.Symmetric, NatProfile.PortRestrictedCone)
             assertTrue(pair.traversesRelay(), "the symmetric side's srflx is useless to the other one: $pair")
         }
 
     @Test
     fun aFirewallThatBlocksTheDirectIpv6PathForcesTheIpv6RelayAndTheWholePairStaysOnIpv6() =
-        runTest {
+        sessionTest {
             val net = publicNet(v6Servers = true)
             val a = v6(0x31, 0x100, 5000)
             val b = v6(0x32, 0x100, 5000)
@@ -198,7 +197,7 @@ class NatTraversalTest {
 
     @Test
     fun routedIpv6HostsConnectDirectlyWithNoRelay() =
-        runTest {
+        sessionTest {
             val net = publicNet(v6Servers = true)
             val pair =
                 connect(
@@ -214,7 +213,7 @@ class NatTraversalTest {
 
     @Test
     fun aDualStackSessionPrefersIpv6WhenItWorks() =
-        runTest {
+        sessionTest {
             val net = publicNet(v6Servers = false)
             val pair =
                 connect(
@@ -229,7 +228,7 @@ class NatTraversalTest {
 
     @Test
     fun aBrokenIpv6PathFallsBackToTheIpv4PairThroughTheNats() =
-        runTest {
+        sessionTest {
             val net = publicNet(v6Servers = false)
             val v6a = v6(0x31, 0x100, 5000)
             val v6b = v6(0x32, 0x100, 5000)

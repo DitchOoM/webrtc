@@ -15,7 +15,6 @@ import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -101,7 +100,7 @@ class EveryOrderTest {
             memory: List<LeakTrackingFactory>,
         ): NativePeerConnection {
             var port = firstPort
-            return NativePeerConnection(
+            return session(
                 test.backgroundScope,
                 net,
                 IceGatheringPolicy {
@@ -375,7 +374,7 @@ class EveryOrderTest {
         start: Start,
         steps: List<Step>,
         why: String,
-    ) = runTest {
+    ) = sessionTest {
         try {
             follow(start, steps)
         } catch (e: Throwable) {

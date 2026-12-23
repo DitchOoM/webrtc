@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,14 +26,14 @@ class DamagedOnTheWayTest {
     private fun connects(
         copies: Int = 40,
         damages: (ByteArray) -> Boolean,
-    ) = runTest {
+    ) = sessionTest {
         val net = testNet()
         val random = Random(7)
         val ways = ArrayList<DamagedCopies>()
 
         fun TestScope.on(ip: String): PeerConnection {
             val way = DamagedCopies(net.hostAt(addressOf(ip, 0).ip), random, copies, damages).also { ways += it }
-            return webRtcOver(
+            return webRtcIn(
                 way,
                 backgroundScope,
                 { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, 0))) } },

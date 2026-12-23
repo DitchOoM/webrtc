@@ -6,7 +6,6 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -15,14 +14,14 @@ class FirstMessageTimeTest {
     private fun arrivals(first: Side): Pair<Long, Long> {
         var there = -1L
         var back = -1L
-        runTest {
+        sessionTest {
             val net =
                 VirtualIceNetwork(BufferFactory.Default, latencyNanos = 50_000_000, outside = backgroundScope) {
                     currentTime *
                         1_000_000
                 }
-            val alice = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+            val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
+            val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { true } }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
             alice.createDataChannel("other")

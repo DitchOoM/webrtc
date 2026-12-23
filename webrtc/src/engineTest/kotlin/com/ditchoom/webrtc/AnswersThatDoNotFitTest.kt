@@ -10,7 +10,6 @@ import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,7 +21,7 @@ class AnswersThatDoNotFitTest {
     /** RFC 8842 section 5.3: an answer is active or passive. */
     @Test
     fun anAnswerThatNamesNoRoleIsRefusedAndTheOfferStands() =
-        runTest {
+        sessionTest {
             for (setup in listOf(SetupRole.ActPass, SetupRole.HoldConn)) {
                 val p = TwoPeers(backgroundScope, testNet())
                 p.alice.offerTo(p.bob)
@@ -42,7 +41,7 @@ class AnswersThatDoNotFitTest {
     /** RFC 9429 section 5.10: an offer that restarts ICE is answered by a restart. */
     @Test
     fun anAnswerWithTheOldCredentialsDoesNotAnswerARestart() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             val old = credentialsOf(p.bob.createOffer().sdp)
@@ -62,7 +61,7 @@ class AnswersThatDoNotFitTest {
     /** The same section: only the offer decides that ICE restarts. */
     @Test
     fun anAnswerWithNewCredentialsToAnOfferWithoutARestartIsRefused() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             val before = p.alice.connectionState.value
@@ -84,7 +83,7 @@ class AnswersThatDoNotFitTest {
     /** RFC 9429 section 5.10: an offer restarts ICE when the ufrag or the password has changed; one of them is enough. */
     @Test
     fun anOfferThatChangesOneOfTheTwoIsARestart() =
-        runTest {
+        sessionTest {
             for (which in 0..1) {
                 val p = TwoPeers(backgroundScope, testNet())
                 p.connect()
@@ -104,7 +103,7 @@ class AnswersThatDoNotFitTest {
     /** An offer in have-local-offer replaces the one before it; the state is the same before and after, and so it is in between. */
     @Test
     fun anOfferThatReplacesOursIsNoDetourThroughStable() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val signalling = ArrayList<SignalingState>()
             val connection = ArrayList<PeerConnectionState>()
@@ -130,10 +129,10 @@ class AnswersThatDoNotFitTest {
     /** When the one that replaces ours cannot begin, ours is gone all the same, and the state says so. */
     @Test
     fun anOfferThatCannotReplaceOursLeavesNoOffer() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val limited = Limited(net)
-            val alice = NativePeerConnection(backgroundScope, limited, GenerationalGathering(ALICE, 4000))
+            val alice = session(backgroundScope, limited, GenerationalGathering(ALICE, 4000))
             alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
             testScheduler.runCurrent()
             alice.restartIce()
@@ -143,7 +142,7 @@ class AnswersThatDoNotFitTest {
             assertEquals(PeerConnectionState.New, alice.connectionState.value)
             assertTrue(net.openEnds.isEmpty())
             limited.left = 1
-            val p = TwoPeers(backgroundScope, net, alice, NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000)))
+            val p = TwoPeers(backgroundScope, net, alice, session(backgroundScope, net, hostAt(BOB, 5000)))
             p.negotiate()
             TwoPeers.connected(alice)
         }

@@ -44,7 +44,6 @@ import com.ditchoom.webrtc.ice.resolveHostCandidate
 import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import com.ditchoom.webrtc.sctp.datachannel.ChannelListener
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
-import com.ditchoom.webrtc.sctp.datachannel.DataChannelConnection
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.DataChannelParameters
@@ -107,7 +106,9 @@ import kotlin.time.Instant
  *
  * The offerer is ICE-controlling (RFC 8445 section 6.1.1). The DTLS role, and with it the SCTP role, follows `a=setup` (RFC 8842).
  *
- * Cancelling [scope] ends the session as [close] does: the peer is told, within [PeerConnectionConfig.gracefulShutdownTimeout].
+ * Cancelling [scope] ends the session as [close] does: the peer is told, within [PeerConnectionConfig.gracefulShutdownTimeout]. It belongs to
+ * [scope] until one of the two happens, also when the peer has ended it: its sockets, keys and timers go then, and messages that had arrived stay
+ * for the application to read. So a scope that waits for its children waits for that.
  *
  * @param network where ends are opened and what the session waits on; also its clock.
  * @param gathering which ends, asked once per ICE generation.
@@ -372,15 +373,8 @@ public class NativePeerConnection(
 
         private var endOf: (AssociationEnd) -> ConnectionEnd = { ConnectionEnd.Closed(Side.Peer) }
 
-        override fun onChannel(config: DataChannelConfig): ChannelListener {
-            val channel = SessionChannel(config, connectionState, leaving, memory, endOf)
-            return object : ChannelListener by channel {
-                override fun onOpened(connection: DataChannelConnection) {
-                    channel.onOpened(connection)
-                    arrived.trySend(channel)
-                }
-            }
-        }
+        override fun onChannel(config: DataChannelConfig): ChannelListener =
+            ArrivingChannel(SessionChannel(config, connectionState, leaving, memory, endOf), arrived)
 
         override fun onNoMoreChannels() = Unit // the end of the session follows, and closes the queue
 
@@ -415,9 +409,7 @@ public class NativePeerConnection(
 
     private val finished = CompletableDeferred<ConnectionEnd>()
 
-    /** Done when [close] was called: from then on no message is handed to the application. */
-    private val closing = CompletableDeferred<Unit>()
-    private val leaving: () -> Boolean = { closing.isCompleted }
+    private val leaving = Leaving(scope.coroutineContext[Job], journal::write)
     private val memory get() = config.sctpConfig.bufferFactory
 
     /** The gathering policy left something out. */
@@ -1423,7 +1415,13 @@ public class NativePeerConnection(
     /** It ends the connection also when its caller has been cancelled, and whatever goes wrong in a step of it. */
     override suspend fun close(): Unit =
         toItsEnd {
-            closing.complete(Unit)
+            leaving.begin()
+            giveBack()
+        }
+
+    /** Ends the connection as [close] does, but what has arrived stays for the application to read: it has not closed anything. */
+    internal suspend fun giveBack(): Unit =
+        toItsEnd {
             negotiationLock.withLock {
                 jsep.handle(JsepEvent.Close, JSEP_TIME)
                 step {

@@ -17,7 +17,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,7 +47,7 @@ class SessionSeamOwnershipTest {
 
     @Test
     fun a_session_returns_every_buffer_from_every_seam() =
-        runTest {
+        sessionTest {
             val aliceIce = LeakTrackingFactory()
             val aliceSctp = LeakTrackingFactory()
             val bobIce = LeakTrackingFactory()
@@ -59,7 +58,7 @@ class SessionSeamOwnershipTest {
             val net = testNet()
 
             val alice =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.1", 4000),
@@ -71,7 +70,7 @@ class SessionSeamOwnershipTest {
                             ).withSctp(SctpConfig(bufferFactory = aliceSctp)),
                 )
             val bob =
-                NativePeerConnection(
+                session(
                     scope = backgroundScope,
                     network = net,
                     gathering = hostAt("10.0.0.2", 5000),

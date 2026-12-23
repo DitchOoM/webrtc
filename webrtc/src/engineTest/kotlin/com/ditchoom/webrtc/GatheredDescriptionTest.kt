@@ -6,7 +6,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -23,10 +22,10 @@ class GatheredDescriptionTest {
 
     @Test
     fun oneOfferAndOneAnswerAreEnough() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
-            val bob = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+            val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
+            val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             val chat = alice.createDataChannel("chat")
             val offer = assertIs<GatheredDescription.Complete>(alice.setLocalDescriptionWithCandidates()).description
             assertIs<Description.Offer>(offer)
@@ -40,9 +39,9 @@ class GatheredDescriptionTest {
 
     @Test
     fun aSilentServerCostsNoMoreThanThePatience() =
-        runTest {
+        sessionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
-            val alice = NativePeerConnection(backgroundScope, testNet(), plan)
+            val alice = session(backgroundScope, testNet(), plan)
             alice.createDataChannel("chat")
             val offer = assertIs<GatheredDescription.Partial>(alice.setLocalDescriptionWithCandidates(3.seconds)).description
             assertEquals(3_000, currentTime)
@@ -53,7 +52,7 @@ class GatheredDescriptionTest {
     /** The peer has them already, and the application may have lost the first text: they are all in this one again. */
     @Test
     fun whatBeginsNoGenerationWaitsForNothingAndIsCompleteAllTheSame() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
             val at = currentTime
@@ -65,9 +64,9 @@ class GatheredDescriptionTest {
     /** An application that trickles as well, by mistake or for a reason: neither takes anything from the other. */
     @Test
     fun aLoopThatReadsTheCandidatesBesideItLosesNothingAndTakesNothing() =
-        runTest {
+        sessionTest {
             val hosts = List(6) { addressOf("10.0.$it.1", 4000) }
-            val pc = NativePeerConnection(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(hosts) })
+            val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(hosts) })
             val read = ArrayList<IceTrickle>()
             backgroundScope.launch { for (c in pc.localIceCandidates) read += c }
             val offer = assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates())
@@ -78,8 +77,8 @@ class GatheredDescriptionTest {
 
     @Test
     fun noPatienceAtAllSaysThatItIsNotComplete() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
             assertIs<GatheredDescription.Partial>(pc.setLocalDescriptionWithCandidates(Duration.ZERO))
             testScheduler.runCurrent()
             assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates(Duration.ZERO))
@@ -87,9 +86,9 @@ class GatheredDescriptionTest {
 
     @Test
     fun aCallerThatIsCancelledWhileItWaitsGetsWhatWasApplied() =
-        runTest {
+        sessionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
-            val pc = NativePeerConnection(backgroundScope, testNet(), plan)
+            val pc = session(backgroundScope, testNet(), plan)
             var got: GatheredDescription? = null
             val asking = launch { got = pc.setLocalDescriptionWithCandidates() }
             testScheduler.advanceTimeBy(1.seconds)
@@ -101,9 +100,9 @@ class GatheredDescriptionTest {
 
     @Test
     fun aRestartGathersAgainAndLeavesOldCandidatesOut() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val alice = NativePeerConnection(backgroundScope, net, GenerationalGathering(ALICE, 4000))
+            val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
             alice.createDataChannel("chat")
             alice.setLocalDescription() // its candidates are never read
             testScheduler.runCurrent()
@@ -115,9 +114,9 @@ class GatheredDescriptionTest {
 
     @Test
     fun aConnectionThatEndsMeanwhileSaysSo() =
-        runTest {
+        sessionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
-            val alice = NativePeerConnection(backgroundScope, testNet(), plan)
+            val alice = session(backgroundScope, testNet(), plan)
             alice.createDataChannel("chat")
             val waiting = async { assertFailsWith<WebRtcException> { alice.setLocalDescriptionWithCandidates() } }
             launch { alice.close() }

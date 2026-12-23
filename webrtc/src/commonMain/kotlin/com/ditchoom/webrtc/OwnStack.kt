@@ -7,6 +7,7 @@ import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceServer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -86,9 +87,11 @@ internal class OwnStack(
         ) {
             try {
                 session.awaitEnd()
-            } finally {
+            } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) { session.close() }
+                throw cancelled
             }
+            session.giveBack() // and what is unread goes when the scope does or the application closes it
         }
         return session
     }

@@ -5,7 +5,6 @@ import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -32,7 +31,7 @@ class PeerFingerprintsTest {
 
     @Test
     fun anyOfSeveralLinesMayBeThePeers() =
-        runTest {
+        sessionTest {
             for (order in listOf(arrayOf(other, OWN), arrayOf(OWN, other), arrayOf(sha1, OWN), arrayOf(sha512, other, OWN))) {
                 val p = answered(lines(*order))
                 TwoPeers.connected(p.bob)
@@ -43,7 +42,7 @@ class PeerFingerprintsTest {
 
     @Test
     fun theHashNameIsReadInAnyCase() =
-        runTest {
+        sessionTest {
             TwoPeers.connected(
                 answered {
                     offer,
@@ -56,11 +55,11 @@ class PeerFingerprintsTest {
 
     @Test
     fun aCertificateThatMatchesNoneIsAMismatch() =
-        runTest { assertEquals(dtls(DtlsFailureReason.FingerprintMismatch), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
+        sessionTest { assertEquals(dtls(DtlsFailureReason.FingerprintMismatch), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
 
     @Test
     fun theDataSectionCountsAndNotTheOneBeforeIt() =
-        runTest {
+        sessionTest {
             val p =
                 answered { offer, _ ->
                     offer.replace(
@@ -75,7 +74,7 @@ class PeerFingerprintsTest {
     /** RFC 9143 section 7.1.3: a bundled section may leave its transport's lines to the first section of the group. */
     @Test
     fun aBundledDataSectionWithoutLinesTakesThoseOfItsTaggedSection() =
-        runTest {
+        sessionTest {
             val p =
                 answered { offer, own ->
                     val moved =
@@ -102,7 +101,7 @@ class PeerFingerprintsTest {
      */
     @Test
     fun inAnAnswerTheTaggedSectionCountsAndNotTheDataSection() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.offerTo(p.bob)
             val answer = p.bob.createAnswer().sdp
@@ -125,7 +124,7 @@ class PeerFingerprintsTest {
     /** The two belong together: half of a pair in one place is not completed from another. */
     @Test
     fun credentialsAreReadFromOnePlace() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val offer = p.alice.createOffer().sdp
             val password = "a=ice-pwd:" + valueOf(offer, "a=ice-pwd:")
@@ -138,7 +137,7 @@ class PeerFingerprintsTest {
     /** RFC 8842 section 3.1: a set that changed asks for a new association, which this session does not begin under the old one. */
     @Test
     fun aSetThatChangesInARenegotiationIsRefused() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
             val offer = p.alice.createOffer().sdp

@@ -23,7 +23,8 @@ import kotlinx.coroutines.withContext
  * ```
  *
  * Everything it makes lives in the scope it was given: when that is cancelled, every connection is closed in order, and its peer is told. A
- * connection that fails does not touch the scope or the other connections. The scope may be the main thread's; nothing of a connection's work
+ * connection that fails does not touch the scope or the other connections. One that its peer has ended has given back its sockets, keys and timers;
+ * what stays here until it is closed is about a hundred bytes, or the messages that nobody has read and three kilobytes. The scope may be the main thread's; nothing of a connection's work
  * is done there.
  */
 public class WebRtc internal constructor(
@@ -53,7 +54,8 @@ public class WebRtc internal constructor(
 
     /**
      * Closes every connection, all at the same time and each as [PeerConnection.close] does, and returns when they have given everything
-     * back. It does so also for a caller that has been cancelled. A second call does nothing.
+     * back, those that had ended before as well. The threads they shared end after that, and nobody has to wait for them. It does so also for a
+     * caller that has been cancelled. A second call does nothing.
      */
     public suspend fun close(): Unit = withContext(NonCancellable) { life.cancelAndJoin() }
 }

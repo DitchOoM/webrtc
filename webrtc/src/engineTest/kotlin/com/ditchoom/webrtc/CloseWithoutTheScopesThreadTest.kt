@@ -10,8 +10,8 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,15 +52,15 @@ class CloseWithoutTheScopesThreadTest {
         val before = VirtualLoops.turnedBy
         VirtualLoops.turnedBy = VirtualLoops.TurnedBy.Network
         try {
-            runTest {
+            sessionTest {
                 val net = testNet()
                 val main = Holdable(StandardTestDispatcher(testScheduler))
-                val scope = CoroutineScope(Job(backgroundScope.coroutineContext.job) + main)
+                val scope = backgroundScope + Job(backgroundScope.coroutineContext.job) + main
 
                 fun on(
                     ip: String,
                     scope: CoroutineScope,
-                ) = webRtcOver(
+                ) = webRtcIn(
                     net.hostAt(addressOf(ip, 0).ip),
                     scope,
                     { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, 0))) } },

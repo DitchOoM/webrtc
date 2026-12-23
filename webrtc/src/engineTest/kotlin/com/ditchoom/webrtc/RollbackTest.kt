@@ -6,7 +6,6 @@ import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -17,7 +16,7 @@ import kotlin.test.assertTrue
 class RollbackTest {
     @Test
     fun aFirstOfferRolledBackEndsWhatItBeganAndTheSessionIsNewAgain() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.setLocalDescription(SdpType.Offer, p.alice.createOffer().sdp)
             testScheduler.runCurrent()
@@ -35,7 +34,7 @@ class RollbackTest {
 
     @Test
     fun aRemoteRestartOfferRolledBackLeavesTheGenerationAlone() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             val before = p.bob.connectionState.value
@@ -63,7 +62,7 @@ class RollbackTest {
     /** The restart is agreed and has not nominated yet; the offer that is rolled back after it had nothing to do with it. */
     @Test
     fun anOrdinaryOfferRolledBackDoesNotTakeTheRestartBeforeItAlong() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val late = CompletableDeferred<Unit>()
             var asked = 0
@@ -91,7 +90,7 @@ class RollbackTest {
 
     @Test
     fun aRestartRolledBackAfterThePathWasLostIsLostAgainAndTheRestartIsStillOwed() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val p = TwoPeers(backgroundScope, net)
             val channel = p.connect()
@@ -111,7 +110,7 @@ class RollbackTest {
 
     @Test
     fun aRollbackIsTheSameThroughEitherCall() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.offerTo(p.bob)
             p.alice.rollback()
@@ -126,8 +125,8 @@ class RollbackTest {
 
     @Test
     fun noCandidateOfARolledBackOfferIsToldAfterwards() =
-        runTest {
-            val pc = NativePeerConnection(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
+        sessionTest {
+            val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             testScheduler.runCurrent() // gathered, and nobody has read it yet
             pc.rollback()
@@ -143,7 +142,7 @@ class RollbackTest {
     /** A browser's certificate is the connection's too. So a peer whose answer never came back can still be reached by the next offer. */
     @Test
     fun theCertificateOutlivesARollbackAndAPeerThatHasAnsweredInVainIsReached() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val first = p.alice.offerTo(p.bob)
             p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp) // lost on the way

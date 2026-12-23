@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,9 +32,9 @@ class CloseAlwaysEndsTest {
     /** The usual `finally { pc.close() }`, at a moment when another call is still at work. */
     @Test
     fun aCancelledCallerClosesItToo() =
-        runTest {
+        sessionTest {
             val net = testNet()
-            val pc = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000))
+            val pc = session(backgroundScope, net, hostAt(ALICE, 4000))
             val user =
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
@@ -57,14 +56,14 @@ class CloseAlwaysEndsTest {
     /** What a caller does after the close, it does also when it has been cancelled: another thing to close is the usual one. */
     @Test
     fun aCancelledCallerGoesOnAfterTheClose() =
-        runTest {
+        sessionTest {
             val net = testNet()
             // Its own dispatcher, as that of real sockets: the caller comes back from another one.
             val elsewhere =
                 object : IceNetwork by net {
                     override val setup: CoroutineContext = StandardTestDispatcher(testScheduler)
                 }
-            val pc = NativePeerConnection(backgroundScope, elsewhere, hostAt(ALICE, 4000))
+            val pc = session(backgroundScope, elsewhere, hostAt(ALICE, 4000))
             pc.createOffer()
             var closedTheNext = false
             val user =
@@ -85,7 +84,7 @@ class CloseAlwaysEndsTest {
     /** The peer does not answer, so the close takes its whole time. Who began it leaves, and who closes as well waits for the same end. */
     @Test
     fun aCallerThatLeavesWhileItWaitsLeavesNothingOpenAndTheSecondOneWaits() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val peers = TwoPeers(backgroundScope, net)
             peers.connect()
@@ -108,7 +107,7 @@ class CloseAlwaysEndsTest {
     /** Nothing of the data channels' own goodbye arrives. The one of DTLS (RFC 8446 section 6.1), sent when the time for that is over, does. */
     @Test
     fun aPeerThatMissedTheShutdownIsToldByDtls() =
-        runTest {
+        sessionTest {
             for (closes in listOf("alice", "bob")) {
                 val net = testNet()
                 val peers = TwoPeers(backgroundScope, net)
@@ -128,10 +127,10 @@ class CloseAlwaysEndsTest {
 
     @Test
     fun aStepThatThrowsDoesNotSkipTheOnesAfterIt() =
-        runTest {
-            val memory = RefusesToTakeBack()
+        sessionTest {
+            val memory = coroutineContext.held.neverBack(RefusesToTakeBack())
             val pc =
-                NativePeerConnection(
+                session(
                     backgroundScope,
                     testNet(),
                     hostAt(ALICE, 4000),

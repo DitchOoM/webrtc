@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -56,7 +55,7 @@ class RestartPolicyTest {
             TwoPeers(
                 test.backgroundScope,
                 net,
-                NativePeerConnection(
+                session(
                     test.backgroundScope,
                     net,
                     IceGatheringPolicy {
@@ -66,7 +65,7 @@ class RestartPolicyTest {
                     },
                     config = PeerConnectionConfig.Default.withIceRestartPolicy(policy(monitor)).withLostPathPatience(patience),
                 ),
-                NativePeerConnection(
+                session(
                     test.backgroundScope,
                     net,
                     GenerationalGathering(BOB, 5000),
@@ -135,7 +134,7 @@ class RestartPolicyTest {
     /** On the phone this asked 2,670 times in 27 seconds. */
     @Test
     fun withoutANetworkItAsksLessAndLess() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnLostPath })
             phone.connect()
             phone.has(LOOPBACK)
@@ -158,7 +157,7 @@ class RestartPolicyTest {
 
     @Test
     fun withAMonitorItWaitsForAnAddressAndAsksAtOnce() =
-        runTest {
+        sessionTest {
             for (away in listOf(20.seconds, 50.seconds, 5.minutes)) {
                 val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
                 phone.connect()
@@ -205,7 +204,7 @@ class RestartPolicyTest {
     /** A silent pair has the addresses read once a second, and none of them is one the restart stands on: the same reason each time. */
     @Test
     fun theSameReasonIsAskedForLessAndLess() =
-        runTest {
+        sessionTest {
             val phone = Policy(this)
             repeat(70) {
                 phone.told(MOBILE)
@@ -217,7 +216,7 @@ class RestartPolicyTest {
     /** Another address comes in the middle of a pause of eight seconds: it is asked for at once, and the pauses begin again. */
     @Test
     fun aNewReasonIsAskedForAtOnceAndThePausesBeginAgain() =
-        runTest {
+        sessionTest {
             val phone = Policy(this)
             repeat(20) {
                 if (it < 9) phone.told(MOBILE) else phone.told(MOBILE, OPERATORS)
@@ -229,7 +228,7 @@ class RestartPolicyTest {
     /** Two networks take turns and neither gives a path: each is new once, and the pauses grow over both. */
     @Test
     fun twoNetworksInTurnAreAskedForLessAndLess() =
-        runTest {
+        sessionTest {
             val phone = Policy(this)
             repeat(70) {
                 phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
@@ -241,7 +240,7 @@ class RestartPolicyTest {
     /** The third network is new, also after the other two have taken turns. */
     @Test
     fun aThirdNetworkIsAskedForAtOnce() =
-        runTest {
+        sessionTest {
             val phone = Policy(this)
             repeat(10) {
                 phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
@@ -256,7 +255,7 @@ class RestartPolicyTest {
     /** Such a restart is over when its pause is and nothing speaks for another: a loss much later is asked about as soon as the first one. */
     @Test
     fun aRestartThatEndedOnTheSamePathAndHelpedIsNoFailure() =
-        runTest {
+        sessionTest {
             val phone = Policy(this, PeerConnectionState.Connected(PATH))
             repeat(5) {
                 phone.told(MOBILE)
@@ -272,7 +271,7 @@ class RestartPolicyTest {
     /** As long as its reason is told again, a restart that ended on the same path did not help. */
     @Test
     fun aRestartThatEndedOnTheSamePathForNothingIsAskedForLessAndLess() =
-        runTest {
+        sessionTest {
             val phone = Policy(this, PeerConnectionState.Connected(PATH))
             repeat(20) {
                 phone.told(MOBILE)
@@ -284,7 +283,7 @@ class RestartPolicyTest {
     /** After a restart that has brought a pair the same reason is as good as new. */
     @Test
     fun aRestartThatWorkedEndsThePauses() =
-        runTest {
+        sessionTest {
             val phone = Policy(this, PeerConnectionState.Connected(PATH))
             repeat(4) {
                 phone.told(MOBILE)
@@ -303,7 +302,7 @@ class RestartPolicyTest {
     /** The pair answers again while the pause lasts, so nobody needs the restart any more. */
     @Test
     fun aReasonThatIsOverWhenThePauseIsIsNotAskedFor() =
-        runTest {
+        sessionTest {
             val phone = Policy(this)
             phone.told(MOBILE)
             delay(200)
@@ -343,7 +342,7 @@ class RestartPolicyTest {
     /** An application's monitor that wraps the system's one hides what that hears, and the application is told, once. */
     @Test
     fun aMonitorThatHidesTheDefaultNetworkIsReported() =
-        runTest {
+        sessionTest {
             val systems = Hearing()
             assertEquals(emptyList(), toldOf(systems))
             val wrapped = object : NetworkMonitor by systems {}
@@ -356,7 +355,7 @@ class RestartPolicyTest {
 
     @Test
     fun anAddressRightAfterARequestWaitsForThePauseBetweenTwo() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -376,7 +375,7 @@ class RestartPolicyTest {
     /** After restarts that found nothing, the one that does is nominated like any other. */
     @Test
     fun afterAnyNumberOfFailuresTheNextRestartConnectsAtOnce() =
-        runTest {
+        sessionTest {
             for (failures in 1..6) {
                 val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
                 phone.connect()
@@ -396,7 +395,7 @@ class RestartPolicyTest {
     /** The new address goes again while the restart that uses it is under way, and a third one comes. */
     @Test
     fun aRestartWhoseAddressIsGoneIsFollowedByAnother() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -414,7 +413,7 @@ class RestartPolicyTest {
     /** A phone that leaves Wi-Fi has an address for its operator's services first, and the one that leads to the internet a second later. */
     @Test
     fun anAddressThatComesWhileARestartIsUnderWayIsAskedForAtOnce() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -431,7 +430,7 @@ class RestartPolicyTest {
     /** An address the restart did not take is not news when something else changes. */
     @Test
     fun anAddressTheApplicationLeavesOutIsAskedForOnce() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -446,7 +445,7 @@ class RestartPolicyTest {
     /** The first connection has its own time, and an answer may still be on its way over the signalling. */
     @Test
     fun beforeThereIsAConnectionAnAddressMoreIsNoReasonToBeginAgain() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.cut()
             phone.peers.alice.createDataChannel(DataChannelConfig(label = "chat"))
@@ -462,7 +461,7 @@ class RestartPolicyTest {
     /** Back in Wi-Fi: the old address is still listed, and the system has no way from it any more. */
     @Test
     fun anAddressTheSystemHasNoWayFromIsLeftForAnother() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -486,7 +485,7 @@ class RestartPolicyTest {
     /** As a phone does it that is back in Wi-Fi: the system refuses for a moment, and then takes what is sent and loses it. */
     @Test
     fun anAddressThatWasRefusedOnceAndIsSilentIsLeftForAnother() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             val channel = phone.connect()
             phone.clear()
@@ -509,7 +508,7 @@ class RestartPolicyTest {
     /** The system refuses nothing, and nothing comes any more. */
     @Test
     fun anAddressThatFallsSilentIsLeftForAnother() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             for ((from, to) in listOf(WIFI to MOBILE, MOBILE to WIFI)) {
@@ -530,7 +529,7 @@ class RestartPolicyTest {
     /** Our checks do not arrive, and the peer's messages do: consent decides about that (RFC 7675 section 5.1), and not we. */
     @Test
     fun whileThePeerIsHeardAnUnansweredCheckIsNoReasonToMove() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             val fromBob = phone.peers.bob.createDataChannel(DataChannelConfig(label = "news"))
@@ -548,7 +547,7 @@ class RestartPolicyTest {
     /** A lift or a tunnel, also when it comes with a signal of the network, as here each time. */
     @Test
     fun aShortSilenceIsNoReasonToMove() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -564,7 +563,7 @@ class RestartPolicyTest {
     /** With nowhere else to go it stays, and goes when there is somewhere. */
     @Test
     fun anAddressTheSystemHasNoWayFromIsKeptWhileItIsTheOnlyOne() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -583,7 +582,7 @@ class RestartPolicyTest {
     /** The plan leaves the other address out, so a restart does not help, and is not asked for again and again. */
     @Test
     fun anAddressTheApplicationLeavesOutIsNoWayOut() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -595,7 +594,7 @@ class RestartPolicyTest {
     /** The system refuses for a moment, the next check is lost, and the one after it arrives. */
     @Test
     fun aCheckThatIsLostAfterARefusalDoesNotDecide() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             val channel = phone.connect()
             phone.clear()
@@ -612,7 +611,7 @@ class RestartPolicyTest {
     /** A moment without a way is no reason to move. */
     @Test
     fun aMomentWithoutAWayIsNoReasonToMove() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             val channel = phone.connect()
             phone.clear()
@@ -630,7 +629,7 @@ class RestartPolicyTest {
     /** An interface that comes and goes all the time does not get an offer each time. */
     @Test
     fun twoRequestsAreNeverCloserThanTheFloor() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
             phone.clear()
@@ -645,7 +644,7 @@ class RestartPolicyTest {
     /** The connection ends when its patience does: asking does not keep it alive for ever. */
     @Test
     fun theLastAttemptIsTheEnd() =
-        runTest {
+        sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnLostPath }, patience = 30.seconds)
             phone.connect()
             phone.has(LOOPBACK)

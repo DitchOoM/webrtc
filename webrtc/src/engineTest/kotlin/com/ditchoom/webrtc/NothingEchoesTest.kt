@@ -10,7 +10,6 @@ import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,7 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 class NothingEchoesTest {
     @Test
     fun messagesOnBothSidesWithASilenceInTheMiddle() =
-        runTest {
+        sessionTest {
             for (seed in 1..4) {
                 val random = Random(seed)
                 val under = testNet()
@@ -50,8 +49,8 @@ class NothingEchoesTest {
                             }
                         },
                     )
-                val alice = NativePeerConnection(backgroundScope, net, hostAt(ALICE, 4000 + seed))
-                val bob = NativePeerConnection(backgroundScope, net, hostAt(BOB, 5000 + seed))
+                val alice = session(backgroundScope, net, hostAt(ALICE, 4000 + seed))
+                val bob = session(backgroundScope, net, hostAt(BOB, 5000 + seed))
                 val peers = TwoPeers(backgroundScope, under, alice, bob)
                 val channel = peers.connect()
                 var echoed = 0
@@ -74,7 +73,7 @@ class NothingEchoesTest {
     /** What the system refuses says so at once, and that must not bring the next datagram at once. */
     @Test
     fun whatTheSystemRefusesIsNotSentAgainAtOnce() =
-        runTest {
+        sessionTest {
             val net = testNet()
             val peers = TwoPeers(backgroundScope, net)
             peers.connect()

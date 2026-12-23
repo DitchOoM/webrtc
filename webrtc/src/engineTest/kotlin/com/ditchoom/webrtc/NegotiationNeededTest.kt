@@ -4,7 +4,6 @@ import com.ditchoom.webrtc.NegotiationNeed.Reason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -19,7 +18,7 @@ class NegotiationNeededTest {
 
     @Test
     fun aFirstDataChannelNeedsAnOfferAndLaterOnesDoNot() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             assertEquals(emptySet(), p.alice.needs())
             p.alice.createDataChannel(DataChannelConfig(label = "one"))
@@ -42,7 +41,7 @@ class NegotiationNeededTest {
 
     @Test
     fun aRestartIsNeededUntilItIsAgreed() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.restartIce()
             assertEquals(emptySet(), p.alice.needs(), "there is nothing to restart")
@@ -64,7 +63,7 @@ class NegotiationNeededTest {
     /** The collector makes an offer, and the peer's crosses it. While it is still at the first need, the second one comes: it is another. */
     @Test
     fun aNeedThatComesBackWhileTheFirstIsAnsweredIsNotLost() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             var answered = 0
             backgroundScope.launch {
@@ -85,7 +84,7 @@ class NegotiationNeededTest {
     /** One type for a connection that is over, with why, whichever call meets it. */
     @Test
     fun whatIsAskedOfAConnectionThatIsOverSaysHowItEnded() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             p.alice.close()

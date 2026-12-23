@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -60,7 +59,7 @@ class BothSidesRestartTest {
         private fun named(ip: String) = LocalInterface(NetworkId(ip), addressOf(ip, 0))
 
         val pc =
-            NativePeerConnection(
+            session(
                 test.backgroundScope,
                 net,
                 IceGatheringPolicy { GatherPlan(addresses.value.map { addressOf(it, port++) }) },
@@ -131,7 +130,7 @@ class BothSidesRestartTest {
 
     @Test
     fun oneRestartIsMadeOfTwoAndThenThereIsNoOther() =
-        runTest {
+        sessionTest {
             for (signalling in listOf(1.milliseconds, 80.milliseconds, 700.milliseconds)) {
                 val net = testNet()
                 val alice = Phone(this, net, polite = true, ALICE, "10.0.0.9", 4000)

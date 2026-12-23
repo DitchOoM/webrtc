@@ -5,7 +5,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -22,7 +21,7 @@ class ProvisionalAnswerTest {
 
     @Test
     fun theSessionIsConnectedBeforeTheFinalAnswerAndStaysSo() =
-        runTest {
+        sessionTest {
             val (p, _) = answeredProvisionally()
             val channel = p.alice.createDataChannel(DataChannelConfig(label = "early"))
             val before = TwoPeers.connected(p.alice)
@@ -38,7 +37,7 @@ class ProvisionalAnswerTest {
     /** One offer, two answerers: the second has another certificate, and there is one association to an offer. */
     @Test
     fun aFinalAnswerFromSomeoneElseIsRefused() =
-        runTest {
+        sessionTest {
             val (p, answer) = answeredProvisionally()
             TwoPeers.connected(p.alice)
             val own = valueOf(answer, "a=fingerprint:")

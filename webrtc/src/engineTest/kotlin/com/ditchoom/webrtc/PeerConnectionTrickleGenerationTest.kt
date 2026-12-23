@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -51,7 +50,7 @@ class PeerConnectionTrickleGenerationTest {
 
     @Test
     fun a_candidate_that_overtakes_the_restart_offer_lands_in_the_generation_it_names() =
-        runTest {
+        sessionTest {
             val f = connectedPeers(TrickleGenerationPolicy.Tagged)
 
             // Alice restarts and re-gathers. Her new candidates are held at the signaling seam, not lost:
@@ -78,7 +77,7 @@ class PeerConnectionTrickleGenerationTest {
 
     @Test
     fun with_the_tag_switched_off_the_same_overtake_falls_back_on_peer_reflexive_learning() =
-        runTest {
+        sessionTest {
             // The causality proof for the fixture above, and the honest cost of
             // [TrickleGenerationPolicy.Untagged]. Identical script, one config value different: alice's
             // new-generation candidates arrive before bob has any way to place them, so they join the
@@ -108,7 +107,7 @@ class PeerConnectionTrickleGenerationTest {
 
     @Test
     fun a_restart_whose_candidates_overtake_the_offer_still_keeps_the_dtls_association() =
-        runTest {
+        sessionTest {
             // Where #70 and #72 meet. A restart re-offers the SAME `a=tls-id` and the SAME `a=fingerprint`
             // (RFC 8842 §5.3/§5.5) — that is how it says "keep the association" — while the ICE credentials
             // underneath it are wholly replaced. This fixture runs both claims through the *hostile*
@@ -212,14 +211,14 @@ class PeerConnectionTrickleGenerationTest {
         val net = testNet()
         val config = PeerConnectionConfig.Default.withTrickleGeneration(policy)
         val alice =
-            NativePeerConnection(
+            session(
                 scope = backgroundScope,
                 network = net,
                 gathering = GenerationalGathering(ALICE_IP, ALICE_FIRST_PORT),
                 config = config,
             )
         val bob =
-            NativePeerConnection(
+            session(
                 scope = backgroundScope,
                 network = net,
                 gathering = GenerationalGathering(BOB_IP, BOB_FIRST_PORT),

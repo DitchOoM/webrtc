@@ -5,7 +5,6 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -30,16 +29,16 @@ class CallersThreadTest {
 
     @Test
     fun makingAConnectionDoesNothingAndEveryCallWorksElsewhere() =
-        runTest {
+        sessionTest {
             val elsewhere = Elsewhere(StandardTestDispatcher(testScheduler))
             val net = testNet()
             val network =
                 object : IceNetwork by net {
                     override val setup: CoroutineContext get() = elsewhere
                 }
-            val pc = NativePeerConnection(backgroundScope, network, GenerationalGathering(ALICE, 4000))
+            val pc = session(backgroundScope, network, GenerationalGathering(ALICE, 4000))
             assertFalse(pc.hasBegun)
-            val peer = NativePeerConnection(backgroundScope, net, GenerationalGathering(BOB, 5000))
+            val peer = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             val calls =
                 listOf<Pair<String, suspend () -> Any?>>(
                     "createDataChannel" to { pc.createDataChannel(DataChannelConfig(label = "chat")) },

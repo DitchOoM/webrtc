@@ -6,7 +6,6 @@ import com.ditchoom.io.datagram.InternalLinkLoopApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -30,7 +29,7 @@ class MoveEarlyTest {
     private fun aMove(
         phoneOffers: Boolean,
         peerWatches: Boolean = false,
-    ) = runTest {
+    ) = sessionTest {
         val world = RoamWorld(this, phoneOffers, peerWatches)
         world.connected()
         val at = world.returnsToWifi()
@@ -54,7 +53,7 @@ class MoveEarlyTest {
 
     @Test
     fun bothMoveAtOnce() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this, peerWatches = true)
             world.connected()
             val at = currentTime
@@ -72,7 +71,7 @@ class MoveEarlyTest {
 
     @Test
     fun withoutThePolicyNothingIsAsked() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this, phoneWatches = false)
             world.connected()
             world.phone.addresses.value = listOf(MOBILE, WIFI)
@@ -85,7 +84,7 @@ class MoveEarlyTest {
     /** The network is there before it has an address, and nobody asks until it has one. */
     @Test
     fun theAddressComesLater() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val at = currentTime
@@ -107,7 +106,7 @@ class MoveEarlyTest {
     /** On the phone: what the system said of the addresses came before what it said of the network, and mobile had none for an instant. */
     @Test
     fun theNetworkBeforeLosesItsAddressesFirst() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val at = currentTime
@@ -127,7 +126,7 @@ class MoveEarlyTest {
     /** The first address leads nowhere, the second one does, and the restart for the first has already ended on mobile. */
     @Test
     fun aSecondAddressIsTriedWhenTheFirstDidNotHelp() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val at = currentTime
@@ -147,7 +146,7 @@ class MoveEarlyTest {
     /** The second address comes while the descriptions for the first are on their way, and the first one works. */
     @Test
     fun aSecondAddressIsNotTriedWhenTheFirstHelps() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val at = currentTime
@@ -166,7 +165,7 @@ class MoveEarlyTest {
     /** Wi-Fi is the default network and leads nowhere: the call stays where it was, and it is tried once. */
     @Test
     fun aWifiThatLeadsNowhereChangesNothing() =
-        runTest {
+        sessionTest {
             for (phoneOffers in listOf(true, false)) {
                 val world = RoamWorld(this, phoneOffers)
                 world.connected()
@@ -185,7 +184,7 @@ class MoveEarlyTest {
     /** Nobody carries the restart out: the data goes on over mobile as long as that works. */
     @Test
     fun withoutSignallingTheOldPathServesOn() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             world.signalling = NEVER
@@ -204,7 +203,7 @@ class MoveEarlyTest {
     /** The descriptions take longer than mobile stays: silent from its end until the answer is here, and not longer. */
     @Test
     fun slowSignallingCostsWhatItIsLate() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             world.signalling = 2_000
@@ -219,7 +218,7 @@ class MoveEarlyTest {
     /** Back and forth a second each: the pauses grow, and once it is quiet the data is where the system sends. */
     @Test
     fun aFlappingNetworkIsNotFollowedEachTime() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.connected()
             val at = currentTime
@@ -241,7 +240,7 @@ class MoveEarlyTest {
     /** A cable beside the default network, or a tunnel: a pair that never stood on the default network is not moved. */
     @Test
     fun aPairOnAnotherNetworkStays() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this)
             world.phone.defaultIs("office", "10.0.1.20")
             world.connected()
@@ -257,7 +256,7 @@ class MoveEarlyTest {
      */
     @Test
     fun aRestartThatFoundNoEndIsAskedForAgain() =
-        runTest {
+        sessionTest {
             // The last one: mobile comes after the addresses were read, and before what they lead to is known.
             for ((signalling, planTakes, comes) in listOf(
                 Triple(1L, 0L, 400L),
@@ -290,7 +289,7 @@ class MoveEarlyTest {
     /** Nobody says that the network has changed. The address a restart was asked for is gone at once, and there is another one. */
     @Test
     fun anAddressThatIsGoneBeforeTheRestartHasAPair() =
-        runTest {
+        sessionTest {
             val world = RoamWorld(this, hearing = Hearing.Nothing)
             world.connected()
             world.dies(MOBILE)

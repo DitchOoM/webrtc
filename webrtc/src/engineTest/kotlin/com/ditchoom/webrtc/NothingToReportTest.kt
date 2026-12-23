@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc
 
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -9,7 +8,7 @@ import kotlin.test.assertEquals
 class NothingToReportTest {
     @Test
     fun aSessionThatIsUsedAndClosedReportsNoFailure() =
-        runTest {
+        sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val said = ArrayList<SessionDiagnostic>()
             for (pc in listOf(p.alice, p.bob)) backgroundScope.launch { pc.diagnostics.collect { said += it } }

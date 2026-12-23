@@ -420,6 +420,6 @@ class SilentPairTest : IceWorlds() {
         val HEALTHY = Triple(120, 35_823_045L, 361)
 
         /** Datagrams and turns until the consent is over. With the checks for consent alone it was 6 and 8. */
-        val SILENT = 20 to 22
+        val SILENT = 20 to 23
     }
 }

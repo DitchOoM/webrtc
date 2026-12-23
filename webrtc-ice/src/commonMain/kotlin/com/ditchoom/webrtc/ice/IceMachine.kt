@@ -66,6 +66,8 @@ public class IceMachine(
     private val onRoundTrip: (Duration) -> Unit = {},
     /** Told once when nothing has come over the pair in use although it was asked again and again ([Questions.silentFrom]), and the host has another address. */
     private val onStranded: () -> Unit = {},
+    /** The same when no other address is known, and again with the questions that follow: whoever can read the addresses may find one. */
+    private val onSilent: () -> Unit = {},
 ) : DatagramMachine {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
 
@@ -208,7 +210,16 @@ public class IceMachine(
     }
 
     /** Whether anything still comes over a pair. A restart is owed once it is [Gone], and brings another pair. */
-    private enum class Way { Open, Gone }
+    private sealed interface Way {
+        data object Open : Way
+
+        /** Nothing comes, and no other address is known. Whoever can read them is asked again, not before [askAt]. */
+        class NoOther(
+            val askAt: Nanos,
+        ) : Way
+
+        data object Gone : Way
+    }
 
     private var usable: List<LocalInterface> = emptyList()
 
@@ -435,10 +446,17 @@ public class IceMachine(
     private fun watchWay(now: Nanos): DatagramWake {
         val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
         if (pair.way == Way.Gone || !agent.isSilent) return DatagramWake.Idle
-        if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
         // The agent's own deadlines wake the machine while there is more to ask.
         val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
         if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
+        if (usable.all { agent.standsOn(listOf(it)) }) {
+            val known = pair.way
+            // The pair's own questions wake the machine often enough: every two seconds.
+            if (known is Way.NoOther && now.raw < known.askAt.raw) return DatagramWake.Idle
+            pair.way = Way.NoOther(Nanos(now.raw + LOOK_AGAIN.inWholeNanoseconds))
+            onSilent()
+            return DatagramWake.Idle
+        }
         pair.way = Way.Gone
         onStranded()
         return DatagramWake.Idle
@@ -612,6 +630,9 @@ public class IceMachine(
 
         /** How long what was sent on the pair before may still arrive; the peer keeps its end as long (RFC 8445 section 8.3.1). */
         internal val IN_FLIGHT = 3.seconds
+
+        /** The least time between two readings of the addresses while nothing comes: a phone whose Wi-Fi has died may name another network seconds later, or never. */
+        private val LOOK_AGAIN = 1.seconds
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds

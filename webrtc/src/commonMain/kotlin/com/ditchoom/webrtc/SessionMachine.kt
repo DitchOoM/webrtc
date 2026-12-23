@@ -74,6 +74,9 @@ internal interface SessionEvents : ChannelArrivals {
     /** Nothing comes to the address in use any more, and the host has another one: a restart may help. */
     fun onStranded()
 
+    /** The same, and no other address is known. The system may have one and not have said so: a dead Wi-Fi passes for a good one for ten seconds. */
+    fun onSilent()
+
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: ChannelsOnWire)
 
@@ -164,7 +167,15 @@ internal class SessionMachine(
 
     private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice =
-        IceMachine(IceAgent(role, config.iceConfig, generation, limit), slot, LOCAL, PEER, slot::pathMeasured, events::onStranded)
+        IceMachine(
+            IceAgent(role, config.iceConfig, generation, limit),
+            slot,
+            LOCAL,
+            PEER,
+            slot::pathMeasured,
+            events::onStranded,
+            events::onSilent,
+        )
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated

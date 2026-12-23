@@ -80,7 +80,10 @@ internal class OwnStack(
         session.makeCertificate()
         // A session has a loop of its own only from its first description on, and before that it ends with the scope as well. Unconfined, because
         // the scope's own thread may be waiting for exactly this: `runBlocking { webRtc.close() }`.
-        scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+        scope.launch(
+            Dispatchers.Unconfined, // UnseamedEntropy: see above
+            CoroutineStart.UNDISPATCHED,
+        ) {
             try {
                 session.awaitEnd()
             } finally {

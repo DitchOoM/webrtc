@@ -436,7 +436,7 @@ private fun hostOutside(
         }
     // Undispatched: a scope that was cancelled before still ends the machine, and waits for it. Unconfined: whoever stops the loop may be holding
     // the scope's own thread until it has ended (`runBlocking { pc.close() }` on a main thread), so the goodbye must not wait for that thread.
-    loop.job = scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { loop.live(machine) }
+    loop.job = scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { loop.live(machine) } // UnseamedEntropy: see above
     return loop
 }
 

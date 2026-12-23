@@ -53,7 +53,10 @@ internal class SessionNames(
                 Endpoint.NotNeededYet -> {
                     val life = Job(scope.coroutineContext[Job])
                     // Unconfined: the scope's own thread may be waiting for this end.
-                    scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                    scope.launch(
+                        Dispatchers.Unconfined, // UnseamedEntropy: see above
+                        CoroutineStart.UNDISPATCHED,
+                    ) {
                         try {
                             session.await().awaitEnd()
                         } finally {

@@ -16,10 +16,10 @@ public sealed interface NetworkRefusal {
     /** A firewall, a sandbox or a privacy setting does not allow it. */
     public data object NotPermitted : NetworkRefusal
 
-    /** There is no route to the peer: the network has gone, or never reached there. */
+    /** There is no route to the peer: the network has gone or never reached there, or a host on the way does not pass on what we send. */
     public data object NoRoute : NetworkRefusal
 
-    /** The peer's host answered that nobody listens on that port. */
+    /** The peer's host answered that nobody listens on that port, or that it takes no UDP at all. */
     public data object PeerNotListening : NetworkRefusal
 
     /** The datagram is larger than the way to the peer takes. */
@@ -146,8 +146,12 @@ private fun DatagramRefusal.PeerRefusal.asNetworkRefusal(): NetworkRefusal =
     when (this) {
         DatagramRefusal.PeerRefusal.TooLarge.LimitUnknown -> NetworkRefusal.TooLarge.LimitUnknown
         is DatagramRefusal.PeerRefusal.TooLarge.Over -> NetworkRefusal.TooLarge.Over(limit.inWholeBytes)
-        DatagramRefusal.PeerRefusal.Unreachable.Port -> NetworkRefusal.PeerNotListening
-        DatagramRefusal.PeerRefusal.Unreachable.Host, DatagramRefusal.PeerRefusal.Unreachable.Interface -> NetworkRefusal.NoRoute
+        DatagramRefusal.PeerRefusal.Unreachable.Port, DatagramRefusal.PeerRefusal.Unreachable.Protocol -> NetworkRefusal.PeerNotListening
+        DatagramRefusal.PeerRefusal.Unreachable.Host,
+        DatagramRefusal.PeerRefusal.Unreachable.Network,
+        DatagramRefusal.PeerRefusal.Unreachable.Interface,
+        DatagramRefusal.PeerRefusal.Unreachable.HeaderRefused,
+        -> NetworkRefusal.NoRoute
         DatagramRefusal.PeerRefusal.NotPermitted -> NetworkRefusal.NotPermitted
         DatagramRefusal.PeerRefusal.NoSuchEnd -> NetworkRefusal.Closed
     }

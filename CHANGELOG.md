@@ -227,6 +227,13 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `pc.incomingDataChannels` as a `Flow` | a `ReceiveChannel<DataChannel>` |
 | `pc.renegotiationNeeded: Flow<Unit>` | `pc.negotiationNeeded: StateFlow<NegotiationNeed>` |
 | one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
+### Changed — socket 5.0.0-alpha12 and buffer 7.0.0-alpha14
+
+- **A socket that is gone for good ends what stood on it with a reason, and gives its memory back at once.** A STUN question over it is answered
+  `Refused` and not asked again there; the ICE session goes on with its other pairs; DTLS ends in `DtlsState.LinkLost(why)` when nothing below it is left.
+- **A datagram that is too large for this side is lost like any other**, and ends nothing, however many of them come and from whom.
+- **A record larger than the socket can send is dropped** and no longer holds up the ones behind it.
+
 ### Changed — buffer 6.31.9 and Kotlin 2.4.21
 
 - **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the

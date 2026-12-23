@@ -85,7 +85,11 @@ class IcePriorityTest {
                 policy.localPreference(IpAddress.V6.parse("2001:db8::1")!!, 0, GatheringRound(0)),
             )
         val v4Host =
-            IceCandidate.computePriority(CandidateType.Host, ComponentId.Rtp, policy.localPreference(IpAddress.V4(0x0A000001u), 0, GatheringRound(0)))
+            IceCandidate.computePriority(
+                CandidateType.Host,
+                ComponentId.Rtp,
+                policy.localPreference(IpAddress.V4(0x0A000001u), 0, GatheringRound(0)),
+            )
         val v4Srflx =
             IceCandidate.computePriority(
                 CandidateType.ServerReflexive,

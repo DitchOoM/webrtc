@@ -72,6 +72,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A phone without any network asks for restarts less and less.** `IceRestartPolicy.OnLostPath` asked again at once whenever a restart found no
   address, 2,670 times in 27 seconds on a phone, each time with an offer to signal. It now asks after 1, 2, 4 seconds and so on up to 30, for as long as
   `lostPathPatience`, and two requests are never closer than half a second.
+- **A restart of ours works when a browser made the first offer.** With Firefox it ended the connection as a request for another DTLS association
+  (`RoleChangeOnRenegotiation`), and Chrome and Safari could stay on the old pair for as long as that worked. An offer to a peer without a `tls-id` now
+  names the DTLS role we have, `active` or `passive`, once there is an association, and candidates of a restart have a higher priority than
+  those from before.
 - **`IceRestartPolicy.OnNetworkChange` waits for an address and asks when one is there.** It asked when the last one went, which found nothing, and not again
   when Wi-Fi was back, so the connection returned half a minute later.
 - **A phone that changes networks moves within seconds, where it took half a minute.** With `IceRestartPolicy.OnNetworkChange` a restart is asked for again when

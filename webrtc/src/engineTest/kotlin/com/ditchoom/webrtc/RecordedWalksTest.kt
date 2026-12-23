@@ -8,7 +8,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 /**
  * The recorded walks of a QUIC client played to two peers. A recording tells of one connection, so these are the rules for what it leaves open:
@@ -105,11 +105,15 @@ class RecordedWalksTest {
 
     private fun List<SystemSaid>.lastNetwork(): Int = filterIsInstance<SystemSaid.Uses>().lastOrNull()?.network ?: 0
 
+    /**
+     * The jitter of the checks and the delays are drawn from seeded sources and the time is virtual, so every figure is exact. A change that makes a call
+     * a tenth of a second slower, or has the application asked once more, is seen here; whether it is wanted is for whoever changes [expected] to say.
+     */
     private fun walks(
         hearing: Hearing,
-        late: Long,
+        expected: List<String>,
     ) {
-        val table = StringBuilder("\n")
+        val found = ArrayList<String>()
         val wrong = ArrayList<String>()
         for (walk in RECORDED_WALKS) {
             for (left in Left.entries) {
@@ -117,45 +121,31 @@ class RecordedWalksTest {
                     val world = RoamWorld(this, hearing = hearing)
                     world.connected()
                     val s = world.play(walk, left)
-                    table.append(
-                        "$hearing | ${walk.name} | $left | dark ${s.dark} | phone ${s.toPhone} | peer ${s.toPeer} | asked ${s.asked}\n",
-                    )
+                    found += "${walk.name} | $left | ${s.dark} | ${s.toPhone} | ${s.toPeer} | ${s.asked}"
                     for (h in listOf(world.phone, world.peer)) {
                         if (h.got.map { it.first } != h.got.indices.toList()) wrong += "${walk.name}, $left: lost or twice"
                         if (currentTime - h.got.last().second > 1_000) wrong += "${walk.name}, $left: nothing flows at the end"
                     }
-                    // A path that was lost is tried after pauses of up to 36 seconds, when nobody says that the network is back.
-                    val pause =
-                        when {
-                            hearing != Hearing.Nothing -> late
-                            s.dark > 30_000 -> 36_000
-                            else -> late + walk.said.last().at - walk.said.first().at
-                        }
-                    if (maxOf(s.toPhone, s.toPeer) >
-                        s.dark + pause
-                    ) {
-                        wrong += "${walk.name}, $left: silent for ${s.toPhone} and ${s.toPeer} ms, dark for ${s.dark}"
-                    }
                 }
             }
         }
-        println(table)
-        assertTrue(wrong.isEmpty(), wrong.joinToString("\n", prefix = "\n"))
+        assertEquals(emptyList(), wrong)
+        assertEquals(expected.joinToString("\n"), found.joinToString("\n"))
     }
 
     @Test
-    fun withASystemThatTellsAll() = walks(Hearing.All, late = 2_000)
+    fun withASystemThatTellsAll() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD)
 
     /** A dead network whose address stays is found by its silence. */
     @Test
-    fun withASystemThatTellsAddresses() = walks(Hearing.Addresses, late = 6_000)
+    fun withASystemThatTellsAddresses() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD)
 
     /**
-     * Then only the silence says it, and whoever is silent looks for another address himself. A check for consent goes out after 6 seconds at the
-     * latest, and the four questions after it take 4. Of addresses that change faster than that the last one counts.
+     * Then only the silence says it, and whoever is silent looks for another address himself. The data's timer runs out after one second, and the four
+     * questions after it take 4.
      */
     @Test
-    fun withASystemThatTellsNothing() = walks(Hearing.Nothing, late = 11_000)
+    fun withASystemThatTellsNothing() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD)
 
     private companion object {
         const val ALL = 1_000

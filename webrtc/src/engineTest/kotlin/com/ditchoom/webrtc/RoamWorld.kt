@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
+import com.ditchoom.webrtc.ice.Jitter
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.NetworkId
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.minutes
@@ -115,6 +117,7 @@ internal class RoamHost(
                 PeerConnectionConfig.Default
                     .withIceRestartPolicy(if (watches) IceRestartPolicy.OnNetworkChange(Monitor()) else IceRestartPolicy.Manual)
                     .withLostPathPatience(10.minutes),
+            jitter = Jitter(Random(port)::nextDouble),
         )
 
     fun defaultIs(
@@ -248,7 +251,17 @@ internal class RoamWorld(
 
     /** The names of the STUN servers are looked up after the addresses were read. */
     var planTakes = 0L
-    val tap: IceNetwork = Tap(net) { ip, isData -> if (isData) rode += ip to test.currentTime }
+
+    /** How many checks each address has sent, whatever for. */
+    val checks = HashMap<String, Int>()
+    val tap: IceNetwork =
+        Tap(net) { ip, what ->
+            when (what) {
+                Sent.Data -> rode += ip to test.currentTime
+                Sent.Check -> checks[ip] = (checks[ip] ?: 0) + 1
+                Sent.Other -> Unit
+            }
+        }
     val phone = RoamHost(this, polite = true, MOBILE, 4000, watches = phoneWatches)
     val peer = RoamHost(this, polite = false, BOB, 5000, watches = peerWatches)
     private val dead = HashSet<String>()
@@ -297,10 +310,20 @@ internal class RoamWorld(
     }
 }
 
-/** Says of each datagram from where it leaves and whether it is data: a DTLS record, whose first byte is from 20 to 63 (RFC 7983). */
+internal enum class Sent {
+    /** A DTLS record, whose first byte is from 20 to 63 (RFC 7983). */
+    Data,
+
+    /** A STUN request (RFC 8489 section 5). */
+    Check,
+
+    Other,
+}
+
+/** Says of each datagram from where it leaves and what it is. */
 private class Tap(
     private val under: IceNetwork,
-    private val left: (String, Boolean) -> Unit,
+    private val left: (String, Sent) -> Unit,
 ) : IceNetwork by under {
     override fun enter(): LoopNetwork =
         under.enter().wrapping { loop ->
@@ -325,7 +348,17 @@ private class Tap(
             val limit = memory.limit()
             memory.setLimit(memory.capacity)
             for (i in 0 until records.count) {
-                if (records.length(i) > 0) left(ip, memory.get(records.offset(i)).toInt() and 0xFF in 20..63)
+                if (records.length(i) < 2) continue
+                val first = memory.get(records.offset(i)).toInt() and 0xFF
+                val second = memory.get(records.offset(i) + 1).toInt() and 0xFF
+                left(
+                    ip,
+                    when {
+                        first in 20..63 -> Sent.Data
+                        first == 0 && second == 1 -> Sent.Check
+                        else -> Sent.Other
+                    },
+                )
             }
             memory.setLimit(limit)
             return link.send(records)

@@ -583,6 +583,13 @@ internal class SessionMachine(
 
     private var loss: Loss = Loss.None
 
+    /** What was lost while a restart was proposed already, which is all that the state says then. */
+    private fun lossBehindARestart(): Loss =
+        when (val current = ice.currentState) {
+            is IceConnectionState.Failed -> Loss.Of(tellings.reasonOf(current.reason))
+            else -> Loss.None
+        }
+
     /**
      * Ends a session whose path has been lost for as long as the application waits; when it must be looked at again. A restart that waits for
      * the peer's answer is waited for as well, because the answer may never come; one that has it ends by itself.
@@ -591,13 +598,7 @@ internal class SessionMachine(
         when (val state = published) {
             is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
             is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
-            // Lost while a restart was proposed already, which is all the state says then.
-            else ->
-                if (loss ==
-                    Loss.None
-                ) {
-                    (ice.currentState as? IceConnectionState.Failed)?.let { loss = Loss.Of(tellings.reasonOf(it.reason)) }
-                }
+            else -> if (loss == Loss.None) loss = lossBehindARestart()
         }
         val lost = loss
         if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {

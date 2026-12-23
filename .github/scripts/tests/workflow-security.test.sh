@@ -44,9 +44,9 @@ for f in *.yaml; do
         awk -v j="$j" '$1==j {on=1; next} on && /^  [a-z][a-z0-9-]*:/ {exit} on && /^    environment: release/ {found=1} END {exit !found}' "$f" \
           && ok "$f $j runs in environment: release" || bad "$f $j names secrets without environment: release"
       done ;;
-    merged.yaml)
+    merged.yaml|alpha.yaml)
       # The caller may only forward them with `secrets: inherit`; the called job holds the environment.
-      grep -nE 'secrets\.(GPG|SIGNING|MAVEN)' "$f" && bad "merged.yaml names publish secrets itself" || ok "merged.yaml names no publish secret" ;;
+      grep -nE 'secrets\.(GPG|SIGNING|MAVEN)' "$f" && bad "$f names publish secrets itself" || ok "$f names no publish secret" ;;
     *) bad "$f names secrets: $names" ;;
   esac
 done

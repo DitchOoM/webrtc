@@ -286,9 +286,12 @@ internal class SessionMachine(
     private val cameSince = LinkedHashSet<IpAddress>()
     private var restarts = 0
 
-    /** Whether a restart that looks for its pair does not know of an address that came during it. One that is still being gathered may get it. */
+    /**
+     * Whether a restart that looks for its pair does not know of an address that came during it. One that is still being gathered may get it, and one
+     * that moves a pair which works has its time first: it seldom needs the second address of the network it goes to.
+     */
     private fun restartLacks(): Boolean {
-        if (cameSince.isEmpty() || !hasAssociation || !ice.isSearching || !gatherer.missed(cameSince)) return false
+        if (cameSince.isEmpty() || !hasAssociation || !ice.isSearching || ice.isOnItsWay || !gatherer.missed(cameSince)) return false
         cameSince.clear()
         return true
     }
@@ -359,7 +362,7 @@ internal class SessionMachine(
     fun wantsMove(): Boolean {
         val to = wayOn()
         if (verdict != Verdict.None || !hasAssociation || to.all { it in askedFor }) return false
-        if ((ice.hasProposal || ice.isSearching) && !gatherer.missed(to)) return false
+        if (ice.isOnItsWay || ((ice.hasProposal || ice.isSearching) && !gatherer.missed(to))) return false
         askedFor = askedFor + to
         return true
     }

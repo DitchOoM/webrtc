@@ -403,6 +403,25 @@ class MoveEarlyTest {
             world.nothingLostOrTwice()
         }
 
+    /** The second address comes while the descriptions for the first are on their way, and the first one works. */
+    @Test
+    fun aSecondAddressIsNotTriedWhenTheFirstHelps() =
+        runTest {
+            val world = World(this)
+            world.connected()
+            val at = currentTime
+            world.signalling = 700
+            world.phone.addresses.value = listOf(MOBILE, WIFI)
+            world.phone.defaultIs("wifi", WIFI)
+            delay(500)
+            world.phone.addresses.value = listOf(MOBILE, WIFI, WIFI_2)
+            world.phone.defaultIs("wifi", WIFI, WIFI_2)
+            delay(20_000)
+            assertEquals(WIFI, world.phone.local())
+            assertEquals(listOf(0L), world.phone.asked.map { it - at })
+            world.nothingLostOrTwice()
+        }
+
     /** Wi-Fi is the default network and leads nowhere: the call stays where it was, and it is tried once. */
     @Test
     fun aWifiThatLeadsNowhereChangesNothing() =

@@ -251,6 +251,9 @@ public class IceAgent internal constructor(
     /** Whether the newest generation still looks for its pair. */
     public val isSearching: Boolean get() = newest.selected == null
 
+    /** Whether the newest generation is still on its way to the addresses it is to move the data to ([IceEvent.Prefer]). */
+    public val isOnItsWay: Boolean get() = isSearching && newest.start.let { it is HeadStart.Promised || it is HeadStart.Running }
+
     /**
      * The earliest instant the driver must call `handle(TimerFired)` — the min of the pacing tick, every
      * in-flight check's retransmit deadline, and the consent refresh/expiry. Null means no timer armed.

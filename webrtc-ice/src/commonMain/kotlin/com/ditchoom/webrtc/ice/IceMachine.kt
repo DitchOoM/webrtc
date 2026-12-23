@@ -193,6 +193,9 @@ public class IceMachine(
     /** See [IceAgent.isSearching]. */
     public val isSearching: Boolean get() = agent.isSearching
 
+    /** See [IceAgent.isOnItsWay]. */
+    public val isOnItsWay: Boolean get() = agent.isOnItsWay
+
     /** Whether nothing has come over the pair in use although it was asked again and again, and another address is there. */
     public val isStranded: Boolean get() = (selected as? Selected.Pair)?.way == Way.Gone
 

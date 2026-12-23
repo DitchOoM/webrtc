@@ -216,6 +216,14 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `pc.incomingDataChannels` as a `Flow` | a `ReceiveChannel<DataChannel>` |
 | `pc.renegotiationNeeded: Flow<Unit>` | `pc.negotiationNeeded: StateFlow<NegotiationNeed>` |
 | one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
+### Changed — buffer 6.31.9 and Kotlin 2.4.21
+
+- **Apple: no private CommonCrypto symbols any more.** AES-GCM goes through CryptoKit; App Store Connect rejected apps for the
+  `_CCCryptorGCM…` symbols.
+- **buffer 6.31.9**, among others with a thread-safe reference count for multi-threaded pools.
+- **Built with Kotlin 2.4.21.** A project on Kotlin 2.4.0 can go on using the JVM, Android, Apple and Linux artifacts; a
+  **wasmJs** application needs Kotlin 2.4.21, because its compiler and standard library have to match.
+- The newer compiler adds a constructor without parameters on the JVM where every parameter has a default. No other API change.
 
 ### Changed — DTLS: strict handshake order and message limits
 

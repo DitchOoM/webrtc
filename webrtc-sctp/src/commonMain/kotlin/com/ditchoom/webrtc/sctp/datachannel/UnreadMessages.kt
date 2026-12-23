@@ -4,6 +4,8 @@ package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.webrtc.sctp.InternalSctpApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -25,21 +27,27 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 public class UnreadMessages<M : Any>(
     private val giveBack: (M) -> Unit,
 ) {
-    /** How the reading ended. */
+    /** How the reading ended. It is decided once, and every reader hears the same. */
     @InternalSctpApi
-    public enum class End {
-        /** A reader had every message that came. */
-        AllRead,
+    public sealed interface End {
+        /** The readers had every message that came. */
+        @InternalSctpApi
+        public data object AllRead : End
 
-        /** [abandon] came first. */
-        GivenBack,
+        /** The application left before that, by closing this: [abandon] gave a message back, or came while there could be more. */
+        @InternalSctpApi
+        public enum class GivenBack : End {
+            Channel,
+            Connection,
+        }
     }
 
     private sealed interface Reading {
         data object GoesOn : Reading
 
+        /** A reader or [abandon] has ended it. What [abandon] finds is known when it has looked, and then it completes [end]. */
         class Over(
-            val end: End,
+            val end: Deferred<End>,
         ) : Reading
     }
 
@@ -61,11 +69,26 @@ public class UnreadMessages<M : Any>(
         news.close()
     }
 
-    /** Nobody reads any more: what is here is given back, and so is what still comes. From any thread. */
-    public fun abandon() {
-        over(if (isOver) End.AllRead else End.GivenBack)
-        messages.cancel()
-        news.close()
+    /**
+     * Nobody reads any more, because the application has closed [what]: what is here is given back, and so is what still comes. From any thread. A
+     * reader may take the last message beside it, and then nothing was given back. After the reading is over it does nothing.
+     */
+    public fun abandon(what: End.GivenBack) {
+        val decided = CompletableDeferred<End>()
+        if (!reading.compareAndSet(Reading.GoesOn, Reading.Over(decided))) return
+        val moreCouldCome = messages.close()
+        var end: End = if (moreCouldCome) what else End.AllRead
+        try {
+            while (true) {
+                val unread = messages.tryReceive().getOrNull() ?: break
+                end = what
+                giveBack(unread)
+            }
+        } finally {
+            decided.complete(end)
+            news.close()
+            messages.cancel() // gives back the rest when one could not be
+        }
     }
 
     /**
@@ -89,15 +112,15 @@ public class UnreadMessages<M : Any>(
                 block(it)
                 currentCoroutineContext().ensureActive()
             }
-            next.onClosed { return over(End.AllRead) }
+            next.onClosed { return allRead() }
         }
     }
 
-    /** The first end stands. */
-    private fun over(end: End): End =
-        when (val before = reading.compareAndExchange(Reading.GoesOn, Reading.Over(end))) {
-            Reading.GoesOn -> end
-            is Reading.Over -> before.end
+    /** A reader found nothing, and nothing comes: that was all, unless [abandon] took a part of it. */
+    private suspend fun allRead(): End =
+        when (val before = reading.compareAndExchange(Reading.GoesOn, Reading.Over(CompletableDeferred(End.AllRead)))) {
+            Reading.GoesOn -> End.AllRead
+            is Reading.Over -> before.end.await()
         }
 
     /** Inline, because then the waits of one reader share the one continuation it has. */

@@ -21,7 +21,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -146,12 +145,12 @@ class BrowserPeerConnectionTest {
     private fun TestScope.world(): World {
         val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
         val peer = FakePeer()
-        return World(peer, BrowserPeerConnection(scope, peer, 30.seconds), scope)
+        return World(peer, browserSession(scope, peer), scope)
     }
 
     @Test
     fun itsErrorsAreThisLibrarys() =
-        runTest {
+        sessionTest {
             val w = world()
             w.peer.answer = BrowserAnswer.Refused("InvalidStateError", "not now")
             assertIs<JsepError.InvalidTransition>(wrongStateOf { w.pc.createAnswer() })
@@ -175,7 +174,7 @@ class BrowserPeerConnectionTest {
     /** A browser hands out whatever it has gathered, a generation before this one's too. */
     @Test
     fun aGatheredDescriptionHasTheCandidatesOfItsOwnGeneration() =
-        runTest {
+        sessionTest {
             val w = world()
             val sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\na=ice-ufrag:new\r\na=candidate:1\r\n"
             w.peer.texts["localDescription"] = BrowserText.Of("offer", sdp)
@@ -191,7 +190,7 @@ class BrowserPeerConnectionTest {
     /** A browser leaves it at "failed" for ever. */
     @Test
     fun aPathThatStaysLostEndsTheConnectionAndOneThatComesBackDoesNot() =
-        runTest {
+        sessionTest {
             val w = world()
             val (channel, _) = w.openChannel()
             val why = PeerConnectionFailureReason.BrowserFailed
@@ -220,7 +219,7 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun itsEndIsToldAsOurs() =
-        runTest {
+        sessionTest {
             val w = world()
             val (channel, _) = w.openChannel()
             val receiving = async { channel.receiveEach { } }
@@ -244,7 +243,7 @@ class BrowserPeerConnectionTest {
     /** The browser has no event for it: the association is closed under a channel, and nothing has failed. */
     @Test
     fun thePeersCloseIsToldByTheAssociation() =
-        runTest {
+        sessionTest {
             val w = world()
             val (channel, browsers) = w.openChannel()
             browsers.events.onMessage(DataChannelPayload.Text("half a file"))
@@ -260,7 +259,7 @@ class BrowserPeerConnectionTest {
     /** A reader waits, a message comes, and the reader is cancelled before it runs. */
     @Test
     fun aCancelledReaderLeavesTheMessageToTheNextOne() =
-        runTest {
+        sessionTest {
             val w = world()
             val (channel, browsers) = w.openChannel()
             val got = ArrayList<String>()
@@ -279,9 +278,9 @@ class BrowserPeerConnectionTest {
     /** The peer had closed the channel after everything it sent, and we gave some of that back unread. */
     @Test
     fun whatWeGaveBackUnreadWasNotAll() =
-        runTest {
+        sessionTest {
             for (leave in listOf<suspend (World) -> Unit>({ it.pc.close() }, { it.scope.cancel() })) {
-                val memory = LeakTrackingFactory()
+                val memory = LeakTrackingFactory().also { coroutineContext.held.counted(it, "browser's") }
                 val w = world()
                 val (channel, browsers) = w.openChannel()
                 browsers.events.onMessage(DataChannelPayload.Binary(memory.allocate(16.bytes, ByteOrder.BIG_ENDIAN)))
@@ -302,7 +301,7 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun aChannelThePeerClosesEndsInOrderAndTheConnectionGoesOn() =
-        runTest {
+        sessionTest {
             val w = world()
             w.peer.events.onConnectionState("connected")
             w.peer.sctpState = "connected"
@@ -327,7 +326,7 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun aSendWaitsForRoomAndACancelledOneIsNotSent() =
-        runTest {
+        sessionTest {
             val w = world()
             val (channel, browsers) = w.openChannel()
             repeat(3) { channel.send("m".repeat(500_000)) }
@@ -353,7 +352,7 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun aMessageThePeerDoesNotTakeIsRefusedHere() =
-        runTest {
+        sessionTest {
             val w = world()
             w.peer.maxMessageSize = 10.0
             w.pc.setRemoteDescription(Description.Offer("x"))
@@ -366,7 +365,7 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun aSendOnAFailedConnectionThrowsAndWorksAgainWhenItIsBack() =
-        runTest {
+        sessionTest {
             val w = world()
             val waiting = w.pc.createDataChannel()
             val early = async { kindOf { waiting.send("early") } }
@@ -390,7 +389,7 @@ class BrowserPeerConnectionTest {
     /** Some browsers end a generation with an empty candidate, others say only that gathering is complete. Either way it is told once. */
     @Test
     fun theEndOfCandidatesIsToldOnceWhateverTheBrowserSays() =
-        runTest {
+        sessionTest {
             val generation = CandidateGeneration.Tagged(Ufrag("abcd"))
             for (saysSo in listOf(true, false)) {
                 val w = world()
@@ -406,10 +405,10 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun itLivesInItsScope() =
-        runTest {
+        sessionTest {
             val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val peer = FakePeer()
-            val pc = BrowserPeerConnection(scope, peer, 30.seconds)
+            val pc = browserSession(scope, peer)
             scope.cancel()
             testScheduler.runCurrent()
             assertEquals<PeerConnectionState>(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
@@ -418,9 +417,9 @@ class BrowserPeerConnectionTest {
 
     @Test
     fun aClosedConnectionLeavesItsScopeFree() =
-        runTest {
+        sessionTest {
             val job = Job(coroutineContext.job)
-            val pc = BrowserPeerConnection(CoroutineScope(coroutineContext + job), FakePeer(), 30.seconds)
+            val pc = browserSession(CoroutineScope(coroutineContext + job), FakePeer())
             pc.close()
             job.complete()
             job.join()

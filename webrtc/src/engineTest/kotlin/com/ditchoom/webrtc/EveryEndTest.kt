@@ -7,8 +7,10 @@ import com.ditchoom.buffer.managed
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
+import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
@@ -17,6 +19,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -125,6 +128,58 @@ class EveryEndTest {
         ends {
             alicesScope.coroutineContext.job.cancelAndJoin()
             assertEquals(emptyList(), leftOf(1))
+        }
+
+    /** The new generation is on its way, and nobody has answered it. */
+    @Test
+    fun theScopeIsCancelledDuringARestart() =
+        ends {
+            val waiting = alice.createDataChannel(DataChannelConfig(label = "waits"))
+            alice.restartIce()
+            alice.offerTo(bob)
+            assertEquals(SignalingState.HaveLocalOffer, alice.negotiation.value.state)
+            alicesScope.coroutineContext.job.cancelAndJoin()
+            assertEquals(emptyList(), leftOf(1))
+            assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), waiting.awaitClosed())
+        }
+
+    /**
+     * A channel waits for its connection, with a sender and a reader on it, and the scope is cancelled: after each step of the signalling, and then
+     * at each millisecond until the connection is up.
+     */
+    @Test
+    fun theScopeIsCancelledDuringTheSetup() =
+        sessionTest {
+            var moment = 0
+            do {
+                val net = testNet(latency = 1.milliseconds)
+                val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
+                // As an application has it: a session that has not begun ends with its scope as well.
+                val webRtc = webRtcIn(net, scope, { _, _, _ -> GenerationalGathering(ALICE, 4000) })
+                val alice = webRtc.peerConnection() as NativePeerConnection
+                val hers = coroutineContext.held.sessions
+                val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
+                backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
+                backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
+                val channel = alice.createDataChannel(DataChannelConfig(label = "waits"))
+                val sent = async { runCatching { channel.send("waits") } }
+                val read = async { channel.receiveEach { } }
+                testScheduler.runCurrent()
+                if (moment > 0) alice.offerTo(bob)
+                if (moment > 1) bob.answerTo(alice)
+                if (moment > 2) testScheduler.advanceTimeBy((moment - 2).milliseconds)
+                testScheduler.runCurrent()
+                val isUp = channel.state.value is DataChannelState.Open
+                scope.coroutineContext.job.cancelAndJoin()
+                assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), read.await(), "moment $moment")
+                val send = sent.await() // a text that waited is the sender's until then
+                if (!isUp) assertIs<WebRtcException>(send.exceptionOrNull(), "moment $moment")
+                val held = coroutineContext.held
+                assertEquals(emptyList(), held.left().filter { "session $hers" in it || "the end" in it && ALICE in it }, "moment $moment")
+                bob.close()
+                moment++
+            } while (!isUp)
+            assertTrue(moment > 4, "it was up at once")
         }
 
     /** Its sockets and keys are gone, and the messages are the scope's to give back. */

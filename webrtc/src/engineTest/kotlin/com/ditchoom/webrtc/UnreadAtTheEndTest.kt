@@ -1,13 +1,17 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /** What had arrived when the peer ended the connection is the application's to read, until it closes the connection itself. */
@@ -21,6 +25,7 @@ class UnreadAtTheEndTest {
         val alice: PeerConnection,
         val bob: PeerConnection,
         val ours: DataChannel,
+        val net: VirtualIceNetwork,
     )
 
     /** Alice has sent three messages, and Bob has read none. */
@@ -33,8 +38,9 @@ class UnreadAtTheEndTest {
         val ours = alice.createDataChannel("file")
         bob.setRemoteDescription(alice.setLocalDescription())
         alice.setRemoteDescription(bob.setLocalDescription())
-        for (i in 1..3) ours.send("$i")
-        return Two(alice, bob, ours)
+        for (i in 1..SENT) ours.send("$i")
+        testScheduler.runCurrent()
+        return Two(alice, bob, ours, net)
     }
 
     @Test
@@ -68,28 +74,87 @@ class UnreadAtTheEndTest {
             assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), theirs.receiveEach { fail("handed over") })
         }
 
-    /** The peer had closed the channel after everything it sent, and we gave some of that back unread. */
+    private enum class Step { ChannelHere, ConnectionHere, Peer }
+
+    private enum class PeersEnd(
+        val isIt: (ChannelEnd) -> Boolean,
+        val comeAbout: suspend TestScope.(Two) -> Unit,
+    ) {
+        Channel({ it == ChannelEnd.Closed(Side.Peer) }, { it.ours.close() }),
+        Connection({ it == ChannelEnd.ConnectionEnded(Side.Peer) }, { it.alice.close() }),
+        Failure(
+            { it is ChannelEnd.Failed },
+            { it.net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true } },
+        ),
+    }
+
+    private suspend fun DataChannel.readAll() = repeat(SENT) { assertEquals("${it + 1}", nextText()) }
+
+    /**
+     * Every order of our two closes and the peer's end, with all read before them or nothing. The first end of the reading stands: a reader of each
+     * moment after it hears the same.
+     */
+    private fun everyOrder(peers: PeersEnd) =
+        sessionTest {
+            for (read in listOf(true, false)) {
+                for (order in ORDERS) {
+                    val two = connected()
+                    val theirs = two.bob.incomingDataChannels.receive()
+                    if (read) theirs.readAll()
+                    val told = ArrayList<Deferred<ChannelEnd>>()
+                    for (step in order) {
+                        when (step) {
+                            Step.ChannelHere -> theirs.close()
+                            Step.ConnectionHere -> two.bob.close()
+                            Step.Peer -> {
+                                peers.comeAbout(this, two)
+                                theirs.awaitClosed()
+                            }
+                        }
+                        // Before the first end of the reading a reader would take what this is about.
+                        val over = step != Step.Peer || read || told.isNotEmpty()
+                        if (over) told += async { theirs.receiveEach { fail("handed over") } }
+                        testScheduler.runCurrent()
+                    }
+                    val expected =
+                        when (order.first { !(it == Step.Peer && !read) }) {
+                            Step.Peer -> theirs.awaitClosed().also { assertTrue(peers.isIt(it), "$it") }
+                            Step.ChannelHere -> ChannelEnd.Closed(Side.Here)
+                            Step.ConnectionHere -> ChannelEnd.ConnectionEnded(Side.Here)
+                        }
+                    val what = "$order with ${if (read) "all" else "nothing"} read"
+                    for (end in told) assertEquals(expected, end.await(), what)
+                    assertEquals(expected, theirs.receiveEach { fail("handed over") }, what)
+                    two.alice.close()
+                }
+            }
+        }
+
     @Test
-    fun whatWeGaveBackUnreadWasNotAll() =
+    fun withAChannelThatThePeerCloses() = everyOrder(PeersEnd.Channel)
+
+    @Test
+    fun withAConnectionThatThePeerCloses() = everyOrder(PeersEnd.Connection)
+
+    @Test
+    fun withAConnectionThatFails() = everyOrder(PeersEnd.Failure)
+
+    /** Some of it was handed over, and the rest was not. */
+    @Test
+    fun oneThatWasReadIsNotAll() =
         sessionTest {
             val two = connected()
-            two.ours.close()
+            two.alice.close()
             val theirs = two.bob.incomingDataChannels.receive()
-            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), theirs.awaitClosed())
+            assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer), theirs.awaitClosed())
             assertEquals("1", theirs.nextText())
             two.bob.close()
             assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), theirs.receiveEach { fail("handed over") })
         }
 
-    /** The same when it is the channel that we close. */
-    @Test
-    fun closingAChannelThatThePeerHasClosedEndsTheReading() =
-        sessionTest {
-            val two = connected()
-            two.ours.close()
-            val theirs = two.bob.incomingDataChannels.receive()
-            theirs.awaitClosed()
-            theirs.close()
-            assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), theirs.receiveEach { fail("handed over") })
-        }
+    private companion object {
+        const val SENT = 3
+        val ORDERS =
+            Step.entries.flatMap { a -> (Step.entries - a).flatMap { b -> (Step.entries - a - b).map { c -> listOf(a, b, c) } } }
+    }
 }

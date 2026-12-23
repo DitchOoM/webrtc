@@ -22,7 +22,6 @@ internal class BrowserDataChannel(
     override val config: DataChannelConfig,
     private val channel: BrowserChannel,
     private val owner: BrowserPeerConnection,
-    private val leaving: Leaving,
 ) : DataChannel {
     private val unread = UnreadMessages(DataChannelPayload::release)
     private val lender = Leases.stripe()
@@ -67,8 +66,8 @@ internal class BrowserDataChannel(
     /** Whether it is over and nothing of it is unread. */
     val isGone: Boolean get() = _state.value is DataChannelState.Closed && unread.isOver
 
-    /** The application leaves: nothing more is handed to it. */
-    fun abandon() = unread.abandon()
+    /** The application has closed [what]: nothing more is handed to it. */
+    fun abandon(what: UnreadMessages.End.GivenBack) = unread.abandon(what)
 
     /** Its connection is over. A browser closes the channels with it and need not say so to each. */
     fun connectionOver(end: ConnectionEnd) = closed(end.forItsChannels())
@@ -129,11 +128,11 @@ internal class BrowserDataChannel(
 
     override suspend fun receiveEach(handle: suspend (ReceivedMessage) -> Unit): ChannelEnd {
         val reading = unread.each { it.lendTo(lender, BufferFactory.Default, handle) }
-        return reading.of(awaitClosed(), leaving)
+        return reading.of(awaitClosed())
     }
 
     override suspend fun close() {
-        abandon()
+        abandon(UnreadMessages.End.GivenBack.Channel)
         if (_state.value == DataChannelState.Closing || _state.value is DataChannelState.Closed) return
         _state.value = DataChannelState.Closing
         channel.close()

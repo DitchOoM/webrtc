@@ -39,7 +39,7 @@ internal fun sessionTest(
     }
 }
 
-/** A session whose memory and coroutines are counted, unless the test gives it a memory of its own in one of the configs. */
+/** A session whose memory and coroutines are counted. A memory of the test's own in one of the configs is counted as well ([Held.counted]). */
 internal fun session(
     scope: CoroutineScope,
     network: IceNetwork,
@@ -56,12 +56,10 @@ internal fun session(
             scope + life,
             network,
             gathering,
-            if (dtls.config.bufferFactory.isUncounted()) dtls.with(held.memory("DTLS")) else dtls,
+            dtls.with(held.counted(dtls.config.bufferFactory, "DTLS")),
             config
-                .withIce(if (config.iceConfig.bufferFactory.isUncounted()) config.iceConfig.with(held.memory("ICE")) else config.iceConfig)
-                .withSctp(
-                    if (config.sctpConfig.bufferFactory.isUncounted()) config.sctpConfig.with(held.memory("SCTP")) else config.sctpConfig,
-                ),
+                .withIce(config.iceConfig.with(held.counted(config.iceConfig.bufferFactory, "ICE")))
+                .withSctp(config.sctpConfig.with(held.counted(config.sctpConfig.bufferFactory, "SCTP"))),
             limit,
             jitter,
         )
@@ -82,8 +80,22 @@ internal fun webRtcIn(
             ownStack { bufferFactory = held.memory("whole") }
             configure()
         }
+    held.counted(webRtc.config.ownStack.bufferFactory, "whole")
     held.toClose += webRtc::close
     return webRtc
+}
+
+/** A session of the browser's kind, whose coroutines are counted. Its memory is what the test's [peer] brings, for [Held.counted]. */
+internal fun browserSession(
+    scope: CoroutineScope,
+    peer: BrowserPeer,
+): BrowserPeerConnection {
+    val held = scope.coroutineContext.held
+    val life = held.life(scope)
+    val pc = BrowserPeerConnection(scope + life, peer, 30.seconds)
+    life.complete() // when the session has: it leaves its scope free
+    held.toClose += pc::close
+    return pc
 }
 
 /** For what a test itself puts beside its sessions: it ends after they are closed, and is counted like them. */
@@ -105,15 +117,40 @@ internal class Held : AbstractCoroutineContextElement(Held) {
     private val networks = ArrayList<VirtualIceNetwork>()
     private val lives = ArrayList<Job>()
     private val memories = ArrayList<Pair<String, LeakTrackingFactory>>()
+    private val uncountable = ArrayList<BufferFactory>()
 
     fun network(net: VirtualIceNetwork) {
         networks += net
     }
 
+    /** How many there were, which is the number of the last one. */
+    val sessions: Int get() = lives.size
+
     /** The parent of one session's coroutines. */
     fun life(scope: CoroutineScope): CompletableJob = SupervisorJob(scope.coroutineContext[Job]).also { lives += it }
 
-    fun memory(of: String): BufferFactory = LeakTrackingFactory().also { memories += "$of memory of session ${lives.size}" to it }
+    fun memory(of: String): BufferFactory = LeakTrackingFactory().also { count(it, of) }
+
+    /** The memory a session gets where a test gives it [own]: that one, now counted, or a counted one in place of a default. */
+    fun counted(
+        own: BufferFactory,
+        of: String,
+    ): BufferFactory =
+        when {
+            own is LeakTrackingFactory -> own.also { count(own, of) }
+            own.isUncounted() -> memory(of)
+            else -> own.also { check(uncountable.any { it === own }) { "nobody counts the $of memory of session ${lives.size}" } }
+        }
+
+    /** A memory that is not to come back, because the test is about that. */
+    fun <F : BufferFactory> neverBack(memory: F): F = memory.also { uncountable += it }
+
+    private fun count(
+        memory: LeakTrackingFactory,
+        of: String,
+    ) {
+        if (memories.none { it.second === memory }) memories += "$of memory of session ${lives.size}" to memory
+    }
 
     /**
      * When the closes return, all memory is back. A coroutine they have cancelled, and an end that one closes, may need one more turn of its thread:

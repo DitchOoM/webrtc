@@ -19,7 +19,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   `channel.awaitClosed()` is how a sender learns that all of it arrived. `bufferedAmount` counts on while a channel closes.
 - **No `receiveEach` block begins after a `close()`** of the channel or the connection on this side, also from inside a block.
 - **What had arrived when the peer closed the connection can still be read**, also by a reader that comes late, until this side closes it. Closing the
-  connection or its `WebRtc`, or cancelling the scope, gives back what is unread.
+  connection or its `WebRtc`, or cancelling the scope, gives back what is unread. `receiveEach` then ends by `Side.Here`, whoever had ended the
+  connection before, and stays with that answer; by `Side.Peer` it says that everything was handed over.
 - **A message belongs to the reader from the first instruction of its block.** A `receiveEach` that is cancelled before that leaves the message to the
   next one.
 - **A connection says which side closed it**: `PeerConnectionState.Closed(by)`, `Side.Here` or `Side.Peer`.

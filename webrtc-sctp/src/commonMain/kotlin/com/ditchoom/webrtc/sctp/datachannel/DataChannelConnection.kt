@@ -112,13 +112,16 @@ public class DataChannelConnection internal constructor(
      * Idempotent: a second call posts nothing.
      */
     public fun close() {
-        abandon() // also when the peer has ended it
+        abandon(UnreadMessages.End.GivenBack.Channel) // also when the peer has ended it
         if (life.compareAndSet(Life.Open, Life.Closing)) machine.closeChannel(streamId)
     }
 
-    /** Nobody reads this channel any more: what is unread is given back, and so is what still arrives. From any thread, also when it is over. */
-    public fun abandon() {
-        unread.abandon()
+    /**
+     * Nobody reads this channel any more, because the application has closed [what]: what is unread is given back, and so is what still arrives. From
+     * any thread, also when it is over.
+     */
+    public fun abandon(what: UnreadMessages.End.GivenBack) {
+        unread.abandon(what)
         tellWhenNothingIsUnread()
     }
 

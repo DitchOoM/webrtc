@@ -128,7 +128,7 @@ class CloseAlwaysEndsTest {
     @Test
     fun aStepThatThrowsDoesNotSkipTheOnesAfterIt() =
         sessionTest {
-            val memory = RefusesToTakeBack()
+            val memory = coroutineContext.held.neverBack(RefusesToTakeBack())
             val pc =
                 session(
                     backgroundScope,

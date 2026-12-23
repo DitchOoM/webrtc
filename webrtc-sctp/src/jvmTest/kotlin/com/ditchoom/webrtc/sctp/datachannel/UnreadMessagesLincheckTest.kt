@@ -99,7 +99,7 @@ class HonestUnread : UnreadModel() {
 
     override fun add(message: Int) = messages.add(message)
 
-    override fun abandon() = messages.abandon()
+    override fun abandon() = messages.abandon(UnreadMessages.End.GivenBack.Channel)
 }
 
 /** A flow over a channel of messages, which seems the same: the control that must fail. */

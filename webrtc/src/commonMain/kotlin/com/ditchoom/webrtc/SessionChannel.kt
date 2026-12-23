@@ -14,6 +14,7 @@ import com.ditchoom.webrtc.sctp.datachannel.DataChannelMachine
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedException
 import com.ditchoom.webrtc.sctp.datachannel.SctpClosedException
+import com.ditchoom.webrtc.sctp.datachannel.UnreadMessages
 import com.ditchoom.webrtc.sctp.datachannel.WaitingMessages
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.DisposableHandle
@@ -65,7 +66,7 @@ internal class SessionChannel(
 
     override fun onOpened(connection: DataChannelConnection) {
         opened.complete(connection)
-        unread.complete(leaving.atItsBeginning(connection::abandon))
+        unread.complete(leaving.atItsBeginning { connection.abandon(UnreadMessages.End.GivenBack.Connection) })
         // Closed before it was open: then nobody uses it.
         if (!_state.compareAndSet(DataChannelState.Connecting, DataChannelState.Open(connection.streamId))) connection.close()
     }
@@ -164,7 +165,7 @@ internal class SessionChannel(
         _state.first { it != DataChannelState.Connecting }
         if (!opened.isCompleted) return awaitClosed()
         val reading = opened.getCompleted().receiveEach { it.lendTo(lender, factory, handle) }
-        return reading.of(awaitClosed(), leaving)
+        return reading.of(awaitClosed())
     }
 
     override suspend fun close() {
@@ -176,7 +177,7 @@ internal class SessionChannel(
                     is DataChannelState.Open -> DataChannelState.Closing
                     DataChannelState.Closing -> return
                     is DataChannelState.Closed -> {
-                        if (opened.isCompleted) opened.getCompleted().abandon()
+                        if (opened.isCompleted) opened.getCompleted().abandon(UnreadMessages.End.GivenBack.Channel)
                         return
                     }
                 }

@@ -17,7 +17,6 @@ internal class Leaving(
     private val report: (SessionDiagnostic) -> Unit = {},
 ) {
     private val begun = Job(owner)
-    val hasBegun: Boolean get() = begun.isCompleted
 
     fun begin() {
         begun.complete()
@@ -36,17 +35,13 @@ internal class Leaving(
         }
 }
 
-/** What a reader is told of a channel that ended as [end], when the reading ended as [this]: only who had everything hears that it was all. */
-internal fun UnreadMessages.End.of(
-    end: ChannelEnd,
-    leaving: Leaving,
-): ChannelEnd =
+/**
+ * What a reader is told of a channel that ended as [end], when the reading ended as [this]. Whoever had everything hears how the channel ended.
+ * When we gave some of it back, that was the end of the reading, whoever had ended the channel or its connection before or did it after.
+ */
+internal fun UnreadMessages.End.of(end: ChannelEnd): ChannelEnd =
     when (this) {
         UnreadMessages.End.AllRead -> end
-        UnreadMessages.End.GivenBack ->
-            when {
-                end != ChannelEnd.Closed(Side.Peer) -> end
-                leaving.hasBegun -> ChannelEnd.ConnectionEnded(Side.Here)
-                else -> ChannelEnd.Closed(Side.Here)
-            }
+        UnreadMessages.End.GivenBack.Channel -> ChannelEnd.Closed(Side.Here)
+        UnreadMessages.End.GivenBack.Connection -> ChannelEnd.ConnectionEnded(Side.Here)
     }

@@ -3,6 +3,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
+import com.ditchoom.webrtc.sctp.datachannel.UnreadMessages
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
@@ -200,7 +201,7 @@ internal class BrowserPeerConnection(
     /** The end of the application's use of it, also when the peer has ended it before. */
     private fun closeHere() {
         over(ConnectionEnd.Closed(Side.Here))
-        for (channel in channels) channel.abandon()
+        for (channel in channels) channel.abandon(UnreadMessages.End.GivenBack.Connection)
     }
 
     private fun checkLive() {
@@ -280,7 +281,7 @@ internal class BrowserPeerConnection(
         channel: BrowserChannel,
     ): BrowserDataChannel {
         channels.removeAll { it.isGone }
-        return BrowserDataChannel(config, channel, this, leaving).also { channels += it }
+        return BrowserDataChannel(config, channel, this).also { channels += it }
     }
 
     override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {

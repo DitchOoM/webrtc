@@ -72,7 +72,7 @@ public interface DataChannel {
      * ```
      * val end = file.receiveEach { message -> if (message is ReceivedMessage.Binary) out.write(message.bytes) }
      * when (end) {
-     *     is ChannelEnd.Closed -> out.complete()                 // the only end after which nothing that was sent is missing
+     *     ChannelEnd.Closed(Side.Peer) -> out.complete()         // the only end after which nothing that was sent is missing
      *     else -> out.discard()
      * }
      * ```
@@ -82,7 +82,8 @@ public interface DataChannel {
      * message, which may have come while the caller was being cancelled. Two at a time share the messages out.
      *
      * [ChannelEnd.Closed] by [Side.Peer] says that every message was handed over, to this call or another one. After a [close] of this side, of the
-     * channel or of the connection, that gave messages back unread, the answer is by [Side.Here].
+     * channel or of the connection, that gave messages back unread, the answer is by [Side.Here], also when the peer had ended the channel or the
+     * connection before, or that had failed. Once it is told, every later call answers the same.
      *
      * While the connection is [PeerConnectionState.Lost], this waits.
      *

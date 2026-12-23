@@ -99,13 +99,18 @@ internal class LeakTrackingFactory(
     ): PlatformBuffer = pool.wrap(array, byteOrder).also { handedOut += it }
 
     /** Frees the idle chunks, which are native memory: a test that makes many trackers must not wait for a collection. */
-    fun free() = pool.trim(0.bytes)
+    fun free() {
+        freed += pool.stats().currentPoolSize
+        pool.trim(0.bytes)
+    }
+
+    private var freed = 0
 
     /** How many buffers this factory has handed out — the denominator an assertion should report. */
     val allocations: Int get() = handedOut.size
 
     /** Chunks the pool created but has not got back — 0 when every reference has been returned. */
-    val outstandingChunks: Int get() = backing.created - pool.stats().currentPoolSize
+    val outstandingChunks: Int get() = backing.created - freed - pool.stats().currentPoolSize
 
     /**
      * **Every chunk the pool created is back in it.** The probe [assertNoLeaks] structurally cannot make.

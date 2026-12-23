@@ -57,6 +57,9 @@ public sealed interface DtlsFailureReason {
      */
     public data object NewAssociationRequested : DtlsFailureReason
 
+    /** *(engine)* The peer ended the association after the handshake with a fatal alert, which it had authenticated. */
+    public data object PeerAlert : DtlsFailureReason
+
     /** *(engine)* A record-layer error after the handshake (decrypt failure / malformed record). */
     public data object RecordLayerError : DtlsFailureReason
 

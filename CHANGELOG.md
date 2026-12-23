@@ -229,8 +229,16 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | one `PureKotlinDtls` per connection, `localFingerprint` | settings any number of connections share; the fingerprint is in the description |
 ### Changed — socket 5.0.0-alpha12 and buffer 7.0.0-alpha14
 
-- **A socket that is gone for good ends what stood on it with a reason, and gives its memory back at once.** A STUN question over it is answered
-  `Refused` and not asked again there; the ICE session goes on with its other pairs; DTLS ends in `DtlsState.LinkLost(why)` when nothing below it is left.
+- **When the socket a connection uses is closed under it, or its relay is given up, the connection says so at once**: `Lost(Ice(LocalEndLost(end)))`,
+  a new case of `IceFailureReason` with the address that is gone. It went on for up to 30 seconds without a word and then said `ConsentExpired`. An
+  ICE restart brings it back with its channels, and `IceRestartPolicy` asks for one at once. With 25 ms each way data flows again after 0.15 to 1.15
+  seconds, where it took 25 to 31. `lostPathPatience` counts from that moment, so without a restart the connection is `Failed` up to 30 seconds earlier.
+- **It does not become `Lost` if the two sides have agreed on another pair**, which a browser that nominates several does: the data goes over to that
+  one. A pair that works and was never nominated is not taken, because the standard has a restart for that (RFC 8445 section 8.1.1).
+- **A path that is lost while a restart waits for the peer's answer is waited for as long as any other.** Such a connection stayed `Connecting`.
+- **A pair whose last answer is more than 30 seconds old is asked before data goes over it** (RFC 7675 section 5.1).
+- **A fatal alert of the peer after the handshake is `DtlsFailureReason.PeerAlert`**, a new case; it was `HandshakeFailure`.
+- **A STUN question over a socket that is gone** is answered `Refused` and not asked again there.
 - **A datagram that is too large for this side is lost like any other**, and ends nothing, however many of them come and from whom.
 - **A record larger than the socket can send is dropped** and no longer holds up the ones behind it.
 - **When DTLS fails after the handshake, `receiveEach` ends with `ChannelEnd.Failed` and that reason**, as the state does. It could say that the peer

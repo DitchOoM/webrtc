@@ -236,7 +236,7 @@ class DatagramAcceptanceTest {
             server.onDatagram(peer.certificate(), now)
             server.onDatagram(peer.certificateVerify(), now)
             assertIs<DtlsState.Established>(server.onDatagram(peer.finished(), now).state)
-            assertIs<DtlsState.Failed>(server.onDatagram(peer.sealedApplication(ContentType.Alert, bytes(2, 40)), now).state)
+            assertEndedByAlert(server, server.onDatagram(peer.sealedApplication(ContentType.Alert, bytes(2, 40)), now).state)
         }
         DtlsEngine(config(dtls13 = false, seed = 2)).using { server ->
             val peer = ScriptedPeer12(DtlsRole.Client, identity)
@@ -246,8 +246,18 @@ class DatagramAcceptanceTest {
             server.onDatagram(peer.clientKeyExchange(), now)
             server.onDatagram(peer.certificateVerify(), now)
             assertIs<DtlsState.Established>(server.onDatagram(peer.finished(), now).state)
-            assertIs<DtlsState.Failed>(server.onDatagram(peer.sealed(ContentType.Alert, bytes(2, 40)), now).state)
+            assertEndedByAlert(server, server.onDatagram(peer.sealed(ContentType.Alert, bytes(2, 40)), now).state)
         }
+    }
+
+    private fun assertEndedByAlert(
+        engine: DtlsEngine,
+        state: DtlsState,
+    ) {
+        assertEquals(DtlsFailureReason.PeerAlert, assertIs<DtlsState.Failed>(state).reason)
+        val closed = engine.beginClose(now)
+        assertEquals(DtlsFailureReason.PeerAlert, assertIs<DtlsState.Failed>(closed.state, "a close afterwards changes nothing").reason)
+        assertEquals(0, closed.records.size)
     }
 
     // ── application data before the end of the handshake ───────────────────────────────────────────

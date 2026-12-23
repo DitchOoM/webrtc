@@ -56,7 +56,9 @@ import kotlin.time.ExperimentalTime
  *
  * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and every [PathSign] only bring
  * a check of the pair forward. Nothing ends a connection but the agent's own judgement: the consent
- * timeout, a failed checklist, or the application's close.
+ * timeout, a failed checklist, or the application's close. A local end that is closed is no signal but a fact ([onLinkLost]).
+ *
+ * [upper] is never told of a lost link here: another pair or a restart carries it on. Whoever gives the session up tells it.
  *
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
  * inside one; each is applied before the next check is read, or at the next flush. [drain] hands the agent's state changes to the application.
@@ -90,6 +92,9 @@ public class IceMachine(
 
     /** The agent's connection state. */
     public val state: IceConnectionState get() = agent.state
+
+    /** What [state] would be without the restart that is proposed. */
+    public val currentState: IceConnectionState get() = agent.currentState
 
     /** The credentials of the agent's newest generation, for the signaling that carries them to the peer. */
     public val localCredentials: IceCredentials get() = agent.localCredentials
@@ -508,9 +513,7 @@ public class IceMachine(
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
-        // A local end gone is a hint as well: the pairs through it fail by their own checks and consent, and another end may carry.
-        // The application is told which end, to gather again or restart as it sees fit.
-        commands.addLast(IceEvent.PathHint)
+        commands.addLast(IceEvent.LocalEndLost(on.toTransportAddress()))
         notices.addLast(IceOutput.LocalEndLost(on.toTransportAddress()))
     }
 

@@ -276,6 +276,8 @@ class DtlsMachineOverVirtualNetTest {
                 w.client.link.close()
                 w.net.run(w.hosts, impaired = w.links, limit = Nanos(w.net.now.raw + 100 * MS)) { false }
                 assertEquals(DatagramRefusal.LinkRefusal.Closed, assertIs<DtlsState.LinkLost>(w.client.machine.state, at).why)
+                w.client.machine.close(w.net.now)
+                assertIs<DtlsState.LinkLost>(w.client.machine.state, "$at, closed afterwards")
                 assertEquals(listOf<DatagramRefusal>(DatagramRefusal.LinkRefusal.Closed), w.client.upper.losses, at)
                 assertEquals(if (wasEstablished) 1 else 0, w.client.upper.ready.size, at)
                 tracker.assertPoolDrained(at)

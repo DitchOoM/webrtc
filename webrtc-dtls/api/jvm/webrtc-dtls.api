@@ -51,6 +51,13 @@ public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$NewAssociationRequ
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$PeerAlert : com/ditchoom/webrtc/dtls/DtlsFailureReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$PeerAlert;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$PeerCertificateMissing : com/ditchoom/webrtc/dtls/DtlsFailureReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$PeerCertificateMissing;
 	public fun equals (Ljava/lang/Object;)Z

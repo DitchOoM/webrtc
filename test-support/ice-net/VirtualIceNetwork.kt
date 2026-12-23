@@ -104,6 +104,12 @@ internal class VirtualIceNetwork(
         for (loop in loops) loop.wake()
     }
 
+    /** Nothing reaches [end] any more and nothing leaves it, and its socket knows nothing of that. */
+    fun silence(end: TransportAddress) {
+        val key = end.toPeerKey()
+        net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from == key || to == key }
+    }
+
     /** A network that turns the machines has a thread of its own for the rest as well. */
     override val setup: CoroutineContext
         get() = if (turnsThem()) checkNotNull(outside).coroutineContext.minusKey(Job) else EmptyCoroutineContext

@@ -137,9 +137,9 @@ try {
 }
 ```
 
-A connection whose peer stops answering is `Lost`, not over: its channels stay, and an ICE restart brings them back on another path. After
-`lostPathPatience` (30 seconds) it is `Failed`, everything it held is given back, and `receiveEach` ends with `ChannelEnd.Failed`. So a server
-needs no code for clients that disappear.
+A connection whose peer stops answering, or whose socket the system has closed, is `Lost`, not over: its channels stay, and an ICE restart
+brings them back on another path. After `lostPathPatience` (30 seconds) it is `Failed`, everything it held is given back, and `receiveEach` ends
+with `ChannelEnd.Failed`. So a server needs no code for clients that disappear.
 
 ```kotlin
 pc.connectionState.collect { state ->

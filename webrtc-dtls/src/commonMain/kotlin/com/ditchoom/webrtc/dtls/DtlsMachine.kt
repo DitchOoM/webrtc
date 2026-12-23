@@ -119,11 +119,14 @@ public class DtlsMachine(
         length: Int,
     ): ReadBuffer? = engine.exportKeyingMaterial(label, context, length)
 
-    /** Starts an orderly close: a close_notify is sent at the next flush. */
+    /** Starts an orderly close: a close_notify is sent at the next flush. An association that has ended already keeps the end it had. */
     public fun close(now: Nanos) {
         if (closing) return
         closing = true
-        take(engine.beginClose(now.toInstant()))
+        when (state) {
+            DtlsState.Handshaking, is DtlsState.Established -> take(engine.beginClose(now.toInstant()))
+            DtlsState.Closed, is DtlsState.Failed, is DtlsState.LinkLost -> Unit
+        }
     }
 
     /** Frees the core's key material and the scratch memory, unless a lost link did. Call after the host stopped calling. */

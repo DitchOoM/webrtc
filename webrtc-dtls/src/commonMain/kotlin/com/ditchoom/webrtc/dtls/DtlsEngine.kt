@@ -346,7 +346,8 @@ public class DtlsEngine private constructor(
         guarded {
             when (val current = stage) {
                 is Stage.Running -> current.fsm.beginClose(now)
-                Stage.Created, is Stage.Answering, is Stage.Ended -> {
+                is Stage.Ended -> idle(current.state)
+                Stage.Created, is Stage.Answering -> {
                     current.release()
                     stage = Stage.Ended(DtlsState.Closed)
                     idle(DtlsState.Closed)

@@ -242,8 +242,9 @@ public sealed interface SessionDiagnostic {
     }
 
     /**
-     * The local end [base] is gone: its socket closed under the session, or a TURN server gave its relay up. Pairs that use it fail
-     * by their own checks; the connection ends only if no other pair answers.
+     * The local end [base] is gone: its socket closed under the session, or a TURN server gave its relay up. If the pair in use
+     * stood on it and no other one was agreed on, the connection is [PeerConnectionState.Lost] at once, with
+     * [com.ditchoom.webrtc.ice.IceFailureReason.LocalEndLost].
      */
     public class LocalEndLost(
         public val base: TransportAddress,

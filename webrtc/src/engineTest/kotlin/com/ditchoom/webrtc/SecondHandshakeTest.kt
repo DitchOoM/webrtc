@@ -102,6 +102,22 @@ class SecondHandshakeTest {
         }
     }
 
+    /** Whoever holds the slot learns that there will be no channels, and that no peer has closed anything. */
+    @Test
+    fun aLinkThatIsLostInTheHandshakeIsSaidToBe() {
+        for (version13 in listOf(true, false)) {
+            val w = World(version13)
+            w.begin(DtlsRole.Client)
+            assertTrue(w.until { w.a.sent.size == 1 })
+            assertEquals(SecuredSlot.Goodbye.None, w.a.slot.goodbye)
+            w.a.link.close()
+            w.net.run(listOf(w.a.host, w.b.host), limit = Nanos(w.net.now.raw + 100 * MS), impaired = listOf(w.a.link, w.b.link)) { false }
+            assertEquals(SecuredSlot.Goodbye.LinkLost, w.a.slot.goodbye)
+            assertEquals(null, w.a.slot.channels)
+            w.release()
+        }
+    }
+
     /** Gives the roles up [times] times, each time when the server has answered, and lets everything of the attempt before arrive again. */
     private fun changed(
         first: DtlsRole,

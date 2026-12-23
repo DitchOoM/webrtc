@@ -246,8 +246,24 @@ internal class SecuredSlot(
                 Stage.Waiting, Stage.GivenBack -> Broken.Not
             }
 
-    /** Whether the peer has said goodbye (close_notify). */
-    val peerHasLeft: Boolean get() = (stage as? Stage.Running)?.dtls?.state == DtlsState.Closed
+    enum class Goodbye {
+        None,
+
+        /** The peer has said it (close_notify). */
+        ByPeer,
+
+        /** Nobody could: the link DTLS had is gone, and with it the handshake or the association. ICE says so only when it is given up itself. */
+        LinkLost,
+    }
+
+    /** How DTLS ended, if it did without a failure of its own ([broken]). */
+    val goodbye: Goodbye
+        get() =
+            when ((stage as? Stage.Running)?.dtls?.state) {
+                DtlsState.Closed -> Goodbye.ByPeer
+                is DtlsState.LinkLost -> Goodbye.LinkLost
+                null, DtlsState.Handshaking, is DtlsState.Established, is DtlsState.Failed -> Goodbye.None
+            }
 
     /** Whether a handshake has completed, whatever has become of it. */
     val hasAssociation: Boolean get() = (stage as? Stage.Running)?.dtls?.state.let { it != null && it != DtlsState.Handshaking }
@@ -386,7 +402,7 @@ internal class SecuredSlot(
                 if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
                 if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
-            // It has told the channels: nothing more will come for them.
+            // It has told the channels, if there are any, and the session learns of it from [goodbye].
             DtlsState.Closed, is DtlsState.LinkLost -> Unit
             is DtlsState.Failed -> fail(state.reason, now)
         }

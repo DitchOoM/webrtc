@@ -213,9 +213,16 @@ internal class SessionMachine(
             refused is Refusal.Leaving -> ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(refused.reason))
             how is AssociationEnd.Failed -> ConnectionEnd.Failed(PeerConnectionFailureReason.Sctp(how.reason))
             farewell != Farewell.NotYet -> ConnectionEnd.Closed(Side.Here)
+            slot.goodbye == SecuredSlot.Goodbye.LinkLost -> ConnectionEnd.Failed(whyNoPath())
             else -> ConnectionEnd.Closed(Side.Peer)
         }
     }
+
+    private fun whyNoPath(): PeerConnectionFailureReason.NoPath =
+        when (val lost = loss) {
+            Loss.None -> PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)
+            is Loss.Of -> lost.why
+        }
 
     private fun openChannels(role: DtlsRole): DataChannelMachine {
         val channels =
@@ -459,7 +466,7 @@ internal class SessionMachine(
                 Something -> PeerConnectionFailureReason.Ice(ice)
                 is Withheld ->
                     // A path that was there and is gone is not a matter of what was told.
-                    if (ice == IceFailureReason.ConsentExpired) {
+                    if (ice == IceFailureReason.ConsentExpired || ice is IceFailureReason.LocalEndLost) {
                         PeerConnectionFailureReason.Ice(ice)
                     } else {
                         PeerConnectionFailureReason.HostAddressesWithheld(why, ice)
@@ -533,7 +540,10 @@ internal class SessionMachine(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
-    ) = gatherer.onLinkLost(on, why, now)
+    ) {
+        gatherer.onLinkLost(on, why, now)
+        loop.wake() // the host may tell this after the flush of its turn
+    }
 
     override fun onFlush(
         out: DatagramOutlet,
@@ -573,6 +583,13 @@ internal class SessionMachine(
 
     private var loss: Loss = Loss.None
 
+    /** What was lost while a restart was proposed already, which is all that the state says then. */
+    private fun lossBehindARestart(): Loss =
+        when (val current = ice.currentState) {
+            is IceConnectionState.Failed -> Loss.Of(tellings.reasonOf(current.reason))
+            else -> Loss.None
+        }
+
     /**
      * Ends a session whose path has been lost for as long as the application waits; when it must be looked at again. A restart that waits for
      * the peer's answer is waited for as well, because the answer may never come; one that has it ends by itself.
@@ -581,7 +598,7 @@ internal class SessionMachine(
         when (val state = published) {
             is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
             is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
-            else -> Unit
+            else -> if (loss == Loss.None) loss = lossBehindARestart()
         }
         val lost = loss
         if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {
@@ -623,7 +640,10 @@ internal class SessionMachine(
         }
         val channels = slot.channels
         if (channels == null) {
-            if (slot.peerHasLeft) conclude(endOf(AssociationEnd.LinkLost))
+            when (slot.goodbye) {
+                SecuredSlot.Goodbye.None -> Unit
+                SecuredSlot.Goodbye.ByPeer, SecuredSlot.Goodbye.LinkLost -> conclude(endOf(AssociationEnd.LinkLost))
+            }
             return
         }
         when (channels.state.value) {

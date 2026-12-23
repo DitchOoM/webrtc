@@ -2,7 +2,10 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.webrtc.stun.RawAttribute
 import com.ditchoom.webrtc.stun.StunClass
 import com.ditchoom.webrtc.stun.StunDecodeResult
@@ -167,7 +170,7 @@ class IceLimitsTest {
         bob.handle(IceEvent.AddLocalCandidate(IceCandidate.host(nominated)), now)
         bob.handle(IceEvent.SetRemoteCredentials(alice.localCredentials), now)
         val check =
-            (bob.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(at)), now) + bob.handle(IceEvent.TimerFired, now)).transmitted()
+            (bob.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(at)), now) + bob.handle(IceEvent.TimerFired, now)).transmitted().copied() // it comes 150 times, and is the agent's only until its answer is there
         val answer = alice.handle(IceEvent.DatagramReceived(at, nominated, check.slice()), now).transmitted()
         val nomination = bob.handle(IceEvent.DatagramReceived(nominated, at, answer.slice()), now).transmitted()
         alice.handle(IceEvent.DatagramReceived(at, nominated, nomination.slice()), now)
@@ -187,6 +190,14 @@ class IceLimitsTest {
         assertEquals(nominated, alice.selectedPair()?.remote?.address)
         alice.close()
         bob.close()
+    }
+
+    private fun ReadBuffer.copied(): ReadBuffer {
+        val bytes = slice()
+        return BufferFactory.Default.allocate(bytes.remaining().bytes).apply {
+            write(bytes)
+            resetForRead()
+        }
     }
 
     private fun List<IceOutput>.transmitted(): ReadBuffer = filterIsInstance<IceOutput.Transmit>().first().data

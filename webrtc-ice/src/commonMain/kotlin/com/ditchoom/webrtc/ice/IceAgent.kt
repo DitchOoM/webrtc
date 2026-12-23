@@ -1213,12 +1213,13 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         val password = generation.localCredentials.password
-        if (!nominates) generation.answeredWhileHeld += localBase to source
+        val pair = localBase to source
+        if (!nominates) generation.answeredWhileHeld += pair
         val response =
             when {
                 !nominates -> bindingSuccess(id, source, password)
                 generation.start is HeadStart.Won -> bindingError(id, StunErrorCode(BAD_REQUEST, "Bad Request"), password)
-                localBase to source in generation.answeredWhileHeld -> bindingError(id, StunErrorCode(SERVER_ERROR, "Server Error"), password)
+                pair in generation.answeredWhileHeld -> bindingError(id, StunErrorCode(SERVER_ERROR, "Server Error"), password)
                 else -> return
             }
         out += transmit(localBase, source, response)

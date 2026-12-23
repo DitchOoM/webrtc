@@ -206,7 +206,8 @@ class BrowserNominatesTest {
             for (output in agent.handle(event, start + elapsed).filterIsInstance<IceOutput.Transmit>()) {
                 if (output.fromBase in dead) continue
                 val message = (StunMessage.decode(output.data.slice()) as StunDecodeResult.Success).message
-                val error = message.attributes.firstOrNull { it.type == StunAttributeType.ErrorCode }?.asErrorCode()?.code ?: 0
+                val code = message.attributes.firstOrNull { it.type == StunAttributeType.ErrorCode }
+                val error = code?.asErrorCode()?.code ?: 0
                 val id = message.transactionId
                 if (message.messageType.stunClass == StunClass.Request) {
                     peer.checked(output.fromBase)

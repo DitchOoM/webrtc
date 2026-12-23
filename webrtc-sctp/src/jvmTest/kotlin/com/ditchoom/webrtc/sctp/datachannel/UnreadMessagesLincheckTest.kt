@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.sctp.datachannel
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -37,7 +38,19 @@ abstract class UnreadModel {
 
     internal abstract fun add(message: Int)
 
-    internal abstract fun abandon()
+    internal abstract fun noMore()
+
+    internal abstract fun abandon(what: UnreadMessages.End.GivenBack)
+
+    /** Whether nothing is unread and nothing ever will be. */
+    internal abstract val isOver: Boolean
+
+    private val unreadAfterAClose = AtomicInteger()
+
+    private fun closeAs(what: UnreadMessages.End.GivenBack) {
+        abandon(what)
+        if (!isOver) unreadAfterAClose.set(1)
+    }
 
     private fun reader(block: suspend () -> Unit): Job =
         CoroutineScope(Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) {
@@ -74,7 +87,13 @@ abstract class UnreadModel {
     fun cancelOne() = readers[0]?.cancel() ?: Unit
 
     @Operation(runOnce = true)
-    fun close() = abandon()
+    fun close() = closeAs(UnreadMessages.End.GivenBack.Channel)
+
+    @Operation(runOnce = true)
+    fun closeTheConnection() = closeAs(UnreadMessages.End.GivenBack.Connection)
+
+    @Operation(runOnce = true)
+    fun end() = noMore()
 
     /** After everything else: what the next reader gets. */
     @Operation(runOnce = true)
@@ -86,6 +105,7 @@ abstract class UnreadModel {
     @Validate
     fun everyMessageHasOneEnd() {
         val ends = handedOver.get() + givenBack.get() + stillThere.get()
+        check(unreadAfterAClose.get() == 0) { "a close returned with messages unread" }
         check(ends == delivered.get()) { "a message was lost: ${delivered.get()} came, and $ends have an end" }
         check(!(stillThere.get() > 0 && overlooked > 0)) { "a message waits, and so does a reader" }
         check(!(saidToBeAll.get() == 1 && givenBack.get() > 0)) { "said to be all, and some was given back" }
@@ -99,7 +119,11 @@ class HonestUnread : UnreadModel() {
 
     override fun add(message: Int) = messages.add(message)
 
-    override fun abandon() = messages.abandon(UnreadMessages.End.GivenBack.Channel)
+    override fun noMore() = messages.noMore()
+
+    override fun abandon(what: UnreadMessages.End.GivenBack) = messages.abandon(what)
+
+    override val isOver get() = messages.isOver
 }
 
 /** A flow over a channel of messages, which seems the same: the control that must fail. */
@@ -115,7 +139,14 @@ class FlowOverAChannel : UnreadModel() {
         if (messages.trySend(message).isFailure) giveBack()
     }
 
-    override fun abandon() {
+    override fun noMore() {
+        messages.close()
+    }
+
+    @OptIn(DelicateCoroutinesApi::class)
+    override val isOver get() = messages.isClosedForReceive
+
+    override fun abandon(what: UnreadMessages.End.GivenBack) {
         messages.close()
         while (messages.tryReceive().isSuccess) giveBack()
     }
@@ -150,6 +181,20 @@ class UnreadMessagesLincheckTest {
                         actor(UnreadModel::cancelOne)
                         actor(UnreadModel::close)
                     }
+                }
+                post { actor(UnreadModel::nextReader) }
+            }.addCustomScenario {
+                initial {
+                    actor(UnreadModel::deliver)
+                    actor(UnreadModel::deliver)
+                }
+                parallel {
+                    thread {
+                        actor(UnreadModel::deliver)
+                        actor(UnreadModel::end)
+                    }
+                    thread { actor(UnreadModel::close) }
+                    thread { actor(UnreadModel::closeTheConnection) }
                 }
                 post { actor(UnreadModel::nextReader) }
             }.invocationsPerIteration(1_000)

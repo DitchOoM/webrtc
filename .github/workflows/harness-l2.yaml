@@ -68,10 +68,53 @@ jobs:
     # running when the budget expired (a CDN stall, fixed in #94) — expensive to diagnose and misleading
     # while undiagnosed. 90 leaves room for the cold path to be slow without being wrong.
     timeout-minutes: 90
+    env:
+      SOCKET_COMMIT: a608b3dbe16f134d593c4f81a28f23601cc4bc73
+      SOCKET_VERSION: 5.0.0-a12freeze2-SNAPSHOT
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      # ── This block goes when the pin in gradle/libs.versions.toml is a version from Maven Central ──
+      # The pinned socket is on no repository. Its source is public, so the modules the peer needs are built from it once for each commit.
+      - name: Socket modules of the pinned commit
+        id: socket
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/repository/com/ditchoom
+          key: socket-modules-${{ env.SOCKET_COMMIT }}-${{ env.SOCKET_VERSION }}-1
+
+      - name: Check out the pinned socket commit
+        if: steps.socket.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: DitchOoM/socket
+          ref: ${{ env.SOCKET_COMMIT }}
+          path: socket-source
+          persist-credentials: false
+
+      - name: Set up JDK 25 for it
+        if: steps.socket.outputs.cache-hit != 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Build the socket modules
+        if: steps.socket.outputs.cache-hit != 'true'
+        working-directory: socket-source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libclang-dev
+          tasks=()
+          for module in "" address: outcome: io: io-loop: sans-io: sans-io-call: network-monitor: udp: udp-natives:; do
+            for kind in KotlinMultiplatform Jvm; do tasks+=(":${module}publish${kind}PublicationToMavenLocal"); done
+            [ "$module" = "udp-natives:" ] && continue # its C code is in :udp for Kotlin/Native
+            for kind in LinuxX64 LinuxArm64; do tasks+=(":${module}publish${kind}PublicationToMavenLocal"); done
+          done
+          ./gradlew --no-configuration-cache --no-daemon -Pversion="$SOCKET_VERSION" "${tasks[@]}"
+          rm -rf "$GITHUB_WORKSPACE/socket-source"
 
       # temurin, not zulu — see the note in build-linux.yaml (tool-cache hit, no CDN fetch).
       - name: Set up JDK 21

@@ -176,7 +176,7 @@ docker run --rm --privileged --network host alpine:3.20 \
 #   a_impl (offerer / "our side") ∈ native | jvm
 #   b_impl (answerer)             ∈ native | pion | node | chrome | firefox | webkit
 #   topo (NAT layering)           ∈ single | cgnat | hairpin | carrier-switch | foreign-restart |
-#                                   interface-swap | foreign-offers                   (def: single)
+#                                   interface-swap | foreign-offers | dead-preferred  (def: single)
 # Covers each of the four NAT profiles, the symmetric→relay fallback, an explicit relay-only lane, an
 # impaired data path (all native ⇄ native), the W7 Phase-2 interop lanes where the answerer is a real Pion
 # (Go) peer or a real werift (pure-TypeScript, JS-engine) peer [2(a)] or a real headless browser — Chrome /
@@ -280,6 +280,9 @@ pion-offers          | port-restricted    | port-restricted    | all   | -      
 chrome-offers        | port-restricted    | port-restricted    | all   | -                                                | jvm    | chrome  | foreign-offers
 firefox-offers       | port-restricted    | port-restricted    | all   | -                                                | jvm    | firefox | foreign-offers
 webkit-offers        | port-restricted    | port-restricted    | all   | -                                                | jvm    | webkit  | foreign-offers
+chrome-offers-dead-preferred  | port-restricted | port-restricted | all | -                                               | jvm    | chrome  | dead-preferred
+firefox-offers-dead-preferred | port-restricted | port-restricted | all | -                                               | jvm    | firefox | dead-preferred
+webkit-offers-dead-preferred  | port-restricted | port-restricted | all | -                                               | jvm    | webkit  | dead-preferred
 mdns-chrome          | -                  | -                  | all   | -                                                | native | chrome  | mdns
 mdns-firefox         | -                  | -                  | all   | -                                                | native | firefox | mdns
 "
@@ -422,7 +425,7 @@ negotiated_as_named() {
     version=$(sed -n 's/.*dtls=\([^ ]*\).*/\1/p' <<< "$line"); suite=$(sed -n 's/.*suite=\([^ ]*\).*/\1/p' <<< "$line")
     role=$(sed -n 's/.*we-are=\([^ ]*\).*/\1/p' <<< "$line")
     want_version=$(dtls_of_peer "$2")
-    [ "$3" = "foreign-offers" ] && want_role=Client
+    { [ "$3" = "foreign-offers" ] || [ "$3" = "dead-preferred" ]; } && want_role=Client
     [ "$want_version" = "Dtls13" ] && want_suite=TLS_AES_128_GCM_SHA256 || want_suite=TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
     negotiated_table="$negotiated_table$(printf '%-24s %-8s %-7s %-42s we were the DTLS %s' "$1" "$2" "${version:-nothing}" "${suite:--}" "${role:--}")"$'\n'
     if [ "$version" != "$want_version" ] || [ "$role" != "$want_role" ] || [ "$suite" != "$want_suite" ]; then
@@ -507,7 +510,7 @@ semantics_report() {
 # (carrier-switch is v4-only for the same reason as the carrier lanes: nat_a2 is a v4 NAT with a v4 public
 # identity, and "the peer's public address changed" is a v4 mapping statement. The v6 analog — a routed
 # prefix moving — needs a second v6 router and is a follow-up, not a skip of an existing property.)
-V4_ONLY_SCENARIOS=" turn-quota symmetric-relay mixed-sym-port cgnat hairpin restart-native jvm-restart restart-pion restart-chrome restart-firefox restart-webkit auto-restart-native auto-restart-pion foreign-restart-native foreign-restart-pion foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox node-offers pion-offers chrome-offers firefox-offers webkit-offers "
+V4_ONLY_SCENARIOS=" turn-quota symmetric-relay mixed-sym-port cgnat hairpin restart-native jvm-restart restart-pion restart-chrome restart-firefox restart-webkit auto-restart-native auto-restart-pion foreign-restart-native foreign-restart-pion foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox node-offers pion-offers chrome-offers firefox-offers webkit-offers chrome-offers-dead-preferred firefox-offers-dead-preferred webkit-offers-dead-preferred "
 V6_ONLY_SCENARIOS=" firewall-relay6 "
 family_skipped() {
     local name=" $1 "
@@ -660,6 +663,31 @@ swap_interface() {
         || echo "::warning::[$name] could not publish the interface-swap record — s11 will time out waiting for it"
 }
 
+# ── a second address that is dead (topo=dead-preferred) ─────────────────────────────────────────────
+# Peer A gets its second address BESIDE the first one, and nat_a drops all that comes from it, in silence. Then the peer is told that the system sends by
+# that one now, as a phone tells it that is back on a Wi-Fi which leads nowhere. It restarts to go there, with the browser choosing the pair.
+add_dead_address() {
+    local name="$1" service="$2" i=0
+    while [ "$i" -lt "$CARRIER_SWITCH_POLLS" ]; do
+        case "$(docker compose logs --no-log-prefix "$service" 2>/dev/null)" in
+            *"$CARRIER_SWITCH_CUE"*) break ;;
+        esac
+        i=$((i + 1)); sleep 0.5
+    done
+    local dev
+    dev=$(docker compose exec -T "$service" sh -c 'ip -o -4 addr show | awk -v ip="'"$PEER_A_IP"'" '"'"'$4 ~ "^"ip"/" {print $2; exit}'"'"'' </dev/null | tr -d '\r')
+    if ! docker compose exec -T nat_a iptables -I FORWARD -s "$PEER_A2_IP" -j DROP </dev/null \
+        || ! docker compose exec -T "$service" ip addr add "${PEER_A2_IP}/24" dev "$dev" </dev/null; then
+        echo "::warning::[$name] could not give $service the dead address $PEER_A2_IP — the peer grades it"
+        return 0
+    fi
+    echo "[dead-preferred] [$name] $service $dev: $PEER_A2_IP beside $PEER_A_IP, and nat_a drops what comes from it"
+    docker compose exec -T rendezvous python3 -c \
+        "import json,urllib.request as u; d=json.dumps({'key':'${SESSION}/carrier','id':0,'payload':'switched'}).encode(); \
+         u.urlopen(u.Request('http://127.0.0.1:${RENDEZVOUS_HTTP_PORT}/put', d, {'Content-Type':'application/json'}))" </dev/null \
+        || echo "::warning::[$name] could not tell the peer about its dead address"
+}
+
 
 # ── capture-on-failure diagnostics (design §B) ──────────────────────────────────────────────────────
 # The EXTRA NATs active in THIS scenario beyond the two CPEs — the carrier NATs (cgnat_*) of the NAT444 /
@@ -786,7 +814,7 @@ run_scenario() {
     # foreign-offers: the foreign peer makes the offer and the channel, so we answer. Then we are the DTLS client and the
     # controlled ICE agent, whose ClientHello goes out on the first valid pair, before the peer has nominated one. The peer
     # sends one ping and waits for the pong; the phases need our offerer.
-    if [ "$topo" = "foreign-offers" ]; then
+    if [ "$topo" = "foreign-offers" ] || [ "$topo" = "dead-preferred" ]; then
         export PEER_A_ROLE=answerer PEER_B_ROLE=offerer PEER_SEMANTICS=0
     else
         export PEER_A_ROLE=offerer PEER_B_ROLE=answerer PEER_SEMANTICS="${HARNESS_SEMANTICS:-1}"
@@ -843,6 +871,9 @@ run_scenario() {
             # verdict degrades into an ungraded "semantics: TIMEOUT" that says nothing about which half broke.
             export PEER_SEMANTICS_TIMEOUT_MS="${HARNESS_SEMANTICS_TIMEOUT_MS:-$((180000 + PEER_IDLE_MS))}"
             ;;
+        dead-preferred)
+            export PEER_ICE_RESTART=1 PEER_RESTART_INITIATOR=default-network PEER_A_IP_ALT="$PEER_A2_IP"
+            unset PEER_RESTART_CARRIER ;;
         *)
             export PEER_ICE_RESTART=0 PEER_RESTART_INITIATOR=us
             export PEER_SEMANTICS_TIMEOUT_MS="${HARNESS_SEMANTICS_TIMEOUT_MS:-$((120000 + PEER_IDLE_MS))}"
@@ -933,6 +964,9 @@ run_scenario() {
             switch_pid=$! ;;
         interface-swap)
             swap_interface "$name" "$a_service" &
+            switch_pid=$! ;;
+        dead-preferred)
+            add_dead_address "$name" "$a_service" &
             switch_pid=$! ;;
     esac
 
@@ -1043,6 +1077,9 @@ run_scenario() {
                 fail_scenario "$name" "neither peer gathered a relay — with a quota of 1 exactly one should have, so this lane is measuring something else"; return
             fi
             echo "[turn] ✅ [$name] one peer's relay was refused 486 Allocation Quota Reached and the session established anyway"
+        fi
+        if [ "$topo" = "dead-preferred" ] && { ! grep -q 'restarted to prefer the dead address' <<< "$a_log" || ! grep -q 'answered the restart offer' <<< "$b_log"; }; then
+            fail_scenario "$name" "both peers exited 0 but there was no restart that prefers the dead address"; return
         fi
         # s8's far half: the ANSWERER's own report that it re-answered our ICE-restart offer. The offerer's
         # phase already asserts what that answer CONTAINED (RFC 8842 §5.5 — both ICE credentials replaced,

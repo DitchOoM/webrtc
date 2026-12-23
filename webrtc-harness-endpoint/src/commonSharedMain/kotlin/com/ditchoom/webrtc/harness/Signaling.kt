@@ -48,6 +48,12 @@ internal enum class Slot(
      * generation was asked for, and a lane that never writes this slot never reaches the code.
      */
     PeerRestart("peer-restart"),
+
+    /** Our candidates of the generation that a [PeerOffer] of ours began: the peer reads them after that offer, and so knows whose they are. */
+    RestartCandidate("cand/restart"),
+
+    /** We write it when the data has moved to the generation of a [PeerOffer]: from then on the peer's messages go over the new pair. */
+    Moved("moved"),
 }
 
 // [RecordId] — the per-slot record index wrapper — lives in commonMain (SignalingTypes.kt): `@JvmInline`

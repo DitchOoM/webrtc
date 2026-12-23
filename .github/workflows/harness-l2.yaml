@@ -48,6 +48,7 @@ on:
       # `gradle/libs.versions.toml` gets build + fuzz + standing-directives and NO interop lane at
       # all -- the coverage such a PR needs most is the coverage it silently loses.
       - 'gradle/libs.versions.toml'
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -207,7 +208,7 @@ jobs:
         env:
           PEER_KEXE: "webrtc-harness-endpoint/build/bin/${{ matrix.arch.konan }}/peerReleaseExecutable/peer.kexe"
           PEER_JAR: "webrtc-harness-endpoint/build/libs/webrtc-harness-peer-all.jar"
-          HARNESS_SKIP: "chrome-interop firefox-interop webkit-interop jvm-chrome jvm-firefox jvm-webkit chrome-offers firefox-offers webkit-offers restart-chrome restart-firefox restart-webkit foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox"
+          HARNESS_SKIP: "chrome-interop firefox-interop webkit-interop jvm-chrome jvm-firefox jvm-webkit chrome-offers firefox-offers webkit-offers chrome-offers-dead-preferred firefox-offers-dead-preferred webkit-offers-dead-preferred restart-chrome restart-firefox restart-webkit foreign-restart-chrome foreign-restart-firefox foreign-restart-webkit mdns-chrome mdns-firefox"
           # No HARNESS_NON_GATING here any more: node-interop + jvm-node landed informational-first (per the
           # impaired/v6 precedent) and are now PROMOTED to GATING — the werift lanes proved out across every
           # family/arch once #43 was fixed (we picked the SCTP role off the DTLS role while werift picks it
@@ -377,7 +378,7 @@ jobs:
           PEER_KEXE: "webrtc-harness-endpoint/build/bin/${{ matrix.arch.konan }}/peerReleaseExecutable/peer.kexe"
           PEER_JAR: "webrtc-harness-endpoint/build/libs/webrtc-harness-peer-all.jar"
           HARNESS_NO_BROWSER_BUILD: "1"  # reuse the gha-cached image built above
-          SCENARIO: "${{ matrix.peer == 'jvm' && format('jvm-{0} {0}-offers', matrix.browser) || format('{0}-interop restart-{0} foreign-restart-{0}', matrix.browser) }}"
+          SCENARIO: "${{ matrix.peer == 'jvm' && format('jvm-{0} {0}-offers {0}-offers-dead-preferred', matrix.browser) || format('{0}-interop restart-{0} foreign-restart-{0}', matrix.browser) }}"
           IP_FAMILY: "${{ matrix.ipfamily }}"
           FAMILY_GATING: "1"  # all families gating (v4+dual+v6); see the l2 job's note
         run: |

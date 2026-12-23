@@ -383,6 +383,7 @@ services:
       WEBRTC_ROLE: "${PEER_A_ROLE:-offerer}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_A_IP}"
+      WEBRTC_LOCAL_IP_ALT: "${PEER_A_IP_ALT:-}"
       WEBRTC_LOCAL_PORT: "${ICE_PORT}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
       WEBRTC_STUN_PORT: "${STUN_PORT}"
@@ -550,6 +551,7 @@ services:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
       BROWSER: chromium
       WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
@@ -595,6 +597,7 @@ services:
       # Firefox v6-only failure. No effect off the v6-only lane (the entrypoint guards on GATEWAY_IP unset).
       FIREFOX_V4_SHIM: "${FIREFOX_V4_SHIM:-1}"
       WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"
@@ -638,6 +641,7 @@ services:
       GATEWAY_IP: "${NAT_B_LAN_IP}"
       BROWSER: webkit
       WEBRTC_ROLE: "${PEER_B_ROLE:-answerer}"
+      WEBRTC_RESTART_INITIATOR: "${PEER_RESTART_INITIATOR:-us}"
       WEBRTC_SESSION: "${SESSION:-l2}"
       WEBRTC_LOCAL_IP: "${PEER_B_IP}"
       WEBRTC_STUN_HOST: "${COTURN_IP}"

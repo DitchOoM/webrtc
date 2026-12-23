@@ -90,6 +90,14 @@ internal sealed interface IceRestartPhase {
     data class Automatic(
         val carrierIp: String,
     ) : IceRestartPhase
+
+    /**
+     * The peer made the first offer, so it chooses the pair. The system goes over to the network of [to], a second address of ours that nothing gets
+     * out of or into, while the first one goes on working. We restart and give [to] its head start, and the data has to end on the first address.
+     */
+    data class PrefersDeadAddress(
+        val to: String,
+    ) : IceRestartPhase
 }
 
 /**
@@ -272,7 +280,7 @@ internal data class HarnessConfig(
     val negotiationRounds: Int
         get() =
             when (iceRestart) {
-                IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated -> 1
+                IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress -> 1
                 // s11 re-offers exactly as s8 does — the difference is who DECIDED to, not who signals it.
                 // A restart is a renegotiation only the app's signaling channel can carry, automatic or not.
                 IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier, is IceRestartPhase.Automatic -> 2
@@ -289,7 +297,7 @@ internal data class HarnessConfig(
                 IceRestartPhase.Off, IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier,
                 is IceRestartPhase.Automatic,
                 -> 0
-                is IceRestartPhase.ForeignInitiated -> 1
+                is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress -> 1
             }
 
     companion object {
@@ -355,6 +363,10 @@ internal data class HarnessConfig(
                             env("WEBRTC_RESTART_CARRIER")
                                 ?.let { IceRestartPhase.Automatic(it) }
                                 ?: error("WEBRTC_RESTART_INITIATOR=network requires WEBRTC_RESTART_CARRIER")
+                        env("WEBRTC_RESTART_INITIATOR").equals("default-network", ignoreCase = true) ->
+                            env("WEBRTC_LOCAL_IP_ALT")
+                                ?.let { IceRestartPhase.PrefersDeadAddress(it) }
+                                ?: error("WEBRTC_RESTART_INITIATOR=default-network requires WEBRTC_LOCAL_IP_ALT")
                         env("WEBRTC_RESTART_INITIATOR").equals("peer", ignoreCase = true) ->
                             env("WEBRTC_RESTART_CARRIER")
                                 ?.let { IceRestartPhase.ForeignInitiated(it) }

@@ -7,6 +7,7 @@ import com.ditchoom.buffer.deterministic
 import com.ditchoom.webrtc.PureKotlinDtls
 import com.ditchoom.webrtc.IceRestartPolicy
 import com.ditchoom.webrtc.ice.CandidateGeneration
+import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
 import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.MdnsAdvertisePolicy
@@ -16,7 +17,9 @@ import com.ditchoom.webrtc.MediaSection
 import com.ditchoom.webrtc.HandshakeResult
 import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
+import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
 import com.ditchoom.webrtc.dtls.DtlsConfig
@@ -53,6 +56,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -65,6 +69,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The L2/L3 interop **peer** — the "our side" endpoint the container harness runs behind real NAT kernels
@@ -177,8 +183,12 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
         // always been — an automatic restart is a renegotiation the app must carry, and turning it on
         // where no phase expects it would be a silent behaviour change, not a test improvement.
         val automaticRestart = cfg.iceRestart is IceRestartPhase.Automatic
+        val prefersDead = cfg.iceRestart as? IceRestartPhase.PrefersDeadAddress
+        val toldNetwork = prefersDead?.let { ToldDefaultNetwork(cfg.bindings.map { b -> addressOf(b.localIp, 0).ip }.toSet(), addressOf(it.to, 0).ip) }
         val networkMonitor =
-            if (!automaticRestart) {
+            if (toldNetwork != null) {
+                toldNetwork
+            } else if (!automaticRestart) {
                 null
             } else {
                 // The PRODUCTION monitor, not a double. On Linux native that is socket's AF_NETLINK
@@ -348,7 +358,7 @@ private suspend fun runPeer(cfg: HarnessConfig): Int =
             withTimeoutOrNull(overall) {
                 when (cfg.role) {
                     Role.Offerer -> runOfferer(bg, pc, cfg, sigOut, sigIn, forensics, clock, mdnsGate)
-                    Role.Answerer -> runAnswerer(bg, pc, cfg, sigOut, sigIn, forensics)
+                    Role.Answerer -> runAnswerer(bg, pc, cfg, sigOut, sigIn, forensics, toldNetwork)
                 }
             } ?: run {
                 println("[harness] TIMEOUT after $overall; state=${pc.connectionState.value}")
@@ -406,7 +416,7 @@ private suspend fun runOfferer(
     // learned by a generation gathered AFTER the switch, which is what makes seeing it a proof.
     val expectedCarrier =
         when (val restart = cfg.iceRestart) {
-            IceRestartPhase.Off, IceRestartPhase.AnyNewPath -> null
+            IceRestartPhase.Off, IceRestartPhase.AnyNewPath, is IceRestartPhase.PrefersDeadAddress -> null
             is IceRestartPhase.ExpectCarrier -> restart.carrierIp
             // s10 moves us onto the same carrier; only the initiator of the restart differs, so the
             // re-gathered generation has to reach exactly the same public address to prove it followed.
@@ -658,6 +668,7 @@ private suspend fun runAnswerer(
     sigOut: UdpSignaling,
     sigIn: UdpSignaling,
     forensics: Forensics,
+    toldNetwork: ToldDefaultNetwork?,
 ): Boolean {
     // Await the offer (bounded by the outer watchdog), then answer.
     var offer: String? = null
@@ -669,12 +680,18 @@ private suspend fun runAnswerer(
     bg.launch { for (r in outbox) sigOut.put(r.slot, r.recordId, r.payload) }
     answerRound(pc, forensics, outbox, INITIAL_ROUND, offer)
     bg.launch {
-        var i = 0
-        pc.candidateLines().collect {
-            forensics.recordCandidate(Origin.Local, CandidateLine(it))
-            outbox.trySend(OutboundRecord(Slot.AnswererCandidate, RecordId(i++), it))
+        val generations = LinkedHashSet<CandidateGeneration>()
+        val sent = HashMap<Slot, Int>()
+        pc.localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().collect {
+            forensics.recordCandidate(Origin.Local, CandidateLine(it.line))
+            generations += it.generation
+            val slot = if (toldNetwork != null && it.generation != generations.first()) Slot.RestartCandidate else Slot.AnswererCandidate
+            val id = sent[slot] ?: 0
+            sent[slot] = id + 1
+            outbox.trySend(OutboundRecord(slot, RecordId(id), it.line))
         }
     }
+    val restartAnswered = CompletableDeferred<TimeMark>()
 
     // The offer poll above is done, so this launched loop is the only consumer of sigIn (no receive race)
     // — which is also why any LATER round is answered from inside it rather than from a loop of its own.
@@ -689,9 +706,17 @@ private suspend fun runAnswerer(
             // is already polling, which is exactly how `DONE` is read off the control channel: the reflector
             // acts on a lifecycle word without learning why one was sent, so it stays scenario-agnostic and a
             // lane that never writes the slot never reaches this code (cfg.peerNegotiationRounds is 0 there).
-            if (cfg.peerNegotiationRounds > 0 && !cued && sigIn.poll(Slot.PeerRestart, RecordId(0)).isNotEmpty()) {
+            if (toldNetwork != null) {
+                // The library asks for the restart, because the system goes over to the second address.
+                if (!toldNetwork.hasMoved && sigIn.poll(Slot.CarrierSwitch, RecordId(0)).isNotEmpty()) toldNetwork.move()
+                if (!cued && pc.negotiationNeeded.value is NegotiationNeed.Needed) {
+                    cued = true
+                    offerRestart(pc, forensics, outbox, peerRounds)
+                }
+            } else if (cfg.peerNegotiationRounds > 0 && !cued && sigIn.poll(Slot.PeerRestart, RecordId(0)).isNotEmpty()) {
                 cued = true
-                originateRestart(pc, forensics, outbox, peerRounds)
+                pc.restartIce()
+                offerRestart(pc, forensics, outbox, peerRounds)
             }
             // …and the offerer's answer to it, which is what actually tells our agent the peer's new
             // credentials. Without applying it our checklist would keep authenticating against the
@@ -701,6 +726,7 @@ private suspend fun runAnswerer(
                 if (a.isNotEmpty()) {
                     forensics.recordSdp(Origin.Remote, Sdp(a.first()))
                     pc.setRemoteDescription(Description.Answer(a.first()))
+                    restartAnswered.complete(TimeSource.Monotonic.markNow())
                     println("[harness] answerer: the peer answered our restart offer (round $peerRounds)")
                     // This answer names the peer's new generation, so its candidates read before it landed
                     // were attributed to the one it superseded — see [TrickleBuffer].
@@ -742,6 +768,8 @@ private suspend fun runAnswerer(
     println("[harness] answerer received: ${ping?.text}")
     val ok = awaitEstablished(pc) && ping != null
     if (!ok) return false
+
+    if (cfg.iceRestart is IceRestartPhase.PrefersDeadAddress) return awaitMoveBack(pc, cfg.iceRestart, outbox, reflector, restartAnswered)
 
     if (!cfg.semantics) {
         // Linger before teardown so SCTP reliably delivers + gets the final "pong" acked. Without this the
@@ -817,17 +845,16 @@ private suspend fun answerRound(
  * s10 — restart ICE (RFC 8445 §9) and publish the resulting offer on the peer-originated slots, because the
  * offerer asked for a fresh generation with the [Slot.PeerRestart] lifecycle word.
  *
- * The three calls are the ones the OFFERER has always made; only the direction is new. `restartIce()`
+ * The calls are the ones the OFFERER has always made; only the direction is new. `restartIce()`, or the library's own policy,
  * records the intent and the next `createOffer()` carries it out, so the offer this publishes advertises a
  * generation the offerer has never seen — which is the whole of what the lane asks it to detect.
  */
-private suspend fun originateRestart(
+private suspend fun offerRestart(
     pc: NativePeerConnection,
     forensics: Forensics,
     outbox: Channel<OutboundRecord>,
     round: Int,
 ) {
-    pc.restartIce()
     val offer = pc.setLocalDescription().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
     outbox.trySend(OutboundRecord(Slot.PeerOffer, RecordId(round), offer))
@@ -835,6 +862,65 @@ private suspend fun originateRestart(
     // peer's OWN report that it restarted, the half of the proof only the restarting side can give.
     println("[harness] $PEER_RESTART_REPORT $round")
 }
+
+/**
+ * The far end of [IceRestartPhase.PrefersDeadAddress]. The restart's preferred address is dead, so the pair comes when its head start of 1.5 seconds is
+ * over: earlier would mean that it had none, and this run nothing to say. Then the peer sends over the new pair, at once and again when the old
+ * ends are closed.
+ */
+private suspend fun awaitMoveBack(
+    pc: NativePeerConnection,
+    phase: IceRestartPhase.PrefersDeadAddress,
+    outbox: Channel<OutboundRecord>,
+    reflector: Reflector,
+    restartAnswered: CompletableDeferred<TimeMark>,
+): Boolean {
+    val before = pairOf(pc.connectionState.value)
+    println("[harness] $CARRIER_SWITCH_CUE (${phase.to} becomes the default one, now on $before)")
+    val answered = withTimeoutOrNull(PEER_REOFFER_WAIT) { restartAnswered.await() }
+    if (answered == null) {
+        println("[harness] FAILED: no answer to the restart that should have gone to ${phase.to}; state=${pc.connectionState.value}")
+        return false
+    }
+    val after =
+        withTimeoutOrNull(MOVE_WAIT) {
+            pc.connectionState.mapNotNull { pairOf(it) }.first { it.local.base != before?.local?.base }
+        }
+    val took = answered.elapsedNow()
+    if (after == null) {
+        println("[harness] FAILED: no pair after the restart; state=${pc.connectionState.value}")
+        return false
+    }
+    println("[harness] $MOVE_REPORT ${phase.to}, and $took after the answer the data is on $after")
+    if (took < HEAD_START) {
+        println("[harness] FAILED: the pair came before ${phase.to} had its head start")
+        return false
+    }
+    outbox.trySend(OutboundRecord(Slot.Moved, RecordId(0), "moved"))
+    for (text in listOf(AFTER_THE_MOVE, WITHOUT_THE_OLD_ENDS)) {
+        if (reflector.awaitText(text, ECHO_TIMEOUT) == null) {
+            println("[harness] FAILED: \"$text\" did not come; state=${pc.connectionState.value}")
+            return false
+        }
+    }
+    delay(FLUSH_LINGER)
+    return true
+}
+
+private fun pairOf(state: PeerConnectionState): CandidatePair? = ((state as? PeerConnectionState.Connected)?.path as? SelectedPath.Known)?.pair
+
+/** `run-interop.sh` looks for it. */
+private const val MOVE_REPORT = "restarted to prefer the dead address"
+
+/** What the browser page sends when [Slot.Moved] is there, and five seconds later (`driver.mjs`). */
+private const val AFTER_THE_MOVE = "after the move"
+private const val WITHOUT_THE_OLD_ENDS = "without the old ends"
+
+/** It is 1.5 seconds; the answer is seen a moment after the session has it. */
+private val HEAD_START = 1.3.seconds
+
+/** The head start, and Firefox's next repetition of a check it had no answer to. */
+private val MOVE_WAIT = 15.seconds
 
 /**
  * s5 — the answerer originates a data channel and asserts the OFFERER reflects it. It is the one phase a

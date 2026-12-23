@@ -94,6 +94,8 @@ const cfg = {
   // association down mid-sequence. Set by run-interop.sh for every lane; off leaves the historical
   // establish-and-echo behaviour byte-identical.
   role: env('WEBRTC_ROLE', 'answerer').toLowerCase(),
+  // The offering page also answers a restart of our side (run-interop.sh, the *-offers-dead-preferred lanes).
+  answersRestart: env('WEBRTC_RESTART_INITIATOR', '') === 'default-network',
   semantics: env('WEBRTC_SEMANTICS', '0') === '1' || env('WEBRTC_SEMANTICS', '').toLowerCase() === 'true',
   semanticsTimeoutMs: envInt('WEBRTC_SEMANTICS_TIMEOUT_MS', 120000),
 };
@@ -574,14 +576,20 @@ async function offererInPage(cfg) {
   });
   const deadline = Date.now() + cfg.timeoutMs;
   let ponged = false;
-  pc.onconnectionstatechange = () => log('connection state:', pc.connectionState);
+  const echoes = new Set();
+  let failed = false;
+  pc.onconnectionstatechange = () => {
+    log('connection state:', pc.connectionState);
+    if (pc.connectionState === 'failed') failed = true;
+  };
+  pc.oniceconnectionstatechange = () => log('ice state:', pc.iceConnectionState);
   const dc = pc.createDataChannel('harness');
   dc.onopen = () => dc.send('ping');
   dc.binaryType = 'arraybuffer';
   dc.onmessage = (m) => {
     const text = typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data);
     log('received:', JSON.stringify(text));
-    if (text.trim() === 'pong') ponged = true;
+    if (text.trim() === 'pong') ponged = true; else echoes.add(text);
   };
   let sent = 0;
   pc.onicecandidate = (ev) => { if (ev.candidate && ev.candidate.candidate) put('cand/offerer', sent++, ev.candidate.candidate); };
@@ -605,6 +613,49 @@ async function offererInPage(cfg) {
       }
     }
     await sleep(100);
+  }
+  // Our side restarts to prefer an address that is dead, and we, who made the first offer, choose the pair. A connection that says 'failed' on the way
+  // has lost it, even if it comes back.
+  if (ponged && cfg.answersRestart) {
+    const until = async (what, ready) => {
+      while (Date.now() < deadline && !failed) {
+        if (await ready()) return true;
+        await sleep(100);
+      }
+      log(failed ? 'the connection failed before:' : 'timeout waiting for:', what);
+      return false;
+    };
+    let offers = [];
+    if (!(await until('the restart offer', async () => (offers = await poll('peer-offer', 0)).length > 0))) {
+      return { ok: false, reason: 'no restart offer', state: pc.connectionState };
+    }
+    await pc.setRemoteDescription({ type: 'offer', sdp: offers[0] });
+    await pc.setLocalDescription();
+    await put('peer-answer', 0, pc.localDescription.sdp);
+    log('answered the restart offer');
+    let restarted = 0;
+    const moved = await until('the new pair', async () => {
+      const candidates = await poll('cand/restart', restarted);
+      restarted += candidates.length;
+      for (const candidate of candidates) {
+        log('restart candidate:', candidate);
+        await pc.addIceCandidate({ candidate, sdpMLineIndex: 0 }).catch((e) => log('addIceCandidate rejected:', e.message));
+      }
+      return (await poll('moved', 0)).length > 0;
+    });
+    const echoed = async (text) => {
+      dc.send(text);
+      return until('the echo of ' + text, async () => echoes.has(text));
+    };
+    let ok = moved && (await echoed('after the move'));
+    if (ok) {
+      await sleep(5000); // our side closes its old ends three seconds after the first data
+      ok = await echoed('without the old ends');
+    }
+    for (const s of (await pc.getStats()).values()) if (s.type === 'candidate-pair') log('pair:', JSON.stringify(s));
+    const state = pc.connectionState;
+    pc.close();
+    return ok ? { ok, state } : { ok, reason: 'the connection did not come through the restart', state };
   }
   if (ponged) await sleep(2000); // our side still reads what was negotiated
   const state = pc.connectionState;

@@ -129,7 +129,7 @@ private const val FOREIGN_WITNESS_LABEL = "s10/witness"
  * parks on the mailbox until the harness acknowledges the switch, so neither side ever guesses at timing
  * (directive #4). Change it here and in `run-interop.sh`'s `$CARRIER_SWITCH_CUE` together.
  */
-private const val CARRIER_SWITCH_CUE = "s8/restart: awaiting the carrier switch"
+internal const val CARRIER_SWITCH_CUE = "s8/restart: awaiting the carrier switch"
 
 /**
  * How many times s7 tries to open a channel onto the closed stream id before calling the peer's half of
@@ -495,7 +495,7 @@ internal suspend fun runSemanticsPhases(
             // against a pair the first had just moved. Which one runs is the config's [IceRestartPhase],
             // named case by case so a new direction is a compile error here rather than a silent omission.
             when (val restartPhase = cfg.iceRestart) {
-                IceRestartPhase.Off -> Unit
+                IceRestartPhase.Off, is IceRestartPhase.PrefersDeadAddress -> Unit // the second is the answerer's: see awaitMoveBack
                 IceRestartPhase.AnyNewPath, is IceRestartPhase.ExpectCarrier ->
                     add(Phase("s8", RESTART_PHASE_TIMEOUT) { phaseIceRestart(pc, ctl, restart, restartPhase) })
                 is IceRestartPhase.ForeignInitiated ->
@@ -1107,7 +1107,7 @@ private suspend fun phaseIceRestart(
         // `else`-d so adding a case is a compile error here instead of a silent pass.
         // Unreachable: the phase list gives a foreign-initiated lane s10, never this phase. Named rather
         // than `else`-d for the same reason [Off] is.
-        IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated ->
+        IceRestartPhase.Off, is IceRestartPhase.ForeignInitiated, is IceRestartPhase.PrefersDeadAddress ->
             Verdict(false, "s8 ran with the restart phase disabled — the phase list and the config disagree")
         IceRestartPhase.AnyNewPath ->
             Verdict(true, "$moved; $survived")

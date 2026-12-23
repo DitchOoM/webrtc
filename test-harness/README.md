@@ -475,6 +475,10 @@ alone.
   **`jvm-firefox`** / **`jvm-webkit`** ⇄ the real browser engines.
 - **`pion-offers`**, **`node-offers`**, **`chrome-offers`**, **`firefox-offers`**, **`webkit-offers`**: the same peers the other way round. They make the offer and
   the channel, so ours is the answerer, the DTLS client and the controlled ICE agent. They send one `ping` and wait for the `pong`.
+- **`chrome-offers-dead-preferred`**, **`firefox-offers-dead-preferred`**, **`webkit-offers-dead-preferred`**: the browser made the first offer and so chooses
+  the pair. Our side gets a second address, from which nothing arrives, and is told that the system sends by it now, as a phone is that comes back to a Wi-Fi
+  which leads nowhere. It restarts ICE and prefers that address for 1.5 seconds. The data has to go on over the first one, the browser may not say `failed`,
+  and it has to go on when the old generation's sockets are closed.
 - No io_uring (NIO, not socket-udp's native datapath), so — unlike `peer_a` — `peer_a_jvm` needs **no
   `seccomp=unconfined`**, only `NET_ADMIN` for the default-route rewrite.
 - The jar is **arch-independent** (JVM bytecode): one build (`:webrtc-harness-endpoint:peerJar`) runs on

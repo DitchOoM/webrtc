@@ -1430,7 +1430,8 @@ public class NativePeerConnection(
 
     /**
      * Asks for a restart when there is an address to go on from and what carries data, or is to, stands on none that is left. Any other change
-     * only has the pair in use checked once more: a signal from the system is a hint and ends nothing.
+     * only has the pair in use checked once more: a signal from the system is a hint and ends nothing. A network that is better with the same
+     * addresses does the same for a pair that owes an answer, and for a path that is lost.
      *
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
      */
@@ -1441,6 +1442,12 @@ public class NativePeerConnection(
     ) {
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
+            launch {
+                monitor.improvements.collect {
+                    val interfaces = monitor.interfaces()
+                    if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) restarts.restartWouldHelp()
+                }
+            }
             monitor.changes.collect { interfaces ->
                 network.networkChanged()
                 val wanted =

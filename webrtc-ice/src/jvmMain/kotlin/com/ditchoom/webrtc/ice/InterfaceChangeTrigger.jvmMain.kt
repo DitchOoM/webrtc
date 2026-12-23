@@ -14,6 +14,7 @@ internal actual fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
         platformMonitorSignals(
             open = { SocketNetworkMonitor.open() },
             signals = { monitor -> listOf(monitor.state.map { it.linkTopology() }) },
+            improvements = { monitor -> monitor.state.improvements() },
             close = { it.close() },
         ),
     )

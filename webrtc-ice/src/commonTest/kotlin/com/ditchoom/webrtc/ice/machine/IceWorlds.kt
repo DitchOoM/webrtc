@@ -10,6 +10,7 @@ import com.ditchoom.datagramsim.run
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.io.testkit.datagram.VirtualDatagramLink
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.sansio.Nanos
@@ -47,6 +48,8 @@ open class IceWorlds {
         val agent: IceAgent,
         /** How often it was told that nothing comes over the pair in use any more. */
         val stranded: () -> Int = { 0 },
+        /** Its sockets, one for each address. */
+        val links: List<VirtualDatagramLink> = emptyList(),
     ) {
         val connected get() = machine.state.let { it is IceConnectionState.Connected || it is IceConnectionState.Completed }
         val selected get() = (machine.path as? IcePath.Nominated)?.pair
@@ -87,9 +90,10 @@ open class IceWorlds {
         var stranded = 0
         val machine = IceMachine(agent, upper, local, remote, onStranded = { stranded++ })
         val host = DatagramHost(machine, factory)
-        for (a in addresses) host.add(a.toPeerKey(), net.link(a.toPeerKey()))
+        val links = addresses.map { net.link(it.toPeerKey()) }
+        for (link in links) host.add(link.local, link)
         for (a in addresses) machine.addLocalCandidate(IceCandidate.host(a))
-        return Peer(machine, host, upper, addresses, agent) { stranded }
+        return Peer(machine, host, upper, addresses, agent, { stranded }, links)
     }
 
     /** Full ICE: both sides know every candidate and the other's credentials from the start. */
@@ -107,5 +111,33 @@ open class IceWorlds {
         for (a in bobAddresses) alice.machine.addRemoteCandidate(IceCandidate.host(a))
         for (a in aliceAddresses) bob.machine.addRemoteCandidate(IceCandidate.host(a))
         return World(net, alice, bob)
+    }
+
+    class Apart(
+        val forConsent: List<Long>,
+        val others: List<Long>,
+    )
+
+    /**
+     * What a side sent while it heard nothing, in milliseconds from the start: its checks for consent, which have a clock of 4 to 6 seconds whose first
+     * turn is within 6 seconds, and the others, which are at least half a second apart. On the wire they look the same. [fits] says what else is known of the others.
+     */
+    fun apart(
+        times: List<Long>,
+        fits: (List<Long>) -> Boolean = { true },
+    ): Apart {
+        fun search(
+            from: Int,
+            consent: List<Long>,
+            others: List<Long>,
+        ): Apart? {
+            val last = consent.lastOrNull() ?: 0
+            if (from == times.size) return Apart(consent, others).takeIf { (times.lastOrNull() ?: 0) - last <= 6_000 && fits(others) }
+            val t = times[from]
+            if (t - last > 6_000) return null
+            if (others.isEmpty() || t - others.last() >= 499) search(from + 1, consent, others + t)?.let { return it }
+            return if (consent.isEmpty() || t - last >= 3_999) search(from + 1, consent + t, others) else null
+        }
+        return checkNotNull(search(0, emptyList(), emptyList())) { "a check is too near to another: $times" }
     }
 }

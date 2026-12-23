@@ -44,7 +44,7 @@ class SystemNetworkMonitorTest {
             // signalled monitor spends exactly the coalescing window and nothing more. Swap the trigger
             // for Polled and the same edge costs a whole poll interval — 20 ms vs 5 000 ms — so this
             // fails on the difference between reactive and polled, not merely on correctness.
-            val signals = MutableSharedFlow<Unit>(extraBufferCapacity = BURST)
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
             val enumerator = ScriptedEnumerator(enumerated(WIFI))
             val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
             assertEquals(InterfaceChangeDetection.PlatformSignalled, monitor.detection)
@@ -52,7 +52,7 @@ class SystemNetworkMonitorTest {
 
             enumerator.next = enumerated(CELLULAR)
             val before = testScheduler.currentTime
-            signals.emit(Unit)
+            signals.emit(NetworkSignal.Moved)
 
             val emitted = assertNotNull(withTimeoutOrNull(WATCHDOG) { emissions.receive() }, "the signal is acted on")
             val elapsed = testScheduler.currentTime - before
@@ -101,14 +101,14 @@ class SystemNetworkMonitorTest {
             // One physical Wi-Fi→cellular flip surfaces as several callbacks (availability drops, the link
             // id changes, addresses settle). Probing on each would re-enumerate repeatedly and could
             // publish a half-configured interface set as though it were a network change.
-            val signals = MutableSharedFlow<Unit>(extraBufferCapacity = BURST)
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
             val enumerator = ScriptedEnumerator(enumerated(WIFI))
             val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
             val emissions = collectChanges(monitor)
             val readsBefore = enumerator.reads
 
             enumerator.next = enumerated(CELLULAR)
-            repeat(BURST) { signals.emit(Unit) }
+            repeat(BURST) { signals.emit(NetworkSignal.Moved) }
 
             assertNotNull(withTimeoutOrNull(WATCHDOG) { emissions.receive() }, "the burst produces an emission")
             assertNull(withTimeoutOrNull(QUIET) { emissions.receive() }, "…exactly one, not one per callback")
@@ -129,6 +129,26 @@ class SystemNetworkMonitorTest {
 
             assertNull(withTimeoutOrNull(QUIET) { monitor.changes.first() }, "an unchanged table is not a change")
             assertTrue(enumerator.reads > 1, "…and it stayed quiet by polling and comparing, not by never polling")
+        }
+
+    /** Mobile service that goes and returns leaves the address where it was. The table is not read for it, and it is told at once. */
+    @Test
+    fun a_better_network_with_the_same_addresses_is_told_as_an_improvement() =
+        runTest {
+            val signals = MutableSharedFlow<NetworkSignal>(extraBufferCapacity = BURST)
+            val enumerator = ScriptedEnumerator(enumerated(WIFI))
+            val monitor = SystemNetworkMonitor(enumerator, InterfaceChangeTrigger.Signalled(signals), COALESCE)
+            val emissions = collectChanges(monitor)
+            val improvedAt = mutableListOf<Long>()
+            backgroundScope.launch { monitor.improvements.collect { improvedAt += testScheduler.currentTime } }
+            runCurrent()
+            val readsBefore = enumerator.reads
+
+            signals.emit(NetworkSignal.Better)
+            runCurrent()
+            assertEquals(listOf(testScheduler.currentTime), improvedAt)
+            assertNull(withTimeoutOrNull(QUIET) { emissions.receive() }, "no address changed")
+            assertEquals(readsBefore, enumerator.reads)
         }
 
     @Test

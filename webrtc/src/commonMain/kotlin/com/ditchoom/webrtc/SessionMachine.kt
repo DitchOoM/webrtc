@@ -217,6 +217,7 @@ internal class SessionMachine(
                 errorDetection = TransportErrorDetection.Provided(ErrorDetectionMethodId.ZeroChecksum),
                 explain = { WebRtcException(endOf(it).kind()) },
                 wake = loop::wake,
+                sending = ice::applicationSends,
             )
         channels.setPeerMessageLimit(peerLimit)
         events.onChannels(ChannelsOnWire(channels, ::endOf))
@@ -291,6 +292,16 @@ internal class SessionMachine(
                     !ice.standsOn(interfaces) ||
                     (hasAssociation && ice.restartLacks(came))
             )
+    }
+
+    /**
+     * The system has a network again or a better one, perhaps with the [interfaces] there were. The pair in use is asked at once if it owes an answer.
+     * Answers whether a restart would help: also when the path is lost, because one that began while nothing arrived waits longer and longer.
+     */
+    fun networkIsBetter(interfaces: List<LocalInterface>): Boolean {
+        ice.hintNetworkBetter()
+        val wanted = wantsRestart(interfaces)
+        return wanted || (verdict == Verdict.None && usable.isNotEmpty() && loss is Loss.Of)
     }
 
     /**

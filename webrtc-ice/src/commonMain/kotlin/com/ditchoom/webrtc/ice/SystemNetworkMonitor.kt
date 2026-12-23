@@ -1,13 +1,17 @@
 package com.ditchoom.webrtc.ice
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -31,7 +35,7 @@ public sealed interface InterfaceChangeTrigger {
      */
     @InternalIceApi
     public data class Signalled(
-        public val signals: Flow<Unit>,
+        public val signals: Flow<NetworkSignal>,
     ) : InterfaceChangeTrigger
 
     /**
@@ -45,6 +49,16 @@ public sealed interface InterfaceChangeTrigger {
         public val interval: Duration,
         public val reason: ReactivityDegradation,
     ) : InterfaceChangeTrigger
+}
+
+/** What a platform's monitor says. */
+@InternalIceApi
+public enum class NetworkSignal {
+    /** The addresses may be others now: the table has to be read. */
+    Moved,
+
+    /** There is a network again, or a better one. The addresses may well be the same ([NetworkMonitor.improvements]). */
+    Better,
 }
 
 /**
@@ -120,7 +134,7 @@ public sealed interface InterfaceChangeDetection {
 }
 
 /**
- * Turn a platform network monitor into the cold `Flow<Unit>` an [InterfaceChangeTrigger.Signalled]
+ * Turn a platform network monitor into the cold flow an [InterfaceChangeTrigger.Signalled]
  * carries — **generic over the monitor type**, so this lives in `commonMain` and never names a socket
  * type. That is what keeps the sans-io core dependency-free while every actual below shrinks to three
  * lines: they differ only in which monitor they open and whether they own it.
@@ -148,17 +162,20 @@ public sealed interface InterfaceChangeDetection {
  * Each is then `drop(1)`-ed because a `StateFlow` replays its current value to a new collector, and that
  * replay is not a network *change* — without the drop, every collection would re-enumerate immediately
  * and a session would be told its interfaces "changed" the instant it started watching.
+ *
+ * What the projection leaves out is not lost: [improvements] is the monitor's flow of the changes for the better, whatever they do to the addresses.
  */
 internal fun <M> platformMonitorSignals(
     open: suspend () -> M,
     signals: (M) -> List<Flow<Any?>>,
+    improvements: (M) -> Flow<Unit> = { emptyFlow() },
     close: (M) -> Unit,
-): Flow<Unit> =
+): Flow<NetworkSignal> =
     flow {
         val monitor = open()
         try {
-            merge(*signals(monitor).map { it.distinctUntilChanged().drop(1) }.toTypedArray())
-                .collect { emit(Unit) }
+            val moves = signals(monitor).map { flow -> flow.distinctUntilChanged().drop(1).map { NetworkSignal.Moved } }
+            emitAll(merge(*moves.toTypedArray(), improvements(monitor).map { NetworkSignal.Better }))
         } finally {
             close(monitor)
         }
@@ -239,6 +256,10 @@ public class SystemNetworkMonitor
         override val probeFailures: Flow<InterfaceEnumerationFailure> =
             _lastSnapshot.filterIsInstance<InterfaceSnapshot.Unavailable>().map { it.reason }
 
+        private val _improvements = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+        override val improvements: Flow<Unit> get() = _improvements
+
         /** The last **successfully** read interface set — a failed probe leaves the previous one standing. */
         override fun interfaces(): List<LocalInterface> = probe()
 
@@ -257,7 +278,14 @@ public class SystemNetworkMonitor
                 // callbacks collapses in the channel itself, so it cannot queue up behind the settling window
                 // and re-probe once per callback afterwards. (Collecting the signals here, as a child of this
                 // flow's scope, is also what ties platform registration and teardown to collection.)
-                launch { wakeups.collect { nudges.trySend(Unit) } }
+                launch {
+                    wakeups.collect {
+                        when (it) {
+                            NetworkSignal.Moved -> nudges.trySend(Unit)
+                            NetworkSignal.Better -> _improvements.tryEmit(Unit)
+                        }
+                    }
+                }
                 for (wakeup in nudges) {
                     // Coalesce the burst. One physical event (Wi-Fi→cellular) surfaces as several platform
                     // callbacks — the link goes down, the id changes, addresses settle — and probing on
@@ -285,11 +313,11 @@ public class SystemNetworkMonitor
             nudges.trySend(Unit)
         }
 
-        private fun ticks(interval: Duration): Flow<Unit> =
+        private fun ticks(interval: Duration): Flow<NetworkSignal> =
             flow {
                 while (true) {
                     delay(interval)
-                    emit(Unit)
+                    emit(NetworkSignal.Moved)
                 }
             }
 

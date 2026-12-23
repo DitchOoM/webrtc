@@ -37,6 +37,13 @@ public interface NetworkMonitor {
 
     /** Emits when a reading failed. [changes] says nothing then: a failed reading is not an empty one. */
     public val probeFailures: Flow<InterfaceEnumerationFailure> get() = emptyFlow()
+
+    /**
+     * Emits when the system has a network again or a better one, also when no address changed: mobile service that returns (Android), a network
+     * found to lead to the internet. A **hint** like [changes], and heard while those are collected.
+     */
+    @InternalIceApi
+    public val improvements: Flow<Unit> get() = emptyFlow()
 }
 
 /** Whether a candidate can stand on it: IPv6 link-local addresses mean nothing without their zone, and loopback reaches nobody. */

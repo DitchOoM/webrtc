@@ -292,7 +292,7 @@ public class IceAgent internal constructor(
                 consider(selection.consent.nextCheckAt)
                 consider(selection.consent.lastResponseAt + config.consentTimeout)
                 consider((selection.consent.doubt as? Doubt.Until)?.time)
-                consider((selection.consent.look as? Look.Asked)?.nextAt())
+                consider(selection.consent.questions.nextAt())
             }
         }
         if (current.remote is RemotePeer.Signaled &&
@@ -320,6 +320,7 @@ public class IceAgent internal constructor(
             is IceEvent.DatagramReceived -> onDatagram(event, now, out)
             IceEvent.TimerFired -> onTimer(now, out)
             IceEvent.PathHint -> onPathHint(now, out)
+            is IceEvent.Sign -> onSign(event.of, now, out)
             is IceEvent.CheckNotPermitted -> onCheckNotPermitted(event, now)
             is IceEvent.LocalEndsFreed -> onLocalEndsFreed(event.kept, now, out)
             is IceEvent.NoLocalEnds -> onNoLocalEnds(event.generation, now, out)
@@ -409,7 +410,7 @@ public class IceAgent internal constructor(
     }
 
     /**
-     * A hint only has the pair in use asked once more ([Look]); there is nothing to revoke or fail here. Consent checks keep their distance: the
+     * A hint only has the pair in use asked ([Questions]); there is nothing to revoke or fail here. Consent checks keep their distance: the
      * period between them must not be less than four seconds (RFC 7675 section 5.1).
      */
     private fun onPathHint(
@@ -417,36 +418,39 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         val nominated = current.selection as? Selection.Nominated ?: return
-        nominated.consent.look(now)
-        driveLook(nominated, now, out)
+        nominated.consent.questions.doubt(now)
+        driveQuestions(nominated, now, out)
     }
 
-    private fun Consent.look(now: Instant) {
-        if (look == Look.Ready) look = Look.Asked(transactionId(random), now)
+    private fun onSign(
+        sign: PathSign,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val nominated = current.selection as? Selection.Nominated ?: return
+        val questions = nominated.consent.questions
+        when (sign) {
+            PathSign.NetworkMoved -> questions.sign(now)
+            PathSign.NetworkBetter, PathSign.SendWorks -> if (awaitsAnswer) questions.sign(now)
+            PathSign.PeerHeard -> questions.peerHeard(now)
+            PathSign.AppSends -> questions.appSends(now)
+        }
+        driveQuestions(nominated, now, out)
     }
 
-    private fun driveLook(
+    private fun driveQuestions(
         nominated: Selection.Nominated,
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        val look = nominated.consent.look as? Look.Asked ?: return
-        val due = look.nextAt() ?: return
-        if (now < due) return
+        val questions = nominated.consent.questions
+        if (!questions.isDue(now)) return
         val remote = current.signaledCredentials ?: return
         val entry = nominated.entry
-        look.sent++
-        look.lastAt = now
-        out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, look.id, nominate = false, remote))
+        val id = transactionId(random)
+        questions.ask(id, now)
+        out += transmit(entry.pair.local.base, entry.pair.remote.address, bindingRequest(entry, id, nominate = false, remote))
     }
-
-    /** When it goes out again, twice as long after each time (RFC 8489 section 6.2.1), or null when it has gone out [Look.MOST] times. */
-    private fun Look.Asked.nextAt(): Instant? =
-        when (sent) {
-            0 -> startedAt
-            Look.MOST -> null
-            else -> lastAt + config.checkPolicy.rto * (1 shl (sent - 1))
-        }
 
     /**
      * Whether the peer is at [address]: a check that carries our password came from there, or an answer with its own. That a description names
@@ -697,7 +701,7 @@ public class IceAgent internal constructor(
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
                 if (!known.add(local to remote)) continue
-                val entry = PairEntry(CandidatePair(local, remote))
+                val entry = PairEntry(CandidatePair(local, remote), CheckBudget(config.checkPolicy.rto))
                 if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
                 generation.checklist += entry
                 if (local is IceCandidate.Relayed) newRelayPairs += entry.pair
@@ -827,11 +831,14 @@ public class IceAgent internal constructor(
         }
         val doubt = consent.doubt
         if (doubt is Doubt.Until && now >= doubt.time && leaveSilentPair(nominated, now, out)) return
-        driveLook(nominated, now, out)
         if (now >= consent.nextCheckAt) {
             sendConsentCheck(nominated, now, out)
             consent.nextCheckAt = now + nextConsentDelay()
+            // After a sleep both are overdue, and one asks what both would.
+            if (consent.questions.isDue(now)) consent.questions.asked(now)
+            consent.questions.askedForConsent(now, nominated.entry.answerDue)
         }
+        driveQuestions(nominated, now, out)
     }
 
     /**
@@ -941,36 +948,20 @@ public class IceAgent internal constructor(
     private fun nextConsentDelay(): Duration =
         config.consentInterval * (MIN_CONSENT_JITTER + random.nextDouble() * (MAX_CONSENT_JITTER - MIN_CONSENT_JITTER))
 
-    /** Whether the pair in use was asked something it has not answered. Read at every flush. */
-    internal val awaitsAnswer: Boolean
+    /** Whether the pair in use was asked something it has not answered. */
+    private val awaitsAnswer: Boolean
         get() {
             val consent = (current.selection as? Selection.Nominated)?.consent ?: return false
-            return consent.outstanding.isNotEmpty() || consent.look != Look.Ready
+            return consent.outstanding.isNotEmpty() || consent.questions.hasOpen
         }
 
-    /** Since when the pair in use owes an answer: the first question at or after [heard], when the peer was last heard there. */
-    internal fun unansweredSince(heard: Instant): Unanswered {
-        val consent = (current.selection as? Selection.Nominated)?.consent ?: return Unanswered.None
-        val asked = consent.outstanding.values + listOfNotNull((consent.look as? Look.Asked)?.startedAt)
-        return asked.filter { it >= heard }.minOrNull()?.let(Unanswered::Since) ?: Unanswered.None
-    }
+    /** Whether the pair in use owes an answer that is overdue. Read for every datagram, and costs nothing. */
+    internal val isSilent: Boolean get() = (current.selection as? Selection.Nominated)?.consent?.questions?.isSilent == true
 
-    /**
-     * From when on the pair in use counts as silent, unless something is heard before. It takes questions that went out one after the other, each with
-     * time for its answer, and not a length of time: a process that was stopped finds that much time has passed, in which it asked nothing and
-     * listened to nothing.
-     */
+    /** From when on the pair in use counts as silent, unless something is heard before; [heard] is when that was last ([Questions.silentFrom]). */
     internal fun silentFrom(heard: Instant): Unanswered {
         val consent = (current.selection as? Selection.Nominated)?.consent ?: return Unanswered.None
-        val look = consent.look as? Look.Asked ?: return Unanswered.None
-        // Something was heard after the check began, so it says nothing, and there is no other before its answer. Two checks for consent do then.
-        if (look.startedAt < heard) {
-            return consent.outstanding.values
-                .filter { it >= heard }
-                .getOrNull(1)
-                ?.let { Unanswered.Since(it + LAST_ANSWER) } ?: Unanswered.None
-        }
-        return if (look.sent == Look.MOST) Unanswered.Since(look.lastAt + LAST_ANSWER) else Unanswered.None
+        return consent.questions.silentFrom(heard)?.let(Unanswered::Since) ?: Unanswered.None
     }
 
     private fun maxOutstandingConsentChecks(): Int {
@@ -995,8 +986,7 @@ public class IceAgent internal constructor(
     ): Boolean {
         val nominated = current.selection as? Selection.Nominated ?: return false
         val consent = nominated.consent
-        val asked = (consent.look as? Look.Asked)?.takeIf { it.id == message.transactionId }
-        val sentAt = consent.outstanding[message.transactionId] ?: asked?.startedAt ?: return false
+        val sentAt = consent.outstanding[message.transactionId] ?: consent.questions.sentAt(message.transactionId) ?: return false
         // It is ours; from here the only question is whether it proves the peer is still there. An error
         // response does not (a 487 is a role statement, not liveness), and neither does one that fails to
         // authenticate or arrives from somewhere other than the pair's remote address (RFC 8445 §7.2.5.2.1).
@@ -1006,9 +996,8 @@ public class IceAgent internal constructor(
         if (source != nominated.entry.pair.remote.address) return true
         // This response proves the path, so every check it overtook is moot — including ones still
         // outstanding, whose answers would tell us nothing this one has not already.
-        // Of one that went out more than once nobody can say which is answered.
-        if (asked == null || asked.sent == 1) nominated.entry.roundTrip = RoundTrip.Measured(now - sentAt)
-        consent.look = Look.Ready
+        if (consent.questions.wasMissed(now)) nominated.entry.answeredAfterASleep() else nominated.entry.answeredAfter(now - sentAt)
+        consent.questions.answered()
         consent.outstanding.clear()
         consent.lastResponseAt = now
         consent.doubt = Doubt.None
@@ -1114,6 +1103,8 @@ public class IceAgent internal constructor(
 
         // Reply with a success response echoing the mapped (source) address (RFC 8445 §7.3.1.2).
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, generation.localCredentials.password))
+        val inUse = generation.selected?.pair
+        if (inUse?.local?.base == localBase && inUse.remote.address == source) onSign(PathSign.PeerHeard, now, out)
 
         // By address, not by candidate: a check that overtook the peer's description made its address known as peer-reflexive, and the
         // pair that is checked is the one with the host candidate the description then named for the same address.
@@ -1218,7 +1209,7 @@ public class IceAgent internal constructor(
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
         (entry.state as? CheckState.InProgress)?.check?.let { check ->
             val wasSentOnce = check.sentAgainAt == check.startedAt && now - check.startedAt < config.checkPolicy.rto
-            if (wasSentOnce) entry.roundTrip = RoundTrip.Measured(now - check.startedAt)
+            if (wasSentOnce) entry.answeredAfter(now - check.startedAt) else entry.answeredWithin(now - check.startedAt)
         }
         val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
         driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
@@ -1499,7 +1490,7 @@ public class IceAgent internal constructor(
 
     /** Has the pair in use checked now, and gives it [nominationPatience] to answer. */
     private fun Consent.ask(now: Instant) {
-        look(now)
+        questions.doubt(now)
         doubt = Doubt.Until(now + nominationPatience)
     }
 
@@ -1513,7 +1504,15 @@ public class IceAgent internal constructor(
         // The check that nominated this pair was answered, so the consent clock starts here with a real
         // round trip behind it (RFC 7675 §4.1) — which is why [Consent.lastResponseAt] need not be nullable.
         generation.selection =
-            Selection.Nominated(entry, Consent(since = now, lastResponseAt = now, nextCheckAt = now + nextConsentDelay()))
+            Selection.Nominated(
+                entry,
+                Consent(
+                    since = now,
+                    lastResponseAt = now,
+                    nextCheckAt = now + nextConsentDelay(),
+                    questions = Questions(entry.budget, random::nextDouble),
+                ),
+            )
         generation.establishmentDeadline = null
         // The new generation has converged, so the retained one has no job left: its sockets are the
         // driver's to retire, which it does off this very transition (Restarting → Nominated).
@@ -1874,12 +1873,36 @@ public class IceAgent internal constructor(
      */
     private class PairEntry(
         var pair: CandidatePair,
+        val budget: CheckBudget,
     ) {
         var state: CheckState = CheckState.Waiting
         var nominatedByPeer: Boolean = false
         var answered: Answered = Answered.NotYet
 
         var roundTrip: RoundTrip = RoundTrip.NotMeasured
+            private set
+
+        /**
+         * How long an answer may take before it is overdue: what RFC 6298 section 2.2 makes of the first measured round trip, not less than the time to a
+         * retransmission, and no more than a second, or half as much again as the round trip where that is longer.
+         */
+        var answerDue: Duration = budget.space
+            private set
+
+        fun answeredAfter(time: Duration) {
+            roundTrip = RoundTrip.Measured(time)
+            answeredWithin(time)
+        }
+
+        /** Which of several is answered is not known, so it took no longer than [time]. */
+        fun answeredWithin(time: Duration) {
+            answerDue = maxOf(budget.space, minOf(time * 3, maxOf(1.seconds, time * 1.5)))
+        }
+
+        /** Nobody was there when the answer came, so how long it took is not known, and it is told again how long one took before. */
+        fun answeredAfterASleep() {
+            (roundTrip as? RoundTrip.Measured)?.let { roundTrip = RoundTrip.Measured(it.time) }
+        }
 
         /** We have sent a nominating check on it, so the peer may use it whether we got its answer or not. */
         var nominatedByUs: Boolean = false
@@ -2115,7 +2138,7 @@ public class IceAgent internal constructor(
         /** When the next check goes out — paced independently of any still-outstanding one (§4.1). */
         var nextCheckAt: Instant,
         /** What is asked beside the checks for consent. */
-        var look: Look = Look.Ready,
+        val questions: Questions,
         /** Transaction ids sent but not yet answered, and when; insertion-ordered, bounded by the revocation window. */
         val outstanding: LinkedHashMap<TransactionId, Instant> = LinkedHashMap(),
         /** Whether an answer is due before the clock itself asks for one. */
@@ -2124,34 +2147,13 @@ public class IceAgent internal constructor(
         var settled: Boolean = false,
     )
 
-    /** Since when the pair in use owes an answer. */
+    /** From when on the pair in use counts as silent. */
     internal sealed interface Unanswered {
         data object None : Unanswered
 
         class Since(
             val time: Instant,
         ) : Unanswered
-    }
-
-    /**
-     * An ordinary connectivity check on the pair in use, for a reason that does not wait for the next check for consent. It is one transaction with the
-     * retransmissions of RFC 8489 section 6.2.1, of which there are fewer here, and the next one is not begun before the pair has answered
-     * anything. So a pair that is silent is asked [MOST] times more than consent asks it, however many reasons there are.
-     */
-    private sealed interface Look {
-        data object Ready : Look
-
-        class Asked(
-            val id: TransactionId,
-            val startedAt: Instant,
-        ) : Look {
-            var sent: Int = 0
-            var lastAt: Instant = startedAt
-        }
-
-        companion object {
-            const val MOST = 4
-        }
     }
 
     private sealed interface Doubt {
@@ -2241,9 +2243,6 @@ public class IceAgent internal constructor(
     )
 
     private companion object {
-        /** How long the last question has for its answer before the pair counts as silent. */
-        private val LAST_ANSWER = 500.milliseconds
-
         /** How long after its selection a pair must still answer before the others are given up (RFC 8445 section 8.3.1). */
         val SETTLING: Duration = 3.seconds
 

@@ -205,47 +205,21 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
     fun consentChecksArePacedIndependentlyAndJitteredNotRetransmittedIntoABackoffChain() {
         // RFC 7675 section 4.1: each check is a fresh Binding request, transmitted once, and each interval is randomized between 0.8
         // and 1.2 times the basic period. Run as retransmitting transactions they front-load (0, 0.5, 1.5, 3.5, 7.5, 15.5 s) and leave
-        // a 16 s hole inside the 30 s window they defend. The observable that separates the two shapes is the gap, not the count.
+        // a 16 s hole inside the 30 s window they defend. The observable that separates the two shapes is the gap, not the count. What else the
+        // silent pair is asked has pauses of its own (SilentPairTest).
         val s = scene()
         s.connect()
         val from = s.aliceSent.size
+        val start = s.w.net.now.raw
         s.bobHears = false
         s.waitForFailure()
-        val times = s.aliceSent.drop(from).map { it.at }
+        val times = apart(s.aliceSent.drop(from).map { (it.at - start) / MS }).forConsent
         assertTrue(times.size >= 5, "the revocation window gets about six chances: ${times.size}")
-        val gaps = times.zipWithNext { a, b -> (b - a) / MS }
+        val gaps = times.zipWithNext { a, b -> b - a }
         val interval = rfcDefaults.consentInterval.inWholeMilliseconds
         assertTrue(gaps.max() <= interval * 6 / 5, "no gap above 1.2 times the interval: $gaps")
         assertTrue(gaps.min() >= interval * 4 / 5, "none below 0.8 times: $gaps")
         assertTrue(gaps.toSet().size > 1, "the intervals are randomized, not a fixed cadence: $gaps")
-    }
-
-    /** When the host has somewhere else to go, what is silent is asked by one more check, of four datagrams, and then by no other. */
-    @Test
-    fun aPairThatIsSilentIsAskedFourTimesMoreAndNotAgain() {
-        val s = scene()
-        s.connect()
-        s.w.alice.machine
-            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
-        repeat(3) { silence ->
-            s.bobHears = true
-            s.runForSeconds(20)
-            val from = s.aliceSent.size
-            s.bobHears = false
-            // Every reason there is asks for the same check.
-            repeat(200) {
-                s.w.alice.machine
-                    .hintNetworkChanged()
-                s.w.net.advanceTo(Nanos(s.w.net.now.raw + 100 * MS))
-                s.w.alice.host
-                    .turn(s.w.net.now)
-            }
-            val times = s.aliceSent.drop(from).map { it.at / MS }
-            val asked = listOf(0L, 500L, 1_500L, 3_500L).map { it + times.first() }
-            assertTrue(times.containsAll(asked), "silence $silence: $times")
-            val forConsent = (times - asked.toSet()).zipWithNext { a, b -> b - a }
-            assertTrue(forConsent.size in 2..4 && forConsent.all { it in 4_000..6_100 }, "silence $silence: $times")
-        }
     }
 
     /** An answered check is over: nothing of it goes out again, and the next reason has one of its own. */
@@ -349,9 +323,9 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         assertTrue(s.strandedAt() - from in 4_000..4_010)
     }
 
-    /** Something is heard of a peer that answers nothing. The check that ran meanwhile says nothing about the time after, and there is no other. */
+    /** Something is heard of a peer that answers nothing. What was asked before that says nothing about the time after. */
     @Test
-    fun afterSomethingWasHeardTwoChecksForConsentDecide() {
+    fun afterSomethingWasHeardFourMoreQuestionsDecide() {
         val s = scene()
         s.connect()
         s.w.alice.machine
@@ -361,14 +335,15 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         s.w.alice.machine
             .hintNetworkChanged()
         s.w.runFor(1_000)
-        // It sends four, the last of them 3.5 seconds from here, and hears no answer.
         s.w.bob.machine
             .hintNetworkChanged()
         s.w.runFor(3_600)
+        s.aliceHears = false
         val heard = s.bobSent.last().at / MS
         val silent = s.strandedAt()
-        val asked = s.aliceSent.map { it.at / MS }.filter { it > heard } // at that time she answers him
-        assertEquals(2, asked.size, "heard at $heard, asked at $asked")
+        val asked = s.aliceSent.map { it.at / MS }.filter { it > heard }
+        // Four pauses of 2.4 seconds at most, and half a second for the last answer.
+        assertTrue(silent - heard in 4_000..10_100, "silent at $silent, heard at $heard")
         assertTrue(silent - asked.last() in 500..510, "silent at $silent, asked at $asked")
     }
 
@@ -384,10 +359,7 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
         s.bobHears = false
         s.waitForFailure()
         val times = s.aliceSent.drop(from).map { it.at / MS }
-        val asked = listOf(1_000L, 1_500L, 2_500L, 4_500L).map { it + times.first() }
-        assertTrue(times.containsAll(asked), "$times")
-        val forConsent = (times - asked.toSet()).zipWithNext { a, b -> b - a }
-        assertTrue(forConsent.all { it in 4_000..6_000 }, "$times")
+        assertTrue(times.containsAll(listOf(500L, 1_000L, 2_000L, 4_000L).map { it + times.first() }), "$times")
     }
 
     /** A slow answer is an answer. */

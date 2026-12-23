@@ -72,12 +72,21 @@ public sealed interface IceEvent {
     public data object TimerFired : IceEvent
 
     /**
-     * A **hint** that the path may have changed or failed: a network change the system reported, an ICMP error on the selected
-     * pair. It only has the pair checked once more, beside the checks for consent; it never fails a pair, revokes consent or ends the
+     * A **hint** that the path may have failed: an ICMP error on the selected pair, a send the system refused, a lost local end. It only has
+     * the pair checked, beside the checks for consent, unless it is being checked already; it never fails a pair, revokes consent or ends the
      * connection, because the signal is old by the time it is read and data may still flow. The agent's own timers decide.
      */
     @InternalIceApi
     public data object PathHint : IceEvent
+
+    /**
+     * Something that lets the pair in use be asked at once, instead of after the pause that is running. Like [PathHint] it decides nothing, and
+     * however many there are, two checks are never closer than half a second.
+     */
+    @InternalIceApi
+    public class Sign(
+        public val of: PathSign,
+    ) : IceEvent
 
     /**
      * The system did not let what we gave it for [remote] leave [localBase]. It does so for good (a firewall, a privacy setting) and it does so once:

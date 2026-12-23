@@ -17,7 +17,9 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * What counts as *"the network moved"* under socket 4.0.0's [NetworkState] ladder.
@@ -167,6 +169,65 @@ class LinkTopologyTest {
 
             collector.cancel()
         }
+
+    /** Mobile service goes and returns: the address stays, so the topology does not move, and it is a sign all the same. */
+    @Test
+    fun service_that_returns_is_an_improvement_and_no_move() =
+        runTest {
+            val state = MutableStateFlow<NetworkState>(NetworkState.Routable(cell, InternetAccess.Observed.Confirmed))
+            val signals = mutableListOf<NetworkSignal>()
+            backgroundScope.launch {
+                platformMonitorSignals(
+                    open = { FakeMonitor(state) },
+                    signals = { m -> listOf(m.state.map { it.linkTopology() }) },
+                    improvements = { m -> m.state.improvements() },
+                    close = { },
+                ).collect { signals += it }
+            }
+            runCurrent()
+            state.value = NetworkState.Routable(cell, InternetAccess.Observed.Blocked(BlockReason.Suspended))
+            runCurrent()
+            assertEquals(emptyList(), signals, "that it goes is no good news")
+            state.value = NetworkState.Routable(cell, InternetAccess.Observed.Confirmed)
+            runCurrent()
+            assertEquals(listOf(NetworkSignal.Better), signals)
+        }
+
+    @Test
+    fun what_is_better_than_what() {
+        fun on(
+            id: NetworkId,
+            internet: InternetAccess,
+        ) = NetworkState.Routable(id, internet)
+        val suspended = InternetAccess.Observed.Blocked(BlockReason.Suspended)
+        val pending = InternetAccess.Observed.Pending
+        val confirmed = InternetAccess.Observed.Confirmed
+        val better =
+            listOf(
+                NetworkState.Offline to on(wifi, pending),
+                NetworkState.Offline to on(wifi, InternetAccess.Unobserved),
+                NetworkState.LinkLocal(wifi) to on(wifi, pending),
+                on(cell, suspended) to on(cell, confirmed),
+                on(cell, suspended) to on(cell, pending),
+                on(cell, InternetAccess.Observed.Limited) to on(cell, confirmed),
+                on(wifi, pending) to on(wifi, confirmed),
+                on(wifi, confirmed) to on(cell, confirmed),
+            )
+        for ((before, after) in better) assertTrue(after.isBetterThan(before), "$before, then $after")
+        val not =
+            listOf(
+                NetworkState.Unknown to on(wifi, confirmed),
+                NetworkState.Unknown to NetworkState.Offline,
+                NetworkState.Offline to NetworkState.LinkLocal(wifi),
+                NetworkState.Offline to on(cell, suspended),
+                on(wifi, confirmed) to on(cell, suspended),
+                on(wifi, confirmed) to on(wifi, pending),
+                on(cell, confirmed) to on(cell, suspended),
+                on(cell, confirmed) to NetworkState.Offline,
+                on(cell, confirmed) to on(cell, confirmed),
+            )
+        for ((before, after) in not) assertFalse(after.isBetterThan(before), "$before, then $after")
+    }
 }
 
 /** A [NetworkMonitor] whose state the test drives directly — no platform, no callbacks, virtual time. */

@@ -3,6 +3,7 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.network.MonitorMechanism
 import com.ditchoom.network.androidOrNull
 import com.ditchoom.network.hasAndroidApplicationContext
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
@@ -85,6 +86,7 @@ private fun triggerFor(
                     signals = { monitor ->
                         if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() })
                     },
+                    improvements = { monitor -> monitor?.state?.improvements() ?: emptyFlow() },
                     close = close,
                 ),
             )

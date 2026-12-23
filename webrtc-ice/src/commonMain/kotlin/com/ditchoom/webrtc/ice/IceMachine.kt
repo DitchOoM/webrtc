@@ -48,8 +48,8 @@ import kotlin.time.ExperimentalTime
  * - Data may overtake the first check from its address. A datagram from an address nothing vouches for yet, signalled or not, waits for that
  *   check, up to [WAIT] and in a bounded room, and is then delivered in its turn; without the check it is dropped.
  *
- * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and [hintNetworkChanged] only bring
- * a check of the pair forward ([IceEvent.PathHint]). Nothing ends a connection but the agent's own judgement: the consent
+ * **Signals are hints.** A refusal the network reported for the selected pair ([onPeerRefused]) and every [PathSign] only bring
+ * a check of the pair forward. Nothing ends a connection but the agent's own judgement: the consent
  * timeout, a failed checklist, or the application's close.
  *
  * Commands ([addLocalCandidate] and the rest) are the application's side and are called between turns of the host, never from
@@ -63,7 +63,7 @@ public class IceMachine(
     private val upperPeer: PeerKey,
     /** Told the round trip of the pair in use each time a check has measured it, before anything that arrived with it. */
     private val onRoundTrip: (Duration) -> Unit = {},
-    /** Told once when nothing has come over the pair in use for [WAY_GONE], although it was asked for, and the host has another address. */
+    /** Told once when nothing has come over the pair in use although it was asked again and again ([Questions.silentFrom]), and the host has another address. */
     private val onStranded: () -> Unit = {},
 ) : DatagramMachine {
     private var roundTrip: RoundTrip = RoundTrip.NotMeasured
@@ -177,7 +177,7 @@ public class IceMachine(
     }
 
     /** Whether a command waits for the next flush. */
-    public val hasCommands: Boolean get() = commands.isNotEmpty()
+    public val hasCommands: Boolean get() = commands.isNotEmpty() || signs.isNotEmpty()
 
     /** Gives back what checks in flight hold. Call once, after the host stopped calling. */
     public fun release() {
@@ -198,16 +198,36 @@ public class IceMachine(
     private var usable: List<LocalInterface> = emptyList()
 
     /**
-     * What the host has to stand on, when somebody watches that. With an address among them that the newest generation does not stand on, the pair
-     * in use is asked again when it owes an answer for [ANSWER_DUE]. Without one that would help nobody.
+     * What the host has to stand on, when somebody watches that. With an address among them that the newest generation does not stand on, a pair in use
+     * that has fallen silent is reported ([onStranded]). Without one that would help nobody.
      */
     public fun setUsable(interfaces: List<LocalInterface>) {
         usable = interfaces
     }
 
+    /** What came since the last flush. Each kind counts once, however often it came. */
+    private val signs = LinkedHashSet<PathSign>()
+
     /** The operating system or the application says the network changed: a hint, it only has the pair in use checked once more. */
     public fun hintNetworkChanged() {
-        commands.addLast(IceEvent.PathHint)
+        signs += PathSign.NetworkMoved
+    }
+
+    /** The system has a network again, or a better one. It has the pair in use checked at once if that owes an answer. */
+    public fun hintNetworkBetter() {
+        signs += PathSign.NetworkBetter
+    }
+
+    /** The application gives [upper] something to send. It has the pair in use checked at once if an answer is overdue. */
+    public fun applicationSends() {
+        if (agent.isSilent) signs += PathSign.AppSends
+    }
+
+    private fun applySigns(now: Nanos) {
+        if (signs.isEmpty()) return
+        val instant = now.toInstant()
+        for (sign in signs) apply(agent.handle(IceEvent.Sign(sign), instant), now)
+        signs.clear()
     }
 
     /** Hands the connection state changes and discarded candidates the agent reported since the last call to [sink], oldest first. */
@@ -261,8 +281,12 @@ public class IceMachine(
         val payload = d.payload
         if (payload.remaining() == 0) return
         val pair = selected as? Selected.Pair
-        if (pair != null && pair.carries(d.on, from)) pair.heardAt = now
         val first = payload.get(payload.position()).toInt() and 0xFF
+        if (pair != null && pair.carries(d.on, from)) {
+            pair.heardAt = now
+            // A check says who sent it, and the agent looks at that itself.
+            if (first > STUN_LAST_FIRST_BYTE && agent.isSilent) signs += PathSign.PeerHeard
+        }
         if (first <= STUN_LAST_FIRST_BYTE) {
             applyCommands(now) // an end of ours that was opened in this turn may have its first check already
             apply(
@@ -382,6 +406,7 @@ public class IceMachine(
         // A hint, never an end: the checks and the consent clock decide (RFC 7675 section 5.1). It only asks the agent to look
         // at the selected pair sooner.
         if (selected.carries(on, peer)) {
+            (selected as? Selected.Pair)?.sends = Sends.Refused
             commands.addLast(IceEvent.PathHint)
             upper.onPeerRefused(upperPeer, upperLocal, why, now)
         }
@@ -394,12 +419,8 @@ public class IceMachine(
     /** Tells when the pair in use has become silent, and answers when to look again. */
     private fun watchWay(now: Nanos): DatagramWake {
         val pair = selected as? Selected.Pair ?: return DatagramWake.Idle
-        if (pair.way == Way.Gone || !agent.awaitsAnswer) return DatagramWake.Idle
-        val since = agent.unansweredSince(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
+        if (pair.way == Way.Gone || !agent.isSilent) return DatagramWake.Idle
         if (usable.all { agent.standsOn(listOf(it)) }) return DatagramWake.Idle
-        val due = since.time + ANSWER_DUE
-        if (now.toInstant() < due) return DatagramWake.at(due.toNanos())
-        apply(agent.handle(IceEvent.PathHint, now.toInstant()), now)
         // The agent's own deadlines wake the machine while there is more to ask.
         val silent = agent.silentFrom(pair.heardAt.toInstant()) as? IceAgent.Unanswered.Since ?: return DatagramWake.Idle
         if (now.toInstant() < silent.time) return DatagramWake.at(silent.time.toNanos())
@@ -425,6 +446,8 @@ public class IceMachine(
     ): DatagramWake {
         val instant = now.toInstant()
         applyCommands(now)
+        noticeWorkingSends()
+        applySigns(now)
         val due = agent.nextDeadline(instant)
         if (due != null && due <= instant) apply(agent.handle(IceEvent.TimerFired, instant), now)
         val wayAt = watchWay(now)
@@ -435,6 +458,7 @@ public class IceMachine(
             outlet.observeLinkEpoch()
             wake = upper.onFlush(outlet, now)
         }
+        applySigns(now)
         // Every datagram is offered, whatever became of the ones before it: ends have room of their own (a full socket, a relay still
         // waiting for a permission), and checks need no order between them.
         repeat(transmits.size) {
@@ -447,8 +471,20 @@ public class IceMachine(
         }
         agent.nextDeadline(instant)?.let { wake = wake.earlier(DatagramWake.at(it.toNanos())) }
         wake = wake.earlier(wayAt)
+        if ((selected as? Selected.Pair)?.sends == Sends.Tried) wake = wake.earlier(DatagramWake.at(now))
         unvouched.firstOrNull()?.let { wake = wake.earlier(DatagramWake.at(Nanos(it.since.raw + WAIT.inWholeNanoseconds))) }
         return wake
+    }
+
+    /** What the system does with [upper]'s datagrams. It says when it refuses one, and nothing when it takes it. */
+    private enum class Sends { Taken, Refused, Tried }
+
+    /** The host tells of a refusal before the flush that follows it, so what was [Sends.Tried] at the last one and is still was taken. */
+    private fun noticeWorkingSends() {
+        val pair = selected as? Selected.Pair ?: return
+        if (pair.sends != Sends.Tried) return
+        pair.sends = Sends.Taken
+        signs += PathSign.SendWorks
     }
 
     /** The pair that carries [upper]'s datagrams: ends of the local host and the remote address, as socket keys. */
@@ -479,6 +515,14 @@ public class IceMachine(
             }
 
             var way: Way = Way.Open
+
+            var sends: Sends = Sends.Taken
+
+            /** [put] is what the host answered to a datagram of the layer above. */
+            fun offered(put: Put): Put {
+                if (put != Put.Full && sends == Sends.Refused) sends = Sends.Tried
+                return put
+            }
 
             /** When anything came over it last. It is chosen because a check was answered. */
             var heardAt: Nanos = Nanos(0)
@@ -530,14 +574,14 @@ public class IceMachine(
         override fun cut(
             to: PeerKey,
             with: SendOptions,
-        ): Put = pair()?.let { below.cut(it.remote, with) } ?: Put.Full
+        ): Put = pair()?.let { it.offered(below.cut(it.remote, with)) } ?: Put.Full
 
         override fun put(
             to: PeerKey,
             from: PeerKey,
             payload: ReadBuffer,
             with: SendOptions,
-        ): Put = pair()?.let { below.put(it.remote, it.local, payload, with) } ?: Put.Full
+        ): Put = pair()?.let { it.offered(below.put(it.remote, it.local, payload, with)) } ?: Put.Full
 
         override fun maxPayload(
             to: PeerKey,
@@ -556,9 +600,6 @@ public class IceMachine(
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds
-
-        /** The round trip is seldom as long, and a check that is late once is no reason to ask again. */
-        private val ANSWER_DUE = 1.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

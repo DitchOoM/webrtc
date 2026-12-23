@@ -143,6 +143,42 @@ class AndroidInterfaceChangeTriggerTest {
     }
 
     /**
+     * Mobile service goes and returns: Android takes `NOT_SUSPENDED` away and gives it back on the same network, with the same addresses. That it is back
+     * reaches a session, and nothing says that an address moved.
+     */
+    @Test
+    fun service_that_returns_on_the_same_network_reaches_the_signalled_flow() =
+        runTest {
+            SocketNetworkMonitor.installAndroidContext(context)
+            val trigger = platformInterfaceChangeTrigger(POLL_INTERVAL)
+            assertIs<InterfaceChangeTrigger.Signalled>(trigger)
+            val signals = mutableListOf<NetworkSignal>()
+            val collector = launch { trigger.signals.collect { signals += it } }
+            runCurrent()
+            fireNetworkAvailable()
+            runCurrent()
+            signals.clear()
+
+            fireCapabilities(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            runCurrent()
+            assertEquals(emptyList(), signals, "that the service goes is no reason to ask")
+            fireNetworkAvailable()
+            runCurrent()
+            assertEquals(listOf(NetworkSignal.Better), signals)
+            collector.cancel()
+        }
+
+    private fun fireCapabilities(vararg capabilities: Int) {
+        val network = connectivityManager.activeNetwork ?: ShadowNetwork.newInstance(FAKE_NET_ID)
+        val caps =
+            ShadowNetworkCapabilities.newInstance().also {
+                shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                for (capability in capabilities) shadowOf(it).addCapability(capability)
+            }
+        shadowOf(connectivityManager).networkCallbacks.forEach { it.onCapabilitiesChanged(network, caps) }
+    }
+
+    /**
      * Drive every callback socket registered, exactly as the framework would. Robolectric hands back the
      * real registered instances, so this exercises `AndroidNetworkMonitor`'s own callbacks rather than a
      * stand-in for them.

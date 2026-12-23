@@ -96,12 +96,14 @@ public class DataChannelMachine internal constructor(
     errorDetection: TransportErrorDetection,
     internal val arrivals: ChannelArrivals,
     private val explain: (AssociationEnd) -> Throwable?,
+    private val sending: () -> Unit = {},
     private val wake: () -> Unit,
 ) : DatagramMachine {
     /**
      * @param path what the route in use now is made of; read on the loop, at the first flush and whenever the outlet's epoch moved.
      * @param arrivals hears of the channels the peer opens.
      * @param explain what the layer above has to say of an end: the cause of the exceptions that tell a sender of it. Called on the loop.
+     * @param sending called on the loop, inside a flush, for each message the application gives: what the association sends of its own accord is not.
      * @param wake called, on any thread, when a command waits for the next flush.
      */
     public constructor(
@@ -113,8 +115,9 @@ public class DataChannelMachine internal constructor(
         config: SctpConfig = SctpConfig(),
         errorDetection: TransportErrorDetection = TransportErrorDetection.CrcOnly,
         explain: (AssociationEnd) -> Throwable? = { null },
+        sending: () -> Unit = {},
         wake: () -> Unit = {},
-    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, arrivals, explain, wake)
+    ) : this(local, peer, path, role, config, EntropyRandom(), errorDetection, arrivals, explain, sending, wake)
 
     // The association is sans-io and owns no transport, so what the transport guarantees has to be handed
     // to it (ARCHITECTURE §5.1). This is the only place both are in scope, which is why the wiring lives
@@ -481,6 +484,7 @@ public class DataChannelMachine internal constructor(
     }
 
     private fun onSendCommand(command: SendCommand) {
+        sending()
         if (!mayBeSent(command)) return
         awaitingRoom.removeAll { it.isWithdrawn }
         if (awaitingRoom.isEmpty() && association.bufferedBytes <= highWaterBytes) hand(command) else awaitingRoom.addLast(command)

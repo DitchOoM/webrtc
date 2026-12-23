@@ -79,7 +79,14 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **After more than half a minute in the background or asleep** an application sees `Lost(ConsentExpired)` when it runs again, and a send that is waiting throws.
   The message was not sent. The channel stays open: send it again when the connection is `Connected`.
 - **Checks for consent keep their distance of four to six seconds** (RFC 7675 section 5.1), also after a signal of the network, which brought the next one forward.
-  Such a signal has the path checked once more with an ordinary connectivity check, of four datagrams at most, and not again before the peer has answered.
+  Such a signal has the path checked with ordinary connectivity checks, which have a clock of their own.
+- **After a lift or a tunnel the connection is back at once.** While the peer does not answer, its path is checked after 0.5, 1, 2, 2 ... seconds and not only
+  every 4 to 6, and at once when there is a sign that it may be back: the system has a network again or a better one, also with the same address
+  (mobile service that returns on Android, which was not heard before), something comes from the peer, the application sends, a send works after refusals,
+  the process wakes. Two of these checks are never closer than half a second, whatever the signs. In a simulated lift of 10 seconds (50 ms round trip)
+  the first message arrives after 0.1 s with such a signal of the system and 0.6 s without, where it took 3 to 5. Half a minute of silence costs
+  20 datagrams instead of 6; a call that answers costs what it did.
+- **A path that is lost is tried again when the network is better**, also with the same address (`IceRestartPolicy.OnNetworkChange`).
 - **A path that comes back by itself is used at once.** SCTP sends its oldest message as soon as a connectivity check is answered again, not at the end of a
   timer that has doubled all the time: 20 seconds without a network were 31 seconds of silence, and are 21 to 26.
 - **A message with `maxRetransmits = 0` is sent once.** After a loss its packets went a second time, and a higher bound was passed by one as well. No

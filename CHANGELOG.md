@@ -104,7 +104,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **During an ICE restart the old path keeps its consent** (RFC 7675): it is checked, its silence is noticed, and nothing is sent over it 30 seconds after
   the last answer. A second silence after a first one is noticed as well.
 - **`SessionDiagnostic.NetworkMonitorTellsAddressesOnly`**: a `NetworkMonitor` of your own, also one that wraps the system's, does not tell which network the
-  system sends by. The connection then moves to a better network only when the old one ends or is silent.
+  system sends by. The connection then moves to a better network only when the old one ends or is silent. Told once for each connection. Pass the monitor
+  of `systemNetworkMonitor()` itself to have it move. It is a new case of a sealed interface, so a `when` over `SessionDiagnostic` without `else` needs a branch.
+- **A network that comes and goes is not asked about each time.** Addresses that a restart was asked for since the connection was last well are nothing new,
+  so the pauses go on growing when two networks take turns.
 - **Small messages that waited out an outage come at once.** They went one to a packet, hundreds at a time, which overran the peer's socket; the rest came
   after 3, 6, 12 and 24 seconds. They share packets now (RFC 9260 section 6.3.3).
 - **`SctpConfig.rtoInitial` is 1 second**, as RFC 9260 has it, and was 3: that is how long a packet lost right after a move was waited for.

@@ -1199,6 +1199,10 @@ public class IceAgent internal constructor(
      * A check to an end that [Generation.holdsBack]. The peer was told of that end, so it is answered (RFC 8445 section 7.3), and we do not ask back.
      * What we do not accept is a nomination there, and that is said with an error (section 7.3.1.5): one that asks to try again while the head start
      * lasts, and one that is final when the data has gone to a preferred end.
+     *
+     * A peer that nominates with its first check of a pair (section 5 of RFC 5245 calls it aggressive) gets no answer before the head start is over. It does
+     * not know yet whether the pair works, and an error may say that it does not: Firefox gives the pair up for any but 487. Its repetitions are answered
+     * once we know. For libwebrtc, which nominates so where the pair is better than the one it uses, 500 and no answer are the same: it asks again.
      */
     private fun answerHeldBack(
         generation: Generation,
@@ -1209,16 +1213,15 @@ public class IceAgent internal constructor(
         out: MutableList<IceOutput>,
     ) {
         val password = generation.localCredentials.password
-        out +=
-            transmit(
-                localBase,
-                source,
-                when {
-                    !nominates -> bindingSuccess(id, source, password)
-                    generation.start is HeadStart.Won -> bindingError(id, StunErrorCode(BAD_REQUEST, "Bad Request"), password)
-                    else -> bindingError(id, StunErrorCode(SERVER_ERROR, "Server Error"), password)
-                },
-            )
+        if (!nominates) generation.answeredWhileHeld += localBase to source
+        val response =
+            when {
+                !nominates -> bindingSuccess(id, source, password)
+                generation.start is HeadStart.Won -> bindingError(id, StunErrorCode(BAD_REQUEST, "Bad Request"), password)
+                localBase to source in generation.answeredWhileHeld -> bindingError(id, StunErrorCode(SERVER_ERROR, "Server Error"), password)
+                else -> return
+            }
+        out += transmit(localBase, source, response)
     }
 
     /**
@@ -1589,7 +1592,7 @@ public class IceAgent internal constructor(
                 when {
                     entry === before.entry -> Unit
                     bestLast(generation.role).compare(entry, before.entry) > 0 -> use(entry, now, out)
-                    generation.role == IceRole.Controlled && before.weighed.add(entry) -> before.consent.ask(now)
+                    generation.role == IceRole.Controlled && before.weigh(entry) -> before.consent.ask(now)
                 }
             // A revoked nomination is not a vacancy. That is the whole of #75: expiry used to null the selected pair, which unlatched this
             // guard and let the next inbound check re-nominate the pair whose consent had just died — and because the resurrection
@@ -1708,6 +1711,7 @@ public class IceAgent internal constructor(
         for (entry in generation.checklist) if (entry.pair.remote == oldest) clearTransaction(entry, becomes = CheckState.Failed)
         generation.checklist.removeAll { it.pair.remote == oldest }
         generation.nominatedEarly.removeAll { it.second == oldest.address }
+        generation.answeredWhileHeld.removeAll { it.second == oldest.address }
         generation.remoteCandidates -= oldest
         if (!generation.names(oldest.address)) generation.verified -= oldest.address
         generation.turns.forget(oldest.address)
@@ -2198,6 +2202,9 @@ public class IceAgent internal constructor(
         /** Local bases and peer addresses the peer nominated before there was a pair for them. */
         val nominatedEarly = HashSet<Pair<TransportAddress, TransportAddress>>()
 
+        /** Local bases that waited and peer addresses whose plain check was answered there: the peer knows that the pair works. */
+        val answeredWhileHeld = HashSet<Pair<TransportAddress, TransportAddress>>()
+
         /**
          * Abandon every check still in flight, releasing the request buffer each one holds.
          *
@@ -2311,8 +2318,10 @@ public class IceAgent internal constructor(
                 remote: TransportAddress,
             ): Boolean = entry.pair.local.base == localBase && entry.pair.remote.address == remote
 
-            /** What the peer nominated beside [entry], each a reason to ask once whether [entry] still answers. */
-            val weighed = HashSet<PairEntry>()
+            private val weighed = HashSet<PairEntry>()
+
+            /** Whether the peer nominated [other] beside [entry] for the first time: each is a reason to ask once whether [entry] still answers. */
+            fun weigh(other: PairEntry): Boolean = weighed.add(other)
         }
 
         /**

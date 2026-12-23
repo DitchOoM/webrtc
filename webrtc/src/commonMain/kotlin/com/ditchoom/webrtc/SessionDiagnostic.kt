@@ -76,12 +76,14 @@ public sealed interface SessionDiagnostic {
     }
 
     /**
-     * The [NetworkMonitor][com.ditchoom.webrtc.ice.NetworkMonitor] of [IceRestartPolicy.OnNetworkChange] tells which addresses there are and no more. The one
-     * this library makes for the system also hears that the system sends by another network, and that a network is better with the same addresses. A
-     * monitor of your own that wraps that one hides both. Then a phone that is back on its Wi-Fi moves there only when mobile has ended or is silent,
-     * and not while mobile still works.
+     * The [NetworkMonitor][com.ditchoom.webrtc.ice.NetworkMonitor] of [IceRestartPolicy.OnNetworkChange] tells which addresses there are and no more. The
+     * session does not hear from it that the system sends by another network, so a phone that is back on its Wi-Fi moves there only when mobile has ended
+     * or is silent, and not while mobile still works.
      *
-     * Told once, when the watching begins. Nothing is wrong with the session.
+     * What to do: pass the monitor of `systemNetworkMonitor()` itself. One that wraps it, also by delegation, tells addresses only, whatever is in it.
+     * Where the monitor has to be your own, nothing is wrong with the session, and this can be ignored.
+     *
+     * Told once for each connection.
      */
     public data object NetworkMonitorTellsAddressesOnly : SessionDiagnostic
 

@@ -21,6 +21,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Something new ([restartWouldHelp]) comes before the pause is over, and the pauses begin again after it. It only makes a try earlier; it ends nothing. A
  * [RestartReason] that a restart was asked for already is nothing new, whatever the state of the connection: it waits for the pause, which doubles each time.
+ * That holds for each reason since the connection was last well, so a network that comes and goes between two sets of addresses is asked for less and less.
+ *
+ * A restart is over when it has brought another pair, or when the connection is well after the pause and nothing speaks for one more. A restart that ended on
+ * the pair there was, with its reason still told, has not helped, and counts so.
  *
  * @param now the session's clock.
  * @param holds whether a reason that had to wait still holds.
@@ -42,8 +46,11 @@ internal class RestartPolicy(
         hints.update { it + reason }
     }
 
-    /** What a restart was asked for last, since the connection was last well. */
+    /** All that restarts were asked for since the connection was last well. */
     private var askedFor: Set<RestartReason> = emptySet()
+
+    /** What the last one was for. */
+    private var lastFor: Set<RestartReason> = emptySet()
 
     /** The state the connection was in then. */
     private var askedIn: PeerConnectionState = PeerConnectionState.New
@@ -79,16 +86,20 @@ internal class RestartPolicy(
                     settle()
                     continue
                 }
-                Next.AgainForTheLoss -> Unit
+                Next.AgainForTheLoss -> lastFor = emptySet()
                 Next.Told -> {
                     val told = hints.getAndUpdate { emptySet() }
                     if (isNews(told)) {
                         pause = FIRST_PAUSE
-                        askedFor = told
-                    } else {
-                        if (told.none { holds(it) }) continue
-                        askedFor = askedFor + told
+                    } else if (told.none { holds(it) }) {
+                        if (isWell(states.first())) {
+                            pause = FIRST_PAUSE
+                            settle()
+                        }
+                        continue
                     }
+                    lastFor = told
+                    askedFor = askedFor + told
                 }
             }
             askedIn = states.first()
@@ -98,10 +109,10 @@ internal class RestartPolicy(
                 withTimeoutOrNull(pause * (1 + spread * SPREAD) - FLOOR) {
                     combine(states, hints, ::Pair).first { (state, hint) -> isNews(hint) || hasMoved(state) }.first
                 } ?: askedIn
-            if (hasMoved(after)) {
+            if (hasMoved(after) || (isWell(states.first()) && hints.value.isEmpty())) {
                 pause = FIRST_PAUSE
                 settle()
-            } else if (askedFor.none { it is RestartReason.Move }) {
+            } else if (lastFor.none { it is RestartReason.Move }) {
                 // A move away from a path that works is no attempt that failed: a loss after it is asked about as soon as any.
                 pause = minOf(pause * 2, LONGEST_PAUSE)
             }

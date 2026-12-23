@@ -7,6 +7,7 @@ import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.DefaultNetworks
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceCandidate
+import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
@@ -223,6 +224,61 @@ class RestartPolicyTest {
                 delay(1.seconds)
             }
             assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 9_000L, 10_000L, 12_000L, 16_000L), phone.asked)
+        }
+
+    /** Two networks take turns and neither gives a path: each is new once, and the pauses grow over both. */
+    @Test
+    fun twoNetworksInTurnAreAskedForLessAndLess() =
+        runTest {
+            val phone = Policy(this)
+            repeat(70) {
+                phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 62_000L), phone.asked)
+        }
+
+    /** The third network is new, also after the other two have taken turns. */
+    @Test
+    fun aThirdNetworkIsAskedForAtOnce() =
+        runTest {
+            val phone = Policy(this)
+            repeat(10) {
+                phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 2_000L, 4_000L, 8_000L), phone.asked)
+            phone.told(LEFT_OUT)
+            delay(1.seconds)
+            assertEquals(10_000L, phone.asked.last())
+        }
+
+    /** Such a restart is over when its pause is and nothing speaks for another: a loss much later is asked about as soon as the first one. */
+    @Test
+    fun aRestartThatEndedOnTheSamePathAndHelpedIsNoFailure() =
+        runTest {
+            val phone = Policy(this, PeerConnectionState.Connected(PATH))
+            repeat(5) {
+                phone.told(MOBILE)
+                delay(20.seconds)
+            }
+            phone.asked.clear()
+            val since = currentTime
+            phone.state.value = PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired))
+            delay(8.seconds)
+            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L), phone.asked.map { it - since })
+        }
+
+    /** As long as its reason is told again, a restart that ended on the same path did not help. */
+    @Test
+    fun aRestartThatEndedOnTheSamePathForNothingIsAskedForLessAndLess() =
+        runTest {
+            val phone = Policy(this, PeerConnectionState.Connected(PATH))
+            repeat(20) {
+                phone.told(MOBILE)
+                delay(1.seconds)
+            }
+            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L), phone.asked)
         }
 
     /** After a restart that has brought a pair the same reason is as good as new. */

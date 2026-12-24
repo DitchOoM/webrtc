@@ -40,7 +40,9 @@ class HarnessConsumerSmokeTest {
             withWebRtcHarness(scope = backgroundScope) {
                 natType(NatType.Symmetric)
                 val conn = establish()
-                assertEquals(CandidateType.Relayed, conn.selectedPair.remote.type, "symmetric↔symmetric meets on the relay")
+                // One relay is enough: the other side comes to it from its own NAT address, whichever of the two that is.
+                val types = listOf(conn.selectedPair.local.type, conn.selectedPair.remote.type)
+                assertTrue(CandidateType.Relayed in types, "symmetric↔symmetric meets on a relay: $types")
             }
         }
 

@@ -19,7 +19,6 @@ plugins {
 // The library convention defines these per-module; a native-executable module needs them too to
 // resolve buffer, socket's udp and coroutines, from the same places.
 repositories {
-    mavenLocal()
     google()
     mavenCentral()
 }

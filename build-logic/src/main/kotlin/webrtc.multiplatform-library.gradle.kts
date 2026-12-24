@@ -112,8 +112,6 @@ val benchmarkRuntime = sharedCatalog.findLibrary("kotlinx-benchmark-runtime").ge
 val androidTestRunner = sharedCatalog.findLibrary("androidx-test-runner").get()
 
 repositories {
-    // The socket 5 snapshot for this branch is published to mavenLocal (scripts/publishForWebrtc.sh).
-    mavenLocal()
     google()
     mavenCentral()
 }
@@ -231,8 +229,8 @@ kotlin {
         tvosArm64()
         tvosSimulatorArm64()
     }
-    // -Pwebrtc.linux=false leaves the Linux targets out. The socket 5 snapshot in mavenLocal is published per host, so its root
-    // metadata lists the targets of the host that published last; a Mac build that resolves Linux variants it does not list fails.
+    // -Pwebrtc.linux=false leaves the Linux targets out. A socket that was published to a local Maven folder has root
+    // metadata with the targets of that host only; a build that resolves Linux variants it does not list fails.
     if (withLinuxTargets) {
         linuxX64 {
             compilations.create("benchmark") {

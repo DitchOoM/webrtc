@@ -19,6 +19,7 @@ import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
@@ -611,13 +612,15 @@ private suspend fun runOfferer(
         // where the proof lands: a CLEAN close, not an ABORT and not a vanished association.
         pc.close()
     }
+    val ended = pc.connectionState.value
+    println("[harness] s6/close: we ended as $ended")
     report.record(
         PhaseOutcome(
             id = "s6",
-            passed = doneAcked,
+            passed = doneAcked && ended == PeerConnectionState.Closed(Side.Here),
             detail =
                 if (doneAcked) {
-                    "DONE round-tripped and a graceful association SHUTDOWN was initiated (the peer's log carries the clean-close proof)"
+                    "DONE round-tripped and a graceful association SHUTDOWN was initiated, which ended as $ended (the peer's log carries the clean-close proof)"
                 } else {
                     "the DONE handshake never round-tripped — the association was already gone before teardown"
                 },

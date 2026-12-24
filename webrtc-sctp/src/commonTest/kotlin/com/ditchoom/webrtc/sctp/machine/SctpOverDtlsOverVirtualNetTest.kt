@@ -31,6 +31,7 @@ import kotlin.test.fail
 class SctpOverDtlsOverVirtualNetTest {
     @Test
     fun associationOpensOverTheEstablishedDtlsAndOrderedMessagesArriveWhole() {
+        if (!engineCryptoAvailable()) return
         val w = SctpStackWorld()
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
@@ -41,6 +42,7 @@ class SctpOverDtlsOverVirtualNetTest {
 
     @Test
     fun lossReorderAndDuplicatesAreRepairedByTheTimersAndTheMessagesStayOrderedAndOnce() {
+        if (!engineCryptoAvailable()) return
         val rnd = Random(7)
         val w =
             SctpStackWorld(
@@ -63,6 +65,7 @@ class SctpOverDtlsOverVirtualNetTest {
 
     @Test
     fun aRouteChangeUnderTheStackTellsTheAssociationAndTransferContinues() {
+        if (!engineCryptoAvailable()) return
         val w = SctpStackWorld()
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
@@ -80,6 +83,7 @@ class SctpOverDtlsOverVirtualNetTest {
     /** After each datagram of the client from the first of its association on, with a transfer that is begun as soon as there is one. */
     @Test
     fun aLostLinkEndsTheAssociationAndGivesItsMemoryBack() {
+        if (!engineCryptoAvailable()) return
         for (more in 1..12) {
             val trackers = ArrayList<LeakTrackingFactory>()
             val w =
@@ -115,6 +119,7 @@ class SctpOverDtlsOverVirtualNetTest {
 
     @Test
     fun oversizedDatagramsEndNothingAndTakeNoMemory() {
+        if (!engineCryptoAvailable()) return
         val trackers = ArrayList<LeakTrackingFactory>()
         val w =
             SctpStackWorld(

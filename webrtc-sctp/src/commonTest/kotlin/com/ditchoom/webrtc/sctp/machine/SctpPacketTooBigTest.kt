@@ -23,6 +23,7 @@ class SctpPacketTooBigTest {
 
     @Test
     fun theRouteDropsTo1000WhileFragmentsOfTheTransferAreOutstandingAndEveryMessageStillArrivesOnceInOrder() {
+        if (!engineCryptoAvailable()) return
         // every datagram waits 100 ms in the link before the net takes it, so those sent just before the drop meet the new limit
         // there and are lost, as in-flight datagrams are when a route changes
         val w = SctpStackWorld(impairment = Impairment { _, _, _, _ -> Fate.After(100 * MS) })
@@ -49,6 +50,7 @@ class SctpPacketTooBigTest {
 
     @Test
     fun theRouteDropsTo1000BeforeTheFirstMessageAndTheTransferAdaptsFromTheFirstRefusal() {
+        if (!engineCryptoAvailable()) return
         val w = world()
         w.client.sctp.associate()
         assertTrue(w.runUntil { w.established() })
@@ -61,6 +63,7 @@ class SctpPacketTooBigTest {
 
     @Test
     fun aBlackHoleThatSilentlyEatsEverythingOver1000IsFoundWithoutAnySignal() {
+        if (!engineCryptoAvailable()) return
         // no refusal, no epoch change: a datagram over 1000 bytes just never arrives (a middlebox that drops the fragments)
         val w = SctpStackWorld(impairment = Impairment { _, _, _, bytes -> if (bytes > 1000) Fate.Lost else Fate.After(0) })
         w.client.sctp.associate()

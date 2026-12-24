@@ -98,6 +98,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun theHandshakeCompletesAndDatagramsFlowBothWaysThroughTheUpperMachines() {
+        if (!engineCryptoAvailable()) return
         val w = world()
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         for (i in 0 until 10) {
@@ -120,6 +121,7 @@ class DtlsMachineOverVirtualNetTest {
     /** The host may deliver before it flushes for the first time, when the peer was faster, but never before it says that the link is ready. */
     @Test
     fun aDatagramMayComeBeforeTheFirstFlush() {
+        if (!engineCryptoAvailable()) return
         for (role in listOf(DtlsRole.Server, DtlsRole.Client)) {
             val (local, peer) = if (role == DtlsRole.Server) serverKey to clientKey else clientKey to serverKey
             val machine =
@@ -161,6 +163,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun dtls12AlsoCompletesWhenOneSideOffersOnly12() {
+        if (!engineCryptoAvailable()) return
         val w = world(version13 = false)
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         assertEquals(DtlsVersion.Dtls12, (w.client.machine.state as DtlsState.Established).negotiatedVersion)
@@ -168,6 +171,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun theHandshakeSurvivesLossOfTheFirstFlightsOnTheRetransmissionClock() {
+        if (!engineCryptoAvailable()) return
         // The network loses the first four datagrams it takes: the flights are sent again at the timers the core asked for.
         val w = world(latencyMillis = 20, impairment = Impairment { i, _, _, _ -> if (i < 4) Fate.Lost else Fate.After(0) })
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
@@ -177,6 +181,7 @@ class DtlsMachineOverVirtualNetTest {
     /** With the round trip the checks have measured, a lost flight comes again after twice that and not after a second. */
     @Test
     fun aMeasuredPathRepeatsALostFlightSooner() {
+        if (!engineCryptoAvailable()) return
         for (version13 in listOf(true, false)) {
             val times =
                 listOf(false, true).map { isMeasured ->
@@ -193,6 +198,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun reorderedAndDuplicatedDatagramsAreDeliveredOnceEachAndNothingIsInvented() {
+        if (!engineCryptoAvailable()) return
         val w = world()
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         val rnd = Random(99)
@@ -220,6 +226,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun aRouteChangeBelowShowsTheUpperMachineANewEpochAndASmallerPayloadLimit() {
+        if (!engineCryptoAvailable()) return
         val w = world()
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         w.net.run(w.hosts, impaired = w.links) { false } // settle
@@ -243,6 +250,7 @@ class DtlsMachineOverVirtualNetTest {
 
     @Test
     fun theUpperMachineHearsWhoThePeerIsBeforeAnythingElseAndOnce() {
+        if (!engineCryptoAvailable()) return
         val w = world()
         assertTrue(w.net.run(w.hosts, impaired = w.links) { w.established() })
         w.client.upper.send(bytesOf(1))
@@ -258,6 +266,7 @@ class DtlsMachineOverVirtualNetTest {
     /** At every datagram of the handshake, and with data on its way: the end is said once, and all memory is back without a [DtlsMachine.release]. */
     @Test
     fun aLostLinkEndsTheAssociationAndGivesItsMemoryBack() {
+        if (!engineCryptoAvailable()) return
         for (version13 in listOf(true, false)) {
             for (sent in 1..12) {
                 val tracker = LeakTrackingFactory()
@@ -290,6 +299,7 @@ class DtlsMachineOverVirtualNetTest {
     /** From a stranger they are nobody's news, and from the peer's address they are a loss like any other. */
     @Test
     fun oversizedDatagramsEndNothingAndTakeNoMemory() {
+        if (!engineCryptoAvailable()) return
         val tracker = LeakTrackingFactory()
         val w = world(clientMemory = tracker, latencyMillis = 20)
         val stranger = Oversizer(w.net, PeerKey.v4(666, 0x0A000199L))

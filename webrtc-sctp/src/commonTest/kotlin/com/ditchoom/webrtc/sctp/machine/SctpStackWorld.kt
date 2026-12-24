@@ -12,6 +12,10 @@ import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.NARROW_SLOTS
 import com.ditchoom.datagramsim.run
+import com.ditchoom.buffer.crypto.CryptoCapabilities
+import com.ditchoom.buffer.crypto.SignatureScheme
+import com.ditchoom.buffer.crypto.SignatureSupport
+import com.ditchoom.buffer.crypto.signatures
 import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.PeerKey
@@ -136,3 +140,9 @@ internal class SctpStackWorld(
         "at ${net.now.raw / MS} ms: server got ${server.received.size}, client ${client.sctp.state} aborted=${client.aborted}, " +
             "server ${server.sctp.state} aborted=${server.aborted}, refusal=${client.dtls.lastRefusal}"
 }
+
+/**
+ * True only where the pure-Kotlin DTLS engine runs: buffer-crypto has blocking signatures there. In a browser it has not, and the
+ * engine is never built (the browser's own peer connection does DTLS), so the tests of the stack over it end at once there.
+ */
+internal fun engineCryptoAvailable(): Boolean = CryptoCapabilities.signatures(SignatureScheme.EcdsaP256) is SignatureSupport.Blocking

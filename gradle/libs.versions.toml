@@ -282,7 +282,7 @@ kotlinWrappers = "2026.6.0"
 jazzer = "0.30.0"
 # kotlinx-benchmark — parse/crypto throughput benchmarks in a shared commonBenchmark source set
 # (the buffer pattern); results tracked in PERFORMANCE.md. Runs on demand + release, JVM + Linux K/N.
-kotlinxBenchmark = "0.4.17"
+kotlinxBenchmark = "0.5.0"
 # Robolectric — the Android framework on the HOST JVM, so `ConnectivityManager` reactivity is a normal
 # `testAndroidHostTest` run with no emulator. Android is the only target whose NetworkMonitor trigger had
 # no runtime proof (webrtc#104); every other one asserts against a real platform API. 4.15.1 ships SDKs up

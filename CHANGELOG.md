@@ -181,6 +181,14 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 | `SctpReliability` | `Reliability` |
 | `config.copy(…)` on `IceConfig`, `SctpConfig` | `ownStack { ice { }; sctp { } }` |
 
+### Fixed — a peer that said goodbye
+
+- **A peer that closes the connection ends it as `Closed(by = Peer)`, as soon as both sides have everything.** The connection said so only after the
+  peer's last word (SHUTDOWN COMPLETE), and `Failed(Sctp(RetransmissionLimitReached))` some six seconds later when that never came: a 0.35 peer
+  usually shuts its socket before it is out. What the peer may still need from us is repeated during the farewell. A peer that leaves before it has
+  acknowledged our last data, or whose path is lost after its goodbye, is `Closed(by = Peer)` too, and no channel then says that all arrived.
+- **`close()` ends as `Closed(by = Here)`** also with a peer that answers it with an ABORT or not at all.
+
 ### Fixed — a connection that stayed up and sent nothing more
 
 - **A data channel that gets the id of a closed one works in both directions also under loss.** When the packet that confirms the close was lost,

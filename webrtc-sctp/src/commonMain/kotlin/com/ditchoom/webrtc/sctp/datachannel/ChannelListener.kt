@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.sctp.datachannel
 
 import com.ditchoom.webrtc.sctp.InternalSctpApi
+import com.ditchoom.webrtc.sctp.association.SctpAssociationState
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -10,6 +11,10 @@ public sealed interface AssociationEnd {
     /** One of the two shut it down (RFC 4960 section 9.2), and everything that was sent before had arrived. */
     @InternalSctpApi
     public data object InOrder : AssociationEnd
+
+    /** The peer shut it down and was gone before it had acknowledged everything: what it was sent last may not have arrived. */
+    @InternalSctpApi
+    public data object PeerLeft : AssociationEnd
 
     /** What carried it is gone, without a shutdown. */
     @InternalSctpApi
@@ -27,6 +32,41 @@ public sealed interface AssociationEnd {
         override fun toString(): String = "Failed(reason=$reason)"
     }
 }
+
+/**
+ * What [otherwise] comes to for an association that was in this state. A peer whose SHUTDOWN was heard has said goodbye, and nothing that is
+ * missing after it makes a failure of that: not its last word, not the path.
+ */
+internal fun SctpAssociationState.endedBy(otherwise: AssociationEnd): AssociationEnd =
+    when (this) {
+        SctpAssociationState.ShutdownAckSent -> if (otherwise.isSilence) AssociationEnd.InOrder else otherwise
+        SctpAssociationState.ShutdownReceived -> if (otherwise.isSilence) AssociationEnd.PeerLeft else otherwise
+        SctpAssociationState.Closed,
+        SctpAssociationState.CookieWait,
+        SctpAssociationState.CookieEchoed,
+        SctpAssociationState.Established,
+        SctpAssociationState.ShutdownPending,
+        SctpAssociationState.ShutdownSent,
+        -> otherwise
+    }
+
+/** Whether it says no more than that the peer is not there any more. */
+private val AssociationEnd.isSilence: Boolean
+    get() =
+        when (this) {
+            AssociationEnd.LinkLost -> true
+            is AssociationEnd.Failed ->
+                when (reason) {
+                    SctpFailureReason.AbortReceived, SctpFailureReason.RetransmissionLimitReached -> true
+                    SctpFailureReason.ShutdownTimeout,
+                    SctpFailureReason.HandshakeTimeout,
+                    SctpFailureReason.PeerRestarted,
+                    is SctpFailureReason.ProtocolViolation,
+                    is SctpFailureReason.PeerMessageTooLarge,
+                    -> false
+                }
+            AssociationEnd.InOrder, AssociationEnd.PeerLeft -> false
+        }
 
 /** How a data channel ended. */
 @InternalSctpApi

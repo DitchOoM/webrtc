@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -82,14 +83,42 @@ class MdnsOverRealUdpTest {
         }
     }
 
-    /** Linux has no route for IPv6 multicast on its loopback interface: there the check has to say that the name is of no use. */
+    /** Whether this host let the group of a family be used, which is not for a test to decide. */
+    private sealed interface Multicast {
+        data object Carried : Multicast
+
+        /** The host did not carry it, and the check said so with [doubt]. Nothing is proven about our way through it. */
+        class Skipped(
+            val doubt: MdnsDoubt,
+        ) : Multicast
+    }
+
+    /**
+     * Linux has no route for IPv6 multicast on its loopback interface, and macOS refuses it (no route to host) to a program that may not use the
+     * local network, which one started over ssh may not. There the check has to say that the name is of no use, and the test says that it was
+     * skipped. `.github/scripts/ipv6-multicast-lane.sh` runs it where the group has to carry it, and takes no skip.
+     */
     @Test
     fun theIpv6GroupCarriesTheNameOrTheCheckSaysThatItDoesNot() {
         val address = IpAddress.V6(0xFD00_0000_0000_0000uL, 1uL)
         named(IpFamily.V6, address) { a, b, name ->
-            when (val check = a.check(name)) {
-                is MdnsNameCheck.Doubtful if check.doubt == MdnsDoubt.NoMulticast -> Unit
-                else -> assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value), "$check")
+            val multicast =
+                when (val check = a.check(name)) {
+                    MdnsNameCheck.Answered -> Multicast.Carried
+                    is MdnsNameCheck.Doubtful ->
+                        when (check.doubt) {
+                            MdnsDoubt.NoMulticast, MdnsDoubt.AppleMulticastEntitlement -> Multicast.Skipped(check.doubt)
+                            // Its own answer came back; that nobody else speaks on the loopback interface is no surprise.
+                            MdnsDoubt.NoMulticastLockOrNoNeighbour -> Multicast.Carried
+                        }
+                    MdnsNameCheck.NotChecked -> fail("the name is advertised and the endpoint open")
+                }
+            when (multicast) {
+                Multicast.Carried -> {
+                    assertEquals(MdnsResolution.Resolved(address), b.resolve(name.value))
+                    println("IPV6-MULTICAST carried")
+                }
+                is Multicast.Skipped -> println("IPV6-MULTICAST skipped: ${multicast.doubt}")
             }
         }
     }

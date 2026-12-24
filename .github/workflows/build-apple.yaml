@@ -60,6 +60,13 @@ jobs:
       - name: Build + test (host macOS + iOS simulator)
         run: ./gradlew macosArm64Test iosSimulatorArm64Test -Pversion="${{ inputs.version }}" --no-configuration-cache
 
+      # A test may say that its host does not carry IPv6 multicast. Here it has to: in a booted simulator, with the binary linked above.
+      - name: IPv6 multicast carries an mDNS name (booted iOS simulator, no skip)
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[].udid][0] // empty')
+          bash .github/scripts/ipv6-multicast-lane.sh webrtc-ice/build/bin/iosSimulatorArm64/debugTest/test.kexe "$udid"
+
       # ── tvOS / watchOS (webrtc#127) ──────────────────────────────────────────────────────────────
       # Deliberately THREE steps, not one appended task list, because they fail for different reasons
       # and the first is the one most likely to go red.

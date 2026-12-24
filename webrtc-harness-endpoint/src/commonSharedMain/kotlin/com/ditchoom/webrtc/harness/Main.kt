@@ -19,6 +19,7 @@ import com.ditchoom.webrtc.NativePeerConnection
 import com.ditchoom.webrtc.PeerConnectionConfig
 import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnectionState
+import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.SessionDiagnostic
 import com.ditchoom.webrtc.asPeerMessageLimit
@@ -611,13 +612,15 @@ private suspend fun runOfferer(
         // where the proof lands: a CLEAN close, not an ABORT and not a vanished association.
         pc.close()
     }
+    val ended = pc.connectionState.value
+    println("[harness] s6/close: we ended as $ended")
     report.record(
         PhaseOutcome(
             id = "s6",
-            passed = doneAcked,
+            passed = doneAcked && ended == PeerConnectionState.Closed(Side.Here),
             detail =
                 if (doneAcked) {
-                    "DONE round-tripped and a graceful association SHUTDOWN was initiated (the peer's log carries the clean-close proof)"
+                    "DONE round-tripped and a graceful association SHUTDOWN was initiated, which ended as $ended (the peer's log carries the clean-close proof)"
                 } else {
                     "the DONE handshake never round-tripped — the association was already gone before teardown"
                 },
@@ -761,13 +764,16 @@ private suspend fun runAnswerer(
     // channel it arrived on, for EVERY channel the offerer opens — the same ~15-line contract Pion, werift
     // and the browser page implement. `ping`→`pong` is the one historical exception, so phase 0 is
     // unchanged. No scenario logic lives here: the reflector never reads a label to decide behaviour.
+    //
+    // It begins when we are connected and not with the first message, which may be there sooner: a 0.35 offerer sends for half a second
+    // before it nominates its pair. It could be through with everything and gone by then, and we would never have been connected.
     val reflector = Reflector(bg)
+    if (!awaitEstablished(pc)) return false
     reflector.start(pc)
 
     val ping = reflector.awaitText("ping", ECHO_TIMEOUT)
     println("[harness] answerer received: ${ping?.text}")
-    val ok = awaitEstablished(pc) && ping != null
-    if (!ok) return false
+    if (ping == null) return false
 
     if (cfg.iceRestart is IceRestartPhase.PrefersDeadAddress) return awaitMoveBack(pc, cfg.iceRestart, outbox, reflector, restartAnswered)
 
@@ -943,7 +949,10 @@ private const val REVERSE_PAYLOAD = "rev#0"
 private suspend fun awaitEstablished(pc: NativePeerConnection): Boolean {
     val terminal =
         pc.connectionState.first {
-            it is PeerConnectionState.Connected || it is PeerConnectionState.Lost || it is PeerConnectionState.Failed
+            when (it) {
+                is PeerConnectionState.Connected, is PeerConnectionState.Lost, is PeerConnectionState.Failed, is PeerConnectionState.Closed -> true
+                PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Restarting -> false
+            }
         }
     if (terminal !is PeerConnectionState.Connected) {
         println("[harness] FAILED: $terminal")

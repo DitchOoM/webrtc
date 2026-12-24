@@ -137,6 +137,8 @@ fun internalMarkerOf(module: String): String =
         else -> module.removePrefix("webrtc-").let { "com.ditchoom.webrtc.$it.Internal${it.replaceFirstChar(Char::uppercase)}Api" }
     }
 
+val karmaConfigDir = rootProject.layout.projectDirectory.dir("karma.config.d").asFile
+
 kotlin {
     jvmToolchain(21)
 
@@ -210,13 +212,27 @@ kotlin {
     }
     js {
         outputModuleName.set(jsModuleName)
-        browser()
-        // Sweeps of thousands of handshakes take seconds; mocha's own limit is two of them for each test.
+        browser {
+            testTask {
+                useKarma {
+                    useChromeHeadless()
+                    useConfigDirectory(karmaConfigDir)
+                }
+            }
+        }
+        // Sweeps of thousands of handshakes take seconds; mocha's own limit is two of them for each test (karma.config.d says it for browsers).
         nodejs { testTask { useMocha { timeout = "60s" } } }
     }
     wasmJs {
-        browser()
-        nodejs()
+        browser {
+            testTask {
+                useKarma {
+                    useChromeHeadless()
+                    useConfigDirectory(karmaConfigDir)
+                }
+            }
+        }
+        nodejs { testTask { useMocha { timeout = "60s" } } }
     }
     // Apple targets register on macOS hosts only (compile-faithful locally, runtime-validated on the
     // macOS runner). Linux K/N always registers — the server-side lane and a downstream consumer.

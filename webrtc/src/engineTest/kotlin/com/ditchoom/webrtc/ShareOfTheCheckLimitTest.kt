@@ -7,6 +7,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.VirtualPort
 import com.ditchoom.webrtc.ice.CheckLimit
@@ -80,7 +81,7 @@ class ShareOfTheCheckLimitTest {
             untilTheEnd().coroutineContext.job.invokeOnCompletion { server.close() }
             val answer = connected(server, 443, net, ASKING)
             repeat(CHECKS) {
-                port.arrives(SocketAddress(IpAddress(ASKING), Port(10_000 + it)), check(answer))
+                port.arrives(SocketAddress(IpAddress(ASKING), Port(FIRST_ASKING + it)), check(answer))
                 if (it % 100 == 99) testScheduler.runCurrent()
             }
             assertAnotherConnectsAtOnce { connected(server, 443, net, OTHER) }
@@ -91,7 +92,8 @@ class ShareOfTheCheckLimitTest {
         sessionTest {
             val net = testNet()
             val answer = connected(net, 6001, net, ASKING)
-            val asking = List(CHECKS) { VirtualPort(net, addressOf(ASKING, 10_000 + it), BufferFactory.Default) }
+            val asking = List(CHECKS) { VirtualPort(net, addressOf(ASKING, FIRST_ASKING + it), BufferFactory.Default) }
+            net.net.dropRule = VirtualDatagramNet.DropRule { _, to, _ -> to.port >= FIRST_ASKING } // nobody reads what comes back there
             for ((i, from) in asking.withIndex()) {
                 from.send(SocketAddress(IpAddress(SERVER), Port(6001)), check(answer), SendWay.Default)
                 if (i % 50 == 49) testScheduler.runCurrent()
@@ -108,6 +110,7 @@ class ShareOfTheCheckLimitTest {
         const val ASKING = "10.0.0.66"
         const val OTHER = "10.0.0.7"
         const val CHECKS = 300
+        const val FIRST_ASKING = 10_000
         val PRIORITY = StunAttributeType(0x0024u)
         val ICE_CONTROLLING = StunAttributeType(0x802Au)
     }

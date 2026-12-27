@@ -9,7 +9,7 @@ import com.ditchoom.webrtc.ice.udpSharedPortNetwork
 internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
     val own = config.ownStack
     return when (val sockets = own.sockets) {
-        WebRtcSockets.Own -> ownSockets(config, IcePorts.Any)
+        WebRtcSockets.Own -> ownSockets(config, IcePorts.OfTheSystem)
         is WebRtcSockets.OwnIn -> ownSockets(config, sockets.ports)
         is WebRtcSockets.On ->
             sockets.port.take(

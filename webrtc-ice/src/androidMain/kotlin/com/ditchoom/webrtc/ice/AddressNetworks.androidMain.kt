@@ -10,7 +10,9 @@ import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /** By the network's handle. Without a `Context` or the permission nobody says which network has an address, and the system's default route is taken. */
 internal actual fun systemAddressNetworks(): AddressNetworks {
-    SocketNetworkMonitor.installedProcessDefaultOrNull()?.let { return MonitoredNetworks(it, ::handleOf, closing = {}) } // the application's own
+    SocketNetworkMonitor.installedProcessDefaultOrNull()?.let {
+        return MonitoredNetworks(it, ::handleOf, closing = {})
+    } // the application's own
     val monitor =
         try {
             SocketNetworkMonitor.androidOrNull()

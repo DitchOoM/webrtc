@@ -118,8 +118,17 @@ class DefaultNetworkMovesTest {
 
         /** Data gets from each side to the other within a round trip, over mobile. */
         suspend fun stillConnected() {
-            for (side in listOf(phone, peer)) assertTrue(side.ice.state is IceConnectionState.Connected || side.ice.state is IceConnectionState.Completed)
-            assertEquals(MOBILE, (phone.ice.path.carrier as DataCarrier.Riding).pair.local.localSocket.ip.toString())
+            for (side in listOf(phone, peer)) {
+                assertTrue(
+                    side.ice.state is IceConnectionState.Connected || side.ice.state is IceConnectionState.Completed,
+                )
+            }
+            assertEquals(
+                MOBILE,
+                (phone.ice.path.carrier as DataCarrier.Riding)
+                    .pair.local.localSocket.ip
+                    .toString(),
+            )
             for ((from, to) in listOf(phone to peer, peer to phone)) {
                 val before = to.upper.received.size
                 from.loop.post(LoopCommand { _, _ -> from.upper.send(byteArrayOf(0x16, 1)) })
@@ -239,7 +248,8 @@ class DefaultNetworkMovesTest {
             val net = VirtualIceNetwork(factory) { currentTime * 1_000_000 }
             val phone = PhoneSystem.Network(101, MOBILE)
             val system = PhoneSystem(net, backgroundScope, factory).also { it.has(phone, phone) }
-            val network = UdpIceNetwork(lazyOf(system.loops), networks = lazy { system.addressNetworks() }, ports = IcePorts.Range(7000, 7002))
+            val network =
+                UdpIceNetwork(lazyOf(system.loops), networks = lazy { system.addressNetworks() }, ports = IcePorts.Range(7000, 7002))
             val ends = network.enter()
 
             fun open(port: Int) = ends.open(at(MOBILE, port), EndFragmentation.Allowed)

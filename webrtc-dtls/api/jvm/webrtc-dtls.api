@@ -1,81 +1,133 @@
-public abstract interface class com/ditchoom/webrtc/dtls/DtlsFailureReason {
+public final class com/ditchoom/webrtc/dtls/DtlsAlertCode {
+	public static final synthetic fun box-impl (I)Lcom/ditchoom/webrtc/dtls/DtlsAlertCode;
+	public static fun constructor-impl (I)I
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (ILjava/lang/Object;)Z
+	public static final fun equals-impl0 (II)Z
+	public final fun getValue ()I
+	public fun hashCode ()I
+	public static fun hashCode-impl (I)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (I)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()I
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$BackendUnavailable : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$BackendUnavailable;
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd : com/ditchoom/webrtc/dtls/DtlsState {
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Closed : com/ditchoom/webrtc/dtls/DtlsEnd {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Closed;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$DowngradeDetected : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$DowngradeDetected;
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed : com/ditchoom/webrtc/dtls/DtlsEnd {
+}
+
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here : com/ditchoom/webrtc/dtls/DtlsEnd$Failed {
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$NoKeyAgreement : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$NoKeyAgreement;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMismatch : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$FingerprintMismatch;
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$Threw : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here {
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$NoAnswer : com/ditchoom/webrtc/dtls/DtlsEnd$Failed {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$NoAnswer;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeFailure : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeFailure;
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer : com/ditchoom/webrtc/dtls/DtlsEnd$Failed {
+}
+
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer {
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherIdentity : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherIdentity;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeTimeout : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$HandshakeTimeout;
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherRoles : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherRoles;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$Internal : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public fun <init> (Ljava/lang/String;)V
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer {
+	public abstract fun getCode-LcdcE1U ()I
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff$InTheHandshake : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff {
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDiagnostic ()Ljava/lang/String;
+	public fun getCode-LcdcE1U ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$NewAssociationRequested : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$NewAssociationRequested;
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff$Later : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff {
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getCode-LcdcE1U ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$PeerAlert : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$PeerAlert;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer {
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$PeerCertificateMissing : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$PeerCertificateMissing;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$RecordLayerError : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$RecordLayerError;
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$Downgraded : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$Downgraded;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/ditchoom/webrtc/dtls/DtlsFailureReason$RoleChangeOnRenegotiation : com/ditchoom/webrtc/dtls/DtlsFailureReason {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsFailureReason$RoleChangeOnRenegotiation;
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$NothingFits : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$NothingFits;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer {
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoCertificate : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoCertificate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoProof : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoProof;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$OtherCertificate : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$OtherCertificate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/dtls/DtlsEnd$LinkLost : com/ditchoom/webrtc/dtls/DtlsEnd {
+	public final fun getWhy ()Lcom/ditchoom/io/datagram/DatagramRefusal$LinkRefusal;
 	public fun toString ()Ljava/lang/String;
 }
 

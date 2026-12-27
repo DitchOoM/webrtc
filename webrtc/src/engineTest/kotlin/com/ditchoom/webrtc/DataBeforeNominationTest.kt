@@ -174,7 +174,17 @@ class DataBeforeNominationTest {
             }
             val alice = on(ALICE, A1)
             val bob = on(BOB, B1)
-            val states = listOf(alice, bob).map { pc -> ArrayList<PeerConnectionState>().also { into -> backgroundScope.launch { pc.connectionState.collect { into += it } } } }
+            val states =
+                listOf(alice, bob).map { pc ->
+                    ArrayList<PeerConnectionState>().also { into ->
+                        backgroundScope.launch {
+                            pc.connectionState.collect {
+                                into +=
+                                    it
+                            }
+                        }
+                    }
+                }
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
             val chat = alice.createDataChannel("chat")

@@ -565,7 +565,8 @@ internal class Dtls13Handshake(
         Reaction.Refused(why, if (at.conversation.peerNumber == 0) RestsOn.TheMessage else RestsOn.WhatCameBefore)
 
     /** It does not go with what came before. */
-    private fun misfit(): Reaction<Dtls13Step, Flight13> = Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
+    private fun misfit(): Reaction<Dtls13Step, Flight13> =
+        Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
 
     /** Everything but the hellos is protected. What does not fit here is what the peer really said, so it ends the handshake. */
     private fun onProtected(
@@ -752,7 +753,15 @@ internal class Dtls13Handshake(
         if (versionExt == null || Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) {
             // An answer in a lower version is for the handshake that speaks it ([EitherVersion]), and not our server's until that one has
             // proven it. So it ends nothing here. A server that speaks 1.3 as well has got another offer than ours (RFC 8446 section 4.1.3).
-            val why = if (carriesDowngradeSentinel(sh.random)) DtlsEnd.Failed.Peer.NotAgreed.Downgraded else DtlsEnd.Failed.Peer.NotAgreed.NothingFits
+            val why =
+                if (carriesDowngradeSentinel(
+                        sh.random,
+                    )
+                ) {
+                    DtlsEnd.Failed.Peer.NotAgreed.Downgraded
+                } else {
+                    DtlsEnd.Failed.Peer.NotAgreed.NothingFits
+                }
             return Reaction.Refused(why, RestsOn.AnotherHandshake)
         }
         if (!isAnswerToOurHello(sh, Tls13Bodies.OFFERED_EXTENSIONS)) return unusable(at)

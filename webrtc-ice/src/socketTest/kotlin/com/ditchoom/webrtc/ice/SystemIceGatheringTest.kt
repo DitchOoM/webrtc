@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.IpParse
-import com.ditchoom.address.IpAddress as SocketIpAddress
 import com.ditchoom.transport.HostResolver
 import com.ditchoom.transport.Resolution
 import com.ditchoom.webrtc.stun.IpAddress
@@ -13,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import com.ditchoom.address.IpAddress as SocketIpAddress
 
 /** [systemIceGathering] with this platform's own interface table and resolver, through its public surface alone. */
 class SystemIceGatheringTest {
@@ -104,7 +104,10 @@ class SystemIceGatheringTest {
 
     @Test
     fun aServerWithBothFamiliesIsInThePlanWithOneAddressOfEach() {
-        val records = listOf("192.0.2.1", "2001:db8::1", "192.0.2.9", "2001:db8::9").map { assertIs<IpParse.Parsed>(SocketIpAddress.parse(it)).address }
+        val records =
+            listOf("192.0.2.1", "2001:db8::1", "192.0.2.9", "2001:db8::9").map {
+                assertIs<IpParse.Parsed>(SocketIpAddress.parse(it)).address
+            }
         val plan =
             plan(
                 listOf(IceServer("stun:both.example.org:3479"), IceServer("turn:both.example.org", "user", "credential")),

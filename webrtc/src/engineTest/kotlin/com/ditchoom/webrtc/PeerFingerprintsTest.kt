@@ -55,7 +55,12 @@ class PeerFingerprintsTest {
 
     @Test
     fun aCertificateThatMatchesNoneIsAMismatch() =
-        sessionTest { assertEquals(dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
+        sessionTest {
+            assertEquals(
+                dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate),
+                TwoPeers.failed(answered(lines(other, sha1)).bob),
+            )
+        }
 
     @Test
     fun theDataSectionCountsAndNotTheOneBeforeIt() =

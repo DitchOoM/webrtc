@@ -105,7 +105,12 @@ internal class PhoneSystem(
     /** What it tells of its networks, true or not. */
     fun says(vararg networks: Network) {
         monitor.linkAddresses.value =
-            LinkAddresses.Reported(networks.associate { SystemNetworkId.Link(NetworkKind.Other(""), it.handle) to it.ips.map(::parsed).toSet() })
+            LinkAddresses.Reported(
+                networks.associate {
+                    SystemNetworkId.Link(NetworkKind.Other(""), it.handle) to
+                        it.ips.map(::parsed).toSet()
+                },
+            )
     }
 
     private fun parsed(ip: String): SocketIpAddress = (SocketIpAddress.parse(ip) as IpParse.Parsed).address

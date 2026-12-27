@@ -110,7 +110,9 @@ class NatTraversalTest {
         a.setRemoteDescription(SdpType.Answer, answer)
         for (side in listOf(a, b)) {
             val state =
-                withTimeout(120_000) { side.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
+                withTimeout(
+                    120_000,
+                ) { side.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
             assertIs<PeerConnectionState.Connected>(state, "connected: $state")
         }
         delay(SETTLED) // the first pair that works carries until the better ones have been tried

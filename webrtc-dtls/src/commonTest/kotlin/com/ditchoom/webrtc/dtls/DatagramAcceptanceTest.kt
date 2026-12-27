@@ -254,9 +254,18 @@ class DatagramAcceptanceTest {
         engine: DtlsEngine,
         state: DtlsState,
     ) {
-        assertEquals(DtlsEnd.Failed.Peer.BrokeOff.Later(DtlsAlertCode(40)), state)
+        assertEquals(
+            DtlsEnd.Failed.Peer.BrokeOff
+                .Later(DtlsAlertCode(40)),
+            state,
+        )
         val closed = engine.beginClose(now)
-        assertEquals(DtlsEnd.Failed.Peer.BrokeOff.Later(DtlsAlertCode(40)), closed.state, "a close afterwards changes nothing")
+        assertEquals(
+            DtlsEnd.Failed.Peer.BrokeOff
+                .Later(DtlsAlertCode(40)),
+            closed.state,
+            "a close afterwards changes nothing",
+        )
         assertEquals(0, closed.records.size)
     }
 

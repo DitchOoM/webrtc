@@ -11,8 +11,8 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsEnd
+import com.ditchoom.webrtc.dtls.DtlsEngine
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
@@ -401,7 +401,13 @@ internal class SecuredSlot(
             DtlsState.Handshaking ->
                 if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
-                if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate, now) else return wake
+                if (s.gate.stage ==
+                    VerifiedPeerGate.Stage.Refused
+                ) {
+                    fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate, now)
+                } else {
+                    return wake
+                }
             // It has told the channels, if there are any, and the session learns of it from [goodbye].
             DtlsEnd.Closed, is DtlsEnd.LinkLost -> Unit
             is DtlsEnd.Failed -> fail(state, now)

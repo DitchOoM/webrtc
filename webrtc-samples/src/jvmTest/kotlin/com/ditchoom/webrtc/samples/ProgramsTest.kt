@@ -94,7 +94,10 @@ class ProgramsTest {
             val call = callAndStay(page, webRtc, here)
             for (question in listOf("first", "second")) {
                 call.chat.send(question)
-                assertEquals<ReceivedOne<String?>>(ReceivedOne.Message("echo: $question"), call.chat.receiveOne { (it as? ReceivedMessage.Text)?.text })
+                assertEquals<ReceivedOne<String?>>(
+                    ReceivedOne.Message("echo: $question"),
+                    call.chat.receiveOne { (it as? ReceivedMessage.Text)?.text },
+                )
                 val before = call.pc.negotiation.value
                 call.pc.restartIce()
                 call.pc.negotiation.first { it !== before && it.state == SignalingState.Stable }

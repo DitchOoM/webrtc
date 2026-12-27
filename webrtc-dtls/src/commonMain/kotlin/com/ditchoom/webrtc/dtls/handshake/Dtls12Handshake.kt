@@ -15,9 +15,9 @@ import com.ditchoom.buffer.crypto.ecdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.ecdsaSignatureToDer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsException
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsEnd.Failed.Peer.BrokeOff
+import com.ditchoom.webrtc.dtls.DtlsException
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -594,7 +594,8 @@ internal class Dtls12Handshake(
         Reaction.Refused(why, RestsOn.TheMessage)
 
     /** It does not go with what came before. */
-    private fun misfit(): Reaction<Dtls12Step, Flight12> = Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
+    private fun misfit(): Reaction<Dtls12Step, Flight12> =
+        Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
 
     /** [message] fits, and [step] is what comes then; the flight that is out stays the one to repeat. */
     private fun Candidate12.take(
@@ -750,7 +751,8 @@ internal class Dtls12Handshake(
         now: Instant,
     ) {
         val settled = current.settled
-        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate) // known since it came
+        // Known since it came.
+        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)
         when (val peer = confirmed(settled.conversation, settled.keys, current.certificate, message.body)) {
             is Check.Passed -> {
                 settled.conversation.heard(message)

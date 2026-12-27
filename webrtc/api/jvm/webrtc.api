@@ -472,10 +472,10 @@ public final class com/ditchoom/webrtc/PeerConnectionFailureReason$BrowserFailed
 }
 
 public final class com/ditchoom/webrtc/PeerConnectionFailureReason$Dtls : com/ditchoom/webrtc/PeerConnectionFailureReason {
-	public fun <init> (Lcom/ditchoom/webrtc/dtls/DtlsFailureReason;)V
+	public fun <init> (Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getDescription ()Ljava/lang/String;
-	public final fun getWhy ()Lcom/ditchoom/webrtc/dtls/DtlsFailureReason;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -911,6 +911,15 @@ public final class com/ditchoom/webrtc/WebRtcSockets$On : com/ditchoom/webrtc/We
 public final class com/ditchoom/webrtc/WebRtcSockets$Own : com/ditchoom/webrtc/WebRtcSockets {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcSockets$Own;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/WebRtcSockets$OwnIn : com/ditchoom/webrtc/WebRtcSockets {
+	public fun <init> (II)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFirst ()I
+	public final fun getLast ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -326,6 +326,26 @@ public final class com/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected 
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/IcePorts {
+	public static final field LAST_PORT I
+}
+
+public final class com/ditchoom/webrtc/ice/IcePorts$Any : com/ditchoom/webrtc/ice/IcePorts {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IcePorts$Any;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/IcePorts$Range : com/ditchoom/webrtc/ice/IcePorts {
+	public fun <init> (II)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFirst ()I
+	public final fun getLast ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/IceServer {
 	public fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceServerCredentials;)V
 	public synthetic fun <init> (Ljava/lang/String;Lcom/ditchoom/webrtc/ice/IceServerCredentials;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -624,6 +644,14 @@ public final class com/ditchoom/webrtc/ice/NetworkRefusal$NativeAccessClosed : c
 	public fun <init> (Ljava/lang/String;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFlag ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$NoPortFree : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public fun <init> (Lcom/ditchoom/webrtc/ice/IcePorts$Range;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmong ()Lcom/ditchoom/webrtc/ice/IcePorts$Range;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

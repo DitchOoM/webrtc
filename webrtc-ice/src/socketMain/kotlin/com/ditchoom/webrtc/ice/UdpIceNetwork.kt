@@ -55,12 +55,12 @@ public class UdpIceNetwork internal constructor(
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
     /** Asked from the first session on: what they know then is there before it gathers. */
     private val networks: Lazy<AddressNetworks> = lazy { systemAddressNetworks() },
-    ports: IcePorts = IcePorts.Any,
+    ports: IcePorts = IcePorts.OfTheSystem,
 ) : IceNetwork {
     /** @param ports what an end gets that asks for no port of its own. */
     public constructor(
         bufferFactory: BufferFactory = networkBuffer(),
-        ports: IcePorts = IcePorts.Any,
+        ports: IcePorts = IcePorts.OfTheSystem,
     ) : this(lazy { loopsOfThisHost(bufferFactory) }, ports = ports)
 
     private val ports = PortSupply.of(ports)
@@ -107,7 +107,7 @@ private sealed interface PortSupply {
     companion object {
         fun of(ports: IcePorts): PortSupply =
             when (ports) {
-                IcePorts.Any -> OfTheSystem
+                IcePorts.OfTheSystem -> OfTheSystem
                 is IcePorts.Range -> OutOf(ports)
             }
     }

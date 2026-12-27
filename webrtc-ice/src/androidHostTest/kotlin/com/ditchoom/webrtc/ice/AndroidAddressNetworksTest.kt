@@ -55,7 +55,13 @@ class AndroidAddressNetworksTest {
                 shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
             }
         // The SDK hides the constructor and the setter.
-        val addresses = cidrs.map { ReflectionHelpers.callConstructor(LinkAddress::class.java, ClassParameter.from(String::class.java, it)) }
+        val addresses =
+            cidrs.map {
+                ReflectionHelpers.callConstructor(
+                    LinkAddress::class.java,
+                    ClassParameter.from(String::class.java, it),
+                )
+            }
         val properties = LinkProperties()
         ReflectionHelpers.callInstanceMethod<Any>(properties, "setLinkAddresses", ClassParameter.from(Collection::class.java, addresses))
         for (callback in shadowOf(manager).networkCallbacks) {
@@ -77,7 +83,11 @@ class AndroidAddressNetworksTest {
         assertEquals(onMobile, networks.bindingOf(IpAddress.V4(0x0A010005u)))
         assertEquals(onMobile, networks.bindingOf(checkNotNull(IpAddress.V6.parse("2001:db8:5::1"))))
         assertEquals<NetworkBinding>(NetworkBinding.Handle(wifi.networkHandle), networks.bindingOf(IpAddress.V4(0xC0000207u)))
-        assertEquals<NetworkBinding>(NetworkBinding.DefaultRoute, networks.bindingOf(IpAddress.V4(0x7F000001u)), "loopback is in no network")
+        assertEquals<NetworkBinding>(
+            NetworkBinding.DefaultRoute,
+            networks.bindingOf(IpAddress.V4(0x7F000001u)),
+            "loopback is in no network",
+        )
         networks.close()
         assertTrue(shadowOf(manager).networkCallbacks.isEmpty(), "it gives its callbacks back")
     }

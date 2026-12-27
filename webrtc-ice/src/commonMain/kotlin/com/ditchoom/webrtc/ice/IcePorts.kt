@@ -3,7 +3,7 @@ package com.ditchoom.webrtc.ice
 /** The local UDP ports a session's sockets may have. */
 public sealed interface IcePorts {
     /** Whichever one the system picks. */
-    public data object Any : IcePorts
+    public data object OfTheSystem : IcePorts
 
     /**
      * Only [first] to [last], both included: what a firewall is told to let through. A connection takes one for each address of this host, and one more for
@@ -19,14 +19,12 @@ public sealed interface IcePorts {
             require(first in 1..LAST_PORT && last in first..LAST_PORT) { "no range of UDP ports: $first to $last" }
         }
 
-        override fun equals(other: kotlin.Any?): Boolean = other is Range && other.first == first && other.last == last
+        override fun equals(other: Any?): Boolean = other is Range && other.first == first && other.last == last
 
         override fun hashCode(): Int = first * 31 + last
 
         override fun toString(): String = "$first to $last"
     }
-
-    private companion object {
-        const val LAST_PORT = 65_535
-    }
 }
+
+private const val LAST_PORT = 65_535

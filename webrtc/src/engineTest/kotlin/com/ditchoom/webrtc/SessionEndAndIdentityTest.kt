@@ -97,7 +97,10 @@ class SessionEndAndIdentityTest {
             }
 
             val failed = p.bob.connectionState.first { it is PeerConnectionState.Failed }
-            assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)), failed)
+            assertEquals(
+                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)),
+                failed,
+            )
             delay(60_000)
             assertEquals(failed, p.bob.connectionState.value, "nothing brings it back")
             p.bob.close()

@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.crypto.KeyAgreementCurve
 import com.ditchoom.buffer.crypto.KeyAgreementSupport
 import com.ditchoom.buffer.managed
@@ -18,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -95,7 +97,7 @@ class Dtls13UnavailableCurveTest {
         val factory = BufferFactory.managed()
         val config = DtlsConfig(bufferFactory = factory, random = Random(1))
         val identity = SelfSignedCertificate.generate(factory, Random(2))
-        val hello = { ScriptedPeer13(DtlsRole.Client, identity).clientHello() }
+        val hello = ScriptedPeer13(DtlsRole.Client, identity).clientHello()
 
         val client = Dtls13Handshake(config, DtlsRole.Client, identity, agreements = none)
         val started = client.start(now)
@@ -105,11 +107,20 @@ class Dtls13UnavailableCurveTest {
 
         val server = Dtls13Handshake(config, DtlsRole.Server, identity, agreements = none)
         server.start(now)
-        val answered = server.onDatagram(hello(), now)
+        // What cannot be used may have been damaged on the way, so the peer has to say it again, a second later.
+        assertEquals<DtlsState>(DtlsState.Handshaking, server.onDatagram(hello, now).state)
+        hello.position(0)
+        (hello as WriteBuffer)[LAST_OF_RECORD_NUMBER] = 1.toByte()
+        val answered = server.onDatagram(hello, now + 1.seconds)
         assertEquals<DtlsState>(DtlsEnd.Failed.Here.NoKeyAgreement, answered.state)
         assertTrue(answered.records.isEmpty())
         server.close()
         identity.close()
+    }
+
+    private companion object {
+        /** Of the 13 bytes before a record in clear text: type, version, epoch, number, length. */
+        const val LAST_OF_RECORD_NUMBER = 10
     }
 
     /** Mirrors the handshake's private group→curve mapping; kept here so the test needs no internal access. */

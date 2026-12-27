@@ -79,7 +79,8 @@ public sealed interface LoopNetwork {
 
     /**
      * Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. [fragmentation] holds for
-     * everything the end sends.
+     * everything the end sends. It sends by the network that has its address, whichever one the system prefers now or later, where the system can be
+     * told so.
      */
     public fun open(
         at: TransportAddress,
@@ -165,12 +166,29 @@ public sealed interface EndOpened {
     public class Opened(
         public val local: TransportAddress,
         public val link: DatagramLink,
+        public val home: EndHome = EndHome.Routes,
     ) : EndOpened
 
     @InternalIceApi
     public class Refused(
         public val why: DatagramRefusal,
     ) : EndOpened
+}
+
+/** The network an end sends by, which an open end cannot leave. */
+@InternalIceApi
+public fun interface EndHome {
+    /**
+     * Whether another network has the end's address now, so that only a new end on the same address and port reaches anybody. A phone that finds its Wi-Fi
+     * again has the address it had, on what is another network to its system. The loop calls it.
+     */
+    public fun hasLostTheAddress(): Boolean
+
+    @InternalIceApi
+    public companion object {
+        /** The system's routes decide for each datagram. */
+        public val Routes: EndHome = EndHome { false }
+    }
 }
 
 /** What [LoopNetwork.openGroup] did. */

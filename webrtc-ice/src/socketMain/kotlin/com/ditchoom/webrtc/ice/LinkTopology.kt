@@ -94,7 +94,7 @@ internal fun defaultNetworkOf(
             }
     }
 
-private fun SocketIpAddress.asOurs(): IpAddress =
+internal fun SocketIpAddress.asOurs(): IpAddress =
     when (this) {
         is SocketIpAddress.V4 -> IpAddress.V4(bits.toUInt())
         is SocketIpAddress.V6 -> IpAddress.V6(hi.toULong(), lo.toULong())

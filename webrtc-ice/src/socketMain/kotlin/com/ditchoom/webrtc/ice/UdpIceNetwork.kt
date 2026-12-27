@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class, ExperimentalAtomicApi::class)
+@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class, ExperimentalAtomicApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -11,6 +11,8 @@ import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.HopLimit
 import com.ditchoom.sansio.Clock
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.InternalSocketApi
+import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.udp.DatagramEngine
@@ -50,12 +52,14 @@ public class UdpIceNetwork internal constructor(
     private val loops: Lazy<DatagramLoops>,
     private val clock: Clock = MonotonicClock,
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
+    /** Asked from the first session on: what they know then is there before it gathers. */
+    private val networks: Lazy<AddressNetworks> = lazy { systemAddressNetworks() },
 ) : IceNetwork {
     public constructor(bufferFactory: BufferFactory = networkBuffer()) : this(lazy { loopsOfThisHost(bufferFactory) })
 
     override val setup: CoroutineContext get() = blockingThreads
 
-    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator)
+    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator, networks.value)
 
     override fun networkChanged() {
         if (loops.isInitialized()) loops.value.engine.networkChanged()
@@ -63,9 +67,13 @@ public class UdpIceNetwork internal constructor(
 
     override fun close() {
         if (loops.isInitialized()) loops.value.close()
+        if (networks.isInitialized()) networks.value.close()
     }
 
-    override suspend fun close(how: Shutdown): ShutdownReport = if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean
+    override suspend fun close(how: Shutdown): ShutdownReport {
+        close()
+        return if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean
+    }
 }
 
 /**
@@ -85,6 +93,7 @@ private class UdpEnds(
     private val loops: DatagramLoops,
     private val clock: Clock,
     private val enumerator: InterfaceEnumerator,
+    private val networks: AddressNetworks,
 ) : HostingLoop {
     private val engine: DatagramEngine get() = loops.engine
 
@@ -100,11 +109,35 @@ private class UdpEnds(
                 EndFragmentation.Allowed -> Fragmentation.Allowed
                 EndFragmentation.Forbidden -> Fragmentation.Forbidden
             }
-        return when (val opened = bound(LinkSpec.of(LinkBind.At(at.toPeerKey())).withFragmentation(cut))) {
+        val anywhere = LinkSpec.of(LinkBind.At(at.toPeerKey())).withFragmentation(cut)
+        val binding = networks.bindingOf(at.ip)
+        val atHome = bound(anywhere.withBinding(binding))
+        val leftToRoutes = atHome is Opened.Refused && atHome.refusal.leavesItToRoutes
+        return when (val opened = if (leftToRoutes) bound(anywhere) else atHome) {
             is Opened.Refused -> EndOpened.Refused(opened.refusal)
-            is Opened.Link -> EndOpened.Opened(opened.local.toTransportAddress(), opened.link)
+            is Opened.Link ->
+                EndOpened.Opened(
+                    opened.local.toTransportAddress(),
+                    opened.link,
+                    if (leftToRoutes) EndHome.Routes else Home(at.ip, binding),
+                )
         }
     }
+
+    /** What [address] was bound to, compared with what it would be now. That nobody says whose it is any more is no news of another network. */
+    private inner class Home(
+        private val address: IpAddress,
+        private val binding: NetworkBinding,
+    ) : EndHome {
+        override fun hasLostTheAddress(): Boolean {
+            val now = networks.bindingOf(address)
+            return now != NetworkBinding.DefaultRoute && now != binding
+        }
+    }
+
+    /** An engine that binds to no network, or a system that does not let an application choose one (under a VPN), sends as it sees fit. */
+    private val DatagramRefusal.OpenRefusal.leavesItToRoutes: Boolean
+        get() = this is DatagramRefusal.Pin && this != DatagramRefusal.Pin.NetworkGone
 
     override fun openGroup(
         group: IpAddress,

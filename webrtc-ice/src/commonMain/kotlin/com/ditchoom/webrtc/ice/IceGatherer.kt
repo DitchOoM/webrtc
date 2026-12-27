@@ -213,6 +213,12 @@ public class IceGatherer(
     private val returning = ArrayList<Relay>()
     private val preferences = HashMap<PeerKey, Int>()
 
+    /** The network each open end sends by. */
+    private val homes = HashMap<PeerKey, EndHome>()
+
+    /** Ends that are about to be opened again on the network that has their address now: ICE keeps them meanwhile. */
+    private val rehoming = HashSet<PeerKey>()
+
     /** The one server each relay's own end speaks to. */
     private val relayServers = HashMap<PeerKey, PeerKey>()
 
@@ -331,6 +337,7 @@ public class IceGatherer(
         when (val opened = network.open(address, fragmentation)) {
             is EndOpened.Opened -> {
                 host.add(opened.local.toPeerKey(), opened.link)
+                homes[opened.local.toPeerKey()] = opened.home
                 opened.local
             }
             is EndOpened.Refused -> {
@@ -426,7 +433,51 @@ public class IceGatherer(
         host: DatagramHost,
         now: Nanos,
     ) {
-        if (generations().none { local in it.hosts }) host.remove(local.toPeerKey(), now)
+        if (generations().none { local in it.hosts }) closeLink(local, host, now)
+    }
+
+    private fun closeLink(
+        local: TransportAddress,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        homes.remove(local.toPeerKey())
+        host.remove(local.toPeerKey(), now)
+    }
+
+    /**
+     * [end]'s own socket says that it reaches nobody. When another network has its address now, it is opened again there, on the same port: to the peer it
+     * is the end it was. The word of the socket is asked for, and what the system says of its networks does not close an end by itself.
+     */
+    private fun rehomeLater(end: PeerKey): Boolean {
+        if (homes[end]?.hasLostTheAddress() != true) return false
+        if (rehoming.add(end)) sink.later { host, now -> rehome(end, host, now) }
+        return true
+    }
+
+    private fun rehome(
+        end: PeerKey,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        if (end !in homes) {
+            rehoming -= end
+            return
+        }
+        host.remove(end, now)
+        rehoming -= end
+        when (val opened = network.open(end.toTransportAddress(), fragmentation)) {
+            is EndOpened.Opened -> {
+                host.add(end, opened.link)
+                homes[end] = opened.home
+                ice.hintNetworkBetter()
+            }
+            is EndOpened.Refused -> {
+                homes.remove(end)
+                sink.onNotice(IceGatheringNotice.AddressUnusable(end.toTransportAddress(), opened.why.asNetworkRefusal()))
+                onLinkLost(end, DatagramRefusal.LinkRefusal.Closed, now)
+            }
+        }
     }
 
     private fun discardLater(generation: Generation) {
@@ -495,7 +546,7 @@ public class IceGatherer(
     ) {
         relay.stage = RelayStage.Gone
         relayServers.remove(relay.local.toPeerKey())
-        host.remove(relay.local.toPeerKey(), now)
+        closeLink(relay.local, host, now)
         relay.turn.free()
     }
 
@@ -546,13 +597,18 @@ public class IceGatherer(
         on: PeerKey,
         why: DatagramRefusal.PeerRefusal,
         now: Nanos,
-    ): Unit = bottom.onPeerRefused(peer, on, why, now)
+    ) {
+        // Android says either of a datagram for which its network has no route.
+        if (why is DatagramRefusal.PeerRefusal.Unreachable.NoRoute || why == DatagramRefusal.PeerRefusal.NotPermitted) rehomeLater(on)
+        bottom.onPeerRefused(peer, on, why, now)
+    }
 
     override fun onLinkLost(
         on: PeerKey,
         why: DatagramRefusal.LinkRefusal,
         now: Nanos,
     ) {
+        if (on in rehoming || rehomeLater(on)) return
         val end = on.toTransportAddress()
         for (g in generations()) if (end in g.hosts) g.lost += end
         bottom.onLinkLost(on, why, now)

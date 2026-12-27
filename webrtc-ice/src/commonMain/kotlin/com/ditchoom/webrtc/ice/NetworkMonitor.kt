@@ -85,7 +85,7 @@ public sealed interface DefaultNetwork {
 }
 
 /** 192.0.0.0/29 (RFC 7335). */
-private val IpAddress.isLent: Boolean get() = this is IpAddress.V4 && bits shr 3 == 0xC0000000u shr 3
+internal val IpAddress.isLent: Boolean get() = this is IpAddress.V4 && bits shr 3 == 0xC0000000u shr 3
 
 /** Whether a candidate can stand on it: IPv6 link-local addresses mean nothing without their zone, and loopback reaches nobody. */
 @InternalIceApi

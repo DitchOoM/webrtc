@@ -73,12 +73,12 @@ public class UdpSharedPort(
     }
 }
 
-/** The operating system's UDP for everything but the port itself, whose reader has a thread of the platform's pool while there is something to read. */
+/** The operating system's UDP for everything but the port itself, whose reader has a thread of its own while there is something to read. */
 @InternalIceApi
 public fun udpSharedPortNetwork(
     channel: SharedPortChannel,
     bufferFactory: BufferFactory,
-): IceNetwork = SharedPortNetwork(UdpIceNetwork(bufferFactory), channel, bufferFactory, portReading)
+): IceNetwork = SharedPortNetwork(UdpIceNetwork(bufferFactory), channel, bufferFactory, portReading())
 
 /**
  * As [systemIceGathering], with one port for every session: an end where [local] is bound, or on each address of this host when that is the wildcard.

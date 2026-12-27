@@ -1813,7 +1813,7 @@ public class IceAgent internal constructor(
 
     /**
      * A NAT may give the peer a new address again and again, so the oldest learned one makes room. Never the one in use; one the peer has
-     * nominated, which it does once, only when there is no other, and one with a check under way only before that.
+     * nominated, which it does once, only when there is no other, and one with a check under way or still to go only before that.
      */
     private fun forgetOldestLearned(generation: Generation) {
         val learned = generation.remoteCandidates.filterIsInstance<IceCandidate.PeerReflexive>()
@@ -1823,7 +1823,10 @@ public class IceAgent internal constructor(
         val nominated =
             generation.nominatedEarly.mapTo(HashSet()) { it.second } +
                 generation.checklist.filter { it.nominatedByPeer }.map { it.pair.remote.address }
-        val underWay = generation.checklist.filter { it.state is CheckState.InProgress }.mapTo(HashSet()) { it.pair.remote.address }
+        val underWay =
+            generation.checklist
+                .filter { it.state is CheckState.InProgress || it.state == CheckState.Waiting }
+                .mapTo(HashSet()) { it.pair.remote.address }
         val oldest =
             spare.firstOrNull { it.address !in nominated && it.address !in underWay }
                 ?: spare.firstOrNull { it.address !in nominated }

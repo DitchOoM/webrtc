@@ -9,6 +9,8 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Via
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.Shutdown
+import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CancellationException
@@ -54,6 +56,16 @@ public interface IceNetwork {
     /** Nothing uses it any more: what it kept for its loops goes. From any thread. */
     @InternalIceApi
     public fun close(): Unit = Unit
+
+    /**
+     * [close], and returns once all of that is given back, or at the limit of [how]. After [ShutdownReport.Clean] the memory this network was given is
+     * its owner's alone again.
+     */
+    @InternalIceApi
+    public suspend fun close(how: Shutdown): ShutdownReport {
+        close()
+        return ShutdownReport.Clean
+    }
 }
 
 /** One machine's side of an [IceNetwork]. The loop calls every member. It is one of two kinds, by who turns the machine: see [driveDatagrams]. */

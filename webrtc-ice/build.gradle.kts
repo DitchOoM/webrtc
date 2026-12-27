@@ -15,6 +15,7 @@ kotlin {
             api(project(":webrtc-stun"))
             api(libs.socket.io)
             api(libs.socket.sans.io)
+            api(libs.socket.transport) // Shutdown and ShutdownReport, which WebRtc.close(how) takes and answers
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

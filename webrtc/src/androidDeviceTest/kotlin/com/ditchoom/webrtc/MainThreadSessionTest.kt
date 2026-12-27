@@ -40,8 +40,18 @@ class MainThreadSessionTest {
     }
 
     /** As an application gets it, and nothing of this library's inside. */
-    private fun webRtcOn(scope: CoroutineScope): WebRtc =
-        assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { hostNames = HostNames.ResolvedOnly } }).webRtc
+    private fun webRtcOn(
+        scope: CoroutineScope,
+        memory: SharedMemory,
+    ): WebRtc =
+        assertIs<WebRtcSupport.Available>(
+            webRtc(scope) {
+                ownStack {
+                    hostNames = HostNames.ResolvedOnly
+                    bufferFactory = memory
+                }
+            },
+        ).webRtc
 
     @Test
     fun aSessionOnTheMainThreadConnectsAndEchoesWithoutTouchingTheNetworkThere() =
@@ -71,7 +81,8 @@ class MainThreadSessionTest {
         }
 
     private suspend fun echo(scope: CoroutineScope) {
-        val webRtc = webRtcOn(scope)
+        val memory = SharedMemory()
+        val webRtc = webRtcOn(scope, memory)
         val alice = webRtc.peerConnection()
         val bob = webRtc.peerConnection()
         scope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
@@ -84,5 +95,6 @@ class MainThreadSessionTest {
         chat.send("ping")
         assertEquals("ping", bob.incomingDataChannels.receive().nextText())
         webRtc.close()
+        memory.assertAllBack()
     }
 }

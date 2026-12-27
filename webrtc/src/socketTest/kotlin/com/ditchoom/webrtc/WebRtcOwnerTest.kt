@@ -16,19 +16,29 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-/** What an application gets from [webRtc], over this platform's own sockets. The watchdog only ends a test that hangs. */
+/** What an application gets from [webRtc], over this platform's own sockets, and what it has back of its memory when all is closed. The watchdog only ends a test that hangs. */
 class WebRtcOwnerTest {
+    private val memory = SharedMemory()
+
     private fun check(test: suspend (CoroutineScope) -> Unit) =
         runBlocking {
             withTimeout(60.seconds) {
                 val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
                 test(scope)
+                memory.assertAllBack()
                 scope.coroutineContext.job.cancelAndJoin()
             }
         }
 
     private fun make(scope: CoroutineScope): WebRtc =
-        assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { hostNames = HostNames.ResolvedOnly } }).webRtc
+        assertIs<WebRtcSupport.Available>(
+            webRtc(scope) {
+                ownStack {
+                    hostNames = HostNames.ResolvedOnly
+                    bufferFactory = memory
+                }
+            },
+        ).webRtc
 
     @Test
     fun closing_ends_every_connection_started_or_not_and_leaves_the_scope_alone() =
@@ -53,9 +63,11 @@ class WebRtcOwnerTest {
     fun cancelling_the_scope_ends_a_connection_that_never_began() =
         check { scope ->
             val own = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
-            val pc = make(own).peerConnection()
+            val webRtc = make(own)
+            val pc = webRtc.peerConnection()
             own.coroutineContext.job.cancelAndJoin()
             assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
+            webRtc.close() // the scope is no owner of the memory: this waits until it is back
         }
 
     /** The one that is closed by itself leaves nothing behind in the owner, and the others go on. */

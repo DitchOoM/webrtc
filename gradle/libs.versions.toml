@@ -297,6 +297,7 @@ buffer-pool = { module = "com.ditchoom:buffer-pool", version.ref = "buffer" }
 buffer-codec = { module = "com.ditchoom:buffer-codec", version.ref = "buffer" }
 buffer-codec-processor = { module = "com.ditchoom:buffer-codec-processor", version.ref = "buffer" }
 buffer-crypto = { module = "com.ditchoom:buffer-crypto", version.ref = "buffer" }
+socket-transport = { module = "com.ditchoom:transport", version.ref = "socket" }
 socket-io = { module = "com.ditchoom:io", version.ref = "socket" }
 socket-sans-io = { module = "com.ditchoom:sans-io", version.ref = "socket" }
 socket-io-testkit = { module = "com.ditchoom:io-testkit", version.ref = "socket" }

@@ -11,6 +11,8 @@ import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.HopLimit
 import com.ditchoom.sansio.Clock
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.Shutdown
+import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramEngines
 import com.ditchoom.udp.DatagramLoops
@@ -62,6 +64,8 @@ public class UdpIceNetwork internal constructor(
     override fun close() {
         if (loops.isInitialized()) loops.value.close()
     }
+
+    override suspend fun close(how: Shutdown): ShutdownReport = if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean
 }
 
 /**

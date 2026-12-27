@@ -21,8 +21,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The memory of sessions over real sockets, which use it on threads of their own. It is to be all back when their closes have returned. The network
- * gets another one: its threads end after that, and nothing waits for them.
+ * The memory of sessions over real sockets, which use it on threads of their own. It is to be all back when their closes have returned, also what the
+ * network of a [WebRtc] had of it.
  */
 internal class SharedMemory : BufferFactory {
     private class Counting(

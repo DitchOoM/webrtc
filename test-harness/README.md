@@ -374,7 +374,7 @@ buffer-codec wire schema). Pion accepts the data channel and echoes `ping`→`po
 
 - **DTLS 1.2**: Pion's released v3 has only that. Our side offers 1.3 and 1.2, as an application's does, and goes on in the version the peer
   chooses. A server that has 1.3 and answers in 1.2 did not get our offer, which its random says (RFC 8446 section 4.1.3), and is refused
-  (`DtlsFailureReason.DowngradeDetected`; `DtlsDowngradeE2ETest`).
+  (`DtlsEnd.Failed.Peer.NotAgreed.Downgraded`; `DtlsDowngradeE2ETest`).
 - As a server Pion asks for a cookie first (`HelloVerifyRequest`, RFC 6347 section 4.2.1); lane `pion-offers`.
 - The Pion service is gated behind the `pion` compose profile (activated by `run-interop.sh` for this
   scenario only); it and `peer_b` share `PEER_B_IP` but never run at once.

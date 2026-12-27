@@ -1,12 +1,24 @@
 package com.ditchoom.webrtc.dtls.handshake
 
+import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.crypto.KeyAgreementCurve
+import com.ditchoom.buffer.crypto.KeyAgreementSupport
+import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.dtls.DtlsConfig
+import com.ditchoom.webrtc.dtls.DtlsEnd
+import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
+import com.ditchoom.webrtc.dtls.crypto.KeyAgreements
+import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.engineCryptoAvailable
+import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 /**
  * The regression fixture for the defect the Android emulator lane found: **a DTLS 1.3 client assumed its
@@ -57,7 +69,7 @@ class Dtls13UnavailableCurveTest {
     fun generateOrNull_reports_an_unusable_curve_instead_of_throwing() {
         if (!engineCryptoAvailable()) return
         // The behavioural contract that replaced the `check()`. For whichever curves this runtime lacks,
-        // the miss must be a null the caller maps to BackendUnavailable — never an exception escaping the
+        // the miss must be a null the caller maps to NoKeyAgreement — never an exception escaping the
         // sans-io core (standing directive 3).
         for (curve in listOf(KeyAgreementCurve.X25519, KeyAgreementCurve.P256)) {
             val available = EcdheKeyExchange.isAvailable(curve)
@@ -72,6 +84,32 @@ class Dtls13UnavailableCurveTest {
                 produced?.close()
             }
         }
+    }
+
+    /** A runtime with no group at all: each role of each version ends with the reason that names it, and says nothing to the peer. */
+    @Test
+    fun without_any_key_agreement_the_handshake_ends_as_that() {
+        if (!engineCryptoAvailable()) return
+        val none = KeyAgreements { KeyAgreementSupport.Unavailable }
+        val now = Instant.fromEpochSeconds(0)
+        val factory = BufferFactory.managed()
+        val config = DtlsConfig(bufferFactory = factory, random = Random(1))
+        val identity = SelfSignedCertificate.generate(factory, Random(2))
+        val hello = { ScriptedPeer13(DtlsRole.Client, identity).clientHello() }
+
+        val client = Dtls13Handshake(config, DtlsRole.Client, identity, agreements = none)
+        val started = client.start(now)
+        assertEquals<DtlsState>(DtlsEnd.Failed.Here.NoKeyAgreement, started.state)
+        assertTrue(started.records.isEmpty())
+        client.close()
+
+        val server = Dtls13Handshake(config, DtlsRole.Server, identity, agreements = none)
+        server.start(now)
+        val answered = server.onDatagram(hello(), now)
+        assertEquals<DtlsState>(DtlsEnd.Failed.Here.NoKeyAgreement, answered.state)
+        assertTrue(answered.records.isEmpty())
+        server.close()
+        identity.close()
     }
 
     /** Mirrors the handshake's private group→curve mapping; kept here so the test needs no internal access. */

@@ -25,6 +25,7 @@ import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.KeyExchangeGroup
 import com.ditchoom.webrtc.dtls.crypto.Dtls13RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
+import com.ditchoom.webrtc.dtls.crypto.KeyAgreements
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.crypto.Tls13KeySchedule
 import com.ditchoom.webrtc.dtls.wire.Arrival
@@ -90,6 +91,7 @@ internal class Dtls13Handshake(
     private val trials: Trials = Trials(),
     private val numbers: ClearTextNumbers = ClearTextNumbers(),
     private val rounds: Rounds = Rounds.CountedHere,
+    private val agreements: KeyAgreements = KeyAgreements.OfThisRuntime,
     private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
@@ -104,11 +106,11 @@ internal class Dtls13Handshake(
     // made that concrete — so every decision below (what we advertise, what we key-share, what we accept,
     // what we ask a peer to retry with) is taken over this list and never over the full enum.
     private val availableGroups: List<KeyExchangeGroup> =
-        KeyExchangeGroup.entries.filter { EcdheKeyExchange.isAvailable(it.agreementCurve) }
+        KeyExchangeGroup.entries.filter { EcdheKeyExchange.isAvailable(it.agreementCurve, agreements) }
 
     // Our effective preference: the configured group when this runtime can do it, else the best one it
     // can. `config.keyExchangeGroup` stays the *request*; this is what we can honour. Empty means no
-    // group at all, which every use site below turns into a typed BackendUnavailable rather than a throw.
+    // group at all, which every use site below turns into [DtlsEnd.Failed.Here.NoKeyAgreement] rather than a throw.
     private val preferredGroup: KeyExchangeGroup? =
         config.keyExchangeGroup.takeIf { it in availableGroups } ?: availableGroups.firstOrNull()
 
@@ -196,7 +198,7 @@ internal class Dtls13Handshake(
 
     private fun keyOffer(group: KeyExchangeGroup?): Check<KeyOffer> {
         val usable = group ?: return Check.Refused
-        val ecdhe = EcdheKeyExchange.generateOrNull(usable.agreementCurve) ?: return Check.Refused
+        val ecdhe = EcdheKeyExchange.generateOrNull(usable.agreementCurve, agreements) ?: return Check.Refused
         return Check.Passed(KeyOffer(usable, ecdhe))
     }
 

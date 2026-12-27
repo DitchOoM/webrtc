@@ -30,6 +30,7 @@ import com.ditchoom.webrtc.ice.IceGeneration
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.Jitter
+import com.ditchoom.webrtc.ice.LaterServers
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.MdnsAdvertisement
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
@@ -582,11 +583,20 @@ public class NativePeerConnection(
             // The application's code: its failure is this generation's candidates, not the application's scope.
             failed = {
                 report(SessionDiagnostic.GatheringFailed(it))
-                wire.post { gathering.gatherNothing(round) }
+                wire.post { gathering.gatherNoMore(round) }
             },
         ) {
             val plan = gathering.plan()
             wire.loop.post(LoopCommand { host, _ -> wire.machine.gather(plan, round, host) })
+            when (val later = plan.later) {
+                LaterServers.None -> Unit
+                is LaterServers.LookedUp -> {
+                    later.find { server ->
+                        wire.loop.post(LoopCommand { host, _ -> wire.machine.gathering.gatherFrom(server, plan.offer, round, host) })
+                    }
+                    wire.post { gathering.gatherNoMore(round) }
+                }
+            }
         }
 
     /** Takes back what applying the description of [announced] began, and nothing else. Without a session the state is the caller's. */

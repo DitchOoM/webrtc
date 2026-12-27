@@ -21,7 +21,7 @@ import kotlin.time.Instant
  * - A check that answers something the peer sent (a triggered one, and the one that nominates) goes at once, because it is what makes a
  *   session on a local network quick. It takes a turn all the same, so the waiting ones go later for it, but all of these together put them off by
  *   no more than [LONGEST_LEAD], so each session has its share. How many one session may send so is bounded for itself ([AtOnce]).
- * - The requests to STUN and TURN servers while gathering are not counted. Nor are repetitions and consent checks.
+ * - The requests to STUN and TURN servers while gathering are not counted, and those of one session to STUN servers begin its own interval apart. Nor are repetitions and consent checks.
  *
  * Any thread.
  */

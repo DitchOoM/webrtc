@@ -16,6 +16,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
+import com.ditchoom.network.InternetAccess
 import com.ditchoom.network.LinkAddresses
 import com.ditchoom.network.MonitorCapability
 import com.ditchoom.network.MonitorMechanism
@@ -100,6 +101,16 @@ internal class PhoneSystem(
         this.networks = networks.toList()
         this.default = default
         if (tells) says(*networks)
+    }
+
+    /** The default is a VPN over what there is, or is not. */
+    fun tunnels(yes: Boolean) {
+        monitor.state.value =
+            if (yes) {
+                NetworkState.Routable(SystemNetworkId.Link(NetworkKind.Vpn(), 900), InternetAccess.Observed.Confirmed)
+            } else {
+                NetworkState.Unknown
+            }
     }
 
     /** What it tells of its networks, true or not. */

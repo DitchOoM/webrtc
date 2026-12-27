@@ -108,7 +108,7 @@ public fun sharedPortGathering(
                     }
                 is IpAddress.V6 -> if (ip.hi == 0L && ip.lo == 0L) plan.hosts else listOf(local.toEnd())
             }
-        GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer)
+        GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer, plan.later)
     }
 }
 

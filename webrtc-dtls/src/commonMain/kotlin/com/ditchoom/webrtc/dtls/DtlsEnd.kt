@@ -28,7 +28,7 @@ public sealed interface DtlsEnd : DtlsState {
         constructor(
             public val why: DatagramRefusal.LinkRefusal,
         ) : DtlsEnd {
-            override fun toString(): String = "DtlsEnd.LinkLost"
+            override fun toString(): String = "DtlsEnd.LinkLost(why=$why)"
         }
 
     /** It could not come about, or could not go on. */

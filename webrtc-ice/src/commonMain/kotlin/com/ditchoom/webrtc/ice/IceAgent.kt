@@ -46,7 +46,7 @@ public class IceConfig
          * How often we propose to start a new connectivity check (Ta, RFC 8445 section 14.2). Both peers use the longer of the two
          * proposals, and one that proposes nothing means [UNSAID_TA].
          */
-        public val ta: Duration = 20.milliseconds,
+        public val ta: Duration = PROPOSED_TA,
         /**
          * Retransmission policy for each *connectivity* check (RFC 8489 §6.2.1, via [StunTransaction]).
          *
@@ -99,6 +99,9 @@ public class IceConfig
         public companion object {
             /** The interval of a peer whose description has no `a=ice-pacing` (RFC 8839 section 5.5). */
             public val UNSAID_TA: Duration = 50.milliseconds
+
+            /** What we propose. */
+            public val PROPOSED_TA: Duration = 20.milliseconds
         }
     }
 

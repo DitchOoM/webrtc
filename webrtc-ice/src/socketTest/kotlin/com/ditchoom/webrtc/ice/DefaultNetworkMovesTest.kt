@@ -16,6 +16,7 @@ import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -51,7 +52,7 @@ class DefaultNetworkMovesTest {
         val upper = PayloadPeer(names.first, names.second)
         val ice = IceMachine(IceAgent(role, Random(seed), IceConfig(bufferFactory = factory)), upper, names.first, names.second)
         private val port = network.enter()
-        private val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed)
+        val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed)
         val loop = driveDatagrams(scope, port, factory) { Driven(gatherer) }
 
         override fun onGathered(gathered: GatheredCandidate) {
@@ -198,6 +199,51 @@ class DefaultNetworkMovesTest {
             delay(60_000)
             w.stillConnected()
             assertEquals(1, w.system.opened.size)
+        }
+
+    /** The socket was opened before the system had told whose its address is, and the data goes over it. A candidate nobody can reach says nothing about it. */
+    @Test
+    fun aRefusalOfAnotherAddressOpensNoSocketAgainThatCarries() =
+        runTest {
+            val w = World(this)
+            w.system.says()
+            w.connected()
+            w.system.says(w.mobile)
+            val end = at(MOBILE, 4000).toPeerKey()
+            for (why in listOf(DatagramRefusal.PeerRefusal.Unreachable.Network, DatagramRefusal.PeerRefusal.NotPermitted)) {
+                w.phone.loop.post(LoopCommand { _, now -> w.phone.gatherer.onPeerRefused(at("10.9.9.9", 9).toPeerKey(), end, why, now) })
+                delay(1_000)
+                w.stillConnected()
+            }
+            assertEquals(1, w.system.opened.size)
+            // Its own is another matter.
+            val gone = DatagramRefusal.PeerRefusal.Unreachable.Network
+            w.phone.loop.post(LoopCommand { _, now -> w.phone.gatherer.onPeerRefused(at(PEER, 5000).toPeerKey(), end, gone, now) })
+            delay(1_000)
+            w.stillConnected()
+            assertEquals(
+                NetworkBinding.Handle(w.mobile.handle),
+                w.system.opened
+                    .last()
+                    .second,
+            )
+        }
+
+    /** A socket of the network below a VPN would go round it. One that is there already goes on. */
+    @Test
+    fun besideAVpnNoSocketIsBoundToTheNetworkBelowIt() =
+        runTest {
+            val w = World(this)
+            w.connected()
+            w.system.tunnels(true)
+            delay(1_000)
+            w.stillConnected()
+            val ends = w.phonesNetwork.enter()
+            assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4001), EndFragmentation.Allowed))
+            w.system.tunnels(false)
+            assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4002), EndFragmentation.Allowed))
+            val mobile = NetworkBinding.Handle(w.mobile.handle)
+            assertEquals(listOf(mobile, NetworkBinding.DefaultRoute, mobile), w.system.opened.map { it.second })
         }
 
     /** An engine that binds to no network, or a system that does not allow it: the socket is opened as the system's routes have it. */

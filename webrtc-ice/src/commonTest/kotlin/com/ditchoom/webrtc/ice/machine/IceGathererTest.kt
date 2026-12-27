@@ -9,11 +9,13 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndFragmentation
 import com.ditchoom.webrtc.ice.EndOpened
+import com.ditchoom.webrtc.ice.FoundServer
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.GatheredCandidate
 import com.ditchoom.webrtc.ice.GatheringSink
@@ -27,6 +29,7 @@ import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.LaterServers
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.ReflexiveFailure
@@ -39,6 +42,7 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -124,6 +128,9 @@ class IceGathererTest {
             plan: GatherPlan,
             preferred: Set<IpAddress> = emptySet(),
         ) = loop.post(LoopCommand { host, _ -> gatherer.gather(plan, gatherer.round, host, preferred) })
+
+        fun finds(server: FoundServer) =
+            loop.post(LoopCommand { host, _ -> gatherer.gatherFrom(server, CandidateOffer.All, gatherer.round, host) })
 
         fun sends(number: Int) = loop.post(LoopCommand { _, _ -> upper.send(byteArrayOf(0x16, number.toByte())) })
 
@@ -220,6 +227,51 @@ class IceGathererTest {
             assertEquals(setOf(v4(200, 61_000), v6(200, 61_000)), reflexive.map { it.address }.toSet())
             assertEquals(1, a.complete.size, "everything that can be learned is known")
             assertTrue(a.notices.isEmpty(), "no candidate is missing: ${a.notices}")
+        }
+
+    /** Two ends and three servers: a burst of six is six mappings in a router at once. */
+    @Test
+    fun questionsToStunServersBeginApartAndEveryEndHasItsFirstBeforeAnyHasItsSecond() =
+        runTest {
+            val network = network()
+            val servers = listOf(v4(90, 3478), v4(92, 3478), v4(93, 3478))
+            for (server in servers) network.serve(backgroundScope, PayloadPeer(upperA, upperB), factory, server)
+            val asked = ArrayList<Triple<Long, TransportAddress, TransportAddress>>()
+            network.net.dropRule =
+                VirtualDatagramNet.DropRule { from, to, _ ->
+                    asked += Triple(currentTime, from.toTransportAddress(), to.toTransportAddress())
+                    true
+                }
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000), v4(2, 4000)), servers))
+            delay(400)
+            assertEquals(List(6) { it * 20L }, asked.map { it.first })
+            assertEquals(List(6) { v4(1 + it % 2, 4000) }, asked.map { it.second })
+            assertEquals(servers.flatMap { listOf(it, it) }, asked.map { it.third })
+        }
+
+    /** The host's candidate goes out at once. The end of candidates waits for the last server, and one that is found after that is not asked. */
+    @Test
+    fun aServerFoundLaterIsAskedFromTheEndsThatAreOpen() =
+        runTest {
+            val network = network()
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), later = LaterServers.LookedUp { }))
+            delay(30_000)
+            assertIs<IceCandidate.Host>(a.gathered.single().candidate)
+            assertTrue(a.complete.isEmpty())
+            a.finds(FoundServer.Stun(stunServer))
+            a.finds(FoundServer.Turn(TurnServer(turnServer, "alice", "secret")))
+            a.loop.post(LoopCommand { _, _ -> a.gatherer.gatherNoMore(a.gatherer.round) })
+            delay(5_000)
+            assertEquals(1, a.gathered.count { it.candidate is IceCandidate.Relayed }, "${a.gathered}")
+            assertEquals(1, a.complete.size)
+            val open = network.openEnds.size
+            a.finds(FoundServer.Turn(TurnServer(turnServer, "alice", "secret")))
+            delay(5_000)
+            assertEquals(open, network.openEnds.size)
         }
 
     @Test

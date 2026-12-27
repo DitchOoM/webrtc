@@ -4,7 +4,10 @@ import com.ditchoom.address.Host
 import com.ditchoom.address.HostParse
 import com.ditchoom.transport.HostResolver
 import com.ditchoom.transport.Resolution
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -17,6 +20,8 @@ import kotlinx.coroutines.withContext
  *
  * Interfaces and names are read again for every plan: an ICE restart exists because they may have changed (RFC 8445 section 9). Ports
  * are the system's choice, because the ends of the outgoing generation are still open while the new one gathers.
+ *
+ * This host's addresses do not wait for the name of a server ([GatherPlan.later]).
  *
  * Loopback is left out unless [includeLoopback]. IPv6 link-local addresses always are: a candidate has no place for the zone without
  * which they mean nothing (RFC 4007).
@@ -33,7 +38,7 @@ public fun systemIceGathering(
     onNotice: (IceGatheringNotice) -> Unit = {},
 ): IceGatheringPolicy =
     IceGatheringPolicy {
-        val servers = resolve(iceServers, resolver, onNotice)
+        val servers = known(iceServers, onNotice)
         val hosts =
             when (val snapshot = withContext(blockingThreads) { enumerator.enumerate() }) {
                 is InterfaceSnapshot.Unavailable -> {
@@ -42,32 +47,64 @@ public fun systemIceGathering(
                 }
                 is InterfaceSnapshot.Enumerated -> snapshot.interfaces.gatherable(includeLoopback)
             }
-        GatherPlan(hosts, servers.stun, servers.turn, offer)
+        val later = if (servers.named.isEmpty()) LaterServers.None else LaterServers.LookedUp { resolver.each(servers.named, onNotice, it) }
+        GatherPlan(hosts, servers.stun, servers.turn, offer, later)
     }
+
+/** A server that has a name in place of an address, and what it is once that is known. */
+private class Named(
+    val url: String,
+    val host: Host.Name,
+    val at: (IpAddress) -> FoundServer,
+)
 
 private class Servers {
     val stun = ArrayList<TransportAddress>()
     val turn = ArrayList<TurnServer>()
+    val named = ArrayList<Named>()
+
+    fun add(server: FoundServer) {
+        when (server) {
+            is FoundServer.Stun -> stun += server.address
+            is FoundServer.Turn -> turn += server.server
+        }
+    }
 }
 
-private suspend fun resolve(
+private fun known(
     iceServers: List<IceServer>,
-    resolver: HostResolver,
     onNotice: (IceGatheringNotice) -> Unit,
 ): Servers {
     val servers = Servers()
+
+    fun add(
+        url: String,
+        host: String,
+        at: (IpAddress) -> FoundServer,
+    ) {
+        when (val parsed = Host.parse(host)) {
+            is HostParse.Invalid -> onNotice(IceGatheringNotice.ServerUnresolved(url))
+            is HostParse.Parsed ->
+                when (val named = parsed.host) {
+                    is Host.Literal -> servers.add(at(named.address.asOurs()))
+                    is Host.Name -> servers.named += Named(url, named, at)
+                }
+        }
+    }
     for (server in iceServers) {
         for ((index, parsed) in server.parseUrls().withIndex()) {
             val url = server.urls[index]
             when (parsed) {
                 is IceServerUrl.Unsupported -> onNotice(IceGatheringNotice.ServerUrlRejected(parsed.url, parsed.reason))
-                is IceServerUrl.Stun -> resolver.each(url, parsed.host, parsed.port, onNotice) { servers.stun += it }
+                is IceServerUrl.Stun -> add(url, parsed.host) { FoundServer.Stun(TransportAddress(it, parsed.port.toUShort())) }
                 is IceServerUrl.Turn ->
                     when (val credentials = server.credentials) {
                         IceServerCredentials.None -> onNotice(IceGatheringNotice.ServerCredentialMissing(url))
                         is IceServerCredentials.LongTerm ->
-                            resolver.each(url, parsed.host, parsed.port, onNotice) {
-                                servers.turn += TurnServer(it, credentials.username, credentials.credential)
+                            add(url, parsed.host) {
+                                FoundServer.Turn(
+                                    TurnServer(TransportAddress(it, parsed.port.toUShort()), credentials.username, credentials.credential),
+                                )
                             }
                     }
             }
@@ -76,30 +113,29 @@ private suspend fun resolve(
     return servers
 }
 
-/** Hands [use] one address of each family that [host] has: a server is reached over IPv4 and over IPv6 alike, and tells of each. */
+/**
+ * Looks all of [named] up at the same time, so that a name nobody answers for holds up no other, and hands [found] one address of each family that
+ * each has: a server is reached over IPv4 and over IPv6 alike, and tells of each.
+ */
 private suspend fun HostResolver.each(
-    url: String,
-    host: String,
-    port: Int,
+    named: List<Named>,
     onNotice: (IceGatheringNotice) -> Unit,
-    use: (TransportAddress) -> Unit,
-) {
-    val addresses =
-        when (val parsed = Host.parse(host)) {
-            is HostParse.Invalid -> emptyList()
-            is HostParse.Parsed ->
-                when (val named = parsed.host) {
-                    is Host.Literal -> listOf(named.address)
-                    is Host.Name ->
-                        when (val found = resolve(named)) {
-                            is Resolution.Resolved -> found.candidates.distinctBy { it.family }
-                            is Resolution.NoAddress, is Resolution.Failed -> emptyList()
-                        }
+    found: (FoundServer) -> Unit,
+) = coroutineScope {
+    for ((name, servers) in named.groupBy { it.host }) {
+        launch {
+            val addresses =
+                when (val answer = resolve(name)) {
+                    is Resolution.Resolved -> answer.candidates.distinctBy { it.family }
+                    is Resolution.NoAddress, is Resolution.Failed -> emptyList()
                 }
+            // Which server is missing is what the application can act on.
+            for (server in servers) {
+                if (addresses.isEmpty()) onNotice(IceGatheringNotice.ServerUnresolved(server.url))
+                for (address in addresses) found(server.at(address.asOurs()))
+            }
         }
-    // Which server is missing is what the application can act on.
-    if (addresses.isEmpty()) onNotice(IceGatheringNotice.ServerUnresolved(url))
-    for (address in addresses) use(TransportAddress(address.asOurs(), port.toUShort()))
+    }
 }
 
 /** One end per address, whatever number of interfaces hold it, on a port of the system's choice. */

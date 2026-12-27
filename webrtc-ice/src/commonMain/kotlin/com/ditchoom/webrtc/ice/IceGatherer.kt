@@ -77,6 +77,7 @@ public class IceGatherer(
     private val factory: BufferFactory,
     private val sink: GatheringSink,
     private val fragmentation: EndFragmentation,
+    space: Duration = IceConfig.PROPOSED_TA,
 ) : DatagramMachine {
     /** Passes everything to [next]; what lets a layer below ICE come and go while the ones around it stay. */
     private class Step(
@@ -150,7 +151,7 @@ public class IceGatherer(
     }
 
     /** Whether a generation may still get an end. */
-    private enum class Supply { PlanAwaited, PlanCarriedOut, NothingLeftTold }
+    private enum class Supply { PlanAwaited, ServersAwaited, PlanCarriedOut, NothingLeftTold }
 
     /** Whether the session knows that a generation has all its candidates. */
     private enum class EndOfCandidates { NotYet, Told }
@@ -167,6 +168,9 @@ public class IceGatherer(
     ) {
         val tag: CandidateGeneration get() = CandidateGeneration.Tagged(ufrag)
         val hosts = ArrayList<TransportAddress>()
+
+        /** Where a server that is found later is asked for a relay from. */
+        val besides = ArrayList<TransportAddress>()
         val relays = ArrayList<Relay>()
         val lost = HashSet<TransportAddress>()
 
@@ -205,7 +209,7 @@ public class IceGatherer(
         ) : Proposed
     }
 
-    private val reflexive = ReflexiveMachine(ice, factory)
+    private val reflexive = ReflexiveMachine(ice, factory, space = space)
     private val bottom = Step(reflexive)
     private var current = Generation(GatheringRound(0), ice.localCredentials.ufrag)
     private var proposed: Proposed = Proposed.None
@@ -261,9 +265,10 @@ public class IceGatherer(
 
     // ------------------------------------------------------------------------------------------------ between turns
 
-    /** There is no plan for [asked]: the policy could not make one. */
-    public fun gatherNothing(asked: GatheringRound) {
-        awaiting(asked)?.supply = Supply.PlanCarriedOut
+    /** Nothing more comes for [asked]: its last server is found, or the policy could not make a plan. */
+    public fun gatherNoMore(asked: GatheringRound) {
+        val generation = gathering().firstOrNull { it.round == asked } ?: return
+        if (generation.supply == Supply.PlanAwaited || generation.supply == Supply.ServersAwaited) generation.supply = Supply.PlanCarriedOut
     }
 
     /** The generation [asked] belongs to, or null when it is gone or has its plan. */
@@ -276,7 +281,7 @@ public class IceGatherer(
     }
 
     private fun tellWhenComplete(g: Generation) {
-        if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited) return
+        if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited || g.supply == Supply.ServersAwaited) return
         if (g.asking.any { it.local !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
         g.end = EndOfCandidates.Told
         sink.onGathered(g.ufrag)
@@ -309,32 +314,74 @@ public class IceGatherer(
         for (address in plan.hosts.sortedBy { it.ip !in preferred }) {
             generation.tried += address.ip
             when (plan.offer) {
-                CandidateOffer.RelayedOnly -> openRelays(generation, address, plan, host)
+                CandidateOffer.RelayedOnly -> {
+                    generation.besides += address
+                    for (server in plan.turnServers) openRelay(generation, address, server, plan.offer, host)
+                }
                 CandidateOffer.All -> {
                     // A port that is shared is the same for every generation, and so is the end on it.
                     val local = if (generations().any { address in it.hosts }) address else openEnd(address, host) ?: continue
                     generation.hosts += local
+                    generation.besides += local
                     val preference = generation.nextPreference(local.ip)
                     preferences[local.toPeerKey()] = preference
                     give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
-                    for (stun in plan.stunServers) {
-                        if (stun.ip.family != local.ip.family) continue
-                        val question = Asked(local, stun)
-                        val underWay = gathering().any { question in it.asking }
-                        generation.asking += question
-                        if (!underWay) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
-                    }
-                    openRelays(generation, local, plan, host)
+                    for (stun in plan.stunServers) ask(generation, local, stun)
+                    for (server in plan.turnServers) openRelay(generation, local, server, plan.offer, host)
                 }
             }
         }
-        generation.supply = Supply.PlanCarriedOut
+        generation.supply =
+            when (plan.later) {
+                LaterServers.None -> Supply.PlanCarriedOut
+                is LaterServers.LookedUp -> Supply.ServersAwaited
+            }
         if (generation.hosts.any { it.ip in preferred } ||
             generation.relays.any { it.local.ip in preferred }
         ) {
             ice.prefer(preferred, generation.tag)
         }
         relink()
+    }
+
+    /** One of the [GatherPlan.later] servers of the plan for [asked] is found: it is asked from the ends that are still open. */
+    public fun gatherFrom(
+        server: FoundServer,
+        offer: CandidateOffer,
+        asked: GatheringRound,
+        host: DatagramHost,
+    ) {
+        val generation = gathering().firstOrNull { it.round == asked && it.supply == Supply.ServersAwaited } ?: return
+        if (generation === current && ice.neededEnds() is NeededEnds.Only) return // it has settled on a pair without it
+        when (server) {
+            is FoundServer.Stun ->
+                when (offer) {
+                    CandidateOffer.All -> for (local in generation.hosts) {
+                        if (local !in
+                            generation.lost
+                        ) {
+                            ask(generation, local, server.address)
+                        }
+                    }
+                    CandidateOffer.RelayedOnly -> Unit
+                }
+            is FoundServer.Turn -> {
+                for (beside in generation.besides) openRelay(generation, beside, server.server, offer, host)
+                relink()
+            }
+        }
+    }
+
+    private fun ask(
+        generation: Generation,
+        local: TransportAddress,
+        stun: TransportAddress,
+    ) {
+        if (stun.ip.family != local.ip.family) return
+        val question = Asked(local, stun)
+        val underWay = gathering().any { question in it.asking }
+        generation.asking += question
+        if (!underWay) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
     }
 
     private fun openEnd(
@@ -353,21 +400,6 @@ public class IceGatherer(
             }
         }
 
-    private fun openRelays(
-        generation: Generation,
-        beside: TransportAddress,
-        plan: GatherPlan,
-        host: DatagramHost,
-    ) {
-        for (server in plan.turnServers) {
-            if (server.address.ip.family ==
-                beside.ip.family
-            ) {
-                openRelay(generation, beside, server, plan.offer, host)
-            }
-        }
-    }
-
     private fun openRelay(
         generation: Generation,
         beside: TransportAddress,
@@ -375,6 +407,7 @@ public class IceGatherer(
         offer: CandidateOffer,
         host: DatagramHost,
     ) {
+        if (server.address.ip.family != beside.ip.family) return
         val local = openEnd(TransportAddress(beside.ip, 0u), host) ?: return
         val step = Step(reflexive)
         val turn = TurnMachine(step, local.toPeerKey(), server.address.toPeerKey(), server.username, server.password, factory)
@@ -606,8 +639,18 @@ public class IceGatherer(
         now: Nanos,
     ) {
         // Android says either of a datagram for which its network has no route.
-        if (why is DatagramRefusal.PeerRefusal.Unreachable.NoRoute || why == DatagramRefusal.PeerRefusal.NotPermitted) rehomeLater(on)
+        val noWay = why is DatagramRefusal.PeerRefusal.Unreachable.NoRoute || why == DatagramRefusal.PeerRefusal.NotPermitted
+        if (noWay && !carriesDataTo(on, somebodyBeside = peer)) rehomeLater(on)
         bottom.onPeerRefused(peer, on, why, now)
+    }
+
+    /** Whether the data goes over [end] to another address than [somebodyBeside], of which a refusal of that one says nothing. */
+    private fun carriesDataTo(
+        end: PeerKey,
+        somebodyBeside: PeerKey,
+    ): Boolean {
+        val path = (ice.carrier as? DataCarrier.Riding)?.path ?: return false
+        return path.fromBase.toPeerKey() == end && path.to.toPeerKey() != somebodyBeside
     }
 
     override fun onLinkLost(

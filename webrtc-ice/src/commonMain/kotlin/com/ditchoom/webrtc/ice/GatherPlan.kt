@@ -28,6 +28,8 @@ public sealed interface CandidateOffer {
  * What to gather for one ICE generation: an end on each of [hosts] (port 0 lets the system choose), a server-reflexive address for
  * each from [stunServers], where every one of its family is asked and the first that saw another address is believed, and a relay for each
  * from every one of [turnServers] of its family. [offer] says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
+ *
+ * What is in the plan is carried out at once. Servers whose addresses have to be looked up first come [later], and nothing waits for them but themselves.
  */
 @InternalIceApi
 public class GatherPlan(
@@ -35,7 +37,35 @@ public class GatherPlan(
     public val stunServers: List<TransportAddress> = emptyList(),
     public val turnServers: List<TurnServer> = emptyList(),
     public val offer: CandidateOffer = CandidateOffer.All,
+    public val later: LaterServers = LaterServers.None,
 )
+
+/** Servers a [GatherPlan] cannot name yet. */
+@InternalIceApi
+public sealed interface LaterServers {
+    @InternalIceApi
+    public data object None : LaterServers
+
+    /** [find] hands over each server when its address is known, from any thread, and returns when there are no more. */
+    @InternalIceApi
+    public class LookedUp(
+        public val find: suspend (found: (FoundServer) -> Unit) -> Unit,
+    ) : LaterServers
+}
+
+/** A server that was looked up. */
+@InternalIceApi
+public sealed interface FoundServer {
+    @InternalIceApi
+    public class Stun(
+        public val address: TransportAddress,
+    ) : FoundServer
+
+    @InternalIceApi
+    public class Turn(
+        public val server: TurnServer,
+    ) : FoundServer
+}
 
 /**
  * Decides what a session gathers. Asked once per ICE generation: when negotiation starts and again at every ICE restart (RFC 8445

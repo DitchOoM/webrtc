@@ -79,7 +79,10 @@ internal class EcdheKeyExchange private constructor(
          * Ask this before *advertising* a group, not only before using one: offering a group we cannot do
          * invites a HelloRetryRequest we would then have to fail.
          */
-        fun isAvailable(curve: KeyAgreementCurve): Boolean = CryptoCapabilities.keyAgreement(curve) is KeyAgreementSupport.Blocking
+        fun isAvailable(
+            curve: KeyAgreementCurve,
+            agreements: KeyAgreements = KeyAgreements.OfThisRuntime,
+        ): Boolean = agreements.of(curve) is KeyAgreementSupport.Blocking
 
         /**
          * A fresh ephemeral keypair on [curve] (buffer-crypto's CSPRNG — the Tier-B unseeded residue), or
@@ -92,8 +95,11 @@ internal class EcdheKeyExchange private constructor(
          * `IllegalStateException` unwound through `DtlsEngine.start` into the session's pump loop, where it
          * surfaced to the consumer as an unexplained `Dtls(DtlsEnd.Failed.NoAnswer)`.
          */
-        fun generateOrNull(curve: KeyAgreementCurve): EcdheKeyExchange? {
-            val support = CryptoCapabilities.keyAgreement(curve)
+        fun generateOrNull(
+            curve: KeyAgreementCurve,
+            agreements: KeyAgreements = KeyAgreements.OfThisRuntime,
+        ): EcdheKeyExchange? {
+            val support = agreements.of(curve)
             if (support !is KeyAgreementSupport.Blocking) return null
             return EcdheKeyExchange(curve, support.ops, support.ops.generateKeyPairBlocking())
         }
@@ -111,6 +117,15 @@ internal class EcdheKeyExchange private constructor(
             checkNotNull(generateOrNull(curve)) {
                 "${curve.curveName} blocking key agreement unavailable on this runtime"
             }
+    }
+}
+
+/** Which key agreements a handshake can use. */
+internal fun interface KeyAgreements {
+    fun of(curve: KeyAgreementCurve): KeyAgreementSupport
+
+    companion object {
+        val OfThisRuntime = KeyAgreements(CryptoCapabilities::keyAgreement)
     }
 }
 

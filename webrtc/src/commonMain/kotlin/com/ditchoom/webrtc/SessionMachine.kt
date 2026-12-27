@@ -177,7 +177,7 @@ internal class SessionMachine(
             { events.onRestartHelps(RestartReason.Silence(usable.ips())) },
             events::onSilent,
         )
-    private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
+    private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation(), config.iceConfig.ta)
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var verdict: Verdict = Verdict.None

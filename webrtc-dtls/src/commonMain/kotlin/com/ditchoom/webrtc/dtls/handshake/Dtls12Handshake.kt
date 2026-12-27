@@ -25,6 +25,7 @@ import com.ditchoom.webrtc.dtls.DtlsVersion
 import com.ditchoom.webrtc.dtls.ExpectedPeer
 import com.ditchoom.webrtc.dtls.crypto.Dtls12RecordProtection
 import com.ditchoom.webrtc.dtls.crypto.EcdheKeyExchange
+import com.ditchoom.webrtc.dtls.crypto.KeyAgreements
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
 import com.ditchoom.webrtc.dtls.crypto.Tls12KeySchedule
 import com.ditchoom.webrtc.dtls.wire.Arrival
@@ -93,6 +94,7 @@ internal class Dtls12Handshake(
     private val beginning: Beginning = Beginning.OwnHello,
     private val numbers: ClearTextNumbers = ClearTextNumbers(),
     private val rounds: Rounds = Rounds.CountedHere,
+    private val agreements: KeyAgreements = KeyAgreements.OfThisRuntime,
     private val expected: () -> ExpectedPeer = { ExpectedPeer.NotKnownYet },
 ) : DtlsHandshakeFsm {
     private val factory: BufferFactory = config.bufferFactory
@@ -110,12 +112,12 @@ internal class Dtls12Handshake(
         when (beginning) {
             Beginning.OwnHello -> listOf(NamedGroup.Secp256r1)
             is Beginning.HelloForBoth ->
-                listOf(NamedGroup.Secp256r1, NamedGroup.X25519).filter { EcdheKeyExchange.isAvailable(curveOf(it)) }
+                listOf(NamedGroup.Secp256r1, NamedGroup.X25519).filter { EcdheKeyExchange.isAvailable(curveOf(it), agreements) }
         }
 
     private fun pair(group: NamedGroup): EcdheKeyExchange =
         pairs.getOrPut(group) {
-            EcdheKeyExchange.generateOrNull(curveOf(group)) ?: throw DtlsException(DtlsEnd.Failed.Here.NoKeyAgreement)
+            EcdheKeyExchange.generateOrNull(curveOf(group), agreements) ?: throw DtlsException(DtlsEnd.Failed.Here.NoKeyAgreement)
         }
 
     private fun curveOf(group: NamedGroup) = if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256

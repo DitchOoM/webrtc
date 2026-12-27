@@ -34,7 +34,9 @@ import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.random.Random
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** What came of one [ReflexiveMachine.ask]. */
 internal sealed interface ReflexiveAnswer {
@@ -62,18 +64,23 @@ internal sealed interface ReflexiveAnswer {
  * Asks STUN servers which address the network gives a local end (RFC 8445 section 5.1.1.2), over the same end the layer above uses:
  * a pass-through layer. It keeps back only the answers to its own questions, told by the server's address, the end and the
  * transaction id; every other datagram, every write and every refusal passes untouched.
+ *
+ * Questions begin [space] apart, as checks do (RFC 8445 section 14.2): a home router makes a mapping for each, and a burst of them is lost. Every end
+ * has asked its first server before any asks its second, and an end that has its answer asks no further.
  */
 internal class ReflexiveMachine internal constructor(
     upper: DatagramMachine,
     private val factory: BufferFactory,
     private val random: Random,
     private val policy: StunRetransmitPolicy,
+    private val space: Duration,
 ) : PassingLayer(upper) {
     public constructor(
         upper: DatagramMachine,
         factory: BufferFactory,
         policy: StunRetransmitPolicy = StunRetransmitPolicy(),
-    ) : this(upper, factory, EntropyRandom(), policy)
+        space: Duration = IceConfig.PROPOSED_TA,
+    ) : this(upper, factory, EntropyRandom(), policy, space)
 
     private class Question(
         val local: PeerKey,
@@ -92,6 +99,9 @@ internal class ReflexiveMachine internal constructor(
     private val questions = ArrayList<Question>()
     private val sends = ArrayDeque<Send>()
     private val answers = ArrayDeque<ReflexiveAnswer>()
+
+    /** When the next question may begin. */
+    private var free = Instant.DISTANT_PAST
 
     /** Asks [server] at the next flush which address [local] has. Between turns, or before the flush that is to send it. */
     public fun ask(
@@ -209,6 +219,10 @@ internal class ReflexiveMachine internal constructor(
         upper.onLinkLost(on, why, now)
     }
 
+    /** The next question of the end that has the fewest under way. */
+    private fun nextToBegin(): Question? =
+        questions.filter { !it.asked }.minByOrNull { next -> questions.count { it.asked && it.local == next.local } }
+
     override fun onFlush(
         out: DatagramOutlet,
         now: Nanos,
@@ -216,13 +230,18 @@ internal class ReflexiveMachine internal constructor(
         var wake = upper.onFlush(out, now)
         if (questions.isEmpty() && sends.isEmpty()) return wake
         val instant = now.toInstant()
+        val begins = nextToBegin()
         var i = 0
         while (i < questions.size) {
             val q = questions[i]
             val due = q.tx.nextDeadline()
+            if (!q.asked && (q !== begins || instant < free)) {
+                i++
+                continue
+            }
             val event =
                 when {
-                    !q.asked -> StunTransactionEvent.Start
+                    !q.asked -> StunTransactionEvent.Start.also { free = instant + space }
                     due != null && due <= instant -> StunTransactionEvent.TimerExpired
                     else -> null
                 }
@@ -245,6 +264,7 @@ internal class ReflexiveMachine internal constructor(
                 i++
             }
         }
+        if (questions.any { !it.asked }) wake = wake.earlier(DatagramWake.at(free.toNanos()))
         repeat(sends.size) {
             val s = sends.removeFirst()
             when {

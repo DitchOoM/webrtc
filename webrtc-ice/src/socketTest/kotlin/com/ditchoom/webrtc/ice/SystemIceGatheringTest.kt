@@ -5,6 +5,9 @@ import com.ditchoom.transport.HostResolver
 import com.ditchoom.transport.Resolution
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -31,6 +34,14 @@ class SystemIceGatheringTest {
                 systemIceGathering(iceServers, offer, enumerator, includeLoopback, resolver) { notices += it }.plan()
             }
         }
+
+    /** What is found later. */
+    private fun GatherPlan.found(): List<FoundServer> {
+        val all = ArrayList<FoundServer>()
+        val names = assertIs<LaterServers.LookedUp>(later)
+        runBlocking { withTimeout(60.seconds) { names.find { all += it } } }
+        return all
+    }
 
     @Test
     fun namesEveryAddressOnceOnAPortOfTheSystemsChoiceAndNoLinkLocalOne() {
@@ -73,6 +84,8 @@ class SystemIceGatheringTest {
                 ),
                 notices = notices,
             )
+        assertEquals(3, notices.size)
+        assertTrue(plan.found().isEmpty())
         assertEquals(4, notices.size)
         val tls = assertIs<IceGatheringNotice.ServerUrlRejected>(notices[0])
         assertEquals("turns:turn.example.org", tls.url)
@@ -115,7 +128,43 @@ class SystemIceGatheringTest {
             )
         val v4 = TransportAddress(IpAddress.V4(0xC0000201u), 3479u)
         val v6 = TransportAddress(IpAddress.V6(0x20010DB8_00000000uL, 1uL), 3479u)
-        assertEquals(listOf(v4, v6), plan.stunServers)
-        assertEquals(listOf(TransportAddress(v4.ip, 3478u), TransportAddress(v6.ip, 3478u)), plan.turnServers.map { it.address })
+        val found = plan.found()
+        assertEquals(listOf(v4, v6), found.filterIsInstance<FoundServer.Stun>().map { it.address })
+        assertEquals(
+            listOf(TransportAddress(v4.ip, 3478u), TransportAddress(v6.ip, 3478u)),
+            found.filterIsInstance<FoundServer.Turn>().map { it.server.address },
+        )
+    }
+
+    /** Nobody answers for the name of the server, and this host's own addresses have no use for it. */
+    @Test
+    fun thisHostsAddressesDoNotWaitForTheNameOfAServer() {
+        val plan = plan(listOf(IceServer("stun:silent.example.org"), IceServer("stun:192.0.2.1")), resolver = { awaitCancellation() })
+        assertTrue(plan.hosts.isNotEmpty())
+        assertEquals(listOf(TransportAddress(IpAddress.V4(0xC0000201u), 3478u)), plan.stunServers)
+    }
+
+    /** One name has no answer yet when the other's server is there. */
+    @Test
+    fun aNameNobodyAnswersForHoldsUpNoOtherServer() {
+        val address = assertIs<IpParse.Parsed>(SocketIpAddress.parse("192.0.2.1")).address
+        val plan =
+            plan(
+                listOf(IceServer("stun:silent.example.org"), IceServer("stun:quick.example.org")),
+                resolver = { if (it.ascii.startsWith("quick")) Resolution.Resolved(listOf(address)) else awaitCancellation() },
+            )
+        val first = CompletableDeferred<FoundServer>()
+        runBlocking {
+            val looking = launch { assertIs<LaterServers.LookedUp>(plan.later).find { first.complete(it) } }
+            assertEquals(
+                TransportAddress(IpAddress.V4(0xC0000201u), 3478u),
+                assertIs<FoundServer.Stun>(
+                    withTimeout(10.seconds) {
+                        first.await()
+                    },
+                ).address,
+            )
+            looking.cancel()
+        }
     }
 }

@@ -8,6 +8,7 @@ import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
+import com.ditchoom.network.installAndroidApplicationContext
 import com.ditchoom.network.installAndroidContext
 import com.ditchoom.network.resetAndroidContextForTesting
 import com.ditchoom.transport.InternalSocketApi
@@ -74,7 +75,7 @@ class AndroidAddressNetworksTest {
     /** Wi-Fi is the default from the second message on, and the address of mobile stays mobile's. */
     @Test
     fun eachAddressIsBoundToTheNetworkThatHasItWhicheverIsTheDefault() {
-        SocketNetworkMonitor.installAndroidContext(context)
+        SocketNetworkMonitor.installAndroidApplicationContext(context)
         val networks = systemAddressNetworks()
         tell(mobile, NetworkCapabilities.TRANSPORT_CELLULAR, "10.1.0.5/30", "2001:db8:5::1/64")
         tell(wifi, NetworkCapabilities.TRANSPORT_WIFI, "192.0.2.7/24")
@@ -92,7 +93,7 @@ class AndroidAddressNetworksTest {
         assertTrue(shadowOf(manager).networkCallbacks.isEmpty(), "it gives its callbacks back")
     }
 
-    /** A network with IPv6 alone lends its applications an IPv4 address (RFC 7335) that Android puts in no list. */
+    /** With a monitor of the application's own, which stays open: a network with IPv6 alone lends its applications an IPv4 address (RFC 7335) that Android puts in no list. */
     @Test
     fun aLentAddressIsOfTheNetworkWithoutIpv4() {
         SocketNetworkMonitor.installAndroidContext(context)
@@ -101,6 +102,7 @@ class AndroidAddressNetworksTest {
         tell(wifi, NetworkCapabilities.TRANSPORT_WIFI, "192.0.2.7/24")
         assertEquals<NetworkBinding>(NetworkBinding.Handle(mobile.networkHandle), networks.bindingOf(IpAddress.V4(0xC0000004u)))
         networks.close()
+        assertTrue(shadowOf(manager).networkCallbacks.isNotEmpty(), "the application's monitor is not ours to close")
     }
 
     @Test

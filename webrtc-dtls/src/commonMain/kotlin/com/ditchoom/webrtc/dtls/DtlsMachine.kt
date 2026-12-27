@@ -252,13 +252,14 @@ public class DtlsMachine(
         if (due != null && due <= instant) take(engine.onTimeout(instant))
         var wake = DatagramWake.Idle
         tellReady(now)
-        when (state) {
+        when (val ended = state) {
             DtlsState.Handshaking, is DtlsEnd.LinkLost -> Unit
             is DtlsState.Established -> {
                 inner.bind(out, now)
                 wake = upper.onFlush(inner, now)
             }
-            DtlsEnd.Closed, is DtlsEnd.Failed -> tellLost(DatagramRefusal.LinkRefusal.Closed, now)
+            DtlsEnd.Closed -> tellLost(DatagramRefusal.LinkRefusal.Closed, now)
+            is DtlsEnd.Failed -> tellLost(DatagramRefusal.LinkRefusal.Layer(ended), now)
         }
         while (toWire.isNotEmpty()) {
             val record = toWire.first()

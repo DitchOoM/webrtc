@@ -56,6 +56,7 @@ kotlin {
         commonTest {
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
+            kotlin.srcDir(rootProject.file("test-support/shared-port"))
             dependencies { implementation(libs.socket.io.testkit) }
         }
     }

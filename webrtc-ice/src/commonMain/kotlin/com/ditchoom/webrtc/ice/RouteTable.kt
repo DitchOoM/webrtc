@@ -117,13 +117,18 @@ internal class RouteTable<T : Any>(
         }
     }
 
-    /** How many keys there are. */
-    val size: Int
-        get() {
-            var n = 0
-            forEach { n++ }
-            return n
+    /** How many keys there are whose third word [counts]. */
+    fun count(counts: (Long) -> Boolean): Int {
+        var n = 0
+        for (bucket in 0 until BUCKETS) {
+            var at = buckets.loadAt(bucket)
+            while (at is Chain.Link) {
+                if (counts(at.c)) n++
+                at = at.next
+            }
         }
+        return n
+    }
 
     private fun bucketOf(
         a: Long,

@@ -109,6 +109,7 @@ kotlin {
             // The tests run on the virtual network; its test support is shared with the other modules as plain source.
             kotlin.srcDir(rootProject.file("test-support/datagram-sim"))
             kotlin.srcDir(rootProject.file("test-support/ice-net"))
+            kotlin.srcDir(rootProject.file("test-support/shared-port"))
             kotlin.srcDir(rootProject.file("test-support/leak"))
             kotlin.srcDir(rootProject.file("test-support/interfaces"))
             dependencies { implementation(libs.socket.io.testkit) }

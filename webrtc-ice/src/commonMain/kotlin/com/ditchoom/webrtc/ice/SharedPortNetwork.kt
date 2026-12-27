@@ -10,6 +10,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.io.datagram.DatagramDrop
+import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramSend
 import com.ditchoom.io.datagram.InternalLinkLoopApi
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
@@ -77,15 +79,24 @@ public class SharedPortNetwork(
     private val state = AtomicInt(OPEN)
     private val closed = AtomicBoolean(false)
 
+    private val nobodys = AtomicLong(0)
+    private val late = AtomicLong(0)
+
     /** Datagrams that were nobody's. */
-    internal val strangers = AtomicLong(0)
+    public val strangers: Long get() = nobodys.load()
 
-    /** Datagrams a session had no room for. */
-    internal val overflowed = AtomicLong(0)
+    /** Datagrams there was no room for. */
+    public val overflowed: Long get() = late.load()
 
-    internal val routeCount: Int get() = routes.size
-    internal val slotCount: Int get() = slots.count
-    internal val spareSlotCount: Int get() = slots.spareCount
+    /** What leads to the sessions: their names, the addresses of their peers and their questions. */
+    public val routeCount: Int get() = routes.count { true }
+
+    /** The generations that answer. */
+    public val nameCount: Int get() = routes.count { (it ushr KIND_SHIFT) == KEY_UFRAG }
+
+    /** The room for datagrams that wait: how much there is, and how much of it is free. */
+    public val slotCount: Int get() = slots.count
+    public val spareSlotCount: Int get() = slots.spareCount
 
     private val reading = PortReader()
 
@@ -154,10 +165,18 @@ public class SharedPortNetwork(
     ) : HostingLoop by loop {
         override val routes: PortRoutes get() = session
 
+        /** A machine opens its ends after this. */
+        private val wake = AtomicReference<() -> Unit> {}
+
+        override fun host(
+            machine: DatagramMachine,
+            ended: (HostedEnd) -> Unit,
+        ): HostedMachine = loop.host(machine, ended).also { wake.store(it::wake) }
+
         override fun open(
             at: TransportAddress,
             fragmentation: EndFragmentation,
-        ): EndOpened = if (isHere(at)) session.open(at, fragmentation) {} else loop.open(at, fragmentation)
+        ): EndOpened = if (isHere(at)) session.open(at, fragmentation, wake.load()) else loop.open(at, fragmentation)
 
         override fun close() {
             session.close()
@@ -177,7 +196,7 @@ public class SharedPortNetwork(
         /** [PeerFamily.Unknown] for the one that stands for nobody. */
         private val family: PeerFamily,
     ) : PortRoutes {
-        private val ends = kotlin.concurrent.atomics.AtomicReference<List<PortEnd>>(emptyList())
+        private val ends = AtomicReference<List<PortEnd>>(emptyList())
         private val waiting = AtomicInt(0)
         private var counted = false
 
@@ -229,7 +248,7 @@ public class SharedPortNetwork(
             counted = false
         }
 
-        fun wake() = ends.load().forEach { it.news() }
+        fun wake() = ends.load().forEach { it.onNews() }
 
         override fun begins(ufrag: Ufrag) {
             if (ufrag in names) return
@@ -298,7 +317,7 @@ public class SharedPortNetwork(
         }
 
         private fun drop() {
-            overflowed.incrementAndFetch()
+            late.incrementAndFetch()
         }
 
         private fun endAt(
@@ -364,7 +383,7 @@ public class SharedPortNetwork(
                 } else {
                     byAddress(peer)
                 }
-            if (session.isNobody) strangers.incrementAndFetch() else session.deliver(d, peer, on)
+            if (session.isNobody) nobodys.incrementAndFetch() else session.deliver(d, peer, on)
         }
 
         private fun byAddress(peer: SocketAddress): PortSession {

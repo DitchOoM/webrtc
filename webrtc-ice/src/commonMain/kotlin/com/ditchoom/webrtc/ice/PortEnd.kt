@@ -62,9 +62,9 @@ internal class PortEnd(
     private val session: SharedPortNetwork.PortSession,
     val local: PeerKey,
     private val way: SendWay,
-    private val onNews: () -> Unit,
+    /** Wakes the session's loop. */
+    val onNews: () -> Unit,
 ) : DatagramLink {
-    private val wake = LoopWake()
     private val arrived = PortQueue(port.room)
     private val peek = StunPeek()
 
@@ -76,22 +76,19 @@ internal class PortEnd(
 
     override val info: LinkInfo get() = LinkInfo.Nothing
     override val capability: LinkCapability get() = CAPABILITY
-    override val waits: LinkWaits = LinkWaits.Callbacks(wake)
+
+    /** Nothing to wait on: [onNews] wakes the whole machine. */
+    override val waits: LinkWaits get() = LinkWaits.Callbacks(LoopWake())
 
     private val limit = PayloadLimit.of(port.maxPayload.inWholeBytes.coerceIn(1, SharedPortNetwork.SLOT_BYTES.toLong()).toInt())
 
     override fun maxPayload(peer: PeerKey): PayloadLimit = limit
 
-    fun news() {
-        onNews()
-        wake.fire()
-    }
-
     /** The port's reader: [slot] is for this end. Whether it was taken; a closed end takes none. */
     fun offer(slot: PortSlot): Boolean =
         when (arrived.add(slot)) {
             PortQueue.Added.First -> {
-                news()
+                onNews()
                 true
             }
             PortQueue.Added.Behind -> true

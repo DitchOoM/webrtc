@@ -61,9 +61,18 @@ public data class IceCredentials(
         /** Fresh credentials from the agent's random source. */
         internal fun random(random: Random): IceCredentials =
             IceCredentials(
-                ufrag = Ufrag(randomIceString(random, UFRAG_LENGTH)),
+                ufrag = Ufrag(randomUfrag(random)),
                 password = IcePassword(randomIceString(random, PASSWORD_LENGTH)),
             )
+
+        /** Two characters of each number that is drawn. */
+        private fun randomUfrag(random: Random): String =
+            buildString(UFRAG_LENGTH) {
+                repeat(UFRAG_LENGTH / 2) {
+                    val two = random.nextInt(ICE_CHARS.length * ICE_CHARS.length)
+                    append(ICE_CHARS[two / ICE_CHARS.length]).append(ICE_CHARS[two % ICE_CHARS.length])
+                }
+            }
 
         private fun randomIceString(
             random: Random,

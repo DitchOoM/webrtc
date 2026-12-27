@@ -52,8 +52,7 @@ import kotlin.coroutines.CoroutineContext
  *
  * ## What is bounded
  * The sessions ([MOST_SESSIONS]), for each its names, addresses and questions, and the memory for datagrams that wait: [SLOTS] for all together, for one
- * [MOST_WAITING] of them
- * and never more than its share of what is left ([SHARE_OF_WHAT_IS_LEFT]).
+ * [MOST_WAITING] of them and never more than its share of what is left ([SHARE_OF_WHAT_IS_LEFT]).
  * A session's entries go with it. The reader makes nothing for a datagram.
  *
  * @param reader where the port is read. It is not the application's thread, and it may not be one that waits for a session to end.

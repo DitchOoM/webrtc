@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import com.ditchoom.webrtc.stun.IpAddress as StunIp
 
@@ -56,7 +57,12 @@ class SharedPortBoundsTest {
             to: SocketAddress,
             payload: ReadBuffer,
             way: SendWay,
-        ): DatagramSend = DatagramSend.Sent
+        ): DatagramSend {
+            sentTo += to
+            return DatagramSend.Sent
+        }
+
+        val sentTo = ArrayList<SocketAddress>()
 
         override fun way(
             from: IpAddress,
@@ -158,6 +164,25 @@ class SharedPortBoundsTest {
             repeat(64) { writeByte(23) }
             resetForRead()
         }
+
+    /** An address as a socket hands it out, with what the system wants of it already made. */
+    private class OfTheSocket(
+        override val ip: IpAddress,
+        override val port: Port,
+    ) : SocketAddress
+
+    /** One that is written down is made into the system's anew for each send: 288 bytes and 2 microseconds of a JVM. */
+    @Test
+    fun whoHasBeenHeardIsSentToByTheSocketsOwnAddress() {
+        val session = Session()
+        session.loop.routes.shown(at(0), ShownBy.Answer)
+        session.asks(1u)
+        val heard = OfTheSocket(peer(0).ip, peer(0).port)
+        arrives(heard, data())
+        assertEquals(1, session.taken())
+        session.asks(2u)
+        assertSame(heard, port.sentTo.last())
+    }
 
     /** Forty that are flooded at the same time have less room each, and a peer that sends one datagram still finds a place for it. */
     @Test

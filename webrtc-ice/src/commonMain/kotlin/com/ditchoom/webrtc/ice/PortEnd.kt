@@ -40,7 +40,12 @@ internal class PeerBits {
     var lo = 0L
         private set
 
+    /** The same as whoever reads the port was given it. */
+    var address: SocketAddress = PortSlots.NO_ADDRESS
+        private set
+
     fun set(peer: SocketAddress) {
+        address = peer
         port = peer.port.number
         val v4 = v4Of(peer.ip)
         if (v4 != NOT_V4) {
@@ -54,6 +59,8 @@ internal class PeerBits {
             lo = ip.lo
         }
     }
+
+    fun isAt(key: PeerKey): Boolean = key.lo == lo && key.port == port && key.hi == hi && key.family == family
 }
 
 /** One session's end of a [SharedPortNetwork]. Its loop sends and receives, and the port's reader puts in what is for it. */
@@ -108,6 +115,7 @@ internal class PortEnd(
             val slot = port.room[rest]
             rest = slot.next.load()
             val from = slot.peer
+            heardFrom(from)
             if (slot.length > minOf(into.slotBytes, SharedPortNetwork.SLOT_BYTES)) {
                 into.truncated(from.family, from.port, from.hi, from.lo, 0)
             } else {
@@ -172,7 +180,15 @@ internal class PortEnd(
     private val addresses = Array(KEPT) { PortSlots.NO_ADDRESS }
     private var nextKept = 0
 
-    /** The address of [peer], made once for each of the few there are. */
+    /**
+     * The address [peer] was heard with is the one to send to from now on: a socket's own has in it what the system wants, and one that is written down
+     * is made into that for each send.
+     */
+    private fun heardFrom(peer: PeerBits) {
+        for (i in keys.indices) if (peer.isAt(keys[i])) addresses[i] = peer.address
+    }
+
+    /** The address of [peer], made once for each of the few there are, until it is heard. */
     private fun addressOf(peer: PeerKey): SocketAddress {
         for (i in keys.indices) if (keys[i] == peer) return addresses[i]
         val address = (peer.endpoint() as? PeerAddress.Endpoint)?.address ?: return PortSlots.NO_ADDRESS

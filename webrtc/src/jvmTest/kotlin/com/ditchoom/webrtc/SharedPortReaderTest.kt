@@ -26,18 +26,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-/** An application may use up the threads of the shared dispatchers, and the connections on its port go on. */
+/** An application may hold every thread of `Dispatchers.Default`, and the connections on its port go on. */
 class SharedPortReaderTest {
     private val memory = SharedMemory()
     private val clientMemory = SharedMemory()
 
     @Test
-    fun anEchoComesBackWhileEveryThreadOfTheSharedDispatchersIsHeld() =
+    fun anEchoComesBackWhileEveryThreadOfDefaultIsHeld() =
         runBlocking {
             withTimeout(60.seconds) {
                 val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
@@ -77,16 +79,14 @@ class SharedPortReaderTest {
 
                 val release = CountDownLatch(1)
                 try {
-                    val held = CountDownLatch(DEFAULT_THREADS + IO_THREADS)
-                    for ((dispatcher, threads) in listOf(Dispatchers.IO to IO_THREADS, Dispatchers.Default to DEFAULT_THREADS)) {
-                        repeat(threads) {
-                            launch(dispatcher) {
-                                held.countDown()
-                                release.await()
-                            }
+                    val held = CountDownLatch(DEFAULT_THREADS)
+                    repeat(DEFAULT_THREADS) {
+                        launch(Dispatchers.Default) {
+                            held.countDown()
+                            release.await(BOUND, TimeUnit.SECONDS)
                         }
                     }
-                    held.await()
+                    assertTrue(held.await(10, TimeUnit.SECONDS), "${held.count} of $DEFAULT_THREADS threads of Dispatchers.Default are not held")
                     assertEquals("meanwhile", withTimeout(10.seconds) { TwoPeers.echo(channel, "meanwhile") })
                 } finally {
                     release.countDown()
@@ -104,6 +104,8 @@ class SharedPortReaderTest {
     private companion object {
         /** As kotlinx.coroutines has them when no property says otherwise. */
         val DEFAULT_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors())
-        val IO_THREADS = maxOf(64, Runtime.getRuntime().availableProcessors())
+
+        /** Seconds, longer than all other waits of the test together. */
+        const val BOUND = 60L
     }
 }

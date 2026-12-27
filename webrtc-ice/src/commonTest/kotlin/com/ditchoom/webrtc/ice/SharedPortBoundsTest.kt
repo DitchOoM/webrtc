@@ -8,6 +8,7 @@ import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.datagramsim.LeakTrackingFactory
 import com.ditchoom.io.datagram.DatagramHandler
 import com.ditchoom.io.datagram.DatagramInbox
 import com.ditchoom.io.datagram.DatagramLender
@@ -30,16 +31,19 @@ import com.ditchoom.webrtc.stun.TransactionId
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import com.ditchoom.webrtc.stun.IpAddress as StunIp
 
 /** What one session of a shared port may take of what they share, each bound met exactly. The loops do not run, so nothing depends on their speed. */
 class SharedPortBoundsTest {
-    private val memory = BufferFactory.Default
+    /** What is given back can be read no more. */
+    private val memory = LeakTrackingFactory()
     private val end = TransportAddress(StunIp.V4(0xCB007101u), 443u)
 
     private class Played : SharedPortChannel {
@@ -75,9 +79,13 @@ class SharedPortBoundsTest {
     }
 
     private class NoLoop : ParkedLoop {
+        var wakes = 0
+
         override suspend fun park(until: DatagramWake) = Unit
 
-        override fun wake() = Unit
+        override fun wake() {
+            wakes++
+        }
 
         override fun now(): Nanos = Nanos(0)
 
@@ -95,10 +103,11 @@ class SharedPortBoundsTest {
     }
 
     private val port = Played()
+    private val loops = ArrayList<NoLoop>()
     private val network =
         SharedPortNetwork(
             object : IceNetwork {
-                override fun enter(): LoopNetwork = NoLoop()
+                override fun enter(): LoopNetwork = NoLoop().also { loops += it }
             },
             port,
             memory,
@@ -116,7 +125,7 @@ class SharedPortBoundsTest {
 
         /** How many datagrams wait for it, which it takes. */
         fun taken(): Int {
-            val inbox = DatagramInbox(memory, 16, 1500)
+            val inbox = DatagramInbox(BufferFactory.Default, 16, 1500)
             var n = 0
             while (true) n += (link.receive(inbox) as? ReceiveResult.Got ?: break).count
             inbox.free()
@@ -124,7 +133,7 @@ class SharedPortBoundsTest {
         }
 
         fun asks(id: UInt) {
-            val outbox = DatagramOutbox(link, memory, 1, 1500)
+            val outbox = DatagramOutbox(link, BufferFactory.Default, 1, 1500)
             outbox.put(PeerKey.of(peer(0)), PeerKey.Unknown, stun(StunClass.Request, id))
             outbox.consume((link.send(outbox) as SendResult.Took).count)
             outbox.free()
@@ -140,6 +149,7 @@ class SharedPortBoundsTest {
         assertEquals(0, network.routeCount, "ways to sessions that are over")
         assertEquals(network.slotCount, network.spareSlotCount, "memory of sessions that are over")
         network.close()
+        assertEquals(0, memory.outstandingChunks, "memory when the port is closed and its last end")
     }
 
     private val lender = DatagramLender()
@@ -157,11 +167,11 @@ class SharedPortBoundsTest {
     private fun stun(
         stunClass: StunClass,
         id: UInt,
-    ): ReadBuffer = StunMessageBuilder.of(stunClass, StunMethod.Binding, TransactionId(id, 2u, 3u), memory).encode()
+    ): ReadBuffer = StunMessageBuilder.of(stunClass, StunMethod.Binding, TransactionId(id, 2u, 3u), BufferFactory.Default).encode()
 
-    private fun data(): ReadBuffer =
-        memory.allocate(64.bytes).apply {
-            repeat(64) { writeByte(23) }
+    private fun data(length: Int = 64): ReadBuffer =
+        BufferFactory.Default.allocate(length.bytes).apply {
+            repeat(length) { writeByte(23) }
             resetForRead()
         }
 
@@ -221,4 +231,61 @@ class SharedPortBoundsTest {
         for (id in 1u..32u) arrives(peer(0), stun(StunClass.SuccessResponse, id))
         assertEquals(32, session.taken())
     }
+
+    /** A loop with nothing to wait for would not look for a while. */
+    @Test
+    fun whoeverIsOnAPortThatEndsIsToldAtOnce() {
+        val two = List(2) { i -> Session().also { it.loop.routes.shown(at(i), ShownBy.Check) } }
+        val before = loops.map { it.wakes }
+        port.detach()
+        assertEquals(before.map { it + 1 }, loops.map { it.wakes })
+        for (s in two) assertIs<ReceiveResult.Refused>(s.link.receive(DatagramInbox(BufferFactory.Default, 1, 1500)))
+    }
+
+    /** What waits is still there when the port and the network have ended, and its memory goes with the last end. */
+    @Test
+    fun whatWaitsIsReadAfterThePortHasEnded() {
+        val session = Session().also { it.loop.routes.shown(at(0), ShownBy.Check) }
+        val late = Session().also { it.loop.routes.shown(at(1), ShownBy.Check) }
+        repeat(3) { arrives(peer(0), data()) }
+        repeat(3) { arrives(peer(1), data()) }
+        network.close()
+        assertTrue(memory.outstandingChunks > 0, "two ends are open")
+        assertEquals(3, session.taken())
+        session.link.close()
+        assertEquals(3, late.taken())
+    }
+
+    /** One that is closed with datagrams waiting gives their places back ([nothingStays]), and takes no other. */
+    @Test
+    fun anEndThatClosesGivesBackWhatWaited() {
+        val session = Session().also { it.loop.routes.shown(at(0), ShownBy.Check) }
+        repeat(20) { arrives(peer(0), data()) }
+        // One of them is handed over, 19 are with the loop, and the port's reader brings more.
+        assertIs<ReceiveResult.Got>(session.link.receive(DatagramInbox(BufferFactory.Default, 1, 1500)))
+        repeat(5) { arrives(peer(0), data()) }
+        session.link.close()
+        assertEquals(network.slotCount, network.spareSlotCount)
+        arrives(peer(0), data())
+        assertEquals(network.slotCount, network.spareSlotCount)
+    }
+
+    @Test
+    fun aDatagramLargerThanItsPlaceIsLostAndTheNextIsNot() {
+        val session = Session().also { it.loop.routes.shown(at(0), ShownBy.Check) }
+        arrives(peer(0), data(1501))
+        assertEquals(0, session.taken())
+        arrives(peer(0), data(1500))
+        assertEquals(1, session.taken())
+    }
+
+    /** With the least length there may be, two of a thousand would be the same in 3 cases of 100. */
+    @Test
+    fun aNameIsLongEnoughForThousands() =
+        assertEquals(
+            8,
+            IceCredentials
+                .random(Random(1))
+                .ufrag.value.length,
+        )
 }

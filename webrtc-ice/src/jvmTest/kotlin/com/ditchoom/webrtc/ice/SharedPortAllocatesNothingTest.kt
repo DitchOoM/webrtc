@@ -214,6 +214,20 @@ class SharedPortAllocatesNothingTest {
         closeAll(listOf(link), listOf(loop))
     }
 
+    /** As many as a machine has ports. One that has ended makes room for another. */
+    @Test
+    fun oneConnectionMoreThanThereMayBeIsRefused() {
+        fun opened(loop: ParkedLoop) = loop.open(end, EndFragmentation.Forbidden)
+        val loops = List(65_536) { network.enter() as ParkedLoop }
+        val links = loops.map { (opened(it) as EndOpened.Opened).link }
+        val another = network.enter() as ParkedLoop
+        assertTrue(opened(another) is EndOpened.Refused)
+        links.first().close()
+        loops.first().close()
+        val link = (opened(another) as EndOpened.Opened).link
+        closeAll(links.drop(1) + link, loops.drop(1) + another)
+    }
+
     private fun closeAll(
         links: List<DatagramLink>,
         loops: List<ParkedLoop>,

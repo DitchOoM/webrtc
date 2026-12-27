@@ -20,6 +20,7 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.ReceivedDatagram
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.endpoint
+import com.ditchoom.webrtc.stun.EntropyRandom
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +75,7 @@ public class SharedPortNetwork(
     private val holds = AtomicInt(2)
     private val gate = PortSender(channel, slots)
     private val nobody = PortSession(PeerFamily.Unknown)
-    private val routes = RouteTable(nobody)
+    private val routes = RouteTable(nobody, EntropyRandom())
     private val sessions = AtomicInt(0)
     private val state = AtomicInt(OPEN)
     private val closed = AtomicBoolean(false)
@@ -204,6 +205,9 @@ public class SharedPortNetwork(
         private val names = ArrayList<Ufrag>(2)
         private val addresses = ArrayList<PeerKey>(2)
 
+        /** Those of [addresses] an answer has come from. */
+        private val answered = HashSet<PeerKey>(2)
+
         /** The one of [addresses] the last data came from. */
         private var carrying = PeerKey.Unknown
         private val asked = LongArray(2 * MOST_ASKED)
@@ -245,6 +249,7 @@ public class SharedPortNetwork(
             names.clear()
             for (at in addresses) routes.remove(at.hi, at.lo, addressKind(at.family, at.port), this)
             addresses.clear()
+            answered.clear()
             for (i in 0 until minOf(askedCount, MOST_ASKED)) routes.remove(asked[2 * i], asked[2 * i + 1], TRANSACTION, this)
             askedCount = 0
             if (counted) sessions.decrementAndFetch()
@@ -271,15 +276,28 @@ public class SharedPortNetwork(
             val kind = addressKind(key.family, key.port)
             when (by) {
                 ShownBy.Check -> if (!routes.setIfFree(key.hi, key.lo, kind, this)) return
-                ShownBy.Answer -> if (routes.find(key.hi, key.lo, kind) !== this) routes.set(key.hi, key.lo, kind, this)
+                ShownBy.Answer -> {
+                    if (routes.find(key.hi, key.lo, kind) !== this) routes.set(key.hi, key.lo, kind, this)
+                    answered += key
+                }
             }
             // The one that has shown itself last stays longest. The one in use does it every few seconds only, while a peer with many tries them all.
             addresses -= key
             addresses += key
-            if (addresses.size > MOST_ADDRESSES) {
-                val oldest = addresses.removeAt(if (addresses[0] == carrying) 1 else 0)
-                routes.remove(oldest.hi, oldest.lo, addressKind(oldest.family, oldest.port), this)
+            if (addresses.size > MOST_ADDRESSES) forgetOne()
+        }
+
+        /** The oldest goes that nobody has answered from, and where all have, the oldest: never the one just shown, nor the one in use. */
+        private fun forgetOne() {
+            var gone = if (addresses[0] == carrying) 1 else 0
+            for (i in 0 until addresses.lastIndex) {
+                if (addresses[i] in answered || addresses[i] == carrying) continue
+                gone = i
+                break
             }
+            val oldest = addresses.removeAt(gone)
+            answered -= oldest
+            routes.remove(oldest.hi, oldest.lo, addressKind(oldest.family, oldest.port), this)
         }
 
         /** Data has come from [peer], so that is the address in use. */

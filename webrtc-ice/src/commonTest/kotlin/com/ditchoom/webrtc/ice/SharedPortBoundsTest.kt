@@ -19,6 +19,7 @@ import com.ditchoom.io.datagram.DatagramWake
 import com.ditchoom.io.datagram.Ecn
 import com.ditchoom.io.datagram.HopLimit
 import com.ditchoom.io.datagram.LocalAddress
+import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.ReceiveResult
 import com.ditchoom.io.datagram.ReceivedDatagram
@@ -230,6 +231,30 @@ class SharedPortBoundsTest {
         assertEquals(32, network.routeCount)
         arrives(peer(0), data())
         assertEquals(1, session.taken())
+    }
+
+    /** Whoever has credentials can write any source into a check, and nobody answers there. */
+    @Test
+    fun anAddressThatAnsweredStaysHoweverManyOnlyAsk() {
+        val session = Session()
+        session.loop.routes.shown(at(0), ShownBy.Answer)
+        for (i in 1..100) session.loop.routes.shown(at(i), ShownBy.Check)
+        assertEquals(32, network.routeCount)
+        arrives(peer(0), data())
+        arrives(peer(100), data())
+        assertEquals(2, session.taken(), "the first, and the last that asked")
+    }
+
+    /** These were all in one bucket when that was the same for every table: a look-up went through 4,096 of them. */
+    @Test
+    fun addressesCannotBeChosenToShareABucket() {
+        val mix = -0x61c8864680b583ebL
+        var inverse = mix
+        repeat(6) { inverse *= 2 - mix * inverse }
+        val kind = SharedPortNetwork.addressKind(PeerFamily.V6, 5000)
+        val table = RouteTable("nobody", Random(1))
+        val buckets = (0L until 4096L).groupBy { hi -> table.bucketOf(hi, hi * inverse, kind) }
+        assertTrue(buckets.values.maxOf { it.size } < 16, "${buckets.values.maxOf { it.size }} of 4096 in one of 16384")
     }
 
     @Test

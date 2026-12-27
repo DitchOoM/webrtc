@@ -19,6 +19,7 @@ import org.jetbrains.lincheck.datastructures.Validate
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.random.Random
 import kotlin.test.Test
 
 /** The lock-free parts of a shared port, in every order of their steps. */
@@ -182,7 +183,7 @@ class SharedPortLincheckTest {
 
     /** A key names one at a time, also when several share a bucket. */
     class Table {
-        private val table = RouteTable("nobody", bucketBits = 1)
+        private val table = RouteTable("nobody", Random(1), bucketBits = 1)
 
         @Operation
         fun set(

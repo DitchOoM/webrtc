@@ -4,15 +4,18 @@ package com.ditchoom.webrtc.ice
 
 import kotlin.concurrent.atomics.AtomicArray
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.random.Random
 
 /**
  * Finds whom a datagram is for by three words that are read from it. One thread looks up while others change it, and nobody waits: a bucket is a
  * chain that is never changed, only replaced. A look-up makes no object.
  *
- * The number of buckets is fixed. How many keys there are is for its user to bound.
+ * The number of buckets is fixed. How many keys there are is for its user to bound. Which of them share a bucket is drawn anew for each table, so
+ * whoever may choose his own address cannot choose his bucket.
  */
 internal class RouteTable<T : Any>(
     private val nobody: T,
+    random: Random,
     /** For some ten thousand sessions with a handful of keys each, a look-up compares a handful of keys. It takes 64 to 128 KiB. */
     private val bucketBits: Int = 14,
 ) {
@@ -132,18 +135,20 @@ internal class RouteTable<T : Any>(
         return n
     }
 
-    private fun bucketOf(
+    /** Odd, so that no bit of a word is lost. */
+    private val mixA = random.nextLong() or 1
+    private val mixB = random.nextLong() or 1
+    private val mixC = random.nextLong() or 1
+
+    /** The number of the bucket the three words are in. */
+    fun bucketOf(
         a: Long,
         b: Long,
         c: Long,
     ): Int {
-        var h = (a xor (b * MIX)) * MIX
-        h = ((h xor (h ushr Int.SIZE_BITS)) xor c) * MIX
+        var h = a * mixA
+        h = ((h xor (h ushr Int.SIZE_BITS)) xor b) * mixB
+        h = ((h xor (h ushr Int.SIZE_BITS)) xor c) * mixC
         return (h ushr (Long.SIZE_BITS - bucketBits)).toInt()
-    }
-
-    private companion object {
-        /** Odd, with its bits spread: 2 to the 64th over the golden ratio. */
-        const val MIX = -0x61c8864680b583ebL
     }
 }

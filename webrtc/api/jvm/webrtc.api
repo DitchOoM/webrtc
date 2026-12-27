@@ -938,6 +938,13 @@ public final class com/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport : c
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/WebRtcUnavailable$PortTaken : com/ditchoom/webrtc/WebRtcUnavailable {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcUnavailable$PortTaken;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/WithheldReason {
 }
 

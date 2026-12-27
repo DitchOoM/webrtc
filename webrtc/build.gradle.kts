@@ -59,5 +59,12 @@ kotlin {
             kotlin.srcDir(rootProject.file("test-support/shared-port"))
             dependencies { implementation(libs.socket.io.testkit) }
         }
+        jvmTest.dependencies {
+            implementation(libs.socket.quic.quiche)
+            runtimeOnly(libs.socket.quic.natives)
+        }
     }
 }
+
+// Two thousand sessions at the same time (SharedPortThousandPeersTest). Their memory is not of the heap, whose limit would be this one's as well.
+tasks.named<Test>("jvmTest") { jvmArgs("-XX:MaxDirectMemorySize=2g") }

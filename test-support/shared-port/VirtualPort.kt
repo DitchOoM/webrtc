@@ -88,7 +88,13 @@ internal class VirtualPort(
             inbox.release()
             return true
         }
+        end()
         return false
+    }
+
+    private fun end() {
+        link.close()
+        loop.close()
     }
 
     override suspend fun receiveEach(each: (ReceivedDatagram) -> Unit) {
@@ -97,8 +103,7 @@ internal class VirtualPort(
         try {
             while (next(handler)) Unit
         } finally {
-            link.close()
-            loop.close()
+            end()
         }
     }
 

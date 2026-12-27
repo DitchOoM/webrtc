@@ -27,8 +27,9 @@ internal fun TestScope.testNet(
     loss: Double = 0.0,
     seed: Long = 0L,
     latency: Duration = Duration.ZERO,
+    slots: Int = 256,
 ): VirtualIceNetwork =
-    VirtualIceNetwork(factory, latency.inWholeNanoseconds, outside = backgroundScope) { currentTime * 1_000_000 }.also {
+    VirtualIceNetwork(factory, latency.inWholeNanoseconds, outside = backgroundScope, slots) { currentTime * 1_000_000 }.also {
         coroutineContext.held.network(it)
         val random = Random(seed)
         if (loss > 0.0) it.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> random.nextDouble() < loss }

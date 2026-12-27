@@ -55,10 +55,11 @@ internal class VirtualIceNetwork(
     latencyNanos: Long = 0,
     /** Where the network turns the machines, if it does ([VirtualLoops]). */
     private val outside: CoroutineScope? = null,
+    /** How many datagrams wait at one end: about as many small ones as the memory of a socket holds by default. */
+    slots: Int = 256,
     private val clockNanos: () -> Long,
 ) : IceNetwork {
-    // About as many small datagrams as the memory of a socket holds by default.
-    val net = VirtualDatagramNet(factory, latencyNanos, slots = 256)
+    val net = VirtualDatagramNet(factory, latencyNanos, slots)
     private val loops = ArrayList<Loop>()
     private val open = HashMap<TransportAddress, DatagramLink>()
     private var nextPort = 40_000

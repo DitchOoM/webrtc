@@ -317,24 +317,34 @@ template, and from the peer extract only what CertificateVerify needs — never 
 And BoringSSL stays permanently as a **differential-testing oracle** under `linuxTest`: handshaking
 pure-Kotlin against it in both directions is the best available validation of a from-scratch TLS stack.
 
-### 11.6 One UDP socket, shared with QUIC-P2P
+### 11.6 One UDP port, shared with QUIC
 
-**The cores never open a socket.** They run over an injected `IceNetwork`, and the library does not depend on socket's `udp` in
-`commonMain` or in the root consumer module. `UdpIceNetwork`, in `webrtc-ice`, is one implementation and not a coupling.
+**The cores never open a socket.** They run over an injected `IceNetwork`, and `commonMain` does not depend on socket's `udp`. There are three networks:
+`UdpIceNetwork`, whose sessions have sockets of their own; `SharedPortNetwork`, whose sessions are all on one port; and the tests' virtual one.
 
-That injection is what preserves a single demultiplexed UDP socket. On one port, inbound datagrams split
-by first byte (RFC 7983 already specifies this for STUN/DTLS/RTP; the table extends to QUIC's long and
-short headers). A consumer owns **one** channel, hands WebRTC a binder yielding only the STUN/DTLS
-packets and `socket-quic` the QUIC packets — same socket, same 5-tuple, same NAT binding, same gathered
-candidate set. It composes today, with no change to this library, because WebRTC only ever sees an
-injected channel.
+**Who owns the port.** The application opens it and splits it by the first byte with socket's `share` (RFC 7983, RFC 9443): `claim(QuicClaim)` for QUIC and
+`claim(WebRtcClaim)` for STUN and DTLS. What the claim answers goes into `WebRtcSockets.On`. Same socket, same mapping in the client's router, same candidate. For the claim the
+root module's `socketMain` names types of `udp`, which therefore is an `api` dependency of `webrtc-ice` on the platforms that have sockets.
 
-The concrete future that protects: `draft-seemann-quic-nat-traversal` (implemented in quic-go and
-libp2p) does ICE-style address discovery plus QUIC path validation to hole-punch with no DTLS or SCTP.
-Running that *and* WebRTC data channels over one socket and one candidate set needs a shared
-connectivity substrate — gather once, punch once, demux the established path. A socket-owning factory
-cannot participate.
+**Whose datagram it is.** One reader per port, which verifies no key:
 
-Sockets are therefore a parameter everywhere: a session opens its ends through an `IceNetwork` and names no socket type. `UdpIceNetwork`
-is the operating system's, one for all sessions of a `WebRtc`; the tests use a virtual one; one that hands out ends of a socket
-shared with QUIC-P2P is a third implementation of the same interface.
+| Datagram | Goes to |
+|---|---|
+| STUN request with a user name | the session with that ICE user fragment |
+| STUN response | the session that sent the question, by its transaction id |
+| STUN request without a user name | nobody: the reader answers it (RFC 8489 section 12) |
+| DTLS, STUN indication | the session whose peer has shown to be at that address |
+
+Only a session says who is at an address, after its agent has verified a message from there, so an unverified datagram never changes where anything goes. An address that
+one session has is given to another only when an answer to that one's own question came from it. A valid check is not enough: whoever has a connection of his own could write
+one with another client's address as its source, and that client's datagrams would go to him and be thrown away.
+
+**What is bounded.** 65,536 sessions; for each 8 addresses, 32 open questions and 128 waiting datagrams; 4,096 waiting datagrams for all (6 MB, made as they are needed). The
+table is a fixed array of immutable chains, changed by compare and set, and its keys are the numbers of an address and not its objects. A session's entries go
+when it closes. Finding whose a datagram is and handing it over costs no heap memory.
+
+**Why no ICE-lite.** It would save a server its own checks and those for consent. Those are the questions whose answers prove an address here, and they also open the
+server's own firewall or router. A lite server is one with a public address and nothing in front of it, and full ICE serves that one as well.
+
+The future this protects: `draft-seemann-quic-nat-traversal` does address discovery and path validation with no DTLS or SCTP. Running that and WebRTC over one socket and one
+set of candidates needs this port.

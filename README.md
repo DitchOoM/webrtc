@@ -215,6 +215,93 @@ check every 5 ms at most (RFC 8445 section 14.2), which is 200 a second. Connect
 that has to take more new clients a second than that uses several `WebRtc` instances, each with a limit of its own. Connections that are up do not
 count.
 
+### HTTP/3 and WebRTC on port 443
+
+A server can have all of its connections on one UDP port, and share that port with QUIC. A firewall has to let through one port, and a client's
+router keeps one mapping for both. The application opens the port and says who gets which datagrams (RFC 9443); `WebRtcClaim` takes those of STUN and DTLS.
+This is a whole server: a client posts its offer to `/offer` over HTTP/3, gets the answer, and opens its data channels to the same port. `echo` is what
+it does with a channel.
+
+```kotlin
+suspend fun serveOnePort(
+    at: BindTo, // BindTo.anyAddress(Port(443))
+    tls: QuicTlsConfig,
+    onServing: (Port) -> Unit = {},
+): Outcome<Unit> =
+    connectionScope {
+        val udp = bindUdp(at).orReturn { return@connectionScope Outcome.failed(it) }
+        coroutineScope {
+            val shared = udp.share(this) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
+            val (quic, rtc) = shared.handles
+            val webRtc =
+                when (val support = webRtc(this) { ownStack { sockets = WebRtcSockets.On(rtc) } }) {
+                    is WebRtcSupport.Available -> support.webRtc
+                    is WebRtcSupport.Unavailable -> error("no WebRTC here: ${support.why}")
+                }
+            val served =
+                bindQuic(Quiche, quic, Alpn(Http3Alpn), tls).fold(
+                    { listener ->
+                        onServing(listener.port)
+                        listener.serve { serveHttp3(onRequest = { route(webRtc, this@coroutineScope) }) }
+                        Outcome.ok(Unit)
+                    },
+                    { Outcome.failed(it) },
+                )
+            coroutineContext.cancelChildren() // the port's reader and the connections
+            served
+        }
+    }
+
+private suspend fun Http3ServerExchange.route(
+    webRtc: WebRtc,
+    connections: CoroutineScope,
+): Responded {
+    if (request.head.target.text != "/offer") return respond(ResponseHead(Status.NotFound, HttpVersion.Http3, Fields.Empty))
+    val sdp =
+        request.body
+            .retainAll(64.KiB)
+            .getOrElse { return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) }
+            .use { it.contiguous() }
+            .use { offer -> offer.readText(offer.remaining()) }
+    val pc = webRtc.peerConnection()
+    val answer =
+        try {
+            pc.setRemoteDescription(Description.Offer(sdp))
+            pc.setLocalDescriptionWithCandidates().description.sdp // at once: this side has its one port and asks nobody
+        } catch (e: WebRtcException) {
+            pc.close()
+            return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) // a client may send anything
+        }
+    connections.launch { serve(pc) }
+    val body = BufferFactory.Default.allocate(answer.length.bytes)
+    try {
+        body.writeText(answer)
+        body.resetForRead()
+        return respond(ResponseHead(Status.Ok, HttpVersion.Http3, Fields.Empty), body)
+    } finally {
+        body.freeIfNeeded()
+    }
+}
+
+private suspend fun serve(pc: PeerConnection) =
+    try {
+        coroutineScope { for (channel in pc.incomingDataChannels) launch { echo(channel) } }
+    } finally {
+        pc.close()
+    }
+```
+
+It needs `com.ditchoom:http3` and `com.ditchoom:quic-quiche` beside this library, and on a JVM quiche's native library (`quic-quiche-natives-all`, or the one for your server).
+
+- **Which client it is** a datagram's STUN user name says, and after that the address the client has shown to be at. A client whose address changes
+  is followed once it has proven itself from the new one, which it does every few seconds. What strangers send is dropped, and nothing is kept of it.
+- **The port answers plain STUN questions**, so a client can name the server itself in its `iceServers`: `IceServer("stun:example.org:443")`. An answer is at
+  most 12 bytes longer than its question over IPv4 and 24 over IPv6, so nobody gains by asking in another's name.
+- **One `WebRtc` for a port**, so the limit of 200 checks a second above is that of the port. More than 65,536 connections at a time do not fit on one.
+- **Clients keep the default**, `WebRtcSockets.Own`, unless they too want both protocols on one port.
+- **A server whose public address is that of a router in front of it** (as with most clouds) still needs a `stun:` server in its own `iceServers` to learn
+  it. Bound to every address, it tells clients the addresses its interfaces have.
+
 ## Not here
 
 What you may know from another WebRTC stack and will not find in this one:
@@ -223,8 +310,8 @@ What you may know from another WebRTC stack and will not find in this one:
 |---|---|
 | Audio and video (RTP, SRTP, tracks, transceivers) | Data channels only. A media section in a peer's offer is not answered with media. |
 | Statistics (`getStats`) | None. `connectionState` has the selected pair, `bufferedAmount` what has not left, `diagnostics` what was noticed. |
-| A range for the local ports, or one port for all sessions | The system chooses a port for each connection. |
-| ICE-lite | Full ICE only. A peer that is lite is not tested. |
+| A range for the local ports | The system chooses a port for each connection, or all are on one of yours: [HTTP/3 and WebRTC on port 443](#http3-and-webrtc-on-port-443). |
+| ICE-lite | Full ICE only, also for a server on a port of its own. A peer that is lite is not tested. |
 | `setConfiguration` | Servers are given per connection: `webRtc.peerConnection(iceServers)`. A running one keeps its own. |
 | `turns:`, TURN over TCP, ICE over TCP | UDP only. Such a server is reported in `diagnostics` and left out. |
 | Your own certificate, or one that survives a restart | Made anew for each connection. |

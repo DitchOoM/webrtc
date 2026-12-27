@@ -6,6 +6,18 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Added — one UDP port for a server
+
+- **All connections of a `WebRtc` on one port of the application's, which QUIC can be on as well**: `ownStack { sockets = WebRtcSockets.On(rtc) }`, where `rtc` is
+  what `claim(WebRtcClaim)` answers when the port is shared. The default, `WebRtcSockets.Own`, is as before. The port also answers plain STUN questions, so clients need no
+  other `stun:` server. See "HTTP/3 and WebRTC on port 443" in the README.
+
+### Changed
+
+- **socket 5.0.0-alpha15.**
+- **The ICE user fragment has 8 characters** (4 before), so that thousands of connections on one port do not draw the same one.
+- **An ICE restart that gathers on an address the connection still has uses the socket it has.** Before, a fixed port was refused as taken.
+
 ### Changed — the public API, before it is frozen (breaking)
 
 - **`webRtc(scope) { … }` is where an application starts, on every platform.** It answers `Available(webRtc)` or `Unavailable(why)`. The

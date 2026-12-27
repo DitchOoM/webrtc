@@ -203,6 +203,9 @@ public class SharedPortNetwork(
         /** What is kept for this one, to take it out of the table again: a session is on one thread at a time. */
         private val names = ArrayList<Ufrag>(2)
         private val addresses = ArrayList<PeerKey>(2)
+
+        /** The one of [addresses] the last data came from. */
+        private var carrying = PeerKey.Unknown
         private val asked = LongArray(2 * MOST_ASKED)
         private var askedCount = 0
 
@@ -270,13 +273,19 @@ public class SharedPortNetwork(
                 ShownBy.Check -> if (!routes.setIfFree(key.hi, key.lo, kind, this)) return
                 ShownBy.Answer -> if (routes.find(key.hi, key.lo, kind) !== this) routes.set(key.hi, key.lo, kind, this)
             }
-            // The one that has shown itself last stays longest. The one in use does it every few seconds.
+            // The one that has shown itself last stays longest. The one in use does it every few seconds only, while a peer with many tries them all.
             addresses -= key
             addresses += key
             if (addresses.size > MOST_ADDRESSES) {
-                val oldest = addresses.removeAt(0)
+                val oldest = addresses.removeAt(if (addresses[0] == carrying) 1 else 0)
                 routes.remove(oldest.hi, oldest.lo, addressKind(oldest.family, oldest.port), this)
             }
+        }
+
+        /** Data has come from [peer], so that is the address in use. */
+        fun carries(peer: PeerBits) {
+            if (peer.isAt(carrying)) return
+            for (i in addresses.indices) if (peer.isAt(addresses[i])) carrying = addresses[i]
         }
 
         /** A question of this session goes out: its answer is this session's. */
@@ -416,14 +425,17 @@ public class SharedPortNetwork(
     internal companion object {
         private const val OPEN = 0
         private const val OVER = 1
-        private const val STUN_LAST_FIRST_BYTE = 3
+        const val STUN_LAST_FIRST_BYTE = 3
         private const val TRANSACTION = KEY_TRANSACTION shl KIND_SHIFT
 
         /** As many as a machine has ports, which is what the same sessions would need without this. */
         const val MOST_SESSIONS = 65_536
 
-        /** A peer behind a symmetric NAT shows one for each of our addresses, and one that moves another one each time. */
-        const val MOST_ADDRESSES = 8
+        /**
+         * A peer behind a symmetric NAT shows one for each of our addresses, one that moves another one each time, and one with many interfaces tries them
+         * all, 50 a second: the first that works is to stay until data has come from it.
+         */
+        const val MOST_ADDRESSES = 32
 
         /** Questions whose answer is awaited: more than are asked in the longest round trip there is. */
         const val MOST_ASKED = 32

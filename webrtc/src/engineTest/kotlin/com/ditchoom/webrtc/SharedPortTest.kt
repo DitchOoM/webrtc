@@ -24,6 +24,7 @@ import com.ditchoom.webrtc.stun.StunMessageBuilder
 import com.ditchoom.webrtc.stun.StunMethod
 import com.ditchoom.webrtc.stun.TransactionId
 import com.ditchoom.webrtc.stun.toPeerKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
@@ -35,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** A server all of whose connections are on one port, on the virtual network and the test's clock. */
@@ -150,6 +152,23 @@ class SharedPortTest {
             assertEchoes(client.connect(), "hello")
             val mapped = nat.mapped.single()
             assertTrue(told.any { "${mapped.ip} ${mapped.port} typ srflx" in it }, "$told")
+        }
+
+    /** A notebook with a docking station and temporary IPv6 addresses has twenty. Data flows on the first that works while it checks the others. */
+    @Test
+    fun aPeerThatTriesManyAddressesIsHeardAllTheWhile() =
+        sessionTest {
+            val server = Server(this, testNet(latency = 20.milliseconds))
+            val client = Client(server, server.net, IceGatheringPolicy { GatherPlan(List(40) { addressOf("10.0.0.${it + 1}", 5000) }) })
+            val channel = client.pc.createDataChannel("chat")
+            client.negotiate()
+            assertEchoes(channel, "first")
+            repeat(100) {
+                val from = currentTime
+                assertEchoes(channel, "$it")
+                assertTrue(currentTime - from <= 100, "$it after ${currentTime - from} ms: SCTP had to send it again")
+                delay(20.milliseconds)
+            }
         }
 
     @Test

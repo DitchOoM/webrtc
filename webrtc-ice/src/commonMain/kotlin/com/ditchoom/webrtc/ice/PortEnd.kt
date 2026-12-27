@@ -119,6 +119,7 @@ internal class PortEnd(
             if (slot.length > minOf(into.slotBytes, SharedPortNetwork.SLOT_BYTES)) {
                 into.truncated(from.family, from.port, from.hi, from.lo, 0)
             } else {
+                if (slot.memory.u8(0) > SharedPortNetwork.STUN_LAST_FIRST_BYTE) session.carries(from)
                 val offset = n * into.slotBytes
                 into.copy(slot, offset)
                 into.fill(n, offset, slot.length)

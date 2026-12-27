@@ -207,17 +207,29 @@ class SharedPortBoundsTest {
 
     /** The one shown last stays longest, and the one that was shown before all others goes, unless it was shown again. */
     @Test
-    fun aSessionHasEightAddresses() {
+    fun aSessionHasThirtyTwoAddresses() {
         val session = Session()
-        for (i in 0 until 8) session.loop.routes.shown(at(i), ShownBy.Check)
+        for (i in 0 until 32) session.loop.routes.shown(at(i), ShownBy.Check)
         session.loop.routes.shown(at(0), ShownBy.Answer)
-        session.loop.routes.shown(at(8), ShownBy.Check)
-        assertEquals(8, network.routeCount)
+        session.loop.routes.shown(at(32), ShownBy.Check)
+        assertEquals(32, network.routeCount)
         arrives(peer(0), data())
-        arrives(peer(8), data())
+        arrives(peer(32), data())
         assertEquals(2, session.taken())
         arrives(peer(1), data())
         assertEquals(0, session.taken(), "the oldest went")
+    }
+
+    @Test
+    fun theAddressInUseStaysHoweverManyAreShown() {
+        val session = Session()
+        session.loop.routes.shown(at(0), ShownBy.Answer)
+        arrives(peer(0), data())
+        assertEquals(1, session.taken())
+        for (i in 1..100) session.loop.routes.shown(at(i), ShownBy.Answer)
+        assertEquals(32, network.routeCount)
+        arrives(peer(0), data())
+        assertEquals(1, session.taken())
     }
 
     @Test

@@ -164,6 +164,8 @@ public class IceAgent internal constructor(
     private var proposal: Proposal = Proposal.None
     private var retained: RetainedGeneration = RetainedGeneration.None
 
+    private val atOnce = AtOnce(config.ta)
+
     private val left = ArrayList<Left>()
 
     private val newRelayPairs = ArrayList<CandidatePair>()
@@ -1277,7 +1279,12 @@ public class IceAgent internal constructor(
             // try. The same request goes out once more; its transaction, and an answer still on its way, stay.
             is CheckState.InProgress -> repeatCheck(entry, state.check, now, out)
             CheckState.Waiting, CheckState.Frozen, CheckState.Failed ->
-                startCheck(entry, CheckPurpose.Connectivity, now, out)
+                if (atOnce.take(now)) {
+                    startCheck(entry, CheckPurpose.Connectivity, now, out)
+                } else {
+                    entry.state = CheckState.Waiting
+                    armPacing(now)
+                }
         }
         maybeComplete(out)
     }
@@ -1500,7 +1507,7 @@ public class IceAgent internal constructor(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        limit.take(now)
+        limit.takeAtOnce(now)
         send(entry, purpose, now, out)
     }
 

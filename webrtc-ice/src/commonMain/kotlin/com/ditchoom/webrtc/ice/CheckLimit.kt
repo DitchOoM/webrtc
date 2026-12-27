@@ -19,7 +19,8 @@ import kotlin.time.Instant
  *
  * Two things are not held to that sentence:
  * - A check that answers something the peer sent (a triggered one, and the one that nominates) goes at once, because it is what makes a
- *   session on a local network quick. It takes a turn all the same: the waiting ones go later for it, so the average stays.
+ *   session on a local network quick. It takes a turn all the same, so the waiting ones go later for it, but all of these together put them off by
+ *   no more than [LONGEST_LEAD], so each session has its share. How many one session may send so is bounded for itself ([AtOnce]).
  * - The requests to STUN and TURN servers while gathering are not counted. Nor are repetitions and consent checks.
  *
  * Any thread.
@@ -37,5 +38,43 @@ public class CheckLimit(
             val turn = maxOf(next, now)
             if (free.compareAndSet(next, turn + interval)) return turn
         }
+    }
+
+    /** A check goes [now], out of turn. */
+    public fun takeAtOnce(now: Instant) {
+        while (true) {
+            val next = free.load()
+            val turn = maxOf(next, now)
+            if (turn - now >= LONGEST_LEAD || free.compareAndSet(next, turn + interval)) return
+        }
+    }
+
+    private companion object {
+        /** As long as a session waits between two checks of its own. */
+        val LONGEST_LEAD: Duration = 20.milliseconds
+    }
+}
+
+/**
+ * One agent's share of the checks that answer the peer and go at once: [MOST], and then one for each [ta], the interval of its other checks. What
+ * is more waits with those. A peer that keeps to that interval too has every check of its answered at once, also when a stall on the way brings many
+ * together.
+ */
+internal class AtOnce(
+    private val ta: Duration,
+) {
+    /** When all of the share is there again. */
+    private var whole = Instant.DISTANT_PAST
+
+    /** Whether a check may go at once, which it then has. */
+    fun take(now: Instant): Boolean {
+        val from = maxOf(whole, now)
+        if (from - now > ta * (MOST - 1)) return false
+        whole = from + ta
+        return true
+    }
+
+    private companion object {
+        const val MOST = 32
     }
 }

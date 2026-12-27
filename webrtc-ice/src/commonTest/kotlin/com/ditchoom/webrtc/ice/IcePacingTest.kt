@@ -2,6 +2,9 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.StunClass
+import com.ditchoom.webrtc.stun.StunDecodeResult
+import com.ditchoom.webrtc.stun.StunMessage
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.random.Random
 import kotlin.test.Test
@@ -166,5 +169,87 @@ class IcePacingTest {
         assertEquals(70.milliseconds, busy.first.values.elementAt(before), "after the two turns taken at 60")
         busy.close()
         asked.close()
+    }
+
+    /** A peer that sends valid checks from one address after the other, and when each was asked back. */
+    private inner class Asking(
+        number: Int,
+        limit: CheckLimit,
+    ) {
+        val asked = Checking(number, limit, pairs = 1, role = IceRole.Controlled)
+        private val number = number
+        private var sent = 0
+
+        fun begin(now: Instant) {
+            asked.handle(IceEvent.SetRemoteCredentials(asked.peer.localCredentials, 20.milliseconds), now)
+            asked.handle(IceEvent.AddLocalCandidate(IceCandidate.host(literal("10.0.$number.1", 4000))), now)
+        }
+
+        /** One more address asks. Whether it was asked back at once. */
+        fun ask(now: Instant): Boolean {
+            val peer = IceAgent(IceRole.Controlling, Random(1), IceConfig(), IceGeneration(asked.peer.localCredentials))
+            peer.handle(IceEvent.SetRemoteCredentials(asked.agent.localCredentials), now)
+            peer.handle(IceEvent.AddLocalCandidate(IceCandidate.host(literal("10.1.$number.1", 10_000 + sent++))), now)
+            peer.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(literal("10.0.$number.1", 4000))), now)
+            val check = peer.handle(IceEvent.TimerFired, now).filterIsInstance<IceOutput.Transmit>().single()
+            val out = asked.agent.handle(IceEvent.DatagramReceived(check.to, check.fromBase, check.data), now)
+            peer.close()
+            return out.filterIsInstance<IceOutput.Transmit>().any { it.isRequest }
+        }
+
+        private val IceOutput.Transmit.isRequest get() =
+            (StunMessage.decode(data.slice()) as StunDecodeResult.Success).message.messageType.stunClass == StunClass.Request
+    }
+
+    /** The answers to the peers of five sessions take turns too, and the first check of another waits for one interval at most. */
+    @Test
+    fun eachSessionHasItsShareOfTheLimit() {
+        val limit = CheckLimit()
+        val asking = (1..5).map { Asking(it, limit) }
+        for (a in asking) a.begin(start)
+        for (ms in 0 until 2_000 step 5) for (a in asking) a.ask(start + ms.milliseconds)
+        val now = start + 2.seconds
+        val one = Checking(9, limit)
+        one.begin(20.milliseconds, now)
+        run(listOf(one), 10.seconds)
+        val times = one.first.values.map { it - 2.seconds }
+        assertEquals(8, times.size)
+        assertTrue(times.first() <= 30.milliseconds, "$times")
+        one.close()
+        for (a in asking) a.asked.close()
+    }
+
+    /** A stall on the way brings all checks of a peer with many addresses together. */
+    @Test
+    fun manyChecksThatComeTogetherAreEachAnsweredWithOneAtOnce() {
+        val one = Asking(1, CheckLimit())
+        one.begin(start)
+        assertEquals(32, (1..32).count { one.ask(start) })
+        one.asked.close()
+    }
+
+    @Test
+    fun aPeerThatKeepsToTheIntervalIsAlwaysAskedBackAtOnce() {
+        val one = Asking(1, CheckLimit())
+        one.begin(start)
+        assertEquals(500, (1..500).count { one.ask(start + 20.milliseconds * it) })
+        one.asked.close()
+    }
+
+    /** What is more than an agent's share is not lost: it goes with the checks of its list, one for each interval. */
+    @Test
+    fun whatIsMoreThanTheShareGoesAtTheIntervalOfTheOthers() {
+        val one = Asking(1, CheckLimit())
+        one.begin(start)
+        assertEquals(32, (1..42).count { one.ask(start) })
+        val asked = ArrayList<Pair<TransportAddress, Duration>>()
+        while (true) {
+            val next = one.asked.agent.nextDeadline(start) ?: break
+            if (next - start > 400.milliseconds) break
+            for (sent in one.asked.agent.handle(IceEvent.TimerFired, next).filterIsInstance<IceOutput.Transmit>()) asked += sent.to to next - start
+        }
+        assertEquals((10_032..10_041).toList(), asked.map { it.first.port.toInt() }.sorted())
+        assertTrue(asked.zipWithNext { a, b -> b.second - a.second }.all { it == 20.milliseconds }, "$asked")
+        one.asked.close()
     }
 }

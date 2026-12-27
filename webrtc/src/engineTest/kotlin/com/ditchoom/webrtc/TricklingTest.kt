@@ -1,15 +1,23 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.Default
+import com.ditchoom.datagramsim.PayloadPeer
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
+import com.ditchoom.webrtc.ice.FoundServer
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.LaterServers
 import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sdp.Mid
+import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.flow.first
@@ -82,6 +90,65 @@ class TricklingTest {
             testScheduler.runCurrent()
             assertEquals(1, ends(told).size, "at $currentTime")
             assertIs<IceTrickle.EndOfCandidates>(told.last())
+        }
+
+    /** The name of a server is not known yet: both sides are connected over their own addresses meanwhile, and end without waiting for it. */
+    @Test
+    fun aNameThatIsNotKnownYetHoldsUpNoConnection() =
+        sessionTest {
+            val net = testNet()
+            var lookups = 0
+            val given = ArrayList<(FoundServer) -> Unit>()
+
+            fun on(ip: String) =
+                session(
+                    backgroundScope,
+                    net,
+                    IceGatheringPolicy {
+                        val later =
+                            LaterServers.LookedUp { found ->
+                                lookups++
+                                given += found
+                                try {
+                                    awaitCancellation()
+                                } finally {
+                                    lookups--
+                                }
+                            }
+                        GatherPlan(listOf(addressOf(ip, 4000)), later = later)
+                    },
+                )
+            val alice = on(ALICE)
+            val bob = on(BOB)
+            val told = ArrayList<IceTrickle>()
+            backgroundScope.launch {
+                for (candidate in alice.localIceCandidates) {
+                    told += candidate
+                    bob.addIceCandidate(candidate)
+                }
+            }
+            backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
+            alice.createDataChannel("chat")
+            alice.offerTo(bob)
+            bob.answerTo(alice)
+            TwoPeers.connected(alice)
+            TwoPeers.connected(bob)
+            assertTrue(currentTime < 5_000, "connected at $currentTime")
+            assertEquals(2, lookups)
+            assertIs<IceTrickle.Candidate>(told.single(), "the end of candidates waits for the server")
+            // It comes when they have long settled: nobody asks it for a relay any more.
+            testScheduler.advanceTimeBy(20_000)
+            val server = addressOf("10.0.0.91", 3478)
+            net.serve(backgroundScope, PayloadPeer(server.toPeerKey(), server.toPeerKey()), BufferFactory.Default, server)
+            var asked = 0
+            net.net.dropRule = VirtualDatagramNet.DropRule { _, to, _ -> (to == server.toPeerKey()).also { if (it) asked++ } }
+            for (found in given) found(FoundServer.Turn(TurnServer(server, "user", "secret")))
+            testScheduler.advanceTimeBy(5_000)
+            assertEquals(0, asked)
+            alice.close()
+            bob.close()
+            testScheduler.runCurrent()
+            assertEquals(0, lookups)
         }
 
     @Test

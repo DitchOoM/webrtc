@@ -90,6 +90,14 @@ public class IceMachine(
     /** Where data goes now, which is a pair before [path] is one ([IceAgent.carrier]). */
     public val carrier: DataCarrier get() = agent.carrier()
 
+    /** Whether the pair in use is one of the generation of [ufrag]. */
+    internal fun isInUse(ufrag: Ufrag): Boolean = agent.isInUse(ufrag)
+
+    /** [routes] is told each time the peer has shown where it is. */
+    internal fun tell(routes: PortRoutes) {
+        agent.shown = routes::shown
+    }
+
     /** The agent's connection state. */
     public val state: IceConnectionState get() = agent.state
 

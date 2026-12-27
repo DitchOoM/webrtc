@@ -90,7 +90,8 @@ public sealed interface WebRtcUnavailable {
 /**
  * WebRTC on this platform: this library's own stack on the JVM, Android, Linux and Apple's systems, and the browser's in a page.
  *
- * @throws IllegalArgumentException when the settings of [OwnStackConfig.sctp] do not go together.
+ * @throws IllegalArgumentException when the settings of [OwnStackConfig.sctp] do not go together, or another [WebRtc] is on the port of
+ * [WebRtcSockets.On] already.
  */
 public fun webRtc(
     scope: CoroutineScope,

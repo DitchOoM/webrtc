@@ -5,3 +5,5 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
 internal actual val blockingThreads: CoroutineDispatcher = Dispatchers.IO // UnseamedEntropy: this is the seam
+
+internal actual val portReading: CoroutineDispatcher = Dispatchers.Default // UnseamedEntropy: this is the seam

@@ -62,6 +62,9 @@ public sealed interface LoopNetwork {
     /** The network's clock: the only one a session has. */
     public fun now(): Nanos
 
+    /** What the session on this loop tells of who may reach it. */
+    public val routes: PortRoutes get() = PortRoutes.OwnSockets
+
     /**
      * Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. [fragmentation] holds for
      * everything the end sends.

@@ -27,7 +27,7 @@ kotlin {
         }
 
         // `socketMain` holds what makes a session of our own over sockets, and compiles where webrtc-ice's `socketMain` does: every target with UDP. js and
-        // wasm delegate to RTCPeerConnection. It has no dependency on socket's udp: the sockets are webrtc-ice's.
+        // wasm delegate to RTCPeerConnection. Of socket's udp, which comes with webrtc-ice, it uses the port an application shares (`WebRtcClaim`).
         val socketMain by creating { dependsOn(commonMain.get()) }
         for (leaf in listOf("jvmMain", "androidMain", "nativeMain")) named(leaf) { dependsOn(socketMain) }
 

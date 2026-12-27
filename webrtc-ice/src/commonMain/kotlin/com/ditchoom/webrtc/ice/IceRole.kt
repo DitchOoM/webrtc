@@ -52,8 +52,9 @@ public data class IceCredentials(
     @InternalIceApi
     public companion object {
         // RFC 8445 §5.3: ufrag >= 4 chars, pwd >= 22 chars, drawn from the ICE-char set (RFC 3986
-        // unreserved plus '+' and '/'). These are the minimum lengths; longer is fine.
-        private const val UFRAG_LENGTH = 4
+        // unreserved plus '+' and '/'). These are the minimum lengths; longer is fine. The ufrag is longer, because a port that many sessions
+        // share knows them by it: of 1,000 with the least length two would be the same in 3 cases of 100, and with this one in 1 of 500 million.
+        private const val UFRAG_LENGTH = 8
         private const val PASSWORD_LENGTH = 24
         private const val ICE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

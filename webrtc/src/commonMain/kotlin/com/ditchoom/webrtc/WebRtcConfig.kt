@@ -61,6 +61,8 @@ public class WebRtcConfig private constructor(
 
 /** What a browser decides by itself and this library's own stack asks the application: see [WebRtcConfig.Builder.ownStack]. */
 public class OwnStackConfig private constructor(
+    /** Where the connections have their UDP sockets: each its own, or all of them one port that the application has opened. */
+    public val sockets: WebRtcSockets,
     /** What the peer learns of this host's addresses: the addresses, unless this says [HostNames.Published]. */
     public val hostNames: HostNames,
     /**
@@ -79,6 +81,9 @@ public class OwnStackConfig private constructor(
     public val gracefulShutdownTimeout: Duration,
 ) {
     public class Builder internal constructor() {
+        /** @see OwnStackConfig.sockets */
+        public var sockets: WebRtcSockets = WebRtcSockets.Own
+
         /** @see OwnStackConfig.hostNames */
         public var hostNames: HostNames = HostNames.Default
 
@@ -101,6 +106,7 @@ public class OwnStackConfig private constructor(
 
         internal fun build(): OwnStackConfig =
             OwnStackConfig(
+                sockets,
                 hostNames,
                 bufferFactory,
                 ice.build(bufferFactory),

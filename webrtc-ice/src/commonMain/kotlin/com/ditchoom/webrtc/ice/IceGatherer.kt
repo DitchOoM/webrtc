@@ -221,6 +221,11 @@ public class IceGatherer(
 
     private var lastRound = GatheringRound(0)
 
+    init {
+        ice.tell(network.routes)
+        network.routes.begins(current.ufrag)
+    }
+
     /** Whether [end] is open: a host end, or a relay the server still keeps for this session. */
     public fun holds(end: TransportAddress): Boolean = generations().any { it.holds(end) }
 
@@ -293,15 +298,17 @@ public class IceGatherer(
             when (plan.offer) {
                 CandidateOffer.RelayedOnly -> openRelays(generation, address, plan, host)
                 CandidateOffer.All -> {
-                    val local = openEnd(address, host) ?: continue
+                    // A port that is shared is the same for every generation, and so is the end on it.
+                    val local = if (generations().any { address in it.hosts }) address else openEnd(address, host) ?: continue
                     generation.hosts += local
                     val preference = generation.nextPreference(local.ip)
                     preferences[local.toPeerKey()] = preference
                     give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
                     val stun = plan.stunServers.firstOrNull { it.ip.family == local.ip.family }
                     if (stun != null) {
+                        val underWay = gathering().any { local in it.asking }
                         generation.asking += local
-                        reflexive.ask(local.toPeerKey(), stun.toPeerKey())
+                        if (!underWay) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
                     }
                     openRelays(generation, local, plan, host)
                 }
@@ -372,6 +379,7 @@ public class IceGatherer(
     ): IceCredentials {
         withdraw(host, now)
         lastRound = lastRound.next()
+        network.routes.begins(generation.credentials.ufrag)
         proposed = Proposed.Made(Generation(lastRound, generation.credentials.ufrag))
         return ice.restart(now, generation)
     }
@@ -409,11 +417,16 @@ public class IceGatherer(
         for (gone in before) if (gone !== carrying) draining += gone
     }
 
-    private fun Generation.carriesData(): Boolean =
-        when (val carrier = ice.path.carrier) {
-            DataCarrier.None -> false
-            is DataCarrier.Riding -> holds(carrier.pair.local.base)
-        }
+    private fun Generation.carriesData(): Boolean = ice.isInUse(ufrag)
+
+    /** Closes the host end [local], unless another generation has it as well. */
+    private fun closeEnd(
+        local: TransportAddress,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        if (generations().none { local in it.hosts }) host.remove(local.toPeerKey(), now)
+    }
 
     private fun discardLater(generation: Generation) {
         leaving += generation
@@ -444,7 +457,7 @@ public class IceGatherer(
         for (g in generations()) {
             val hosts = g.hosts.toList()
             g.hosts.clear()
-            for (local in hosts) host.remove(local.toPeerKey(), now)
+            for (local in hosts) closeEnd(local, host, now)
         }
     }
 
@@ -464,11 +477,12 @@ public class IceGatherer(
         host: DatagramHost,
         now: Nanos,
     ) {
+        network.routes.ends(generation.ufrag)
         val hosts = generation.hosts.toList()
         val relays = generation.relays.toList()
         generation.hosts.clear()
         generation.relays.clear()
-        for (local in hosts) host.remove(local.toPeerKey(), now)
+        for (local in hosts) closeEnd(local, host, now)
         for (relay in relays) if (handBack(relay)) returning += relay else close(relay, host, now)
         relink()
     }
@@ -637,7 +651,7 @@ public class IceGatherer(
         current.hosts.removeAll(unused.hosts)
         current.asking.removeAll(unused.hosts.toSet())
         current.relays.removeAll(unused.relays)
-        for (local in unused.hosts) host.remove(local.toPeerKey(), now)
+        for (local in unused.hosts) closeEnd(local, host, now)
         for (relay in unused.relays) if (handBack(relay)) returning += relay else close(relay, host, now)
         relink()
     }
@@ -670,13 +684,16 @@ public class IceGatherer(
     private fun onAnswer(answer: ReflexiveAnswer) {
         val local = answer.local.toTransportAddress()
         val server = answer.server.toTransportAddress()
-        val generation = gathering().firstOrNull { local in it.hosts } ?: return
-        generation.asking -= local
+        val asking = gathering().filter { local in it.asking }
+        for (generation in asking) generation.asking -= local
         when (answer) {
             // Seen from outside as it is: no translation on the way, and a second name for the host candidate (RFC 8445 section 5.1.3).
             is ReflexiveAnswer.Mapped ->
-                if (answer.mapped != local) give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
-            is ReflexiveAnswer.Missing -> sink.onNotice(IceGatheringNotice.ReflexiveUnavailable(local, server, answer.why))
+                for (generation in asking) {
+                    if (answer.mapped != local) give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
+                }
+            is ReflexiveAnswer.Missing ->
+                if (asking.isNotEmpty()) sink.onNotice(IceGatheringNotice.ReflexiveUnavailable(local, server, answer.why))
         }
     }
 

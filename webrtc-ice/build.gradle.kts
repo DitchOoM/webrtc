@@ -40,7 +40,8 @@ kotlin {
         // A shared source set and not a source directory repeated in each leaf: Dokka wants every file in one source set only.
         val socketMain by creating {
             dependsOn(commonMain.get())
-            dependencies { implementation(libs.socket.udp) }
+            // `api`: a port that is shared with other protocols is one of its types.
+            dependencies { api(libs.socket.udp) }
         }
         named("nativeMain") { dependsOn(socketMain) }
 

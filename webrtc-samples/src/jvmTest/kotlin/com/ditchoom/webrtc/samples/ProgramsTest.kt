@@ -15,6 +15,7 @@ import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcSupport
 import com.ditchoom.webrtc.createDataChannel
 import com.ditchoom.webrtc.receiveOne
+import com.ditchoom.webrtc.sdp.SignalingState
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -94,9 +95,9 @@ class ProgramsTest {
             for (question in listOf("first", "second")) {
                 call.chat.send(question)
                 assertEquals<ReceivedOne<String?>>(ReceivedOne.Message("echo: $question"), call.chat.receiveOne { (it as? ReceivedMessage.Text)?.text })
-                val before = call.pc.localDescription.value
+                val before = call.pc.negotiation.value
                 call.pc.restartIce()
-                call.pc.localDescription.first { it != before }
+                call.pc.negotiation.first { it !== before && it.state == SignalingState.Stable }
             }
             call.pc.close()
             page.cancel()

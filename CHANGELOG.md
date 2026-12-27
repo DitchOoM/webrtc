@@ -12,7 +12,39 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   what `claim(WebRtcClaim)` answers when the port is shared. The default, `WebRtcSockets.Own`, is as before. The port also answers plain STUN questions, so clients need no
   other `stun:` server. A second `WebRtc` on the same port is answered with `Unavailable(PortTaken)`. See "HTTP/3 and WebRTC on port 443" in the README.
 
+### Added
+
+- **A range of ports for the connections' sockets**: `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }`. An address at which none of them is free is told with
+  `NetworkRefusal.NoPortFree`.
+- **A sample of trickle ICE** over a signalling that stays open, with the restart after a change of network: `callAndStay`, and in the README.
+
+### Fixed
+
+- **On Android a connection keeps a path that works when the system prefers another network.** An unbound socket leaves by the default network whatever its address, so what
+  went over mobile was refused from the moment Wi-Fi came up, also when that Wi-Fi led nowhere. Each socket is now bound to the network that has its address, and one whose
+  address came back as part of another network is opened anew there. News of the networks closes nothing.
+- **Every STUN server is asked, over IPv4 and IPv6.** A server's name was looked up as one address, so the other family had no server-reflexive candidate, and of several
+  servers only the first was asked, so a dead one meant none at all. The first answer for an end settles it.
+
 ### Changed
+
+- **`Connected` is told as soon as the peer is verified over a pair that works.** Before, it also waited for the SCTP association and for the choice of the pair, and a peer
+  that was quick to send and close was never `Connected`.
+- **How DTLS ended is one tree, `DtlsEnd`**, in place of `DtlsFailureReason` (breaking). `Closed`, `LinkLost` or `Failed`; a failure is `NoAnswer`, the `Peer`'s or from `Here`:
+
+  | Before | Now, under `DtlsEnd.Failed` |
+  |---|---|
+  | `HandshakeTimeout` | `NoAnswer` |
+  | `PeerCertificateMissing` | `Peer.Unverified.NoCertificate` |
+  | `FingerprintMismatch` | `Peer.Unverified.OtherCertificate` |
+  | `HandshakeFailure` | `Peer.Unverified.NoProof`, `Peer.NotAgreed.NothingFits`, or `Peer.BrokeOff.InTheHandshake(code)` |
+  | `DowngradeDetected` | `Peer.NotAgreed.Downgraded` |
+  | `PeerAlert` | `Peer.BrokeOff.Later(code)` |
+  | `RoleChangeOnRenegotiation` | `Peer.AnotherAssociation.OtherRoles` |
+  | `NewAssociationRequested` | `Peer.AnotherAssociation.OtherIdentity` |
+  | `BackendUnavailable` | `Here.NoKeyAgreement` |
+  | `Internal(diagnostic: String)` | `Here.Threw(cause: Throwable)` |
+  | `RecordLayerError` | gone: nothing made it |
 
 - **Each connection has its share of the 200 connectivity checks a second** that all of a `WebRtc` have together. A check that answers the peer still goes at once, 32 of them
   and then one every 20 ms for each connection; more wait for their turn like the connection's other checks, and together they put off those of another by 20 ms at most.

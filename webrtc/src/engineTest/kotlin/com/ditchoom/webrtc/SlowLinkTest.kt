@@ -69,12 +69,12 @@ class SlowLinkTest {
         /** Checks of the phone, of the peer, and restarts. When unanswered data was no reason to ask, the last five had 28 to 59 checks a side. */
         val COSTS =
             listOf(
-                "a good one: Cost(24, 23, 0)",
-                "slow: Cost(27, 26, 0)",
-                "losing one in ten: Cost(39, 41, 0)",
-                "slow and losing one in ten: Cost(50, 61, 0)",
-                "very slow, losing one in five: Cost(80, 68, 0)",
-                "stopping for two seconds in ten: Cost(61, 62, 0)",
+                "a good one: Cost(23, 23, 0)",
+                "slow: Cost(26, 26, 0)",
+                "losing one in ten: Cost(42, 37, 0)",
+                "slow and losing one in ten: Cost(48, 56, 0)",
+                "very slow, losing one in five: Cost(59, 64, 0)",
+                "stopping for two seconds in ten: Cost(59, 60, 0)",
                 "stopping for three and a half seconds in ten: Cost(89, 88, 0)",
             )
     }

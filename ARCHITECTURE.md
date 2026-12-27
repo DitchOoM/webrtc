@@ -339,6 +339,8 @@ Only a session says who is at an address, after its agent has verified a message
 one session has is given to another only when an answer to that one's own question came from it. A valid check is not enough: whoever has a connection of his own could write
 one with another client's address as its source, and that client's datagrams would go to him and be thrown away.
 What was heard through a relay says nothing here: it names an address in the relay's network.
+Two connections between the same two ports cannot be told apart by an address, so they take it from each other with every answer: one connection for each pair of ports. DTLS connection
+ids (RFC 9146) would lift that.
 
 **What is bounded.** 65,536 sessions; for each 8 addresses, 32 open questions and 128 waiting datagrams; 4,096 waiting datagrams for all (6 MB, made as they are needed), of
 which one session has an eighth of what is left at most, so that many that are flooded leave room for the others. The

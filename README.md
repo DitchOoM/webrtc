@@ -298,7 +298,8 @@ It needs `com.ditchoom:http3` and `com.ditchoom:quic-quiche` beside this library
 - **The port answers plain STUN questions**, so a client can name the server itself in its `iceServers`: `IceServer("stun:example.org:443")`. An answer is at
   most 12 bytes longer than its question over IPv4 and 24 over IPv6, so nobody gains by asking in another's name.
 - **One `WebRtc` for a port**, so the limit of 200 checks a second above is that of the port. More than 65,536 connections at a time do not fit on one.
-- **Clients keep the default**, `WebRtcSockets.Own`, unless they too want both protocols on one port.
+- **Clients keep the default**, `WebRtcSockets.Own`, unless they too want both protocols on one port. Then one connection at a time to the same server: DTLS says
+  whose it is only by its address, so two connections between the same two ports take each other's datagrams, and each stands still for seconds to minutes.
 - **A server whose public address is that of a router in front of it** (as with most clouds) still needs a `stun:` server in its own `iceServers` to learn
   it. Bound to every address, it tells clients the addresses its interfaces have.
 

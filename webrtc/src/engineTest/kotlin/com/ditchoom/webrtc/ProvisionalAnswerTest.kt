@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -43,6 +43,6 @@ class ProvisionalAnswerTest {
             val own = valueOf(answer, "a=fingerprint:")
             val other = "sha-256 " + List(32) { "5A" }.joinToString(":")
             p.alice.setRemoteDescription(SdpType.Answer, answer.replace(own, other))
-            assertEquals(PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested), TwoPeers.failed(p.alice))
+            assertEquals(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity), TwoPeers.failed(p.alice))
         }
 }

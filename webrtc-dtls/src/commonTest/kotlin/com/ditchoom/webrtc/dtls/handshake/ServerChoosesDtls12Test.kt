@@ -10,7 +10,7 @@ import com.ditchoom.buffer.crypto.KeyAgreementCurve
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -161,7 +161,7 @@ class ServerChoosesDtls12Test {
             if (withCookie) hello = client.onDatagram(server.helloVerifyRequest(cookie(20)), now).records.single()
             val step = client.takesFlightOf(server, hello)
             assertEquals(emptyList(), step.records)
-            assertEquals(DtlsFailureReason.DowngradeDetected, client.whyUnfinished)
+            assertEquals(DtlsEnd.Failed.Peer.NotAgreed.Downgraded, client.whyUnfinished)
             client.close()
         }
     }
@@ -184,7 +184,7 @@ class ServerChoosesDtls12Test {
                         server.serverHelloDone(),
                     )
                 assertEquals(named, flight.flatMap { client.onDatagram(it, now).records }.isNotEmpty())
-                if (!named) assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
+                if (!named) assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, client.whyUnfinished)
                 client.close()
             }
 

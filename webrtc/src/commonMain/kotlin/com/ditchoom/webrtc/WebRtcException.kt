@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
 import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
@@ -214,17 +214,9 @@ internal fun PeerConnectionFailureReason.kind(): WebRtcErrorKind =
         is PeerConnectionFailureReason.Internal -> WebRtcErrorKind.Internal(this)
         is PeerConnectionFailureReason.Dtls ->
             when (why) {
-                DtlsFailureReason.HandshakeTimeout -> WebRtcErrorKind.Network(this)
-                DtlsFailureReason.BackendUnavailable, is DtlsFailureReason.Internal -> WebRtcErrorKind.Internal(this)
-                DtlsFailureReason.HandshakeFailure,
-                DtlsFailureReason.PeerCertificateMissing,
-                DtlsFailureReason.FingerprintMismatch,
-                DtlsFailureReason.RoleChangeOnRenegotiation,
-                DtlsFailureReason.NewAssociationRequested,
-                DtlsFailureReason.PeerAlert,
-                DtlsFailureReason.RecordLayerError,
-                DtlsFailureReason.DowngradeDetected,
-                -> WebRtcErrorKind.Peer.Failed(this)
+                DtlsEnd.Failed.NoAnswer -> WebRtcErrorKind.Network(this)
+                is DtlsEnd.Failed.Here -> WebRtcErrorKind.Internal(this)
+                is DtlsEnd.Failed.Peer -> WebRtcErrorKind.Peer.Failed(this)
             }
         is PeerConnectionFailureReason.Sctp ->
             when (why) {

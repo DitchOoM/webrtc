@@ -8,7 +8,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.crypto.SelfSignedCertificate
@@ -37,9 +37,9 @@ import kotlin.time.Instant
  *    DTLS 1.2 writes `44 4F 57 4E 47 52 44 01` ("DOWNGRD\x01") over the last 8 bytes of its
  *    ServerHello.Random; a server that is not 1.3-capable does not.
  *  - **Client rejects the downgrade.** Our 1.3 client, which offers DTLS 1.3, treats any ServerHello that
- *    selects a lower version as fatal — as [DtlsFailureReason.DowngradeDetected] when the sentinel is
+ *    selects a lower version as fatal — as [DtlsEnd.Failed.Peer.NotAgreed.Downgraded] when the sentinel is
  *    present (a genuine 1.3-capable server negotiating down means an attacker stripped our 1.3 offer), and
- *    as a plain [DtlsFailureReason.HandshakeFailure] otherwise.
+ *    as a plain [DtlsEnd.Failed.Peer.NotAgreed.NothingFits] otherwise.
  *
  * All deterministic (seeded RNG, virtual clock), no wall-clock, no network.
  */
@@ -71,13 +71,13 @@ class DtlsDowngradeSentinelTest {
     @Test
     fun the_client_rejects_a_downgraded_serverhello_carrying_the_sentinel() {
         if (!engineCryptoAvailable()) return
-        assertEquals(DtlsFailureReason.DowngradeDetected, refusalOfCraftedServerHello(withSentinel = true))
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.Downgraded, refusalOfCraftedServerHello(withSentinel = true))
     }
 
     @Test
     fun the_client_rejects_a_non_1_3_serverhello_without_the_sentinel_as_a_plain_failure() {
         if (!engineCryptoAvailable()) return
-        assertEquals(DtlsFailureReason.HandshakeFailure, refusalOfCraftedServerHello(withSentinel = false))
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, refusalOfCraftedServerHello(withSentinel = false))
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -121,7 +121,7 @@ class DtlsDowngradeSentinelTest {
     }
 
     /** Why a 1.3 client does not take a hand-crafted DTLS 1.2 ServerHello. It goes on waiting for one that fits. */
-    private fun refusalOfCraftedServerHello(withSentinel: Boolean): DtlsFailureReason {
+    private fun refusalOfCraftedServerHello(withSentinel: Boolean): DtlsEnd.Failed {
         val clientCert = cert(43)
         val client = Dtls13Handshake(config(enableDtls13 = true), DtlsRole.Client, clientCert)
         try {

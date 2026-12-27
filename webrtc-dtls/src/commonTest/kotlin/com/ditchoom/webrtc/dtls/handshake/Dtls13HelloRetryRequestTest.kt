@@ -7,6 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
@@ -126,7 +127,7 @@ class Dtls13HelloRetryRequestTest {
         var guard = 0
         while (guard++ < 500) {
             if (cState is DtlsState.Established && sState is DtlsState.Established) break
-            if (cState is DtlsState.Failed || sState is DtlsState.Failed) break
+            if (cState is DtlsEnd.Failed || sState is DtlsEnd.Failed) break
             when {
                 toServer.isNotEmpty() ->
                     server.onDatagram(toServer.removeFirst(), now).let {

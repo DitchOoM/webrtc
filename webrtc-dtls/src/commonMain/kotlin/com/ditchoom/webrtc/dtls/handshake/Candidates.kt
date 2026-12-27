@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.dtls.handshake
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
 import com.ditchoom.webrtc.dtls.wire.HandshakeFragment
@@ -114,7 +114,7 @@ internal sealed interface Reaction<out S : CandidateStep, out F> {
 
     /** It cannot belong to this candidate, which goes on waiting. */
     class Refused(
-        val why: DtlsFailureReason,
+        val why: DtlsEnd.Failed,
         val restsOn: RestsOn,
     ) : Reaction<Nothing, Nothing>
 
@@ -185,7 +185,7 @@ internal class Candidates<S : CandidateStep, F>(
 
         /** The peer has said again what cannot be used, and nothing else: there is no handshake with it. */
         class Hopeless(
-            val why: DtlsFailureReason,
+            val why: DtlsEnd.Failed,
         ) : Outcome<Nothing, Nothing>
 
         /** [right] is the way it went. */

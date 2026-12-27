@@ -74,7 +74,7 @@ class EngineFailureTest {
                 toServer = toClient.flatMap { client.onDatagram(it, now).records }
             }
             if (state is DtlsState.Established) return true
-            assertIs<DtlsState.Failed>(state, "budget $budget")
+            assertIs<DtlsEnd.Failed>(state, "budget $budget")
             assertEquals(null, server.nextDeadline(now))
             return false
         } finally {

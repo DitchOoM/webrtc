@@ -15,7 +15,8 @@ import com.ditchoom.buffer.crypto.ecdsaSignatureEncoding
 import com.ditchoom.buffer.crypto.ecdsaSignatureToDer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
+import com.ditchoom.webrtc.dtls.DtlsEnd.Failed.Peer.BrokeOff
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -160,7 +161,7 @@ internal class Dtls13Handshake(
                     }
                     Check.Refused -> {
                         conversation.close()
-                        fail(DtlsFailureReason.BackendUnavailable)
+                        fail(DtlsEnd.Failed.Here.NoKeyAgreement)
                     }
                 }
             DtlsRole.Server -> begin(conversation, Dtls13Step.AwaitClientHello, SILENCE)
@@ -290,7 +291,7 @@ internal class Dtls13Handshake(
             // every retransmit. This alert is never retransmitted, so its release is owed here.
             alert.freeIfNeeded()
         }
-        end(DtlsState.Closed)
+        end(DtlsEnd.Closed)
         return step(out, emptyList())
     }
 
@@ -313,7 +314,7 @@ internal class Dtls13Handshake(
     override fun close() {
         if (closed) return
         closed = true
-        end(DtlsState.Closed)
+        end(DtlsEnd.Closed)
         forgetHello()
         localRandom.freeIfNeeded()
         schedule.close()
@@ -484,10 +485,10 @@ internal class Dtls13Handshake(
 
     /** An alert that decrypted under the current keys, so it is the peer's. */
     private fun onAlert(content: ReadBuffer) {
-        when (TlsAlert.parse(content, ProtocolVersion.Dtls13)) {
-            TlsAlert.CloseNotify -> end(DtlsState.Closed)
-            TlsAlert.Fatal ->
-                fail(if (phase is Dtls13Phase.Established) DtlsFailureReason.PeerAlert else DtlsFailureReason.HandshakeFailure)
+        when (val alert = TlsAlert.parse(content, ProtocolVersion.Dtls13)) {
+            TlsAlert.CloseNotify -> end(DtlsEnd.Closed)
+            is TlsAlert.Fatal ->
+                fail(if (phase is Dtls13Phase.Established) BrokeOff.Later(alert.code) else BrokeOff.InTheHandshake(alert.code))
             TlsAlert.Ignorable -> Unit
         }
     }
@@ -559,12 +560,12 @@ internal class Dtls13Handshake(
     /** This side cannot use the hello [at] was given. After a HelloRetryRequest that rests on the request as well, which may be what was damaged. */
     private fun unusable(
         at: Candidate13,
-        why: DtlsFailureReason = DtlsFailureReason.HandshakeFailure,
+        why: DtlsEnd.Failed = DtlsEnd.Failed.Peer.NotAgreed.NothingFits,
     ): Reaction<Dtls13Step, Flight13> =
         Reaction.Refused(why, if (at.conversation.peerNumber == 0) RestsOn.TheMessage else RestsOn.WhatCameBefore)
 
     /** It does not go with what came before. */
-    private fun misfit(): Reaction<Dtls13Step, Flight13> = Reaction.Refused(DtlsFailureReason.HandshakeFailure, RestsOn.WhatCameBefore)
+    private fun misfit(): Reaction<Dtls13Step, Flight13> = Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
 
     /** Everything but the hellos is protected. What does not fit here is what the peer really said, so it ends the handshake. */
     private fun onProtected(
@@ -653,7 +654,7 @@ internal class Dtls13Handshake(
         }
     }
 
-    private fun unexpected() = fail(DtlsFailureReason.HandshakeFailure)
+    private fun unexpected() = fail(DtlsEnd.Failed.Peer.NotAgreed.NothingFits)
 
     /** Certificate, CertificateVerify, Finished: the same three steps in both roles (RFC 8446 section 4.4). */
     private inline fun onPeerProof(
@@ -668,11 +669,11 @@ internal class Dtls13Handshake(
         when (proof) {
             PeerProof.AwaitCertificate -> {
                 if (message.msgType != HandshakeType.Certificate) return unexpected()
-                val der = Tls13Bodies.parseCertificate13(message.body) ?: return fail(DtlsFailureReason.PeerCertificateMissing)
+                val der = Tls13Bodies.parseCertificate13(message.body) ?: return fail(DtlsEnd.Failed.Peer.Unverified.NoCertificate)
                 val received =
                     try {
                         val fingerprint = SelfSignedCertificate.fingerprintOf(der, factory)
-                        if (!expected().admits(fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch)
+                        if (!expected().admits(fingerprint)) return fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)
                         ReceivedCertificate.of(der, factory)
                     } finally {
                         der.freeIfNeeded()
@@ -687,20 +688,20 @@ internal class Dtls13Handshake(
                 if (message.msgType != HandshakeType.CertificateVerify) return unexpected()
                 when (val proven = verifyCertificate(message, conversation, proof.certificate, context)) {
                     is Check.Passed -> advance(PeerProof.AwaitFinished(proven.value))
-                    Check.Refused -> return unexpected()
+                    Check.Refused -> return fail(DtlsEnd.Failed.Peer.Unverified.NoProof)
                 }
                 conversation.heard(message)
             }
             is PeerProof.AwaitFinished -> {
                 if (message.msgType != HandshakeType.Finished) return unexpected()
                 // The peer's description may have come after its certificate.
-                if (!expected().admits(proof.certificate.fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch)
+                if (!expected().admits(proof.certificate.fingerprint)) return fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)
                 when (val peer = verifyFinished(message, conversation, proof.certificate, peerSecret)) {
                     is Check.Passed -> {
                         conversation.heard(message)
                         confirmed(peer.value)
                     }
-                    Check.Refused -> return unexpected()
+                    Check.Refused -> return fail(DtlsEnd.Failed.Peer.Unverified.NoProof)
                 }
             }
         }
@@ -751,7 +752,7 @@ internal class Dtls13Handshake(
         if (versionExt == null || Tls13Bodies.selectedVersion(versionExt.body) != ProtocolVersion.Dtls13.value) {
             // An answer in a lower version is for the handshake that speaks it ([EitherVersion]), and not our server's until that one has
             // proven it. So it ends nothing here. A server that speaks 1.3 as well has got another offer than ours (RFC 8446 section 4.1.3).
-            val why = if (carriesDowngradeSentinel(sh.random)) DtlsFailureReason.DowngradeDetected else DtlsFailureReason.HandshakeFailure
+            val why = if (carriesDowngradeSentinel(sh.random)) DtlsEnd.Failed.Peer.NotAgreed.Downgraded else DtlsEnd.Failed.Peer.NotAgreed.NothingFits
             return Reaction.Refused(why, RestsOn.AnotherHandshake)
         }
         if (!isAnswerToOurHello(sh, Tls13Bodies.OFFERED_EXTENSIONS)) return unusable(at)
@@ -885,7 +886,7 @@ internal class Dtls13Handshake(
                 // Adopt the requested group and make an ephemeral key for its curve.
                 when (val made = keyOffer(requested)) {
                     is Check.Passed -> made.value
-                    Check.Refused -> return unusable(at, DtlsFailureReason.BackendUnavailable)
+                    Check.Refused -> return unusable(at, DtlsEnd.Failed.Here.NoKeyAgreement)
                 }
             }
         // Transcript: message_hash(ClientHello1) ‖ HelloRetryRequest ‖ ClientHello2 ‖ … (RFC 8446 §4.4.1).
@@ -961,7 +962,7 @@ internal class Dtls13Handshake(
                 // If the client key-shared a different group than the one we prefer but DID advertise ours in
                 // supported_groups, ask it to retry (RFC 8446 §4.1.4). `preferredGroup` is the group this
                 // runtime can honour, not merely the configured one.
-                val preferred = preferredGroup ?: return unusable(at, DtlsFailureReason.BackendUnavailable)
+                val preferred = preferredGroup ?: return unusable(at, DtlsEnd.Failed.Here.NoKeyAgreement)
                 val sgExt = ch.extensions.firstOrNull { it.type.value == ExtensionType.SupportedGroups.value }
                 val clientOffersPreferred = sgExt != null && Tls13Bodies.supportedGroupsContains(sgExt.body, preferred.namedGroup)
                 if (clientShare.group != preferred.namedGroup && clientOffersPreferred) {
@@ -978,12 +979,12 @@ internal class Dtls13Handshake(
         // Adopt whichever supported group the client key-shared. `availableGroups` rather than the full enum: a
         // group we recognise but cannot perform is not one we may adopt.
         val shared = clientShare.group.toKeyExchangeGroupOrNull() ?: return unusable(at)
-        if (shared !in availableGroups) return unusable(at, DtlsFailureReason.BackendUnavailable)
+        if (shared !in availableGroups) return unusable(at, DtlsEnd.Failed.Here.NoKeyAgreement)
         if (!trials.takeOperations(3)) return Reaction.OutOfWork // a pair, agree, sign
         val offer =
             when (val made = keyOffer(shared)) {
                 is Check.Passed -> made.value
-                Check.Refused -> return unusable(at, DtlsFailureReason.BackendUnavailable)
+                Check.Refused -> return unusable(at, DtlsEnd.Failed.Here.NoKeyAgreement)
             }
         return try {
             when (val secret = offer.ecdhe.agree(clientShare.point)) {
@@ -1314,7 +1315,7 @@ internal class Dtls13Handshake(
         hello = OurHello.None
     }
 
-    private fun fail(reason: DtlsFailureReason) = end(DtlsState.Failed(reason))
+    private fun fail(reason: DtlsEnd.Failed) = end(reason)
 
     /** Terminal: the keys go now, so nothing after this can use them. */
     private fun end(state: DtlsState) {

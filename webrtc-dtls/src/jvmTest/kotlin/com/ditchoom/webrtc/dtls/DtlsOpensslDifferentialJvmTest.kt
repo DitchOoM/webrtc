@@ -289,8 +289,8 @@ class DtlsOpensslDifferentialJvmTest {
                             txCount += step.records.size
                             sendAll(socket, step.records, peer)
                             state = step.state
-                            (state as? DtlsState.Failed)?.let {
-                                fail("our server failed the handshake: ${it.reason} — openssl: $opensslOut")
+                            (state as? DtlsEnd.Failed)?.let {
+                                fail("our server failed the handshake: $it — openssl: $opensslOut")
                             }
                         } else {
                             // socket timed out — fire the DTLS timer if a flight is due for retransmit.

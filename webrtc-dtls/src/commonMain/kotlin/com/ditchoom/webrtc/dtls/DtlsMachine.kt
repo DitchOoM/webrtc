@@ -57,7 +57,7 @@ public sealed interface PeerIdentity {
  * ([PEER_IDENTITY]), and is called only while it is. It is told once that its link is lost: when the channel has failed or is
  * closed, or when the link below is.
  *
- * [local] is the one end this association has. When that is lost the association is over ([DtlsState.LinkLost]) and gives its keys and its
+ * [local] is the one end this association has. When that is lost the association is over ([DtlsEnd.LinkLost]) and gives its keys and its
  * memory back at once.
  *
  * The record overhead is taken off [DatagramOutlet.maxPayload] before the upper machine sees it, and its path epoch is the
@@ -100,7 +100,7 @@ public class DtlsMachine(
         private set
 
     /** What to report when the time for the handshake is over ([DtlsEngine.whyUnfinished]). */
-    public val whyUnfinished: DtlsFailureReason get() = engine.whyUnfinished
+    public val whyUnfinished: DtlsEnd.Failed get() = engine.whyUnfinished
 
     /** See [DtlsEngine.pathMeasured]. */
     public fun pathMeasured(roundTrip: Duration): Unit = engine.pathMeasured(roundTrip)
@@ -125,7 +125,7 @@ public class DtlsMachine(
         closing = true
         when (state) {
             DtlsState.Handshaking, is DtlsState.Established -> take(engine.beginClose(now.toInstant()))
-            DtlsState.Closed, is DtlsState.Failed, is DtlsState.LinkLost -> Unit
+            DtlsEnd.Closed, is DtlsEnd.Failed, is DtlsEnd.LinkLost -> Unit
         }
     }
 
@@ -142,7 +142,7 @@ public class DtlsMachine(
         d: Arrived,
         now: Nanos,
     ) {
-        if (below !is Below.Begun || state is DtlsState.Failed || d.from != peer || d.on != local) return
+        if (below !is Below.Begun || state is DtlsEnd.Failed || d.from != peer || d.on != local) return
         take(engine.onDatagram(d.payload, now.toInstant()))
         tellReady(now)
         deliver(d, now)
@@ -237,7 +237,7 @@ public class DtlsMachine(
         if (on != local || below == Below.Lost) return
         below = Below.Lost
         // The first end stands: a channel that was closed or had failed stays that.
-        if (state == DtlsState.Handshaking || state is DtlsState.Established) state = DtlsState.LinkLost(why)
+        if (state == DtlsState.Handshaking || state is DtlsState.Established) state = DtlsEnd.LinkLost(why)
         tellLost(why, now)
         release()
     }
@@ -253,12 +253,12 @@ public class DtlsMachine(
         var wake = DatagramWake.Idle
         tellReady(now)
         when (state) {
-            DtlsState.Handshaking, is DtlsState.LinkLost -> Unit
+            DtlsState.Handshaking, is DtlsEnd.LinkLost -> Unit
             is DtlsState.Established -> {
                 inner.bind(out, now)
                 wake = upper.onFlush(inner, now)
             }
-            DtlsState.Closed, is DtlsState.Failed -> tellLost(DatagramRefusal.LinkRefusal.Closed, now)
+            DtlsEnd.Closed, is DtlsEnd.Failed -> tellLost(DatagramRefusal.LinkRefusal.Closed, now)
         }
         while (toWire.isNotEmpty()) {
             val record = toWire.first()

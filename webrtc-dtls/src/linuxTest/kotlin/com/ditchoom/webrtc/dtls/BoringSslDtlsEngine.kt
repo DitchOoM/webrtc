@@ -95,7 +95,7 @@ internal class BoringSslDtlsEngine(
     private val engine =
         bd_new(if (config.enableDtls13) 1 else 0, groupsList())
             ?: throw DtlsException(
-                DtlsFailureReason.Internal("bd_new failed — BoringSSL SSL_CTX/cert init"),
+                DtlsEnd.Failed.Here.Threw(IllegalStateException("bd_new failed — BoringSSL SSL_CTX/cert init")),
             )
 
     // Native FFI staging buffer (freed in close()), used ONLY as a fallback when a datagram is a
@@ -126,7 +126,7 @@ internal class BoringSslDtlsEngine(
                 memScoped {
                     val out = allocArray<UByteVar>(32)
                     val n = bd_local_fingerprint(engine, out)
-                    if (n != 32) throw DtlsException(DtlsFailureReason.Internal("local fingerprint digest failed"))
+                    if (n != 32) throw DtlsException(DtlsEnd.Failed.Here.Threw(IllegalStateException("local fingerprint digest failed")))
                     CertificateFingerprint.ofHex(hex(out, 32))
                 }
         } catch (t: Throwable) {
@@ -178,18 +178,18 @@ internal class BoringSslDtlsEngine(
         val len = applicationData.limit() - applicationData.position()
         if (len <= 0) return DtlsStep(collectRecords(), emptyList(), stateNow())
         val r = bd_write_app(engine, inputPointer(applicationData), len, nowMicros)
-        if (r < 0) return failWith(DtlsFailureReason.RecordLayerError)
+        if (r < 0) return failWith(DtlsEnd.Failed.Peer.NotAgreed.NothingFits)
         return DtlsStep(collectRecords(), emptyList(), stateNow())
     }
 
     fun beginClose(now: Instant): DtlsStep {
-        if (closed || terminal is DtlsState.Closed) {
-            return DtlsStep(emptyList(), emptyList(), DtlsState.Closed)
+        if (closed || terminal is DtlsEnd.Closed) {
+            return DtlsStep(emptyList(), emptyList(), DtlsEnd.Closed)
         }
         bd_shutdown(engine, now.micros())
         val records = collectRecords()
-        terminal = DtlsState.Closed
-        return DtlsStep(records, emptyList(), DtlsState.Closed)
+        terminal = DtlsEnd.Closed
+        return DtlsStep(records, emptyList(), DtlsEnd.Closed)
     }
 
     fun nextDeadline(now: Instant): Instant? {
@@ -215,7 +215,7 @@ internal class BoringSslDtlsEngine(
         memScoped {
             val out = allocArray<UByteVar>(length)
             if (bd_export_srtp_keys(engine, out, length) != BD_OK) {
-                throw DtlsException(DtlsFailureReason.Internal("bd_export_srtp_keys failed"))
+                throw DtlsException(DtlsEnd.Failed.Here.Threw(IllegalStateException("bd_export_srtp_keys failed")))
             }
             val buf = config.bufferFactory.allocate(length.bytes)
             for (i in 0 until length) buf.writeByte(out[i].toByte())
@@ -227,7 +227,7 @@ internal class BoringSslDtlsEngine(
 
     // Driving libssl before a role is adopted would enter SSL_do_handshake with neither connect nor
     // accept state set — a caller contract violation (API misuse), not a peer/protocol failure, so it
-    // is an IllegalStateException rather than a typed DtlsFailureReason (DESIGN §3).
+    // is an IllegalStateException rather than a typed DtlsEnd.Failed (DESIGN §3).
     private fun requireStarted() {
         check(started) { "BoringSslDtlsEngine.start(role, now) must be called before driving the engine" }
     }
@@ -240,7 +240,7 @@ internal class BoringSslDtlsEngine(
         if (!handshakeDone) {
             when (bd_do_handshake(engine, nowMicros)) {
                 BD_OK -> handshakeDone = true
-                BD_FATAL -> return failWith(DtlsFailureReason.HandshakeFailure)
+                BD_FATAL -> return failWith(DtlsEnd.Failed.Peer.NotAgreed.NothingFits)
                 else -> Unit // BD_WANT_READ: still handshaking
             }
         }
@@ -253,15 +253,15 @@ internal class BoringSslDtlsEngine(
                 val n = bd_read_app(engine, scratchPtr, config.maxDatagramSize, nowMicros)
                 if (n == BD_NO_DATA) break // nothing buffered — the common exit
                 if (n == BD_CLOSED) {
-                    terminal = DtlsState.Closed
-                    return DtlsStep(collectRecords(), appData ?: emptyList(), DtlsState.Closed)
+                    terminal = DtlsEnd.Closed
+                    return DtlsStep(collectRecords(), appData ?: emptyList(), DtlsEnd.Closed)
                 }
                 if (n < 0) {
                     // BD_FATAL on the read path is a genuine record-layer break (a fatal alert or a
                     // decrypt failure past tolerance) — NOT a droppable bad datagram, which SSL_read
                     // reports as BD_NO_DATA. Surface it as Failed so a dead transport can never keep
                     // masquerading as Established; deliver whatever was legitimately decrypted first.
-                    return DtlsStep(emptyList(), appData ?: emptyList(), failReasonState(DtlsFailureReason.RecordLayerError))
+                    return DtlsStep(emptyList(), appData ?: emptyList(), failReasonState(DtlsEnd.Failed.Peer.NotAgreed.NothingFits))
                 }
                 (appData ?: mutableListOf<ReadBuffer>().also { appData = it }).add(copyOutOfScratch(n))
             }
@@ -274,7 +274,7 @@ internal class BoringSslDtlsEngine(
         terminal?.let { return it }
         if (!handshakeDone) return DtlsState.Handshaking
         establishedState?.let { return it }
-        val fp = readPeerFingerprint() ?: return failReasonState(DtlsFailureReason.PeerCertificateMissing)
+        val fp = readPeerFingerprint() ?: return failReasonState(DtlsEnd.Failed.Peer.Unverified.NoCertificate)
         val version =
             when (bd_version_negotiated(engine)) {
                 DTLS1_2_VERSION -> DtlsVersion.Dtls12
@@ -284,9 +284,9 @@ internal class BoringSslDtlsEngine(
         return DtlsState.Established(fp, version).also { establishedState = it }
     }
 
-    private fun failWith(reason: DtlsFailureReason): DtlsStep = DtlsStep(emptyList(), emptyList(), failReasonState(reason))
+    private fun failWith(reason: DtlsEnd.Failed): DtlsStep = DtlsStep(emptyList(), emptyList(), failReasonState(reason))
 
-    private fun failReasonState(reason: DtlsFailureReason): DtlsState.Failed = DtlsState.Failed(reason).also { terminal = it }
+    private fun failReasonState(reason: DtlsEnd.Failed): DtlsEnd.Failed = reason.also { terminal = it }
 
     private fun feed(record: ReadBuffer) {
         val len = record.limit() - record.position()

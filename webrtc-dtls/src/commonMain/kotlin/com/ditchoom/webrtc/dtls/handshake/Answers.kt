@@ -5,7 +5,7 @@ package com.ditchoom.webrtc.dtls.handshake
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
@@ -41,7 +41,7 @@ internal class Answers(
 
         /** There is no handshake with this peer. */
         class Hopeless(
-            val why: DtlsFailureReason,
+            val why: DtlsEnd.Failed,
         ) : Result
     }
 
@@ -75,7 +75,7 @@ internal class Answers(
                     answer.fsm.close()
                     val state = step.state
                     if (answers.isEmpty() && gate.size == 1) {
-                        return Result.Hopeless((state as? DtlsState.Failed)?.reason ?: DtlsFailureReason.HandshakeFailure)
+                        return Result.Hopeless(state as? DtlsEnd.Failed ?: DtlsEnd.Failed.Peer.NotAgreed.NothingFits)
                     }
                 }
             }

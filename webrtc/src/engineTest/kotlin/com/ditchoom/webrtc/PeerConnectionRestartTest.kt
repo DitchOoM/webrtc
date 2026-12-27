@@ -8,7 +8,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.datagramsim.VirtualIceNetwork
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.IceCandidate
@@ -629,7 +629,7 @@ class PeerConnectionRestartTest {
                     "a role flip on renegotiation is refused, not ignored",
                 )
             assertEquals<PeerConnectionFailureReason>(
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles),
                 (failed as PeerConnectionState.Failed).why,
             )
         }
@@ -690,7 +690,7 @@ class PeerConnectionRestartTest {
                     "a tls-id that changed under a live association is refused, not ignored",
                 )
             assertEquals<PeerConnectionFailureReason>(
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity),
                 (failed as PeerConnectionState.Failed).why,
                 "…and it is named for what it is, not relabelled as the role-flip heuristic",
             )
@@ -812,7 +812,7 @@ class PeerConnectionRestartTest {
                     "past role resolution the association is real, and replacing it is refused",
                 )
             assertEquals<PeerConnectionFailureReason>(
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity),
                 (failed as PeerConnectionState.Failed).why,
             )
         }
@@ -937,7 +937,7 @@ class PeerConnectionRestartTest {
             // led to renegotiate a session that cannot come back.
             f.alice.restartIce()
             assertEquals(NegotiationNeed.NotNeeded, f.alice.negotiationNeeded.value)
-            val why = WebRtcErrorKind.Peer.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation))
+            val why = WebRtcErrorKind.Peer.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles))
             assertEquals(why, kindOf { f.alice.createOffer() })
 
             assertNull(
@@ -945,7 +945,7 @@ class PeerConnectionRestartTest {
                 "but a DTLS refusal is not something a fresh candidate pair can mend, so the session stays failed",
             )
             assertEquals(
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.RoleChangeOnRenegotiation),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles),
                 (f.alice.connectionState.value as PeerConnectionState.Failed).why,
                 "…with the cause it already had, un-relabelled",
             )

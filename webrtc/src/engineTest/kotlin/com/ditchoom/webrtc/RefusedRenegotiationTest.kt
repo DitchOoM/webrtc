@@ -2,7 +2,7 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.TappedIceNetwork
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpType
@@ -30,15 +30,15 @@ import kotlin.test.assertTrue
 class RefusedRenegotiationTest {
     /** What the peer's description says that the association there is cannot give. */
     private enum class Demand(
-        val reason: DtlsFailureReason,
+        val reason: DtlsEnd.Failed,
     ) {
-        OtherFingerprint(DtlsFailureReason.NewAssociationRequested) {
+        OtherFingerprint(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity) {
             override fun of(sdp: String) = sdp.replace(valueOf(sdp, "a=fingerprint:"), "sha-256 " + List(32) { "5A" }.joinToString(":"))
         },
-        OtherTlsId(DtlsFailureReason.NewAssociationRequested) {
+        OtherTlsId(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity) {
             override fun of(sdp: String) = sdp.replace(valueOf(sdp, "a=tls-id:"), TlsId.fresh().value)
         },
-        OtherRole(DtlsFailureReason.RoleChangeOnRenegotiation) {
+        OtherRole(DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles) {
             /** Bob has been the client: an offer of alice's that is active, or an answer of his that is passive, turns it round. */
             override fun of(sdp: String) =
                 sdp.replace("a=setup:actpass", "a=setup:active").let {
@@ -174,7 +174,7 @@ class RefusedRenegotiationTest {
             assertEquals(ends, p.net.everOpened.size)
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, applied.await())
             assertEquals(
-                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested)),
+                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)),
                 p.bob.connectionState.value,
             )
             talking.cancel()
@@ -199,7 +199,7 @@ class RefusedRenegotiationTest {
             applied.await()
             assertEquals(PeerConnectionConfig.Default.gracefulShutdownTimeout.inWholeMilliseconds, currentTime - began)
             // The refusal came first, and the first end stands.
-            val refused = PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested)
+            val refused = PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)
             assertEquals(PeerConnectionState.Failed(refused), p.bob.connectionState.value)
             p.alice.close()
         }
@@ -220,7 +220,7 @@ class RefusedRenegotiationTest {
             alice.setRemoteDescription(SdpType.Answer, Demand.OtherFingerprint.of(answer))
             testScheduler.runCurrent()
             assertEquals(
-                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.NewAssociationRequested)),
+                PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)),
                 alice.connectionState.value,
             )
             assertTrue(sent.isCompleted && none.isCompleted)

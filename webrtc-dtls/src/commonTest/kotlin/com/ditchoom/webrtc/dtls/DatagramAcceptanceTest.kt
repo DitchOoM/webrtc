@@ -222,7 +222,7 @@ class DatagramAcceptanceTest {
                     .beginClose(now)
                     .records
                     .single()
-            assertIs<DtlsState.Closed>(session.server.onDatagram(closing, now).state)
+            assertIs<DtlsEnd.Closed>(session.server.onDatagram(closing, now).state)
         }
 
     @Test
@@ -254,9 +254,9 @@ class DatagramAcceptanceTest {
         engine: DtlsEngine,
         state: DtlsState,
     ) {
-        assertEquals(DtlsFailureReason.PeerAlert, assertIs<DtlsState.Failed>(state).reason)
+        assertEquals(DtlsEnd.Failed.Peer.BrokeOff.Later(DtlsAlertCode(40)), state)
         val closed = engine.beginClose(now)
-        assertEquals(DtlsFailureReason.PeerAlert, assertIs<DtlsState.Failed>(closed.state, "a close afterwards changes nothing").reason)
+        assertEquals(DtlsEnd.Failed.Peer.BrokeOff.Later(DtlsAlertCode(40)), closed.state, "a close afterwards changes nothing")
         assertEquals(0, closed.records.size)
     }
 
@@ -308,7 +308,7 @@ class DatagramAcceptanceTest {
         message: String,
     ) {
         assertIs<DtlsState.Handshaking>(state, message)
-        assertEquals(DtlsFailureReason.HandshakeFailure, engine.whyUnfinished, message)
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, engine.whyUnfinished, message)
     }
 
     // ── invalid key shares ─────────────────────────────────────────────────────────────────────────

@@ -1,19 +1,20 @@
 package com.ditchoom.webrtc.dtls.wire
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.webrtc.dtls.DtlsAlertCode
 
 /** What an authenticated alert means for the session (RFC 5246 section 7.2, RFC 8446 section 6). */
-internal enum class TlsAlert {
+internal sealed interface TlsAlert {
     /** The peer ended the session in order. */
-    CloseNotify,
+    data object CloseNotify : TlsAlert
 
-    /** The session is over because of an error. */
-    Fatal,
+    /** The session is over because of the error [code]. */
+    class Fatal(
+        val code: DtlsAlertCode,
+    ) : TlsAlert
 
     /** A warning, or not an alert at all. */
-    Ignorable,
-
-    ;
+    data object Ignorable : TlsAlert
 
     companion object {
         private const val SIZE = 2
@@ -28,10 +29,10 @@ internal enum class TlsAlert {
         ): TlsAlert {
             if (content.remaining() != SIZE) return Ignorable
             val level = content.u8(content.position())
-            return when (content.u8(content.position() + 1)) {
+            return when (val code = content.u8(content.position() + 1)) {
                 CLOSE_NOTIFY -> CloseNotify
                 USER_CANCELED -> Ignorable
-                else -> if (level == LEVEL_WARNING && version == ProtocolVersion.Dtls12) Ignorable else Fatal
+                else -> if (level == LEVEL_WARNING && version == ProtocolVersion.Dtls12) Ignorable else Fatal(DtlsAlertCode(code))
             }
         }
     }

@@ -9,7 +9,7 @@ import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -40,7 +40,7 @@ import kotlin.time.Instant
  * §4.1.3 / RFC 9147). The sentinel unit test ([DtlsDowngradeSentinelTest]) proves each half in isolation
  * — the server *stamps* the sentinel, and a client *rejects* a hand-crafted ServerHello carrying it. This
  * test closes the loop: it drives a genuine 1.3-capable client against a genuine 1.3-capable server and
- * shows that the client engine takes no 1.2 and gives [DtlsFailureReason.DowngradeDetected] as the reason — but only
+ * shows that the client engine takes no 1.2 and gives [DtlsEnd.Failed.Peer.NotAgreed.Downgraded] as the reason — but only
  * when an on-path attacker is present.
  *
  * **Why it takes an attacker.** A server that has only 1.2 chooses it and leaves its random alone, and the client goes on in 1.2
@@ -76,7 +76,7 @@ class DtlsDowngradeE2ETest {
         val client: DtlsState,
         val server: DtlsState,
         /** Of the client. */
-        val whyUnfinished: DtlsFailureReason,
+        val whyUnfinished: DtlsEnd.Failed,
     )
 
     // ── the three proofs ─────────────────────────────────────────────────────────────────────────
@@ -93,7 +93,7 @@ class DtlsDowngradeE2ETest {
         for (seed in 0L until 32L) {
             val o = drive(attack = Attack.StripDtls13, clientDtls13 = true, serverDtls13 = true, seed = seed)
             assertTrue(o.client !is DtlsState.Established && o.server !is DtlsState.Established, "seed=$seed: ${o.client}, ${o.server}")
-            assertEquals(DtlsFailureReason.DowngradeDetected, o.whyUnfinished, "seed=$seed")
+            assertEquals(DtlsEnd.Failed.Peer.NotAgreed.Downgraded, o.whyUnfinished, "seed=$seed")
         }
     }
 
@@ -171,7 +171,7 @@ class DtlsDowngradeE2ETest {
         try {
             ship(client, client.start(DtlsRole.Client, now))
             server.start(DtlsRole.Server, now)
-            while (states.values.none { it is DtlsState.Failed } && !states.values.all { it is DtlsState.Established }) {
+            while (states.values.none { it is DtlsEnd.Failed } && !states.values.all { it is DtlsState.Established }) {
                 val next = listOfNotNull(client.nextDeadline(now), server.nextDeadline(now), wire.firstOrNull()?.first).minOrNull() ?: break
                 now = next
                 if (now - epoch > DtlsConfig().handshakeTimeout) break
@@ -231,7 +231,7 @@ class DtlsDowngradeE2ETest {
             overAWire(clientDtls13 = true, serverDtls13 = false, latency = 10.milliseconds) { number, hello ->
                 listOf(unusable(hello, record = number))
             }
-        assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<DtlsState.Failed>(end.server).reason)
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, end.server)
         assertTrue(after <= 1.seconds + 10.milliseconds, "after $after")
     }
 
@@ -247,7 +247,7 @@ class DtlsDowngradeE2ETest {
                 listOf(stripDtls13FromFlight(hello, BufferFactory.managed()))
             }
         assertIs<DtlsState.Handshaking>(end.client)
-        assertEquals(DtlsFailureReason.DowngradeDetected, end.whyUnfinished)
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.Downgraded, end.whyUnfinished)
         assertTrue(after >= DtlsConfig().handshakeTimeout, "after $after")
     }
 
@@ -341,7 +341,7 @@ class DtlsDowngradeE2ETest {
                     toServer(step.records)
                     delivered = true
                 }
-                if (clientState is DtlsState.Failed || serverState is DtlsState.Failed) return outcome()
+                if (clientState is DtlsEnd.Failed || serverState is DtlsEnd.Failed) return outcome()
                 if (clientState is DtlsState.Established && serverState is DtlsState.Established) return outcome()
                 if (delivered) continue // exchange everything within this instant before advancing the clock
 

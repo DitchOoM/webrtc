@@ -100,7 +100,7 @@ class DtlsLossReproductionTest {
                 if (clientState is DtlsState.Established && serverState is DtlsState.Established) {
                     return Outcome(now - epoch, clientState, serverState, clientResends, timerRounds)
                 }
-                if (clientState is DtlsState.Failed || serverState is DtlsState.Failed) {
+                if (clientState is DtlsEnd.Failed || serverState is DtlsEnd.Failed) {
                     return Outcome(null, clientState, serverState, clientResends, timerRounds)
                 }
                 if (delivered) continue // keep exchanging within this instant before advancing the clock
@@ -129,9 +129,9 @@ class DtlsLossReproductionTest {
         when (this) {
             is DtlsState.Established -> "Established"
             is DtlsState.Handshaking -> "Handshaking"
-            is DtlsState.Failed -> "Failed"
-            is DtlsState.Closed -> "Closed"
-            is DtlsState.LinkLost -> "LinkLost"
+            is DtlsEnd.Failed -> "Failed"
+            is DtlsEnd.Closed -> "Closed"
+            is DtlsEnd.LinkLost -> "LinkLost"
         }
 
     /**

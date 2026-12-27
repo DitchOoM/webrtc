@@ -73,7 +73,7 @@ public enum class KeyExchangeGroup { X25519, Secp256r1 }
  *   ignores it and follows the peer's key_share; the 1.2 path is P-256-only regardless. See [KeyExchangeGroup].
  * @param maxDatagramSize the largest record datagram we read out of the backend in one step.
  * @param handshakeTimeout how long a driver waits for the handshake before failing it with
- *   [DtlsFailureReason.HandshakeTimeout]. DTLS itself retransmits a lost flight with exponential
+ *   [DtlsEnd.Failed.NoAnswer]. DTLS itself retransmits a lost flight with exponential
  *   backoff and never gives up, so without a budget a peer that goes silent mid-handshake would hang
  *   the session forever; this is the liveness bound (ARCHITECTURE §5.3 #5: reach a state or a typed failure,
  *   never hang). Unused by the sans-io engine, which has no clock of its own — the driver enforces it.
@@ -95,8 +95,8 @@ public class DtlsConfig(
 
 /**
  * The observable state of a [DtlsEngine] — a sealed hierarchy where each state carries exactly the
- * data valid in it (DESIGN §4: no boolean/nullable soup). [Handshaking] → [Established] | [Failed];
- * [Closed] after an orderly shutdown. Illegal combinations are unrepresentable.
+ * data valid in it (DESIGN §4: no boolean/nullable soup). [Handshaking], then [Established], then a [DtlsEnd], which may come at any time and is
+ * the last one.
  */
 @InternalDtlsApi
 public sealed interface DtlsState {
@@ -113,22 +113,6 @@ public sealed interface DtlsState {
     public class Established(
         public val peerFingerprint: CertificateFingerprint,
         public val negotiatedVersion: DtlsVersion,
-    ) : DtlsState
-
-    /** An orderly close_notify was completed in both directions (or begun locally). */
-    @InternalDtlsApi
-    public object Closed : DtlsState
-
-    /** The transport failed with a typed [reason]; terminal. */
-    @InternalDtlsApi
-    public class Failed(
-        public val reason: DtlsFailureReason,
-    ) : DtlsState
-
-    /** The one local end the association had is gone, for [why]; terminal. Said by a [DtlsMachine]: the engine knows no link. */
-    @InternalDtlsApi
-    public class LinkLost(
-        public val why: DatagramRefusal.LinkRefusal,
     ) : DtlsState
 }
 
@@ -214,7 +198,7 @@ public class DtlsEngine private constructor(
     /** The last resort: no datagram may throw out of this engine into the caller's scope. */
     private val guard =
         FailureGuard { thrown ->
-            (thrown as? DtlsException)?.reason ?: DtlsFailureReason.Internal(thrown.message ?: thrown.toString())
+            (thrown as? DtlsException)?.end ?: DtlsEnd.Failed.Here.Threw(thrown)
         }
 
     /**
@@ -254,9 +238,9 @@ public class DtlsEngine private constructor(
     private inline fun guarded(step: () -> DtlsStep): DtlsStep = guard.run(onFailure = ::breakDown, step)
 
     /** The engine is in no state it can go on from: free what it holds and stay failed. */
-    private fun breakDown(reason: DtlsFailureReason): DtlsStep {
+    private fun breakDown(reason: DtlsEnd.Failed): DtlsStep {
         val broken = stage
-        val failed = DtlsState.Failed(reason)
+        val failed = reason
         stage = Stage.Ended(failed)
         guard.run(onFailure = {}) { broken.release() }
         return idle(failed)
@@ -303,7 +287,7 @@ public class DtlsEngine private constructor(
      * What to report when the time for the handshake is over: why the peer's last message did not fit, or that nothing came. A peer
      * that cannot be talked to shows earlier, when it repeats what this side cannot use.
      */
-    public val whyUnfinished: DtlsFailureReason
+    public val whyUnfinished: DtlsEnd.Failed
         get() {
             val refusal =
                 when (val current = stage) {
@@ -312,7 +296,7 @@ public class DtlsEngine private constructor(
                     Stage.Created, is Stage.Ended -> Refusal.None
                 }
             return when (refusal) {
-                Refusal.None -> DtlsFailureReason.HandshakeTimeout
+                Refusal.None -> DtlsEnd.Failed.NoAnswer
                 is Refusal.Because -> refusal.why
             }
         }
@@ -349,8 +333,8 @@ public class DtlsEngine private constructor(
                 is Stage.Ended -> idle(current.state)
                 Stage.Created, is Stage.Answering -> {
                     current.release()
-                    stage = Stage.Ended(DtlsState.Closed)
-                    idle(DtlsState.Closed)
+                    stage = Stage.Ended(DtlsEnd.Closed)
+                    idle(DtlsEnd.Closed)
                 }
             }
         }
@@ -382,7 +366,7 @@ public class DtlsEngine private constructor(
         if (closed) return
         closed = true
         val last = stage
-        stage = Stage.Ended((last as? Stage.Ended)?.state ?: DtlsState.Closed)
+        stage = Stage.Ended((last as? Stage.Ended)?.state ?: DtlsEnd.Closed)
         last.release()
         if (ownership == Ownership.Own) certificate.close()
     }

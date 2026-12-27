@@ -16,7 +16,8 @@ import com.ditchoom.buffer.crypto.ecdsaSignatureToDer
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsException
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
+import com.ditchoom.webrtc.dtls.DtlsEnd.Failed.Peer.BrokeOff
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -114,7 +115,7 @@ internal class Dtls12Handshake(
 
     private fun pair(group: NamedGroup): EcdheKeyExchange =
         pairs.getOrPut(group) {
-            EcdheKeyExchange.generateOrNull(curveOf(group)) ?: throw DtlsException(DtlsFailureReason.BackendUnavailable)
+            EcdheKeyExchange.generateOrNull(curveOf(group)) ?: throw DtlsException(DtlsEnd.Failed.Here.NoKeyAgreement)
         }
 
     private fun curveOf(group: NamedGroup) = if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256
@@ -361,7 +362,7 @@ internal class Dtls12Handshake(
 
     /**
      * Begin an orderly close: queue a `close_notify` alert (encrypted once we have keys) and transition
-     * to [DtlsState.Closed]. Best-effort per RFC 6347 §4.1 — DTLS does not wait for the peer's reply.
+     * to [DtlsEnd.Closed]. Best-effort per RFC 6347 §4.1 — DTLS does not wait for the peer's reply.
      */
     override fun beginClose(now: Instant): DtlsStep {
         if (phase is Dtls12Phase.Ended) return step(emptyList(), emptyList())
@@ -383,7 +384,7 @@ internal class Dtls12Handshake(
             alert.freeIfNeeded()
             fragment.freeIfNeeded()
         }
-        end(DtlsState.Closed)
+        end(DtlsEnd.Closed)
         return step(out, emptyList())
     }
 
@@ -426,7 +427,7 @@ internal class Dtls12Handshake(
     override fun close() {
         if (closed) return
         closed = true
-        end(DtlsState.Closed)
+        end(DtlsEnd.Closed)
         for (pair in pairs.values) pair.close()
         forgetHello()
         localRandom.freeIfNeeded()
@@ -589,11 +590,11 @@ internal class Dtls12Handshake(
         }
 
     /** Whatever came before it, this side cannot use the message. */
-    private fun unusable(why: DtlsFailureReason = DtlsFailureReason.HandshakeFailure): Reaction<Dtls12Step, Flight12> =
+    private fun unusable(why: DtlsEnd.Failed = DtlsEnd.Failed.Peer.NotAgreed.NothingFits): Reaction<Dtls12Step, Flight12> =
         Reaction.Refused(why, RestsOn.TheMessage)
 
     /** It does not go with what came before. */
-    private fun misfit(): Reaction<Dtls12Step, Flight12> = Reaction.Refused(DtlsFailureReason.HandshakeFailure, RestsOn.WhatCameBefore)
+    private fun misfit(): Reaction<Dtls12Step, Flight12> = Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, RestsOn.WhatCameBefore)
 
     /** [message] fits, and [step] is what comes then; the flight that is out stays the one to repeat. */
     private fun Candidate12.take(
@@ -610,12 +611,12 @@ internal class Dtls12Handshake(
         val list = CertificateMessage.parse(said.message.body) ?: return unusable()
         val received =
             try {
-                val der = list.certificates.firstOrNull() ?: return unusable(DtlsFailureReason.PeerCertificateMissing)
+                val der = list.certificates.firstOrNull() ?: return unusable(DtlsEnd.Failed.Peer.Unverified.NoCertificate)
                 if (!expected().admits(
                         SelfSignedCertificate.fingerprintOf(der, factory),
                     )
                 ) {
-                    return unusable(DtlsFailureReason.FingerprintMismatch)
+                    return unusable(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)
                 }
                 ReceivedCertificate.of(der, factory)
             } finally {
@@ -749,7 +750,7 @@ internal class Dtls12Handshake(
         now: Instant,
     ) {
         val settled = current.settled
-        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsFailureReason.FingerprintMismatch) // known since it came
+        if (!expected().admits(current.certificate.fingerprint)) return fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate) // known since it came
         when (val peer = confirmed(settled.conversation, settled.keys, current.certificate, message.body)) {
             is Check.Passed -> {
                 settled.conversation.heard(message)
@@ -759,7 +760,7 @@ internal class Dtls12Handshake(
                 }
                 establish(peer.value, settled)
             }
-            Check.Refused -> fail(DtlsFailureReason.HandshakeFailure)
+            Check.Refused -> fail(DtlsEnd.Failed.Peer.Unverified.NoProof)
         }
     }
 
@@ -824,7 +825,7 @@ internal class Dtls12Handshake(
         return try {
             // We offered DTLS 1.3. A server that speaks it and answers in 1.2 did not get that offer (RFC 8446 section 4.1.3).
             if (beginning is Beginning.HelloForBoth && carriesDowngradeSentinel(sh.random)) {
-                return unusable(DtlsFailureReason.DowngradeDetected)
+                return unusable(DtlsEnd.Failed.Peer.NotAgreed.Downgraded)
             }
             if (sh.cipherSuite != CipherSuiteId.TlsEcdheEcdsaAes128GcmSha256) return unusable()
             if (sh.extensions.any { it.type !in offered }) return unusable() // RFC 5246 section 7.4.1.4
@@ -1314,9 +1315,9 @@ internal class Dtls12Handshake(
                     content.freeIfNeeded()
                 }
             return when (alert) {
-                TlsAlert.CloseNotify -> end(DtlsState.Closed)
-                TlsAlert.Fatal ->
-                    fail(if (phase is Dtls12Phase.Established) DtlsFailureReason.PeerAlert else DtlsFailureReason.HandshakeFailure)
+                TlsAlert.CloseNotify -> end(DtlsEnd.Closed)
+                is TlsAlert.Fatal ->
+                    fail(if (phase is Dtls12Phase.Established) BrokeOff.Later(alert.code) else BrokeOff.InTheHandshake(alert.code))
                 TlsAlert.Ignorable -> Unit
             }
         }
@@ -1371,7 +1372,7 @@ internal class Dtls12Handshake(
         signed.clear()
     }
 
-    private fun fail(reason: DtlsFailureReason) = end(DtlsState.Failed(reason))
+    private fun fail(reason: DtlsEnd.Failed) = end(reason)
 
     /** Terminal: the keys go now, so nothing after this can use them. */
     private fun end(state: DtlsState) {

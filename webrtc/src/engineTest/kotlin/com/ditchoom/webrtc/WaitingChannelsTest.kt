@@ -1,7 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
 import com.ditchoom.webrtc.sctp.association.PathOverheadBytes
@@ -60,6 +60,6 @@ class WaitingChannelsTest {
         }
 
     private companion object {
-        val END = ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeTimeout))
+        val END = ConnectionEnd.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.NoAnswer))
     }
 }

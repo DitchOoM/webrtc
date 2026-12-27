@@ -194,7 +194,7 @@ class DtlsRecordSeamOwnershipTest {
             var guard = 0
             while (guard++ < GUARD) {
                 if (cState is DtlsState.Established && sState is DtlsState.Established) break
-                if (cState is DtlsState.Failed || sState is DtlsState.Failed) break
+                if (cState is DtlsEnd.Failed || sState is DtlsEnd.Failed) break
                 when {
                     toServer.isNotEmpty() -> sState = feed(server, toServer.removeFirst(), toClient)
                     toClient.isNotEmpty() -> cState = feed(client, toClient.removeFirst(), toServer)

@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -55,7 +55,7 @@ class PeerFingerprintsTest {
 
     @Test
     fun aCertificateThatMatchesNoneIsAMismatch() =
-        sessionTest { assertEquals(dtls(DtlsFailureReason.FingerprintMismatch), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
+        sessionTest { assertEquals(dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate), TwoPeers.failed(answered(lines(other, sha1)).bob)) }
 
     @Test
     fun theDataSectionCountsAndNotTheOneBeforeIt() =
@@ -144,10 +144,10 @@ class PeerFingerprintsTest {
             p.alice.setLocalDescription(SdpType.Offer, offer)
             p.bob.setRemoteDescription(SdpType.Offer, lines(OWN, other)(offer, valueOf(offer, "a=fingerprint:")))
             p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp)
-            assertEquals(dtls(DtlsFailureReason.NewAssociationRequested), TwoPeers.failed(p.bob))
+            assertEquals(dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity), TwoPeers.failed(p.bob))
         }
 
-    private fun dtls(reason: DtlsFailureReason) = PeerConnectionFailureReason.Dtls(reason)
+    private fun dtls(reason: DtlsEnd.Failed) = PeerConnectionFailureReason.Dtls(reason)
 
     private companion object {
         const val OWN = "own"

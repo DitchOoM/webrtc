@@ -196,7 +196,7 @@ class DtlsRepeatedLossTest {
                     val wrong = flight.first()
                     wrong.setSuite()
                     assertIs<DtlsState.Handshaking>(client.onDatagram(wrong, start).state)
-                    assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished)
+                    assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, client.whyUnfinished)
                 }
             }
             client.close()

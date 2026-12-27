@@ -86,7 +86,7 @@ internal class EcdheKeyExchange private constructor(
          * `null` when this runtime has no blocking agreement for it.
          *
          * Null rather than a throw so the caller maps the miss onto its own typed terminal
-         * ([DtlsFailureReason.BackendUnavailable][com.ditchoom.webrtc.dtls.DtlsFailureReason.BackendUnavailable])
+         * ([DtlsEnd.Failed.Here.NoKeyAgreement][com.ditchoom.webrtc.dtls.DtlsEnd.Failed.Here.NoKeyAgreement])
          * — per standing directive 3, an unsupported curve is a typed reason, never an exception escaping
          * the sans-io core. The predecessor of this function `check()`ed instead, and that
          * `IllegalStateException` unwound through `DtlsEngine.start` into the session's pump loop, where it

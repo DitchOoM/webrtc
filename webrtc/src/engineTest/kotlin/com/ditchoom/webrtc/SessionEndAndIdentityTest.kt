@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import kotlinx.coroutines.CoroutineScope
@@ -97,7 +97,7 @@ class SessionEndAndIdentityTest {
             }
 
             val failed = p.bob.connectionState.first { it is PeerConnectionState.Failed }
-            assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch)), failed)
+            assertEquals(PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate)), failed)
             delay(60_000)
             assertEquals(failed, p.bob.connectionState.value, "nothing brings it back")
             p.bob.close()

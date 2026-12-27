@@ -2,7 +2,7 @@ package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.bytes
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.LeakTrackingFactory
 import com.ditchoom.webrtc.dtls.wire.Arrival
 import com.ditchoom.webrtc.dtls.wire.ClearTextMessages
@@ -70,7 +70,7 @@ class CandidatesTest {
     ): Reaction<Way, String> {
         val said = heard.message.body.u8(0)
         tried += "${at.step.text}+$said"
-        if (!fits(at.step.text, said)) return Reaction.Refused(DtlsFailureReason.HandshakeFailure, restsOn)
+        if (!fits(at.step.text, said)) return Reaction.Refused(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, restsOn)
         val way = at.step.text + said
         val conversation = at.conversation.fork().also { it.heard(heard.message) }
         return Reaction.Taken(Candidate(conversation, Way(way), "after $way", Candidate.Origin.Took(heard, at)))
@@ -98,7 +98,7 @@ class CandidatesTest {
     fun whatIsRefusedLeavesItsReasonUntilSomethingFits() {
         fits = { _, said -> said != 7 }
         hear(0, 7)
-        assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<Refusal.Because>(candidates.lastRefusal).why)
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, assertIs<Refusal.Because>(candidates.lastRefusal).why)
         hear(0, 1)
         assertEquals(Refusal.None, candidates.lastRefusal)
     }

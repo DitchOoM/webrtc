@@ -9,7 +9,7 @@ import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -65,7 +65,7 @@ class Dtls13HelloRetryRejectTest {
         assertIs<DtlsState.Handshaking>(after.state, message)
         assertTrue(after.records.isEmpty(), message)
         val standing = assertIs<DtlsHandshakeFsm.Standing.Unproven>(endpoint.standing, message)
-        assertEquals(DtlsFailureReason.HandshakeFailure, assertIs<Refusal.Because>(standing.lastRefusal, message).why, message)
+        assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, assertIs<Refusal.Because>(standing.lastRefusal, message).why, message)
     }
 
     // ── client reject paths ────────────────────────────────────────────────────────────────────────

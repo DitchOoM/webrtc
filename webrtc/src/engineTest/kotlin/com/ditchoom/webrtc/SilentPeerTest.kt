@@ -8,7 +8,7 @@ import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,7 +33,7 @@ class SilentPeerTest {
         host.turn(Nanos(4_999_999_999))
         assertIs<SecuredSlot.Stage.Running>(slot.stage)
         host.turn(Nanos(5_000_000_000))
-        assertEquals(DtlsFailureReason.HandshakeTimeout, assertIs<SecuredSlot.Stage.Failed>(slot.stage).reason)
+        assertEquals(DtlsEnd.Failed.NoAnswer, assertIs<SecuredSlot.Stage.Failed>(slot.stage).reason)
         host.close(Nanos(5_000_000_000))
         slot.release(Nanos(5_000_000_000))
     }

@@ -11,7 +11,7 @@ import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.CheckLimit
@@ -154,13 +154,13 @@ internal class SessionMachine(
 
         /** The association says goodbye, for as long as it takes but not beyond [until]. */
         class Closing(
-            val reason: DtlsFailureReason,
+            val reason: DtlsEnd.Failed,
             val until: Nanos,
         ) : Refusal
 
         /** DTLS says goodbye, in one flush. */
         class Leaving(
-            val reason: DtlsFailureReason,
+            val reason: DtlsEnd.Failed,
         ) : Refusal
 
         data object Over : Refusal
@@ -423,7 +423,7 @@ internal class SessionMachine(
      * then the session has failed for [reason]: from then on nothing is read from it or written to it ([SessionEvents.onRefused]).
      */
     fun refuse(
-        reason: DtlsFailureReason,
+        reason: DtlsEnd.Failed,
         now: Nanos,
     ) {
         slot.channels?.shutdown()

@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
@@ -34,8 +34,8 @@ class WebRtcFailureTest {
                     WithheldReason.NoNames(MdnsDeclineReason.GroupUnavailable),
                     IceFailureReason.NoCandidatePairs,
                 ),
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.FingerprintMismatch),
-                PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeFailure),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.Unverified.OtherCertificate),
+                PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.NotAgreed.NothingFits),
                 PeerConnectionFailureReason.Sctp(SctpFailureReason.HandshakeTimeout),
                 PeerConnectionFailureReason.Sctp(SctpFailureReason.AbortReceived),
                 PeerConnectionFailureReason.BrowserFailed,
@@ -61,7 +61,7 @@ class WebRtcFailureTest {
     @Test
     fun every_end_has_its_kind() {
         val abort = PeerConnectionFailureReason.Sctp(SctpFailureReason.AbortReceived)
-        val silence = PeerConnectionFailureReason.Dtls(DtlsFailureReason.HandshakeTimeout)
+        val silence = PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.NoAnswer)
         assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), ConnectionEnd.Closed(Side.Here).kind())
         assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Peer), ConnectionEnd.Closed(Side.Peer).kind())
         assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.Failed(abort), ConnectionEnd.Failed(abort).kind())

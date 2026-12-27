@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc.dtls.handshake
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
 import com.ditchoom.webrtc.dtls.wire.ContentType
@@ -163,7 +164,7 @@ internal class EitherVersion(
 
     override fun beginClose(now: Instant): DtlsStep {
         val steps = all.map { it.beginClose(now) }
-        return DtlsStep(steps.flatMap { it.records }, emptyList(), DtlsState.Closed)
+        return DtlsStep(steps.flatMap { it.records }, emptyList(), DtlsEnd.Closed)
     }
 
     override fun exportKeyingMaterial(

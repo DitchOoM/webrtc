@@ -98,8 +98,8 @@ class DtlsWeriftDifferentialJvmTest {
                             val step = server.onDatagram(toBuffer(inbound.data, inbound.length), now())
                             sendAll(socket, step.records, peer)
                             state = step.state
-                            (state as? DtlsState.Failed)?.let {
-                                fail("our server failed the handshake: ${it.reason} — werift: $nodeOut")
+                            (state as? DtlsEnd.Failed)?.let {
+                                fail("our server failed the handshake: $it — werift: $nodeOut")
                             }
                         } else {
                             val due = server.nextDeadline(now())

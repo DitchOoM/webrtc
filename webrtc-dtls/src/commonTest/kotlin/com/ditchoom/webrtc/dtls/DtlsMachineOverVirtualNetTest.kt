@@ -155,7 +155,7 @@ class DtlsMachineOverVirtualNetTest {
             closedFirst.close(Nanos(0))
             closedFirst.onReady(peer, local, LinkInfo.Nothing, Nanos(0))
             closedFirst.onDatagram(arrived(peer, local, other.onTimeout(Nanos(2_000_000_000).toInstant()).records.single()), Nanos(0))
-            assertTrue(closedFirst.state is DtlsState.Closed, "$role was ${closedFirst.state}")
+            assertTrue(closedFirst.state is DtlsEnd.Closed, "$role was ${closedFirst.state}")
             closedFirst.release()
             other.close()
         }
@@ -284,9 +284,9 @@ class DtlsMachineOverVirtualNetTest {
                         .isNotEmpty()
                 w.client.link.close()
                 w.net.run(w.hosts, impaired = w.links, limit = Nanos(w.net.now.raw + 100 * MS)) { false }
-                assertEquals(DatagramRefusal.LinkRefusal.Closed, assertIs<DtlsState.LinkLost>(w.client.machine.state, at).why)
+                assertEquals(DatagramRefusal.LinkRefusal.Closed, assertIs<DtlsEnd.LinkLost>(w.client.machine.state, at).why)
                 w.client.machine.close(w.net.now)
-                assertIs<DtlsState.LinkLost>(w.client.machine.state, "$at, closed afterwards")
+                assertIs<DtlsEnd.LinkLost>(w.client.machine.state, "$at, closed afterwards")
                 assertEquals(listOf<DatagramRefusal>(DatagramRefusal.LinkRefusal.Closed), w.client.upper.losses, at)
                 assertEquals(if (wasEstablished) 1 else 0, w.client.upper.ready.size, at)
                 tracker.assertPoolDrained(at)

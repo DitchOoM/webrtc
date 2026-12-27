@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.dtls.handshake
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.managed
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
@@ -231,7 +232,7 @@ class HandshakeOrderTest {
             server.start(DtlsRole.Server, now)
             val peer = ScriptedPeer13(DtlsRole.Client, peerIdentity)
             peer.receiveServerFlight(server.onDatagram(peer.clientHello(), now).records)
-            assertIs<DtlsState.Failed>(server.onDatagram(peer.finished(), now).state)
+            assertIs<DtlsEnd.Failed>(server.onDatagram(peer.finished(), now).state)
             assertEquals(null, server.nextDeadline(now))
         }
     }

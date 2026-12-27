@@ -11,7 +11,7 @@ import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
 import com.ditchoom.webrtc.dtls.DtlsStep
@@ -298,7 +298,7 @@ class TwoVersionsAtOnceTest {
             assertTrue(sent <= 1 + 6 + 2 * 16, "$sent hellos beside $inEachPeriod in each period")
             // Eight requests are kept, each with its message, our hello and what the handshake would go on with.
             assertTrue(alive <= 8 * 5, "$alive buffers beside $inEachPeriod in each period")
-            assertEquals(DtlsFailureReason.HandshakeTimeout, client.whyUnfinished)
+            assertEquals(DtlsEnd.Failed.NoAnswer, client.whyUnfinished)
             client.close()
             memory.assertPoolDrained("$inEachPeriod in each period")
         }
@@ -469,7 +469,7 @@ class TwoVersionsAtOnceTest {
             val server = ScriptedPeer13(DtlsRole.Server, identity)
             server.receiveClientHello(client.start(DtlsRole.Client, now).records.single())
             assertEquals(emptyList(), client.hears(listOf(request(server))), what)
-            assertEquals(DtlsFailureReason.HandshakeFailure, client.whyUnfinished, what)
+            assertEquals(DtlsEnd.Failed.Peer.NotAgreed.NothingFits, client.whyUnfinished, what)
         }
     }
 }

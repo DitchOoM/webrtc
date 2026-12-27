@@ -12,7 +12,7 @@ import com.ditchoom.webrtc.dtls.CertificateFingerprint
 import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEngine
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsMachine
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.dtls.DtlsState
@@ -160,7 +160,7 @@ internal class SecuredSlot(
         }
 
         class Failed(
-            val reason: DtlsFailureReason,
+            val reason: DtlsEnd.Failed,
         ) : Stage
     }
 
@@ -233,7 +233,7 @@ internal class SecuredSlot(
         data object Not : Broken
 
         class By(
-            val reason: DtlsFailureReason,
+            val reason: DtlsEnd.Failed,
         ) : Broken
     }
 
@@ -242,7 +242,7 @@ internal class SecuredSlot(
         get() =
             when (val s = stage) {
                 is Stage.Failed -> Broken.By(s.reason)
-                is Stage.Running -> (s.dtls.state as? DtlsState.Failed)?.let { Broken.By(it.reason) } ?: Broken.Not
+                is Stage.Running -> (s.dtls.state as? DtlsEnd.Failed)?.let { Broken.By(it) } ?: Broken.Not
                 Stage.Waiting, Stage.GivenBack -> Broken.Not
             }
 
@@ -260,9 +260,9 @@ internal class SecuredSlot(
     val goodbye: Goodbye
         get() =
             when ((stage as? Stage.Running)?.dtls?.state) {
-                DtlsState.Closed -> Goodbye.ByPeer
-                is DtlsState.LinkLost -> Goodbye.LinkLost
-                null, DtlsState.Handshaking, is DtlsState.Established, is DtlsState.Failed -> Goodbye.None
+                DtlsEnd.Closed -> Goodbye.ByPeer
+                is DtlsEnd.LinkLost -> Goodbye.LinkLost
+                null, DtlsState.Handshaking, is DtlsState.Established, is DtlsEnd.Failed -> Goodbye.None
             }
 
     /** Whether a handshake has completed, whatever has become of it. */
@@ -309,7 +309,7 @@ internal class SecuredSlot(
 
     /** Ends the secured half for [reason], the first one given: nothing is read or written any more, and the channels lose their link. */
     fun fail(
-        reason: DtlsFailureReason,
+        reason: DtlsEnd.Failed,
         now: Nanos,
     ) {
         val before = stage
@@ -401,10 +401,10 @@ internal class SecuredSlot(
             DtlsState.Handshaking ->
                 if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
             is DtlsState.Established ->
-                if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsFailureReason.FingerprintMismatch, now) else return wake
+                if (s.gate.stage == VerifiedPeerGate.Stage.Refused) fail(DtlsEnd.Failed.Peer.Unverified.OtherCertificate, now) else return wake
             // It has told the channels, if there are any, and the session learns of it from [goodbye].
-            DtlsState.Closed, is DtlsState.LinkLost -> Unit
-            is DtlsState.Failed -> fail(state.reason, now)
+            DtlsEnd.Closed, is DtlsEnd.LinkLost -> Unit
+            is DtlsEnd.Failed -> fail(state, now)
         }
         return DatagramWake.Idle
     }

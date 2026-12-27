@@ -6,7 +6,7 @@ import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.SystemEntropy
 import com.ditchoom.webrtc.dtls.DtlsCertificate
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
 import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
@@ -1136,7 +1136,7 @@ public class NativePeerConnection(
 
         /** Something that only another one could give it. */
         class AnotherAssociation(
-            val reason: DtlsFailureReason,
+            val reason: DtlsEnd.Failed,
         ) : Demand
     }
 
@@ -1149,12 +1149,12 @@ public class NativePeerConnection(
         val has = peer.tlsId
         return when {
             had is PeerTerms.Declared.As && has is PeerTerms.Declared.As && had.value != has.value ->
-                Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
-            peer.fingerprints != before.peer.fingerprints -> Demand.AnotherAssociation(DtlsFailureReason.NewAssociationRequested)
+                Demand.AnotherAssociation(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)
+            peer.fingerprints != before.peer.fingerprints -> Demand.AnotherAssociation(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)
             else ->
                 when (before.wire.onLoop { _, _ -> changeRole(role) }) {
                     SecuredSlot.RoleChange.Taken -> Demand.None
-                    SecuredSlot.RoleChange.Refused -> Demand.AnotherAssociation(DtlsFailureReason.RoleChangeOnRenegotiation)
+                    SecuredSlot.RoleChange.Refused -> Demand.AnotherAssociation(DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles)
                 }
         }
     }

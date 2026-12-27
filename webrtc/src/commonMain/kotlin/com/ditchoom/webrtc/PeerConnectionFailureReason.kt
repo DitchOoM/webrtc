@@ -1,13 +1,13 @@
 package com.ditchoom.webrtc
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
 
 /**
  * The exhaustive, typed cause of a WebRTC session failure. It composes the sub-layer sealed reasons
- * unchanged ([IceFailureReason], [DtlsFailureReason], [SctpFailureReason]) rather than flattening them,
+ * unchanged ([IceFailureReason], [DtlsEnd.Failed], [SctpFailureReason]) rather than flattening them,
  * so a caller recovers the exact ICE/DTLS/SCTP condition, and `when` is exhaustive at every level
  * (DESIGN §3/§6). This realizes "typed errors, never stringly" (directive #3) at the session boundary.
  */
@@ -53,10 +53,10 @@ public sealed interface PeerConnectionFailureReason {
     /**
      * The DTLS handshake over the selected pair failed, or its `a=fingerprint` check did. The
      * webrtc-dtls layer owns this vocabulary — including the RFC 8122 fingerprint verdicts, which the
-     * session driver makes because the sans-io engine is signaling-agnostic (see [DtlsFailureReason]).
+     * session driver makes because the sans-io engine is signaling-agnostic (see [DtlsEnd.Failed]).
      */
     public class Dtls(
-        public val why: DtlsFailureReason,
+        public val why: DtlsEnd.Failed,
     ) : PeerConnectionFailureReason {
         override val description: String get() = "DTLS failed: $why"
 

@@ -1,6 +1,6 @@
 package com.ditchoom.webrtc.dtls.handshake
 
-import com.ditchoom.webrtc.dtls.DtlsFailureReason
+import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.wire.Said
 
 /**
@@ -59,7 +59,7 @@ internal sealed interface Refusal {
     data object None : Refusal
 
     class Because(
-        val why: DtlsFailureReason,
+        val why: DtlsEnd.Failed,
     ) : Refusal
 }
 
@@ -82,7 +82,7 @@ internal enum class RestsOn {
  * send from the peer's address, and does so twice before the peer has said anything, ends the handshake with it.
  */
 internal class RefusedOnce(
-    val why: DtlsFailureReason,
+    val why: DtlsEnd.Failed,
     private val ownRepetitions: Int,
 ) {
     /**

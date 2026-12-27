@@ -136,7 +136,7 @@ internal class DtlsConductor {
         var guard = 0
         while (guard++ < 500) {
             if (cState is DtlsState.Established && sState is DtlsState.Established) break
-            if (cState is DtlsState.Failed || sState is DtlsState.Failed) break
+            if (cState is DtlsEnd.Failed || sState is DtlsEnd.Failed) break
 
             if (toServer.isNotEmpty()) {
                 server.onDatagram(toServer.removeFirst(), now).let {

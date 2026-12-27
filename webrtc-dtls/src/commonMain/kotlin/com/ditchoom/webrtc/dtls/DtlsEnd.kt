@@ -1,99 +1,158 @@
+@file:OptIn(InternalDtlsApi::class)
+
 package com.ditchoom.webrtc.dtls
 
+import com.ditchoom.io.datagram.DatagramRefusal
+import kotlin.jvm.JvmInline
+
 /**
- * Why a DTLS transport failed — the **DTLS layer's** sealed, exhaustive vocabulary (standing directive
- * #3: typed errors, never stringly). The session layer (webrtc root) composes this unchanged as
- * `PeerConnectionFailureReason.Dtls`, exactly as it composes `IceFailureReason`/`SctpFailureReason`,
- * so a caller recovers the exact condition and every `when` stays exhaustive. Strings live only in
- * [Internal.diagnostic] as a human aid, never as a discriminant.
+ * How a DTLS association ended, from coarse to fine: [Closed] in order, [LinkLost] below it, or [Failed]. The cases right under [Failed] say whose matter
+ * it is, and those in them what exactly happened. The coarse ones are complete and stay so; the fine ones may grow.
  *
- * The vocabulary spans the whole layer, not just the sans-io core: the [DtlsEngine] is deliberately
- * signaling-agnostic, so the `a=fingerprint` checks (RFC 8122) are made by the driver that owns the SDP
- * — but they are DTLS-layer failures, and belong in one vocabulary rather than a parallel session-layer
- * copy. Each case notes which half produces it.
+ * ```
+ * when (val why = reason.why) {
+ *     DtlsEnd.Failed.NoAnswer -> tryAgain()
+ *     is DtlsEnd.Failed.Peer.Unverified -> warn(why) // it is not who the signalling said
+ *     is DtlsEnd.Failed.Peer -> report(why)
+ *     is DtlsEnd.Failed.Here -> report(why)
+ * }
+ * ```
  */
-public sealed interface DtlsFailureReason {
-    /**
-     * *(engine)* The handshake did not complete: a fatal alert, a proof that does not hold, or no version or cipher in common. What a peer has not
-     * proven may have been damaged on the way, so a hello that does not fit ends the handshake only when the peer repeats it and says nothing else.
-     */
-    public data object HandshakeFailure : DtlsFailureReason
+public sealed interface DtlsEnd : DtlsState {
+    /** One side said goodbye (a `close_notify`). */
+    public data object Closed : DtlsEnd
 
-    /** *(driver)* The handshake did not complete within its budget (`DtlsConfig.handshakeTimeout`). */
-    public data object HandshakeTimeout : DtlsFailureReason
+    /** The way the association had is gone, and nobody said goodbye. */
+    public class LinkLost
+        @InternalDtlsApi
+        constructor(
+            @property:InternalDtlsApi public val why: DatagramRefusal.LinkRefusal,
+        ) : DtlsEnd {
+            override fun toString(): String = "DtlsEnd.LinkLost"
+        }
 
-    /** *(engine)* The peer completed the handshake but presented no certificate to fingerprint (RFC 8827). */
-    public data object PeerCertificateMissing : DtlsFailureReason
+    /** It could not come about, or could not go on. */
+    public sealed interface Failed : DtlsEnd {
+        /** Nothing that could be used came from the peer in `handshakeTimeout`. */
+        public data object NoAnswer : Failed {
+            override fun toString(): String = "DtlsEnd.Failed.NoAnswer"
+        }
 
-    /**
-     * *(driver)* The peer's certificate did not match the `a=fingerprint` its SDP advertised (RFC 8122).
-     * The signaling channel and the data path are bound by that digest, so a mismatch is an attack or a
-     * mis-signaled session — never recoverable, always fatal to the connection.
-     */
-    public data object FingerprintMismatch : DtlsFailureReason
+        /** What the peer said or is does not allow a session. */
+        public sealed interface Peer : Failed {
+            /** It has not shown to be the one the signalling spoke of. The two are tied together by the certificate's digest (RFC 8122), so it may be an attack. */
+            public sealed interface Unverified : Peer {
+                /** It sent no certificate (RFC 8827). */
+                public data object NoCertificate : Unverified {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.NoCertificate"
+                }
 
-    /**
-     * *(driver)* A renegotiation asked us to flip DTLS roles. Per RFC 8842 §5.5 an endpoint that does not
-     * want a *new* DTLS association re-offers `a=setup:actpass` and keeps its fingerprint — the
-     * association's client/server roles are fixed for its lifetime, and an ICE restart deliberately runs
-     * underneath a DTLS/SCTP session that never renegotiates. A re-answer whose `a=setup` implies the
-     * opposite of the role we already resolved is therefore asking for a fresh association, which we do
-     * not support. Refused with a reason rather than silently ignored and left to hang.
-     */
-    public data object RoleChangeOnRenegotiation : DtlsFailureReason
+                /** Its certificate is not the one of the `a=fingerprint`. */
+                public data object OtherCertificate : Unverified {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.OtherCertificate"
+                }
 
-    /**
-     * *(driver)* A renegotiation asked for a **new** DTLS association outright: the peer's `a=tls-id`
-     * (RFC 8842 §5.3) changed from the value it had already declared for the association we are on. §5.5
-     * makes that the explicit signal — a tls-id is stable for the life of an association and changes only
-     * when the endpoint intends a fresh one — where [RoleChangeOnRenegotiation] only ever inferred the
-     * same request from a role flip. Refused for the same reason and with the same finality: an ICE
-     * restart deliberately runs underneath a DTLS/SCTP session that never renegotiates, so there is no
-     * such thing here as re-handshaking mid-session.
-     *
-     * A peer that sends **no** `a=tls-id` (which is every peer in this stack's interop matrix, and legal —
-     * the attribute is optional) can never produce this: continuity is then read off the unchanged
-     * `a=fingerprint`, exactly as before.
-     */
-    public data object NewAssociationRequested : DtlsFailureReason
+                /** It did not prove that the certificate is its own, or that it heard what we said. */
+                public data object NoProof : Unverified {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.NoProof"
+                }
+            }
 
-    /** *(engine)* The peer ended the association after the handshake with a fatal alert, which it had authenticated. */
-    public data object PeerAlert : DtlsFailureReason
+            /** The two sides have not agreed on a handshake. */
+            public sealed interface NotAgreed : Peer {
+                /**
+                 * It said something that does not fit: no version, cipher or group in common, or a message that has no place there. What it has not proven
+                 * may have been damaged on the way, so this ends a handshake only when the peer repeats it and says nothing else.
+                 */
+                public data object NothingFits : NotAgreed {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.NotAgreed.NothingFits"
+                }
 
-    /** *(engine)* A record-layer error after the handshake (decrypt failure / malformed record). */
-    public data object RecordLayerError : DtlsFailureReason
+                /**
+                 * It took DTLS 1.2 and marked that it knows 1.3 (RFC 8446 section 4.1.3), so our offer of 1.3 did not reach it. It was offered again, and the
+                 * peer stayed with 1.2.
+                 */
+                public data object Downgraded : NotAgreed {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.NotAgreed.Downgraded"
+                }
+            }
 
-    /**
-     * *(engine)* A TLS 1.3 downgrade was detected: our 1.3-capable client offered DTLS 1.3 but received a
-     * ServerHello selecting a lower version whose `Random` carries the RFC 8446 §4.1.3 downgrade sentinel
-     * (`DOWNGRD\x01` / `DOWNGRD\x00`). A conformant 1.3-capable server sets that sentinel when it negotiates
-     * down, so its presence after we offered 1.3 means that our offer did not reach it. It gets the offer again; if it stays at the
-     * lower version, the handshake ends with this.
-     */
-    public data object DowngradeDetected : DtlsFailureReason
+            /** It broke off, with [code]. It had proven that the word is its own. */
+            public sealed interface BrokeOff : Peer {
+                public val code: DtlsAlertCode
 
-    /**
-     * *(engine)* This runtime cannot run the handshake: it has no blocking key agreement for any group we could offer. Every target of the
-     * engine has one, Node included; a browser has not, and has its own `RTCPeerConnection`.
-     */
-    public data object BackendUnavailable : DtlsFailureReason
+                /** While the handshake ran. */
+                public class InTheHandshake
+                    @InternalDtlsApi
+                    constructor(
+                        override val code: DtlsAlertCode,
+                    ) : BrokeOff {
+                        override fun equals(other: Any?): Boolean = other is InTheHandshake && other.code == code
 
-    /** *(engine)* An unexpected backend/library failure; [diagnostic] is a non-discriminant human aid. */
-    public class Internal(
-        public val diagnostic: String,
-    ) : DtlsFailureReason {
-        override fun equals(other: Any?): Boolean = other is Internal && other.diagnostic == diagnostic
+                        override fun hashCode(): Int = code.hashCode()
 
-        override fun hashCode(): Int = diagnostic.hashCode()
+                        override fun toString(): String = "DtlsEnd.Failed.Peer.BrokeOff.InTheHandshake(code=${code.value})"
+                    }
 
-        override fun toString(): String = "Internal(diagnostic=$diagnostic)"
+                /** Out of a session that was up. */
+                public class Later
+                    @InternalDtlsApi
+                    constructor(
+                        override val code: DtlsAlertCode,
+                    ) : BrokeOff {
+                        override fun equals(other: Any?): Boolean = other is Later && other.code == code
+
+                        override fun hashCode(): Int = code.hashCode()
+
+                        override fun toString(): String = "DtlsEnd.Failed.Peer.BrokeOff.Later(code=${code.value})"
+                    }
+            }
+
+            /**
+             * A description asks for another association than there is, and one connection has one only (RFC 8842 section 5.5). An ICE restart needs none:
+             * it goes on under the one there is.
+             */
+            public sealed interface AnotherAssociation : Peer {
+                /** Its `a=setup` turns the two roles round. */
+                public data object OtherRoles : AnotherAssociation {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles"
+                }
+
+                /** Its `a=tls-id` or its `a=fingerprint` is another one than before. */
+                public data object OtherIdentity : AnotherAssociation {
+                    override fun toString(): String = "DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity"
+                }
+            }
+        }
+
+        /** It is this platform or this library that could not go on. */
+        public sealed interface Here : Failed {
+            /** This platform has no key agreement for a group that could be used. */
+            public data object NoKeyAgreement : Here {
+                override fun toString(): String = "DtlsEnd.Failed.Here.NoKeyAgreement"
+            }
+
+            /** [cause] was thrown inside. */
+            public class Threw
+                @InternalDtlsApi
+                constructor(
+                    public val cause: Throwable,
+                ) : Here {
+                    override fun toString(): String = "DtlsEnd.Failed.Here.Threw(cause=$cause)"
+                }
+        }
     }
 }
 
-/** Thrown when a DTLS backend cannot be constructed or driven; carries a typed [reason]. */
+/** The description of a TLS alert, by its number (RFC 8446 section 6; IANA's TLS Alerts). */
+@JvmInline
+public value class DtlsAlertCode(
+    public val value: Int,
+)
+
+/** Thrown inside when a handshake cannot be begun or gone on with here; it ends as [end]. */
 @InternalDtlsApi
 public class DtlsException(
-    public val reason: DtlsFailureReason,
-    message: String? = null,
+    public val end: DtlsEnd.Failed,
     cause: Throwable? = null,
-) : Exception(message ?: reason.toString(), cause)
+) : Exception(end.toString(), cause)

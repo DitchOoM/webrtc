@@ -89,7 +89,7 @@ class JunkBeforeThePeerTest {
                 }
             }
             if (clientState is DtlsState.Established && serverState is DtlsState.Established) return true
-            if (clientState is DtlsState.Failed || serverState is DtlsState.Failed) return false
+            if (clientState is DtlsEnd.Failed || serverState is DtlsEnd.Failed) return false
             now = listOfNotNull(client.nextDeadline(now), server.nextDeadline(now)).minOrNull() ?: return false
             if (now > limit) return false
             atServer += client.onTimeout(now).records
@@ -275,7 +275,7 @@ class JunkBeforeThePeerTest {
                         server.expect(ExpectedPeer.OneOf(setOf(if (isRight) client.localFingerprint else server.localFingerprint)))
                         val state = server.onDatagram(last, now).state
                         assertEquals(isRight, state is DtlsState.Established, "1.3=$dtls13, right=$isRight: $state")
-                        if (!isRight && state is DtlsState.Failed) assertEquals(DtlsFailureReason.FingerprintMismatch, state.reason)
+                        if (!isRight && state is DtlsEnd.Failed) assertEquals(DtlsEnd.Failed.Peer.Unverified.OtherCertificate, state)
                     }
                 }
             }
@@ -343,7 +343,7 @@ class JunkBeforeThePeerTest {
                                 changed(datagram, *places.map { it to listOf(0, 0xFF, random.nextInt(256)).random(random) }.toTypedArray())
                             for (d in listOf(wrong, datagram)) {
                                 val step = onDatagram(d, now)
-                                val broken = (step.state as? DtlsState.Failed)?.reason as? DtlsFailureReason.Internal
+                                val broken = step.state as? DtlsEnd.Failed.Here.Threw
                                 assertEquals(null, broken, "1.3=$dtls13, round $round, at $places")
                                 if (d === datagram) return step.records
                             }

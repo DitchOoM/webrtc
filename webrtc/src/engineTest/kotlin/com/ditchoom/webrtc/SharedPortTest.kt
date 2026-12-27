@@ -1,7 +1,12 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.address.IpAddress
+import com.ditchoom.address.Port
+import com.ditchoom.address.SocketAddress
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.NatProfile
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.VirtualIceNetwork
@@ -10,7 +15,11 @@ import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.SharedPortNetwork
-import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.StunAttributeType
+import com.ditchoom.webrtc.stun.StunClass
+import com.ditchoom.webrtc.stun.StunMessageBuilder
+import com.ditchoom.webrtc.stun.StunMethod
+import com.ditchoom.webrtc.stun.TransactionId
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -72,9 +81,16 @@ class SharedPortTest {
             return channel
         }
 
+        lateinit var farUfrag: String
+            private set
+        lateinit var farPassword: String
+            private set
+
         suspend fun negotiate() {
             pc.offerTo(far)
-            far.answerTo(pc)
+            val answer = far.answerTo(pc)
+            farUfrag = ufragOf(answer)
+            farPassword = valueOf(answer, "a=ice-pwd:")
         }
     }
 
@@ -200,6 +216,111 @@ class SharedPortTest {
             assertIs<PeerConnectionState.Connected>(gone.far.connectionState.value, "the first one's time is not up")
         }
 
+    /** The description a client was given names the user of its connection and, for its own peer only, the password. */
+    private fun check(
+        of: Client,
+        password: String,
+    ): ReadBuffer {
+        val key =
+            BufferFactory.Default.allocate(password.length.bytes).apply {
+                for (c in password) writeByte(c.code.toByte())
+                resetForRead()
+            }
+        return StunMessageBuilder
+            .of(StunClass.Request, StunMethod.Binding, TransactionId.fresh(), BufferFactory.Default)
+            .addText(StunAttributeType.Username, "${of.farUfrag}:mine")
+            .addUInt(StunAttributeType(0x0024u), 1u)
+            .addULong(StunAttributeType(0x802Au), 1uL)
+            .addMessageIntegrity(key)
+            .addFingerprint()
+            .encode()
+    }
+
+    private fun dtls(first: Int): ReadBuffer =
+        BufferFactory.Default.allocate(64.bytes).apply {
+            repeat(64) { writeByte(if (it == 0) first.toByte() else 0) }
+            resetForRead()
+        }
+
+    private val stranger = SocketAddress(IpAddress("198.51.100.66"), Port(4444))
+    private val alices = SocketAddress(IpAddress(ALICE), Port(5000))
+
+    /** Whatever a stranger sends, with the right name or without: nothing is kept of it, nothing goes to it, and nobody notices. */
+    @Test
+    fun whatStrangersForgeCostsNothing() =
+        sessionTest {
+            val server = Server(this, testNet())
+            val client = server.client(ALICE)
+            val channel = client.connect()
+            assertEchoes(channel, "before")
+            testScheduler.advanceTimeBy(1.seconds)
+            val routes = server.routes
+            val sent = server.port.sent.size
+            repeat(1_000) {
+                val from = SocketAddress(stranger.ip, Port(1 + it))
+                server.port.arrives(from, dtls(DTLS_DATA))
+                server.port.arrives(from, dtls(DTLS_HANDSHAKE))
+                server.port.arrives(from, check(client, "not the password there is"))
+            }
+            testScheduler.runCurrent()
+            assertEquals(0, server.port.sent.drop(sent).count { it.to.ip == stranger.ip }, "nobody is answered")
+            assertEquals(routes, server.routes, "and nothing is kept")
+            assertEquals(server.network.slotCount, server.network.spareSlotCount, "of any of it")
+            val from = currentTime
+            assertEchoes(channel, "after")
+            assertEquals(from, currentTime, "and nothing of the client's was lost")
+        }
+
+    /** Datagrams in the client's own name reach its connection, which throws them away. */
+    @Test
+    fun whatIsForgedInAPeersNameDoesNotEndItsConnection() =
+        sessionTest {
+            val server = Server(this, testNet())
+            val client = server.client(ALICE)
+            val channel = client.connect()
+            assertEchoes(channel, "before")
+            repeat(50) {
+                server.port.arrives(alices, dtls(DTLS_ALERT))
+                server.port.arrives(alices, dtls(DTLS_DATA))
+                server.port.arrives(alices, check(client, "not the password there is"))
+                testScheduler.runCurrent()
+            }
+            assertEchoes(channel, "after")
+        }
+
+    /**
+     * Mallory has a connection of her own, and so credentials with which a check of hers is valid. Written with Alice's address as its source it
+     * must not bring her Alice's datagrams: they would be thrown away, and Alice's connection would stand still.
+     */
+    @Test
+    fun aPeerCannotTakeAnothersAddressByNamingItAsItsSource() =
+        sessionTest {
+            val server = Server(this, testNet())
+            val channel = server.client(ALICE).connect()
+            val mallory = server.client("10.0.0.66")
+            mallory.connect()
+            assertEchoes(channel, "before")
+            server.port.arrives(alices, check(mallory, mallory.farPassword))
+            testScheduler.runCurrent()
+            assertTrue(server.port.sent.last { it.first <= 1 }.to == alices, "her check was a valid one, and it was answered")
+            val from = currentTime
+            assertEchoes(channel, "after")
+            assertEquals(from, currentTime, "nothing of Alice's went to another")
+        }
+
+    /** One that is flooded in its peer's name has its own room and not that of the others. */
+    @Test
+    fun aFloodForOneConnectionLeavesRoomForTheOthers() =
+        sessionTest {
+            val server = Server(this, testNet())
+            server.client(ALICE).connect()
+            val other = server.client(BOB).connect()
+            repeat(5_000) { server.port.arrives(alices, dtls(DTLS_DATA)) }
+            assertTrue(server.network.slotCount <= 200, "${server.network.slotCount}")
+            assertTrue(server.network.overflowed >= 4_800)
+            assertEchoes(other, "still here")
+        }
+
     @Test
     fun whenTheApplicationClosesThePortTheConnectionsAreLost() =
         sessionTest {
@@ -213,5 +334,8 @@ class SharedPortTest {
     private companion object {
         const val SERVER = "203.0.113.1"
         const val PEERS = 12
+        const val DTLS_ALERT = 21
+        const val DTLS_HANDSHAKE = 22
+        const val DTLS_DATA = 23
     }
 }

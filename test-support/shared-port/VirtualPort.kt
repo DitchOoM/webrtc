@@ -65,6 +65,16 @@ internal class VirtualPort(
 
     val sent = ArrayList<Sent>()
 
+    private var listener = DatagramHandler { error("nobody listens at $local") }
+
+    /** [datagram] arrives and says that it comes from [from], which nobody has to be: a source is only a claim. */
+    fun arrives(
+        from: SocketAddress,
+        datagram: ReadBuffer,
+    ) {
+        lender.lend(datagram, from, Ecn.Unknown, LocalAddress.Unknown, HopLimit.Unknown, listener)
+    }
+
     /** Hands the next datagram to [handler]. False when the port is closed. */
     suspend fun next(handler: DatagramHandler): Boolean {
         while (state == State.Open) {
@@ -83,6 +93,7 @@ internal class VirtualPort(
 
     override suspend fun receiveEach(each: (ReceivedDatagram) -> Unit) {
         val handler = DatagramHandler { each(it) }
+        listener = handler
         try {
             while (next(handler)) Unit
         } finally {

@@ -13,6 +13,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  */
 internal class RouteTable<T : Any>(
     private val nobody: T,
+    /** For some ten thousand sessions with a handful of keys each, a look-up compares a handful of keys. It takes 64 to 128 KiB. */
+    private val bucketBits: Int = 14,
 ) {
     private sealed interface Chain<out T> {
         data object End : Chain<Nothing>
@@ -26,7 +28,7 @@ internal class RouteTable<T : Any>(
         ) : Chain<T>
     }
 
-    private val buckets = AtomicArray<Chain<T>>(Array(BUCKETS) { Chain.End })
+    private val buckets = AtomicArray<Chain<T>>(Array(1 shl bucketBits) { Chain.End })
 
     /** Whom [a], [b] and [c] name, or [nobody]. */
     fun find(
@@ -108,7 +110,7 @@ internal class RouteTable<T : Any>(
 
     /** Calls [each] for everybody who is named, once for every key. */
     fun forEach(each: (T) -> Unit) {
-        for (bucket in 0 until BUCKETS) {
+        for (bucket in 0 until buckets.size) {
             var at = buckets.loadAt(bucket)
             while (at is Chain.Link) {
                 each(at.to)
@@ -120,7 +122,7 @@ internal class RouteTable<T : Any>(
     /** How many keys there are whose third word [counts]. */
     fun count(counts: (Long) -> Boolean): Int {
         var n = 0
-        for (bucket in 0 until BUCKETS) {
+        for (bucket in 0 until buckets.size) {
             var at = buckets.loadAt(bucket)
             while (at is Chain.Link) {
                 if (counts(at.c)) n++
@@ -137,14 +139,10 @@ internal class RouteTable<T : Any>(
     ): Int {
         var h = (a xor (b * MIX)) * MIX
         h = ((h xor (h ushr Int.SIZE_BITS)) xor c) * MIX
-        return (h ushr (Long.SIZE_BITS - BUCKET_BITS)).toInt()
+        return (h ushr (Long.SIZE_BITS - bucketBits)).toInt()
     }
 
     private companion object {
-        /** For some ten thousand sessions with a handful of keys each, a look-up compares a handful of keys. It takes 64 to 128 KiB. */
-        const val BUCKET_BITS = 14
-        const val BUCKETS = 1 shl BUCKET_BITS
-
         /** Odd, with its bits spread: 2 to the 64th over the golden ratio. */
         const val MIX = -0x61c8864680b583ebL
     }

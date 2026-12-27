@@ -29,6 +29,7 @@ kotlin {
             implementation(project(":webrtc-dtls")) // the whole-stack test on the virtual network (machines only)
         }
         jvmTest.dependencies {
+            implementation(libs.lincheck)
             implementation(libs.socket.udp)
         }
 
@@ -116,3 +117,15 @@ kotlin {
         }
     }
 }
+
+// Model checking wants a JVM without other agents: a task of its own, run by `check`.
+val jvmTestTask = tasks.named<Test>("jvmTest") { filter { excludeTestsMatching("*Lincheck*") } }
+val lincheckTest =
+    tasks.register<Test>("lincheckTest") {
+        description = "Model checks the lock-free parts with Lincheck"
+        group = "verification"
+        testClassesDirs = jvmTestTask.get().testClassesDirs
+        classpath = jvmTestTask.get().classpath
+        filter { includeTestsMatching("*Lincheck*") }
+    }
+tasks.named("check") { dependsOn(lincheckTest) }

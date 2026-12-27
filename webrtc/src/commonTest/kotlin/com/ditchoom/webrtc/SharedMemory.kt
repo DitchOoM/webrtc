@@ -15,6 +15,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The memory of sessions over real sockets, which use it on threads of their own. It is to be all back when their closes have returned. The network
@@ -46,6 +50,16 @@ internal class SharedMemory : BufferFactory {
         array: ByteArray,
         byteOrder: ByteOrder,
     ): PlatformBuffer = pool.wrap(array, byteOrder)
+
+    /** The reader of a shared port gives its memory back after the close that ends it has returned. */
+    suspend fun awaitAllBack() {
+        val inTime =
+            withTimeoutOrNull(10.seconds) {
+                while (chunks.made.load() != pool.stats().currentPoolSize) delay(1.milliseconds)
+                true
+            }
+        assertTrue(inTime == true, "${chunks.made.load() - pool.stats().currentPoolSize} pieces did not come back within 10 seconds")
+    }
 
     fun assertAllBack() {
         val made = chunks.made.load()

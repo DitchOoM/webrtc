@@ -96,6 +96,8 @@ class SharedPortReaderTest {
                 port.close()
                 network.close()
                 scope.coroutineContext.job.cancelAndJoin()
+                memory.awaitAllBack()
+                clientMemory.awaitAllBack()
                 memory.assertAllBack()
                 clientMemory.assertAllBack()
             }

@@ -172,6 +172,8 @@ class RealSharedPortTest {
                 shared.close()
                 network.close()
                 scope.coroutineContext.job.cancelAndJoin()
+                memory.awaitAllBack()
+                clientMemory.awaitAllBack()
                 memory.assertAllBack()
                 clientMemory.assertAllBack()
             }

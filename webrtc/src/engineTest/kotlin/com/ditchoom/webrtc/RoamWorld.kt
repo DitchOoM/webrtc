@@ -285,6 +285,7 @@ internal class RoamWorld(
     }
 
     suspend fun connected() {
+        val begins = test.currentTime
         phone.negotiate(peer)
         peer.negotiate(phone)
         phone.talk(peer)
@@ -292,6 +293,8 @@ internal class RoamWorld(
         phone.pc.connectionState.first { it is PeerConnectionState.Connected }
         peer.pc.connectionState.first { it is PeerConnectionState.Connected }
         channel.state.first { it is DataChannelState.Open }
+        // At fixed times, so that how fast it connects is not in the figures of what comes after.
+        delay(begins + 2_000 - test.currentTime)
         peer.talk(phone)
         delay(8_000)
         assertEquals(MOBILE, phone.local())

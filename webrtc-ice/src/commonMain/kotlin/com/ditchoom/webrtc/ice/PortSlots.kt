@@ -12,6 +12,8 @@ import kotlin.concurrent.atomics.AtomicArray
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.decrementAndFetch
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /** Room for one datagram that waits: for the loop of its session, or for the socket. It is in one list at a time, or with whoever took it. */
 internal class PortSlot(
@@ -56,14 +58,24 @@ internal class PortSlots(
     private val nothing = PortSlot(PortSlot.NONE, factory.allocate(1.bytes))
     private val slots = AtomicArray(Array(most) { nothing })
     private val made = AtomicInt(0)
+    private val out = AtomicInt(0)
 
     /** The first spare slot in the lower half, and above it a number that every change moves on, so that a change under way sees every other one. */
     private val spare = AtomicLong(pack(0, PortSlot.NONE))
 
     operator fun get(index: Int): PortSlot = slots.loadAt(index)
 
+    /** How many more may be taken, exact when nobody takes or gives back meanwhile. */
+    val left: Int get() = most - out.load()
+
     /** A slot, or [NONE_FREE]. */
     fun take(): PortSlot {
+        val slot = spareOrNew()
+        if (slot !== nothing) out.incrementAndFetch()
+        return slot
+    }
+
+    private fun spareOrNew(): PortSlot {
         while (true) {
             val head = spare.load()
             val first = head.toInt()
@@ -88,8 +100,9 @@ internal class PortSlots(
         while (true) {
             val head = spare.load()
             slot.next.store(head.toInt())
-            if (spare.compareAndSet(head, pack(head + ONE_CHANGE, slot.index))) return
+            if (spare.compareAndSet(head, pack(head + ONE_CHANGE, slot.index))) break
         }
+        out.decrementAndFetch()
     }
 
     /** How many slots there are, spare or not. */

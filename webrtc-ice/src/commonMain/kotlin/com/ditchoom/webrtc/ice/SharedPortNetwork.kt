@@ -51,7 +51,9 @@ import kotlin.coroutines.CoroutineContext
  * an answer came from there ([ShownBy.Answer]): the source of a check can be made up by whoever has credentials of his own.
  *
  * ## What is bounded
- * The sessions ([MOST_SESSIONS]), for each its names, addresses and questions, and the memory for datagrams that wait ([SLOTS] for all together, [MOST_WAITING] of them for one).
+ * The sessions ([MOST_SESSIONS]), for each its names, addresses and questions, and the memory for datagrams that wait: [SLOTS] for all together, for one
+ * [MOST_WAITING] of them
+ * and never more than its share of what is left ([SHARE_OF_WHAT_IS_LEFT]).
  * A session's entries go with it. The reader makes nothing for a datagram.
  *
  * @param reader where the port is read. It is not the application's thread, and it may not be one that waits for a session to end.
@@ -298,7 +300,7 @@ public class SharedPortNetwork(
             on: SocketAddress,
         ) {
             val end = endAt(on, peer)
-            if (end === null || waiting.load() >= MOST_WAITING) return drop()
+            if (end === null || waiting.load() >= minOf(MOST_WAITING, slots.left / SHARE_OF_WHAT_IS_LEFT)) return drop()
             val slot = slots.take()
             if (slot === slots.NONE_FREE) return drop()
             slot.fill(datagram)
@@ -429,6 +431,12 @@ public class SharedPortNetwork(
 
         /** Datagrams that wait for one session, as many as the memory of a socket holds of large ones. */
         const val MOST_WAITING = 128
+
+        /**
+         * One session takes at most an eighth of the room that is left, so the more of them have much waiting, the less each may have, and there is
+         * always some left: for a session that has nothing waiting, and for a send that finds the port taken.
+         */
+        const val SHARE_OF_WHAT_IS_LEFT = 8
 
         /** For all sessions together, 6 MB when all are taken. */
         const val SLOTS = 4096

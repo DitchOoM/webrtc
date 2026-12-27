@@ -34,10 +34,13 @@ public sealed interface PeerConnectionState {
     /** Constructed, no negotiation started (W3C `new`). */
     public data object New : PeerConnectionState
 
-    /** ICE/DTLS/SCTP establishment is in progress (W3C `connecting`). */
+    /** A way to the peer is looked for, or the handshake with it is under way (W3C `connecting`). */
     public data object Connecting : PeerConnectionState
 
-    /** The data-channel transport is up over the nominated ICE pair (W3C `connected`), riding [path]. */
+    /**
+     * The peer is verified and data goes over [path] in both directions (W3C `connected`). ICE may settle on another path afterwards, which is another
+     * `Connected` with that one; a data channel opens a round trip later, and says so itself ([DataChannel.state]).
+     */
     public class Connected(
         public val path: SelectedPath,
     ) : PeerConnectionState {

@@ -148,8 +148,6 @@ internal class SessionMachine(
         ) : Farewell
     }
 
-    private enum class Association { NotUp, Handshaking, Up }
-
     /** A description that asks for another association than there is ends the one there is, in these steps, and then the session. */
     private sealed interface Refusal {
         data object None : Refusal
@@ -182,7 +180,6 @@ internal class SessionMachine(
     private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation())
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
-    private var association = Association.NotUp
     private var verdict: Verdict = Verdict.None
     private var refusal: Refusal = Refusal.None
     private var farewell: Farewell = Farewell.NotYet
@@ -561,6 +558,7 @@ internal class SessionMachine(
     ): DatagramWake {
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
+        derive() // first: a peer that is up and gone in one flush was there
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
         if (verdict == Verdict.None && restartLacks()) events.onRestartHelps(RestartReason.Addresses(usable.ips()))
@@ -656,11 +654,6 @@ internal class SessionMachine(
             }
             return
         }
-        when (channels.state.value) {
-            SctpAssociationState.Closed -> Unit
-            SctpAssociationState.Established -> association = Association.Up
-            else -> if (association == Association.NotUp) association = Association.Handshaking
-        }
         channels.ending(running = Unit) { how ->
             // An association that dies while there is no path dies of that.
             val lost = published as? PeerConnectionState.Lost
@@ -676,13 +669,15 @@ internal class SessionMachine(
         val ended = verdict
         val iceState = ice.state
         val path = ice.path
+        val carrier = ice.carrier
         val state =
             when {
                 ended is Verdict.Final -> ended.end.state()
                 iceState is IceConnectionState.Failed -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
-                association != Association.Up -> PeerConnectionState.Connecting
-                path is IcePath.Nominated -> PeerConnectionState.Connected(SelectedPath.Known(path.pair))
+                slot.channels == null -> PeerConnectionState.Connecting
                 path is IcePath.Restarting -> PeerConnectionState.Restarting(SelectedPath.Known(path.previous))
+                // Nominated or not: what is nominated later is another path, and no other state.
+                carrier is DataCarrier.Riding -> PeerConnectionState.Connected(SelectedPath.Known(carrier.pair))
                 else -> PeerConnectionState.Connecting
             }
         if (state != published) {

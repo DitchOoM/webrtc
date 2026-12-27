@@ -8,6 +8,7 @@ import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.stun.toTransportAddress
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
@@ -154,6 +155,51 @@ class DataBeforeNominationTest {
         assertTrue(hello.from in setOf(B1, B1 + 1) && hello.at < 300, "${hello.from} at ${hello.at}")
         assertEquals(shown.at + 50, answer.at)
     }
+
+    /** The peer sends over a pair it never settles on, and leaves. It was connected all the same, on both sides, and before a channel was open. */
+    @Test
+    fun aConnectionThatIsNeverNominatedIsConnected() =
+        sessionTest {
+            val net = testNet()
+
+            fun on(
+                ip: String,
+                port: Int,
+            ): NativePeerConnection {
+                val way = ImpairedIceNetwork(net, BufferFactory.Default, Impairment { _, _, _, _ -> Fate.After(50 * MS) })
+                way.passes = { end, to, bytes, at ->
+                    !Left(end.port.toInt(), to.toTransportAddress().port.toInt(), at / MS, bytes).nominates
+                }
+                return session(backgroundScope, way, GenerationalGathering(ip, port))
+            }
+            val alice = on(ALICE, A1)
+            val bob = on(BOB, B1)
+            val states = listOf(alice, bob).map { pc -> ArrayList<PeerConnectionState>().also { into -> backgroundScope.launch { pc.connectionState.collect { into += it } } } }
+            backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
+            backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
+            val chat = alice.createDataChannel("chat")
+            val upAt = ArrayList<Long>()
+            for (pc in listOf(alice, bob)) {
+                backgroundScope.launch {
+                    pc.awaitConnected()
+                    upAt += currentTime
+                }
+            }
+            alice.offerTo(bob)
+            bob.answerTo(alice)
+            chat.openId()
+            assertEquals(2, upAt.size)
+            assertTrue(upAt.all { it < currentTime }, "connected at $upAt, open at $currentTime")
+            chat.send("hello")
+            assertEquals("hello", bob.incomingDataChannels.receive().nextText())
+            alice.close()
+            bob.connectionState.first { it is PeerConnectionState.Closed }
+            assertEquals(listOf("Connecting", "Connected", "Closed(by=Here)"), named(states[0]))
+            assertEquals(listOf("Connecting", "Connected", "Closed(by=Peer)"), named(states[1]))
+        }
+
+    private fun named(states: List<PeerConnectionState>) =
+        states.filter { it != PeerConnectionState.New }.map { if (it is PeerConnectionState.Connected) "Connected" else "$it" }
 
     private companion object {
         const val MS = 1_000_000L

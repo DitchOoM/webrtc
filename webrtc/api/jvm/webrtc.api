@@ -408,13 +408,14 @@ public final class com/ditchoom/webrtc/NegotiationNeed$Reason : java/lang/Enum {
 }
 
 public final class com/ditchoom/webrtc/OwnStackConfig {
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/IceRestartPolicy;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/WebRtcSockets;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/IceRestartPolicy;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getBufferFactory ()Lcom/ditchoom/buffer/BufferFactory;
 	public final fun getGracefulShutdownTimeout-UwyO8pc ()J
 	public final fun getHostNames ()Lcom/ditchoom/webrtc/HostNames;
 	public final fun getIce ()Lcom/ditchoom/webrtc/ice/IceConfig;
 	public final fun getIceRestart ()Lcom/ditchoom/webrtc/IceRestartPolicy;
 	public final fun getSctp ()Lcom/ditchoom/webrtc/sctp/association/SctpConfig;
+	public final fun getSockets ()Lcom/ditchoom/webrtc/WebRtcSockets;
 }
 
 public final class com/ditchoom/webrtc/OwnStackConfig$Builder {
@@ -422,12 +423,14 @@ public final class com/ditchoom/webrtc/OwnStackConfig$Builder {
 	public final fun getGracefulShutdownTimeout-UwyO8pc ()J
 	public final fun getHostNames ()Lcom/ditchoom/webrtc/HostNames;
 	public final fun getIceRestart ()Lcom/ditchoom/webrtc/IceRestartPolicy;
+	public final fun getSockets ()Lcom/ditchoom/webrtc/WebRtcSockets;
 	public final fun ice (Lkotlin/jvm/functions/Function1;)V
 	public final fun sctp (Lkotlin/jvm/functions/Function1;)V
 	public final fun setBufferFactory (Lcom/ditchoom/buffer/BufferFactory;)V
 	public final fun setGracefulShutdownTimeout-LRDsOJo (J)V
 	public final fun setHostNames (Lcom/ditchoom/webrtc/HostNames;)V
 	public final fun setIceRestart (Lcom/ditchoom/webrtc/IceRestartPolicy;)V
+	public final fun setSockets (Lcom/ditchoom/webrtc/WebRtcSockets;)V
 }
 
 public abstract interface class com/ditchoom/webrtc/PeerConnection {
@@ -774,6 +777,15 @@ public final class com/ditchoom/webrtc/WebRtc {
 	public static synthetic fun peerConnection$default (Lcom/ditchoom/webrtc/WebRtc;Ljava/util/List;ILjava/lang/Object;)Lcom/ditchoom/webrtc/PeerConnection;
 }
 
+public final class com/ditchoom/webrtc/WebRtcClaim : com/ditchoom/udp/DatagramClaim {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcClaim;
+	public fun getCovers ()Ljava/util/List;
+	public fun getName ()Ljava/lang/String;
+	public fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Lcom/ditchoom/webrtc/WebRtcPort;
+	public synthetic fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/WebRtcConfig {
 	public synthetic fun <init> (Ljava/util/List;Lcom/ditchoom/webrtc/ice/CandidateOffer;JLcom/ditchoom/webrtc/OwnStackConfig;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCandidates ()Lcom/ditchoom/webrtc/ice/CandidateOffer;
@@ -878,6 +890,28 @@ public final class com/ditchoom/webrtc/WebRtcException : java/lang/Exception {
 public final class com/ditchoom/webrtc/WebRtcKt {
 	public static final fun webRtc (Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function1;)Lcom/ditchoom/webrtc/WebRtcSupport;
 	public static synthetic fun webRtc$default (Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ditchoom/webrtc/WebRtcSupport;
+}
+
+public final class com/ditchoom/webrtc/WebRtcPort {
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/WebRtcSockets {
+}
+
+public final class com/ditchoom/webrtc/WebRtcSockets$On : com/ditchoom/webrtc/WebRtcSockets {
+	public fun <init> (Lcom/ditchoom/webrtc/WebRtcPort;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPort ()Lcom/ditchoom/webrtc/WebRtcPort;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/WebRtcSockets$Own : com/ditchoom/webrtc/WebRtcSockets {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcSockets$Own;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class com/ditchoom/webrtc/WebRtcSupport {

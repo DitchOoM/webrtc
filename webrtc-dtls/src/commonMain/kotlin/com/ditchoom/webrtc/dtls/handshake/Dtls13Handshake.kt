@@ -114,7 +114,7 @@ internal class Dtls13Handshake(
     private var phase: Dtls13Phase = Dtls13Phase.NotStarted
 
     /** What we said first, for a server that answers it in DTLS 1.2. */
-    var hello: OurHello = OurHello.NotSent
+    var hello: OurHello = OurHello.None
         private set
     private val localRandom: ReadBuffer = randomBytes(RANDOM_BYTES)
 
@@ -314,7 +314,7 @@ internal class Dtls13Handshake(
         if (closed) return
         closed = true
         end(DtlsState.Closed)
-        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
+        forgetHello()
         localRandom.freeIfNeeded()
         schedule.close()
     }
@@ -828,7 +828,7 @@ internal class Dtls13Handshake(
         for (extension in extensions) {
             if (extension.type.value != ExtensionType.Cookie.value) extension.body.freeIfNeeded()
         }
-        if (hello == OurHello.NotSent) hello = OurHello.Sent(copyOf(ch, factory))
+        if (hello == OurHello.None) hello = OurHello.Sent(copyOf(ch, factory))
         return emitFlight(listOf(plain(conversation, HandshakeType.ClientHello, ch)), out, now)
     }
 
@@ -1295,7 +1295,23 @@ internal class Dtls13Handshake(
         application: ApplicationKeys,
     ) {
         timer.stop()
+        forgetWhatWasSaid(settled)
         phase = Dtls13Phase.Established(settled, application, DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls13))
+    }
+
+    /** All that is needed of what was said is the client's last flight, which the server may ask for again. */
+    private fun forgetWhatWasSaid(settled: Settled13) {
+        settled.conversation.close()
+        if (role == DtlsRole.Server) {
+            settled.answerWith(SILENCE)
+            releaseFlights(except = emptyList())
+        }
+        forgetHello()
+    }
+
+    private fun forgetHello() {
+        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
+        hello = OurHello.None
     }
 
     private fun fail(reason: DtlsFailureReason) = end(DtlsState.Failed(reason))

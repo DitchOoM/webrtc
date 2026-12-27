@@ -119,7 +119,7 @@ internal class Dtls12Handshake(
 
     private fun curveOf(group: NamedGroup) = if (group == NamedGroup.X25519) KeyAgreementCurve.X25519 else KeyAgreementCurve.P256
 
-    private var hello: OurHello = OurHello.NotSent
+    private var hello: OurHello = OurHello.None
 
     /** The extensions of our hello: a server may answer these and no other. */
     private val offered: Set<ExtensionType> =
@@ -428,7 +428,7 @@ internal class Dtls12Handshake(
         closed = true
         end(DtlsState.Closed)
         for (pair in pairs.values) pair.close()
-        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
+        forgetHello()
         localRandom.freeIfNeeded()
     }
 
@@ -1343,7 +1343,32 @@ internal class Dtls12Handshake(
         settled: Settled12,
     ) {
         timer.stop()
+        forgetWhatWasSaid(settled)
         phase = Dtls12Phase.Established(settled, DtlsState.Established(peer.fingerprint, DtlsVersion.Dtls12))
+    }
+
+    /** All that is needed of what was said is the server's last flight, which the client may ask for again. */
+    private fun forgetWhatWasSaid(settled: Settled12) {
+        settled.conversation.close()
+        if (role == DtlsRole.Client) {
+            settled.flight = SILENCE
+            releaseFlights(except = SILENCE)
+        }
+        forgetSigned()
+        forgetHello()
+    }
+
+    private fun forgetHello() {
+        (hello as? OurHello.Sent)?.body?.freeIfNeeded()
+        hello = OurHello.None
+    }
+
+    private fun forgetSigned() {
+        for (s in signed) {
+            s.transcript.freeIfNeeded()
+            s.body.freeIfNeeded()
+        }
+        signed.clear()
     }
 
     private fun fail(reason: DtlsFailureReason) = end(DtlsState.Failed(reason))
@@ -1361,11 +1386,7 @@ internal class Dtls12Handshake(
             Dtls12Phase.NotStarted, is Dtls12Phase.Ended -> Unit
         }
         releaseFlights(except = SILENCE)
-        for (s in signed) {
-            s.transcript.freeIfNeeded()
-            s.body.freeIfNeeded()
-        }
-        signed.clear()
+        forgetSigned()
     }
 
     private fun stateNow(): DtlsState =

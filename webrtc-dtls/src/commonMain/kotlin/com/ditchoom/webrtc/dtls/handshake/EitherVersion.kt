@@ -197,7 +197,8 @@ internal class EitherVersion(
 
 /** The first hello of a client, which it may have to say again. */
 internal sealed interface OurHello {
-    data object NotSent : OurHello
+    /** Not sent yet, or not needed any more. */
+    data object None : OurHello
 
     /** [body] is its message without the header, and the handshake's to free. */
     class Sent(

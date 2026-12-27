@@ -86,7 +86,7 @@ class SharedPortReaderTest {
                             release.await(BOUND, TimeUnit.SECONDS)
                         }
                     }
-                    assertTrue(held.await(10, TimeUnit.SECONDS), "${held.count} of $DEFAULT_THREADS threads of Dispatchers.Default are not held")
+                    assertTrue(held.await(10, TimeUnit.SECONDS), "${held.count} of $DEFAULT_THREADS threads are not held")
                     assertEquals("meanwhile", withTimeout(10.seconds) { TwoPeers.echo(channel, "meanwhile") })
                 } finally {
                     release.countDown()

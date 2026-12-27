@@ -198,6 +198,31 @@ class IceGathererTest {
         }
 
     @Test
+    fun aServerOfEachFamilyIsAskedAndASilentOneIsNotWaitedForWhenAnotherHasAnswered() =
+        runTest {
+            fun v6(
+                d: Int,
+                port: Int,
+            ) = TransportAddress(IpAddress.V6(0x20010DB8_00000000uL, d.toULong()), port.toUShort())
+            val network = network()
+            val silent = v4(92, 3478)
+            network.serve(backgroundScope, PayloadPeer(upperA, upperB), factory, silent)
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            network.serve(backgroundScope, StunServerMachine(), factory, v6(90, 3478))
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000), v6(1, 4000)), listOf(silent, stunServer, v6(90, 3478))))
+            network.net.dropRule = VirtualDatagramNet.DropRule { _, _, index -> index < 3 }
+            delay(1)
+            network.net.rebind(v4(1, 4000).toPeerKey(), v4(200, 61_000).toPeerKey())
+            network.net.rebind(v6(1, 4000).toPeerKey(), v6(200, 61_000).toPeerKey())
+            delay(5_000)
+            val reflexive = a.gathered.map { it.candidate }.filterIsInstance<IceCandidate.ServerReflexive>()
+            assertEquals(setOf(v4(200, 61_000), v6(200, 61_000)), reflexive.map { it.address }.toSet())
+            assertEquals(1, a.complete.size, "everything that can be learned is known")
+            assertTrue(a.notices.isEmpty(), "no candidate is missing: ${a.notices}")
+        }
+
+    @Test
     fun anUntranslatedEndGetsNoSecondCandidateForTheSameAddress() =
         runTest {
             val network = network()

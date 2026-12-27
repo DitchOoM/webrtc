@@ -26,7 +26,7 @@ public sealed interface DtlsEnd : DtlsState {
     public class LinkLost
         @InternalDtlsApi
         constructor(
-            @property:InternalDtlsApi public val why: DatagramRefusal.LinkRefusal,
+            public val why: DatagramRefusal.LinkRefusal,
         ) : DtlsEnd {
             override fun toString(): String = "DtlsEnd.LinkLost"
         }

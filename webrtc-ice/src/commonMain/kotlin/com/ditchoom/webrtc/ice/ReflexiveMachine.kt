@@ -32,6 +32,7 @@ import com.ditchoom.webrtc.stun.asErrorCode
 import com.ditchoom.webrtc.stun.asXorMappedAddress
 import com.ditchoom.webrtc.stun.toInstant
 import com.ditchoom.webrtc.stun.toNanos
+import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 
@@ -45,7 +46,10 @@ internal sealed interface ReflexiveAnswer {
         override val local: PeerKey,
         override val server: PeerKey,
         public val mapped: TransportAddress,
-    ) : ReflexiveAnswer
+    ) : ReflexiveAnswer {
+        /** Whether that is another address than the end's own. The first such answer is the last one for its end. */
+        public val isTranslated: Boolean get() = mapped != local.toTransportAddress()
+    }
 
     public class Missing(
         override val local: PeerKey,
@@ -99,6 +103,14 @@ internal class ReflexiveMachine internal constructor(
         questions += Question(local, server, id, StunTransaction(id, request, policy))
     }
 
+    /** What [local] is seen as is known: no other server is asked for it any more. */
+    private fun withdraw(local: PeerKey) {
+        for (q in questions.filter { it.local == local }) {
+            q.tx.abandon()
+            questions.remove(q)
+        }
+    }
+
     /** Hands every answer since the last call to [sink], oldest first. */
     public fun drain(sink: (ReflexiveAnswer) -> Unit) {
         while (answers.isNotEmpty()) sink(answers.removeFirst())
@@ -143,7 +155,7 @@ internal class ReflexiveMachine internal constructor(
             if (message.isDamaged()) return true
             question.tx.handle(StunTransactionEvent.ResponseReceived(message), now.toInstant())
             questions.remove(question)
-            answers +=
+            val answer =
                 if (stunClass == StunClass.ErrorResponse) {
                     val error = message.firstOrNull(StunAttributeType.ErrorCode)?.asErrorCode() ?: StunErrorCode(0, "")
                     ReflexiveAnswer.Missing(on, from, ReflexiveFailure.Rejected(error))
@@ -154,6 +166,8 @@ internal class ReflexiveMachine internal constructor(
                         ?.let { ReflexiveAnswer.Mapped(on, from, it) }
                         ?: ReflexiveAnswer.Missing(on, from, ReflexiveFailure.MalformedResponse)
                 }
+            answers += answer
+            if (answer is ReflexiveAnswer.Mapped && answer.isTranslated) withdraw(on)
             return true
         } finally {
             message.release()

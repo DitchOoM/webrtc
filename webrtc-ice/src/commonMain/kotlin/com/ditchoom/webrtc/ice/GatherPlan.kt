@@ -26,8 +26,8 @@ public sealed interface CandidateOffer {
 
 /**
  * What to gather for one ICE generation: an end on each of [hosts] (port 0 lets the system choose), a server-reflexive address for
- * each from the first of [stunServers] of its family, and a relay for each from every one of [turnServers] of its family. [offer]
- * says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
+ * each from [stunServers], where every one of its family is asked and the first that saw another address is believed, and a relay for each
+ * from every one of [turnServers] of its family. [offer] says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
  */
 @InternalIceApi
 public class GatherPlan(

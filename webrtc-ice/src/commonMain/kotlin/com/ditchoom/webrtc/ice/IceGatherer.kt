@@ -155,6 +155,12 @@ public class IceGatherer(
     /** Whether the session knows that a generation has all its candidates. */
     private enum class EndOfCandidates { NotYet, Told }
 
+    /** [server] was asked which address the network gives [local]. */
+    private data class Asked(
+        val local: TransportAddress,
+        val server: TransportAddress,
+    )
+
     private class Generation(
         val round: GatheringRound,
         val ufrag: Ufrag,
@@ -164,8 +170,8 @@ public class IceGatherer(
         val relays = ArrayList<Relay>()
         val lost = HashSet<TransportAddress>()
 
-        /** Ends whose STUN server has not answered yet. */
-        val asking = HashSet<TransportAddress>()
+        /** What STUN servers have not answered yet. */
+        val asking = HashSet<Asked>()
         var end = EndOfCandidates.NotYet
         var supply = Supply.PlanAwaited
 
@@ -271,7 +277,7 @@ public class IceGatherer(
 
     private fun tellWhenComplete(g: Generation) {
         if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited) return
-        if (g.asking.any { it !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
+        if (g.asking.any { it.local !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
         g.end = EndOfCandidates.Told
         sink.onGathered(g.ufrag)
     }
@@ -311,10 +317,11 @@ public class IceGatherer(
                     val preference = generation.nextPreference(local.ip)
                     preferences[local.toPeerKey()] = preference
                     give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
-                    val stun = plan.stunServers.firstOrNull { it.ip.family == local.ip.family }
-                    if (stun != null) {
-                        val underWay = gathering().any { local in it.asking }
-                        generation.asking += local
+                    for (stun in plan.stunServers) {
+                        if (stun.ip.family != local.ip.family) continue
+                        val question = Asked(local, stun)
+                        val underWay = gathering().any { question in it.asking }
+                        generation.asking += question
                         if (!underWay) reflexive.ask(local.toPeerKey(), stun.toPeerKey())
                     }
                     openRelays(generation, local, plan, host)
@@ -706,7 +713,7 @@ public class IceGatherer(
         if (!unused.any()) return
         ice.localEndsFreed(unused.kept)
         current.hosts.removeAll(unused.hosts)
-        current.asking.removeAll(unused.hosts.toSet())
+        current.asking.removeAll { it.local in unused.hosts }
         current.relays.removeAll(unused.relays)
         for (local in unused.hosts) closeEnd(local, host, now)
         for (relay in unused.relays) if (handBack(relay)) returning += relay else close(relay, host, now)
@@ -741,17 +748,28 @@ public class IceGatherer(
     private fun onAnswer(answer: ReflexiveAnswer) {
         val local = answer.local.toTransportAddress()
         val server = answer.server.toTransportAddress()
-        val asking = gathering().filter { local in it.asking }
-        for (generation in asking) generation.asking -= local
         when (answer) {
-            // Seen from outside as it is: no translation on the way, and a second name for the host candidate (RFC 8445 section 5.1.3).
             is ReflexiveAnswer.Mapped ->
-                for (generation in asking) {
-                    if (answer.mapped != local) give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
+                if (answer.isTranslated) {
+                    for (generation in gathering()) {
+                        if (generation.asking.removeAll { it.local == local }) {
+                            give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
+                        }
+                    }
+                } else {
+                    // Seen from there as it is: a second name for the host candidate (RFC 8445 section 5.1.3). Another server may be further out.
+                    answered(Asked(local, server))
                 }
             is ReflexiveAnswer.Missing ->
-                if (asking.isNotEmpty()) sink.onNotice(IceGatheringNotice.ReflexiveUnavailable(local, server, answer.why))
+                if (answered(Asked(local, server))) sink.onNotice(IceGatheringNotice.ReflexiveUnavailable(local, server, answer.why))
         }
+    }
+
+    /** Whether a generation still waited for it. */
+    private fun answered(question: Asked): Boolean {
+        val waited = gathering().filter { question in it.asking }
+        for (generation in waited) generation.asking -= question
+        return waited.isNotEmpty()
     }
 
     private fun onRelay(

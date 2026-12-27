@@ -1,5 +1,9 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.IpParse
+import com.ditchoom.address.IpAddress as SocketIpAddress
+import com.ditchoom.transport.HostResolver
+import com.ditchoom.transport.Resolution
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.runBlocking
@@ -20,10 +24,11 @@ class SystemIceGatheringTest {
         includeLoopback: Boolean = true,
         enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
         notices: MutableList<IceGatheringNotice> = ArrayList(),
+        resolver: HostResolver = HostResolver.platform(),
     ): GatherPlan =
         runBlocking {
             withTimeout(60.seconds) {
-                systemIceGathering(iceServers, offer, enumerator, includeLoopback) { notices += it }.plan()
+                systemIceGathering(iceServers, offer, enumerator, includeLoopback, resolver) { notices += it }.plan()
             }
         }
 
@@ -95,5 +100,19 @@ class SystemIceGatheringTest {
         val why = InterfaceEnumerationFailure.EnumerationFailed("errno 24")
         assertEquals(emptyList(), plan(enumerator = { InterfaceSnapshot.Unavailable(why) }, notices = notices).hosts)
         assertEquals(why, assertIs<IceGatheringNotice.InterfacesUnavailable>(notices.single()).reason)
+    }
+
+    @Test
+    fun aServerWithBothFamiliesIsInThePlanWithOneAddressOfEach() {
+        val records = listOf("192.0.2.1", "2001:db8::1", "192.0.2.9", "2001:db8::9").map { assertIs<IpParse.Parsed>(SocketIpAddress.parse(it)).address }
+        val plan =
+            plan(
+                listOf(IceServer("stun:both.example.org:3479"), IceServer("turn:both.example.org", "user", "credential")),
+                resolver = { Resolution.Resolved(records) },
+            )
+        val v4 = TransportAddress(IpAddress.V4(0xC0000201u), 3479u)
+        val v6 = TransportAddress(IpAddress.V6(0x20010DB8_00000000uL, 1uL), 3479u)
+        assertEquals(listOf(v4, v6), plan.stunServers)
+        assertEquals(listOf(TransportAddress(v4.ip, 3478u), TransportAddress(v6.ip, 3478u)), plan.turnServers.map { it.address })
     }
 }

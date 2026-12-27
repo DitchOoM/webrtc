@@ -1,15 +1,10 @@
-@file:OptIn(ExperimentalDatagramApi::class)
-
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.Host
-import com.ditchoom.address.Port
-import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.transport.ExperimentalDatagramApi
-import com.ditchoom.udp.UdpSocket
+import com.ditchoom.address.HostParse
+import com.ditchoom.transport.HostResolver
+import com.ditchoom.transport.Resolution
 import com.ditchoom.webrtc.stun.TransportAddress
-import com.ditchoom.webrtc.stun.toTransportAddress
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 /**
@@ -34,10 +29,11 @@ public fun systemIceGathering(
     offer: CandidateOffer = CandidateOffer.All,
     enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
     includeLoopback: Boolean = false,
+    resolver: HostResolver = HostResolver.platform(),
     onNotice: (IceGatheringNotice) -> Unit = {},
 ): IceGatheringPolicy =
     IceGatheringPolicy {
-        val servers = resolve(iceServers, onNotice)
+        val servers = resolve(iceServers, resolver, onNotice)
         val hosts =
             when (val snapshot = withContext(blockingThreads) { enumerator.enumerate() }) {
                 is InterfaceSnapshot.Unavailable -> {
@@ -56,6 +52,7 @@ private class Servers {
 
 private suspend fun resolve(
     iceServers: List<IceServer>,
+    resolver: HostResolver,
     onNotice: (IceGatheringNotice) -> Unit,
 ): Servers {
     val servers = Servers()
@@ -64,12 +61,12 @@ private suspend fun resolve(
             val url = server.urls[index]
             when (parsed) {
                 is IceServerUrl.Unsupported -> onNotice(IceGatheringNotice.ServerUrlRejected(parsed.url, parsed.reason))
-                is IceServerUrl.Stun -> resolve(url, parsed.host, parsed.port, onNotice) { servers.stun += it }
+                is IceServerUrl.Stun -> resolver.each(url, parsed.host, parsed.port, onNotice) { servers.stun += it }
                 is IceServerUrl.Turn ->
                     when (val credentials = server.credentials) {
                         IceServerCredentials.None -> onNotice(IceGatheringNotice.ServerCredentialMissing(url))
                         is IceServerCredentials.LongTerm ->
-                            resolve(url, parsed.host, parsed.port, onNotice) {
+                            resolver.each(url, parsed.host, parsed.port, onNotice) {
                                 servers.turn += TurnServer(it, credentials.username, credentials.credential)
                             }
                     }
@@ -79,25 +76,30 @@ private suspend fun resolve(
     return servers
 }
 
-private suspend fun resolve(
+/** Hands [use] one address of each family that [host] has: a server is reached over IPv4 and over IPv6 alike, and tells of each. */
+private suspend fun HostResolver.each(
     url: String,
     host: String,
     port: Int,
     onNotice: (IceGatheringNotice) -> Unit,
     use: (TransportAddress) -> Unit,
 ) {
-    val address =
-        try {
-            PeerKey.of(UdpSocket.resolve(Host(host), Port(port))).toTransportAddress()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (
-            @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
-        ) {
-            // The resolvers of the platforms share no failure type. Which server is missing is what the application can act on.
-            return onNotice(IceGatheringNotice.ServerUnresolved(url))
+    val addresses =
+        when (val parsed = Host.parse(host)) {
+            is HostParse.Invalid -> emptyList()
+            is HostParse.Parsed ->
+                when (val named = parsed.host) {
+                    is Host.Literal -> listOf(named.address)
+                    is Host.Name ->
+                        when (val found = resolve(named)) {
+                            is Resolution.Resolved -> found.candidates.distinctBy { it.family }
+                            is Resolution.NoAddress, is Resolution.Failed -> emptyList()
+                        }
+                }
         }
-    use(address)
+    // Which server is missing is what the application can act on.
+    if (addresses.isEmpty()) onNotice(IceGatheringNotice.ServerUnresolved(url))
+    for (address in addresses) use(TransportAddress(address.asOurs(), port.toUShort()))
 }
 
 /** One end per address, whatever number of interfaces hold it, on a port of the system's choice. */

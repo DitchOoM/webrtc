@@ -47,20 +47,21 @@ class EchoServer(
             println("a client's signal was not used: ${e.kind}") // a client may send anything
         }
     }
+}
 
-    private suspend fun echo(channel: DataChannel) {
-        try {
-            val end =
-                channel.receiveEach { message ->
-                    when (message) {
-                        is ReceivedMessage.Text -> channel.send("echo: ${message.text}")
-                        is ReceivedMessage.Binary -> channel.send(message.bytes)
-                    }
+/** Sends every message back, until the channel or its connection ends. */
+internal suspend fun echo(channel: DataChannel) {
+    try {
+        val end =
+            channel.receiveEach { message ->
+                when (message) {
+                    is ReceivedMessage.Text -> channel.send("echo: ${message.text}")
+                    is ReceivedMessage.Binary -> channel.send(message.bytes)
                 }
-            println("${channel.config.label}: $end")
-        } catch (e: WebRtcException) {
-            if (e.kind is WebRtcErrorKind.UsedWrongly) throw e
-            println("${channel.config.label}: gone in the middle of an answer")
-        }
+            }
+        println("${channel.config.label}: $end")
+    } catch (e: WebRtcException) {
+        if (e.kind is WebRtcErrorKind.UsedWrongly) throw e
+        println("${channel.config.label}: gone in the middle of an answer")
     }
 }

@@ -303,6 +303,10 @@ socket-io-testkit = { module = "com.ditchoom:io-testkit", version.ref = "socket"
 socket-sans-io-testkit = { module = "com.ditchoom:sans-io-testkit", version.ref = "socket" }
 socket-address = { module = "com.ditchoom:address", version.ref = "socket" }
 socket-udp = { module = "com.ditchoom:udp", version.ref = "socket" }
+# QUIC and HTTP/3 beside WebRTC on one port: tests and samples only, never a dependency of what is published.
+socket-quic-quiche = { module = "com.ditchoom:quic-quiche", version.ref = "socket" }
+socket-quic-natives = { module = "com.ditchoom:quic-quiche-natives-all", version.ref = "socket" }
+socket-http3 = { module = "com.ditchoom:http3", version.ref = "socket" }
 network-monitor = { module = "com.ditchoom:network-monitor", version.ref = "socket" }
 # socket's published test harness — TEST SOURCE SETS ONLY. We take exactly two things from it:
 # `TraceEvent.parseAll` and `networkMonitorScriptFromTrace`, which decode the v1 network-trace format

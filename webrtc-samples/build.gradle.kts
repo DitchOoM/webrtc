@@ -17,6 +17,11 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":webrtc"))
         }
+        jvmMain.dependencies {
+            implementation(libs.socket.http3)
+            implementation(libs.socket.quic.quiche)
+            runtimeOnly(libs.socket.quic.natives)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(project(":webrtc-testsuite"))

@@ -49,7 +49,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **Each connection has its share of the 200 connectivity checks a second** that all of a `WebRtc` have together. A check that answers the peer still goes at once, 32 of them
   and then one every 20 ms for each connection; more wait for their turn like the connection's other checks, and together they put off those of another by 20 ms at most.
 - **A connection gives back the memory of its handshake when that is done**, and keeps only what the peer may ask for again.
-- **socket 5.0.0-alpha15.**
+- **socket 5.0.0-alpha16.** `DtlsEnd.Failed` is a `Failure` of its tree, so its `kind` says what to do about it as for TCP, QUIC and HTTP.
 - **The ICE user fragment has 8 characters** (4 before), so that thousands of connections on one port do not draw the same one.
 - **An ICE restart that gathers on an address the connection still has uses the socket it has.** Before, a fixed port was refused as taken.
 

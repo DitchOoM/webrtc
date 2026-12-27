@@ -22,7 +22,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Closed : com/ditchoom/webrtc
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed : com/ditchoom/webrtc/dtls/DtlsEnd {
+public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed : com/ditchoom/outcome/Failure, com/ditchoom/webrtc/dtls/DtlsEnd {
 }
 
 public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here : com/ditchoom/webrtc/dtls/DtlsEnd$Failed {
@@ -31,18 +31,21 @@ public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here : c
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$NoKeyAgreement : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$NoKeyAgreement;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here$Threw : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Here {
 	public final fun getCause ()Ljava/lang/Throwable;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$NoAnswer : com/ditchoom/webrtc/dtls/DtlsEnd$Failed {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$NoAnswer;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -56,6 +59,7 @@ public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Ano
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherIdentity : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherIdentity;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -63,6 +67,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociati
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherRoles : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$AnotherAssociation$OtherRoles;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -74,6 +79,7 @@ public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Bro
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff$InTheHandshake : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff {
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode-LcdcE1U ()I
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -81,6 +87,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff$InTheHa
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff$Later : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$BrokeOff {
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode-LcdcE1U ()I
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -91,6 +98,7 @@ public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Not
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$Downgraded : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$Downgraded;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -98,6 +106,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$Downgr
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$NothingFits : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$NotAgreed$NothingFits;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -108,6 +117,7 @@ public abstract interface class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unv
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoCertificate : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoCertificate;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -115,6 +125,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoCer
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoProof : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoProof;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -122,6 +133,7 @@ public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$NoPro
 public final class com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$OtherCertificate : com/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/dtls/DtlsEnd$Failed$Peer$Unverified$OtherCertificate;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

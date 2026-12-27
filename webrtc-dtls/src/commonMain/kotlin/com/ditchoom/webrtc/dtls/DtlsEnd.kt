@@ -1,8 +1,11 @@
-@file:OptIn(InternalDtlsApi::class)
+@file:OptIn(InternalDtlsApi::class, ProtocolAuthor::class)
 
 package com.ditchoom.webrtc.dtls
 
 import com.ditchoom.io.datagram.DatagramRefusal
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.FailureKind
+import com.ditchoom.outcome.ProtocolAuthor
 import kotlin.jvm.JvmInline
 
 /**
@@ -31,10 +34,14 @@ public sealed interface DtlsEnd : DtlsState {
             override fun toString(): String = "DtlsEnd.LinkLost"
         }
 
-    /** It could not come about, or could not go on. */
-    public sealed interface Failed : DtlsEnd {
+    /** It could not come about, or could not go on. What to do about it is its [kind], as for the failures of the other protocols. */
+    public sealed interface Failed :
+        DtlsEnd,
+        Failure {
         /** Nothing that could be used came from the peer in `handshakeTimeout`. */
         public data object NoAnswer : Failed {
+            override val kind: FailureKind get() = FailureKind.noConnection
+
             override fun toString(): String = "DtlsEnd.Failed.NoAnswer"
         }
 
@@ -44,16 +51,22 @@ public sealed interface DtlsEnd : DtlsState {
             public sealed interface Unverified : Peer {
                 /** It sent no certificate (RFC 8827). */
                 public data object NoCertificate : Unverified {
+                    override val kind: FailureKind get() = FailureKind.notSecure
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.NoCertificate"
                 }
 
                 /** Its certificate is not the one of the `a=fingerprint`. */
                 public data object OtherCertificate : Unverified {
+                    override val kind: FailureKind get() = FailureKind.notSecure
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.OtherCertificate"
                 }
 
                 /** It did not prove that the certificate is its own, or that it heard what we said. */
                 public data object NoProof : Unverified {
+                    override val kind: FailureKind get() = FailureKind.notSecure
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.Unverified.NoProof"
                 }
             }
@@ -65,6 +78,8 @@ public sealed interface DtlsEnd : DtlsState {
                  * may have been damaged on the way, so this ends a handshake only when the peer repeats it and says nothing else.
                  */
                 public data object NothingFits : NotAgreed {
+                    override val kind: FailureKind get() = FailureKind.peerBroken
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.NotAgreed.NothingFits"
                 }
 
@@ -73,6 +88,8 @@ public sealed interface DtlsEnd : DtlsState {
                  * peer stayed with 1.2.
                  */
                 public data object Downgraded : NotAgreed {
+                    override val kind: FailureKind get() = FailureKind.notSecure
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.NotAgreed.Downgraded"
                 }
             }
@@ -87,6 +104,8 @@ public sealed interface DtlsEnd : DtlsState {
                     constructor(
                         override val code: DtlsAlertCode,
                     ) : BrokeOff {
+                        override val kind: FailureKind get() = FailureKind.declined
+
                         override fun equals(other: Any?): Boolean = other is InTheHandshake && other.code == code
 
                         override fun hashCode(): Int = code.hashCode()
@@ -100,6 +119,8 @@ public sealed interface DtlsEnd : DtlsState {
                     constructor(
                         override val code: DtlsAlertCode,
                     ) : BrokeOff {
+                        override val kind: FailureKind get() = FailureKind.noConnection
+
                         override fun equals(other: Any?): Boolean = other is Later && other.code == code
 
                         override fun hashCode(): Int = code.hashCode()
@@ -115,11 +136,15 @@ public sealed interface DtlsEnd : DtlsState {
             public sealed interface AnotherAssociation : Peer {
                 /** Its `a=setup` turns the two roles round. */
                 public data object OtherRoles : AnotherAssociation {
+                    override val kind: FailureKind get() = FailureKind.declined
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.AnotherAssociation.OtherRoles"
                 }
 
                 /** Its `a=tls-id` or its `a=fingerprint` is another one than before. */
                 public data object OtherIdentity : AnotherAssociation {
+                    override val kind: FailureKind get() = FailureKind.declined
+
                     override fun toString(): String = "DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity"
                 }
             }
@@ -129,6 +154,8 @@ public sealed interface DtlsEnd : DtlsState {
         public sealed interface Here : Failed {
             /** This platform has no key agreement for a group that could be used. */
             public data object NoKeyAgreement : Here {
+                override val kind: FailureKind get() = FailureKind.declined
+
                 override fun toString(): String = "DtlsEnd.Failed.Here.NoKeyAgreement"
             }
 
@@ -138,6 +165,8 @@ public sealed interface DtlsEnd : DtlsState {
                 constructor(
                     public val cause: Throwable,
                 ) : Here {
+                    override val kind: FailureKind get() = FailureKind.unexpected
+
                     override fun toString(): String = "DtlsEnd.Failed.Here.Threw(cause=$cause)"
                 }
         }

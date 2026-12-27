@@ -246,7 +246,8 @@ class IcePacingTest {
         while (true) {
             val next = one.asked.agent.nextDeadline(start) ?: break
             if (next - start > 400.milliseconds) break
-            for (sent in one.asked.agent.handle(IceEvent.TimerFired, next).filterIsInstance<IceOutput.Transmit>()) asked += sent.to to next - start
+            val sent = one.asked.agent.handle(IceEvent.TimerFired, next)
+            for (check in sent.filterIsInstance<IceOutput.Transmit>()) asked += check.to to next - start
         }
         assertEquals((10_032..10_041).toList(), asked.map { it.first.port.toInt() }.sorted())
         assertTrue(asked.zipWithNext { a, b -> b.second - a.second }.all { it == 20.milliseconds }, "$asked")

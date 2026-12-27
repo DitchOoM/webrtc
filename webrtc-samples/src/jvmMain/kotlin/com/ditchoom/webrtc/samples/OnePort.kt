@@ -61,7 +61,8 @@ suspend fun serveOnePort(
         coroutineScope {
             // Clients that begin at the same time arrive in one burst, and what is more than waits here is lost: 64 by default. 1024 take 4 MB for each protocol.
             val room = (ShareLimits.Default.withInboxSlots(1024) as ShareLimits.Made.Ok).limits
-            val shared = udp.share(this, room) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
+            val port = udp.share(this, room) { claim(QuicClaim) to claim(WebRtcClaim) }
+            val shared = port.orReturn { return@coroutineScope Outcome.failed(it) }
             val (quic, rtc) = shared.handles
             val webRtc =
                 when (val support = webRtc(this) { ownStack { sockets = WebRtcSockets.On(rtc) } }) {

@@ -9,10 +9,12 @@ import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.HostNames
 import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
+import com.ditchoom.webrtc.ReceivedOne
 import com.ditchoom.webrtc.Side
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcSupport
 import com.ditchoom.webrtc.createDataChannel
+import com.ditchoom.webrtc.receiveOne
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,6 +22,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
@@ -77,6 +80,25 @@ class ProgramsTest {
                     .receive()
                     .config.label,
             )
+            page.cancel()
+        }
+
+    /** The way is looked for a second time under the open channel, by the same exchange. */
+    @Test
+    fun aCallThatStaysTakesItsChannelToAnotherWay() =
+        with { webRtc ->
+            val page = this + Job(coroutineContext.job)
+            val (here, there) = Signaling.pair()
+            page.launch { EchoServer(webRtc).serve(there) }
+            val call = callAndStay(page, webRtc, here)
+            for (question in listOf("first", "second")) {
+                call.chat.send(question)
+                assertEquals<ReceivedOne<String?>>(ReceivedOne.Message("echo: $question"), call.chat.receiveOne { (it as? ReceivedMessage.Text)?.text })
+                val before = call.pc.localDescription.value
+                call.pc.restartIce()
+                call.pc.localDescription.first { it != before }
+            }
+            call.pc.close()
             page.cancel()
         }
 

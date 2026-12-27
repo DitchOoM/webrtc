@@ -70,6 +70,26 @@ signaling.send(pc.setLocalDescription())
 candidate with its section and its ICE generation; `toInit()` and `IceCandidateInit(…).toTrickle()` are the four fields a browser's
 `JSON.stringify(event.candidate)` has. How they reach the peer is up to you: WebRTC standardizes no protocol for it.
 
+**Keep it open** as long as the connection lives. Candidates come one by one (trickle ICE), and each one goes to the peer as soon as it is there. When a
+phone changes its network, the same exchange happens again and the channels go on. All of that on the calling side:
+
+```kotlin
+val pc = webRtc.peerConnection()
+
+// Each address of this side goes as soon as it is known, and the peer tries it while the next one is still looked for.
+scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
+
+// The first offer, and another one whenever the way has to be found anew: after restartIce(), which IceRestartPolicy calls for you.
+scope.launch {
+    pc.negotiationNeeded.collect { need ->
+        if (need is NegotiationNeed.Needed) signaling.send(pc.setLocalDescription())
+    }
+}
+```
+
+The side that answers sends a new answer for each offer, as the
+[echo server](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/EchoServer.kt) does.
+
 Where the signalling carries one request and one response, and candidates cannot follow, wait for them:
 
 ```kotlin
@@ -190,6 +210,10 @@ webRtc(scope) {
     }
 }
 ```
+
+**Which ports.** `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }` keeps the connections' sockets in that range, for a firewall that lets only
+those through. A connection takes one for each address of the host. When none is free, `diagnostics` says `NetworkRefusal.NoPortFree`. A server has it
+easier with [one port for all](#http3-and-webrtc-on-port-443).
 
 **What the peer learns of this host.** A connection tells the peer this host's addresses as they are, those of its local network too, and
 whoever carries your signalling can read them. With `HostNames.Published` it tells random names (`<uuid>.local`) instead, which only hosts on the

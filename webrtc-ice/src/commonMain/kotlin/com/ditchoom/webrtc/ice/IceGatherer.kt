@@ -222,7 +222,8 @@ public class IceGatherer(
     private var lastRound = GatheringRound(0)
 
     init {
-        ice.tell(network.routes)
+        // Where a peer is that a relay hears, it is in the relay's network and not at an end of ours.
+        ice.tell { end, peer, by -> if (generations().any { end in it.hosts }) network.routes.shown(peer, by) }
         network.routes.begins(current.ufrag)
     }
 

@@ -93,9 +93,9 @@ public class IceMachine(
     /** Whether the pair in use is one of the generation of [ufrag]. */
     internal fun isInUse(ufrag: Ufrag): Boolean = agent.isInUse(ufrag)
 
-    /** [routes] is told each time the peer has shown where it is. */
-    internal fun tell(routes: PortRoutes) {
-        agent.shown = routes::shown
+    /** [shown] is told each time the peer has shown where it is, first the end of ours it was heard at. */
+    internal fun tell(shown: (TransportAddress, TransportAddress, ShownBy) -> Unit) {
+        agent.shown = shown
     }
 
     /** The agent's connection state. */

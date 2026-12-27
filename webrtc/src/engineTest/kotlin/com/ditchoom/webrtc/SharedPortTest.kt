@@ -9,12 +9,15 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.NatProfile
 import com.ditchoom.datagramsim.NatSite
+import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.VirtualPort
+import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
 import com.ditchoom.webrtc.ice.SharedPortNetwork
+import com.ditchoom.webrtc.ice.TurnServer
 import com.ditchoom.webrtc.stun.StunAttributeType
 import com.ditchoom.webrtc.stun.StunClass
 import com.ditchoom.webrtc.stun.StunMessageBuilder
@@ -331,6 +334,33 @@ class SharedPortTest {
             assertTrue(server.network.slotCount <= 200, "${server.network.slotCount}")
             assertTrue(server.network.overflowed >= 4_800)
             assertEchoes(other, "still here")
+        }
+
+    /**
+     * A relay may be in a network of its own, where an address is somebody else's than here (every other machine has a 172.17.0.2). Who has shown to be at
+     * one there has shown nothing at the port.
+     */
+    @Test
+    fun aPeerBehindARelayIsNotAtThePort() =
+        sessionTest {
+            val server = Server(this, testNet())
+            val turn = addressOf("10.0.0.91", 3478)
+            val relay = addressOf("10.0.0.91", 50_000)
+            val relaying = TurnServerMachine(turn.toPeerKey(), listOf(relay.toPeerKey()), BufferFactory.Default, mapOf("alice" to "secret"))
+            server.net.serve(backgroundScope, relaying, BufferFactory.Default, turn, relay)
+            val relayed =
+                IceGatheringPolicy {
+                    GatherPlan(listOf(at), turnServers = listOf(TurnServer(turn, "alice", "secret")), offer = CandidateOffer.RelayedOnly)
+                }
+            val far = session(backgroundScope, server.network, relayed)
+            val near = Client(server, server.net, hostAt(ALICE, 5000), far)
+            near.pc.createDataChannel("chat")
+            near.negotiate()
+            TwoPeers.connected(near.pc)
+            TwoPeers.connected(far)
+            val strangers = server.network.strangers
+            server.port.arrives(alices, dtls(DTLS_DATA))
+            assertEquals(strangers + 1, server.network.strangers)
         }
 
     @Test

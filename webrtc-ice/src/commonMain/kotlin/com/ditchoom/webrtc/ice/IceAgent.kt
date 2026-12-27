@@ -233,8 +233,8 @@ public class IceAgent internal constructor(
         return if (path == DataCarrier.None) beforeNomination()?.let { DataCarrier.Riding(it.pair) } ?: DataCarrier.None else path
     }
 
-    /** Told each time the peer has shown where it is. */
-    internal var shown: (TransportAddress, ShownBy) -> Unit = { _, _ -> }
+    /** Told each time the peer has shown where it is, first the end of ours it was heard at. */
+    internal var shown: (TransportAddress, TransportAddress, ShownBy) -> Unit = { _, _, _ -> }
 
     /** Whether the pair in use is one of the generation of [ufrag]. */
     internal fun isInUse(ufrag: Ufrag): Boolean = inUse?.of?.localCredentials?.ufrag == ufrag
@@ -1133,7 +1133,7 @@ public class IceAgent internal constructor(
         val remote = nominated.of.signaledCredentials ?: return true
         if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return true
         if (source != nominated.entry.pair.remote.address) return true
-        shown(source, ShownBy.Answer)
+        shown(nominated.entry.pair.local.base, source, ShownBy.Answer)
         // This response proves the path, so every check it overtook is moot — including ones still
         // outstanding, whose answers would tell us nothing this one has not already.
         if (consent.questions.wasMissed(now)) nominated.entry.answeredAfterASleep() else nominated.entry.answeredAfter(now - sentAt)
@@ -1206,7 +1206,7 @@ public class IceAgent internal constructor(
         if (username.substringBefore(':') != generation.localCredentials.ufrag.value) return
         val localCandidate = generation.localCandidates.firstOrNull { it.base == localBase } ?: return
         generation.verify(source)
-        shown(source, ShownBy.Check)
+        shown(localBase, source, ShownBy.Check)
 
         // Role-conflict resolution (RFC 8445 §7.3.1.1): the agent with the larger tie-breaker ends up
         // CONTROLLING in both directions — the controlling agent keeps its role (487s the peer) or switches
@@ -1331,7 +1331,7 @@ public class IceAgent internal constructor(
         if (username.substringBefore(':') != proposed.localCredentials.ufrag.value) return true
         val local = proposed.localCandidates.firstOrNull { it.base == localBase } ?: return true
         proposed.verify(source)
-        shown(source, ShownBy.Check)
+        shown(localBase, source, ShownBy.Check)
         if (proposed.remoteCandidates.none { it.address == source }) {
             forgetOldestLearned(proposed)
             proposed.remoteCandidates +=
@@ -1388,7 +1388,7 @@ public class IceAgent internal constructor(
         if (username.substringBefore(':') != previous.localCredentials.ufrag.value) return false
         if (previous.localCandidates.none { it.base == localBase }) return false
         previous.verify(source)
-        shown(source, ShownBy.Check)
+        shown(localBase, source, ShownBy.Check)
         out += transmit(localBase, source, bindingSuccess(request.transactionId, source, password))
         return true
     }
@@ -1413,7 +1413,7 @@ public class IceAgent internal constructor(
         if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
         if (source != entry.pair.remote.address) return
         generation.verify(source)
-        shown(source, ShownBy.Answer)
+        shown(entry.pair.local.base, source, ShownBy.Answer)
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
         (entry.state as? CheckState.InProgress)?.check?.let { check ->
             val wasSentOnce = check.sentAgainAt == check.startedAt && now - check.startedAt < config.checkPolicy.rto

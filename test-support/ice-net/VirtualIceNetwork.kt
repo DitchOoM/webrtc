@@ -62,6 +62,10 @@ internal class VirtualIceNetwork(
     val net = VirtualDatagramNet(factory, latencyNanos, slots)
     private val loops = ArrayList<Loop>()
     private val open = HashMap<TransportAddress, DatagramLink>()
+    private val owners = HashMap<PeerKey, Loop>()
+
+    /** The loops with an end something is on its way to since the last [Loop.announce]. */
+    private val awaited = LinkedHashSet<Loop>()
     private var nextPort = 40_000
     private var announced = 0
 
@@ -164,6 +168,7 @@ internal class VirtualIceNetwork(
             val inner = net.link(local.toPeerKey())
             val link = OpenLink(local, inner)
             open[local] = link
+            owners[local.toPeerKey()] = this
             everOpened += local
             return EndOpened.Opened(local, link)
         }
@@ -201,7 +206,8 @@ internal class VirtualIceNetwork(
         private fun announce() {
             if (net.takenCount == announced) return
             announced = net.takenCount
-            for (loop in loops) if (loop !== this) loop.wake()
+            for (loop in awaited) if (loop !== this) loop.wake()
+            awaited.clear()
         }
 
         @OptIn(ExperimentalCoroutinesApi::class)
@@ -275,13 +281,20 @@ internal class VirtualIceNetwork(
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
         override fun send(records: SendRecords): SendResult {
-            if (!strands(local)) return inner.send(records)
+            if (!strands(local)) {
+                for (i in 0 until records.count) {
+                    // Behind another address than its own an end can still be reached (VirtualDatagramNet.rebind): any may be the one.
+                    owners[records.target(i)]?.let { awaited += it } ?: awaited.addAll(loops)
+                }
+                return inner.send(records)
+            }
             for (i in 0 until records.count) records.settle(i, noWay)
             return SendResult.Took(records.count)
         }
 
         override fun close(): LinkClosed {
             open.remove(local)
+            owners.remove(local.toPeerKey())
             return inner.close()
         }
     }

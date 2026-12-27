@@ -6,6 +6,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.managed
 import com.ditchoom.webrtc.dtls.CertificateFingerprint
+import com.ditchoom.webrtc.dtls.DtlsAlertCode
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsEngine
@@ -26,6 +27,7 @@ import com.ditchoom.webrtc.dtls.handshake.HandshakeOrderTest.Step.PlaintextFinis
 import com.ditchoom.webrtc.dtls.handshake.HandshakeOrderTest.Step.ServerHello
 import com.ditchoom.webrtc.dtls.handshake.HandshakeOrderTest.Step.ServerHelloDone
 import com.ditchoom.webrtc.dtls.handshake.HandshakeOrderTest.Step.ServerKeyExchange
+import com.ditchoom.webrtc.dtls.wire.ContentType
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -235,6 +237,55 @@ class HandshakeOrderTest {
             assertIs<DtlsEnd.Failed>(server.onDatagram(peer.finished(), now).state)
             assertEquals(null, server.nextDeadline(now))
         }
+    }
+
+    /** A server ends with [end] when a client sends the messages [after] and then what [last] makes. */
+    private fun assertEnds13(
+        end: DtlsEnd,
+        after: List<Step>,
+        last: ScriptedPeer13.() -> ReadBuffer,
+    ) = engine(dtls13 = true).using { server ->
+        server.start(DtlsRole.Server, now)
+        val peer = ScriptedPeer13(DtlsRole.Client, peerIdentity)
+        peer.receiveServerFlight(server.onDatagram(peer.clientHello(), now).records)
+        for (step in after) assertIs<DtlsState.Handshaking>(server.onDatagram(peer.message(step), now).state)
+        assertEquals(end, server.onDatagram(peer.last(), now).state)
+    }
+
+    private fun assertEnds12(
+        end: DtlsEnd,
+        last: ScriptedPeer12.() -> ReadBuffer,
+    ) = engine(dtls13 = false).using { server ->
+        server.start(DtlsRole.Server, now)
+        val peer = ScriptedPeer12(DtlsRole.Client, peerIdentity)
+        peer.receiveServerFlight(server.onDatagram(peer.clientHello(), now).records)
+        for (step in listOf(Certificate, ClientKeyExchange, CertificateVerify)) {
+            assertIs<DtlsState.Handshaking>(server.onDatagram(peer.message(step), now).state)
+        }
+        assertEquals(end, server.onDatagram(peer.last(), now).state)
+    }
+
+    @Test
+    fun a_peer_without_the_key_of_its_certificate_has_given_no_proof() {
+        if (!engineCryptoAvailable()) return
+        assertEnds13(DtlsEnd.Failed.Peer.Unverified.NoProof, listOf(OtherCertificate)) { certificateVerify() }
+    }
+
+    @Test
+    fun a_finished_over_another_conversation_is_no_proof() {
+        if (!engineCryptoAvailable()) return
+        assertEnds13(DtlsEnd.Failed.Peer.Unverified.NoProof, listOf(Certificate, CertificateVerify)) { falseFinished() }
+        assertEnds12(DtlsEnd.Failed.Peer.Unverified.NoProof) { falseFinished() }
+    }
+
+    @Test
+    fun an_alert_under_the_keys_of_the_handshake_says_with_which_code_the_peer_broke_off() {
+        if (!engineCryptoAvailable()) return
+        val refused =
+            DtlsEnd.Failed.Peer.BrokeOff
+                .InTheHandshake(DtlsAlertCode(48))
+        assertEnds13(refused, listOf(Certificate)) { sealedInHandshake(ContentType.Alert, bytes(2, 48)) }
+        assertEnds12(refused) { sealed(ContentType.Alert, bytes(2, 48)) }
     }
 
     private fun feed(

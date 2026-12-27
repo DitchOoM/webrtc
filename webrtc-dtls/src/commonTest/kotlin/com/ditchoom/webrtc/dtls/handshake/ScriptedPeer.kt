@@ -238,8 +238,12 @@ internal class ScriptedPeer13(
             )
     }
 
-    private fun sealed(handshake: ReadBuffer): ReadBuffer =
-        handshakeProtection.seal(handshake, ContentType.Handshake.value, EPOCH_HANDSHAKE, epoch2Seq++)
+    private fun sealed(handshake: ReadBuffer): ReadBuffer = sealedInHandshake(ContentType.Handshake, handshake)
+
+    fun sealedInHandshake(
+        type: ContentType,
+        content: ReadBuffer,
+    ): ReadBuffer = handshakeProtection.seal(content, type.value, EPOCH_HANDSHAKE, epoch2Seq++)
 
     fun sealedApplication(
         type: ContentType,
@@ -287,6 +291,9 @@ internal class ScriptedPeer13(
     fun certificateVerify(): ReadBuffer = sealed(next(HandshakeType.CertificateVerify, certificateVerifyBody(signedContent())))
 
     fun finished(): ReadBuffer = sealed(next(HandshakeType.Finished, schedule.verifyData(ownSecret, transcript.currentSha256())))
+
+    /** A Finished over another conversation than this one. */
+    fun falseFinished(): ReadBuffer = sealed(next(HandshakeType.Finished, schedule.verifyData(ownSecret, random(9))))
 
     /** The same three messages, but in clear text records. */
     fun plaintextCertificate(): ReadBuffer =
@@ -464,6 +471,12 @@ internal class ScriptedPeer12(
     fun finished(): ReadBuffer {
         val label = if (role == DtlsRole.Client) Tls12KeySchedule.CLIENT_FINISHED_LABEL else Tls12KeySchedule.SERVER_FINISHED_LABEL
         return sealed(ContentType.Handshake, next(HandshakeType.Finished, schedule.verifyData(master, label, transcript.currentSha256())))
+    }
+
+    /** A Finished over another conversation than this one. */
+    fun falseFinished(): ReadBuffer {
+        val label = if (role == DtlsRole.Client) Tls12KeySchedule.CLIENT_FINISHED_LABEL else Tls12KeySchedule.SERVER_FINISHED_LABEL
+        return sealed(ContentType.Handshake, next(HandshakeType.Finished, schedule.verifyData(master, label, random(9))))
     }
 
     /** A correct Finished in a clear text record. */

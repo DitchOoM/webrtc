@@ -89,6 +89,8 @@ class DefaultNetworkMovesTest {
                 lazyOf(system.loops),
                 object : Clock {
                     override fun now(): Nanos = Nanos(test.currentTime * 1_000_000)
+
+                    override suspend fun sleepUntil(time: Nanos) = delay((time.raw - now().raw) / 1_000_000)
                 },
                 networks = lazy { system.addressNetworks() },
             )

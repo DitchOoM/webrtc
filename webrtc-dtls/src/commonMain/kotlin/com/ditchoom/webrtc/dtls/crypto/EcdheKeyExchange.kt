@@ -90,7 +90,7 @@ internal class EcdheKeyExchange private constructor(
          * — per standing directive 3, an unsupported curve is a typed reason, never an exception escaping
          * the sans-io core. The predecessor of this function `check()`ed instead, and that
          * `IllegalStateException` unwound through `DtlsEngine.start` into the session's pump loop, where it
-         * surfaced to the consumer as an unexplained `Dtls(HandshakeTimeout)`.
+         * surfaced to the consumer as an unexplained `Dtls(DtlsEnd.Failed.NoAnswer)`.
          */
         fun generateOrNull(curve: KeyAgreementCurve): EcdheKeyExchange? {
             val support = CryptoCapabilities.keyAgreement(curve)

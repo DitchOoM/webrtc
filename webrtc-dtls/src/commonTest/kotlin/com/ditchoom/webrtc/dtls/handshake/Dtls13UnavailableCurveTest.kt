@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
  * buffer-crypto's capability probe reports X25519 `Unavailable`. `DtlsConfig.keyExchangeGroup` defaults to
  * X25519 and `enableDtls13` defaults to true, so **every** Android peer threw `IllegalStateException`
  * inside `DtlsEngine.start`, which unwound into the session pump and reached the consumer as an
- * unexplained `Dtls(HandshakeTimeout)`. P-256 was available the whole time and was already being
+ * unexplained `Dtls(DtlsEnd.Failed.NoAnswer)`. P-256 was available the whole time and was already being
  * advertised in `supported_groups` — it was simply never selected.
  *
  * What this pins is the invariant that makes that unrepresentable, and it is deliberately expressed

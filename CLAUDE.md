@@ -287,7 +287,7 @@ Things that have cost real time here. Read before acting on a premise that sound
   here". Android is a `Native` target where the engine is the whole story, and buffer-crypto reported
   X25519 `Unavailable` there at every API level (Conscrypt's `XDH` `KeyPairGenerator` refuses every
   `AlgorithmParameterSpec`). So every Android peer threw inside `DtlsEngine.start`, the throw unwound
-  into the session pump, and the consumer saw `Dtls(HandshakeTimeout)` — **no data channel could
+  into the session pump, and the consumer saw `Dtls(DtlsEnd.Failed.NoAnswer)` — **no data channel could
   establish on any Android device.** P-256 was available the whole time and already advertised. Fixed by
   choosing every group over `availableGroups`. Upstream buffer#343 (pinned via 6.28.1) restores X25519
   on **Android 14+ only** — API 28–33 genuinely lack it, so our half is load-bearing at every level the

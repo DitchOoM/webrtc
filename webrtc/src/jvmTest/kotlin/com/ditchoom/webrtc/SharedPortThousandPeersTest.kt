@@ -3,6 +3,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.managed
+import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.VirtualPort
 import com.ditchoom.webrtc.ice.SharedPortNetwork
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -20,7 +21,8 @@ class SharedPortThousandPeersTest {
     @Test
     fun aThousandPeersAreOnOnePort() =
         sessionTest(300.seconds) {
-            val net = testNet(BufferFactory.managed(), slots = 64) // each of the thousand ends has that much memory
+            // Each of the thousand ends has that much memory, and only the loops a datagram is for are woken by it.
+            val net = testNet(BufferFactory.managed(), slots = 64, wakes = VirtualIceNetwork.Wakes.Addressed)
             val port = VirtualPort(net, addressOf("203.0.113.1", 443), BufferFactory.Default)
             val network = SharedPortNetwork(net, port, BufferFactory.Default, backgroundScope.coroutineContext)
             untilTheEnd().coroutineContext.job.invokeOnCompletion { network.close() }

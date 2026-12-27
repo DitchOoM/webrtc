@@ -57,8 +57,18 @@ internal class VirtualIceNetwork(
     private val outside: CoroutineScope? = null,
     /** How many datagrams wait at one end: about as many small ones as the memory of a socket holds by default. */
     slots: Int = 256,
+    private val wakes: Wakes = Wakes.Everybody,
     private val clockNanos: () -> Long,
 ) : IceNetwork {
+    /** Who looks when a loop has sent something. */
+    enum class Wakes {
+        /** Every loop, so that also what was sent past them, on a link of [net] itself, is noticed. */
+        Everybody,
+
+        /** The loops with an end it goes to: what makes thousands of them on one network affordable. */
+        Addressed,
+    }
+
     val net = VirtualDatagramNet(factory, latencyNanos, slots)
     private val loops = ArrayList<Loop>()
     private val open = HashMap<TransportAddress, DatagramLink>()
@@ -206,7 +216,7 @@ internal class VirtualIceNetwork(
         private fun announce() {
             if (net.takenCount == announced) return
             announced = net.takenCount
-            for (loop in awaited) if (loop !== this) loop.wake()
+            for (loop in if (wakes == Wakes.Everybody) loops else awaited) if (loop !== this) loop.wake()
             awaited.clear()
         }
 
@@ -282,9 +292,11 @@ internal class VirtualIceNetwork(
     ) : DatagramLink by inner {
         override fun send(records: SendRecords): SendResult {
             if (!strands(local)) {
-                for (i in 0 until records.count) {
-                    // Behind another address than its own an end can still be reached (VirtualDatagramNet.rebind): any may be the one.
-                    owners[records.target(i)]?.let { awaited += it } ?: awaited.addAll(loops)
+                if (wakes == Wakes.Addressed) {
+                    for (i in 0 until records.count) {
+                        // Behind another address than its own an end can still be reached (VirtualDatagramNet.rebind): any may be the one.
+                        owners[records.target(i)]?.let { awaited += it } ?: awaited.addAll(loops)
+                    }
                 }
                 return inner.send(records)
             }

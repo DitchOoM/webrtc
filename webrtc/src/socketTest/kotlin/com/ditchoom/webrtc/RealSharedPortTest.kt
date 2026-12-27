@@ -5,9 +5,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.address.BindTo
 import com.ditchoom.address.LocalPort
 import com.ditchoom.address.SocketAddress
-import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.bytes
-import com.ditchoom.buffer.deterministic
 import com.ditchoom.buffer.use
 import com.ditchoom.io.datagram.receiveEach
 import com.ditchoom.outcome.getOrElse
@@ -48,7 +46,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /** An application's own port on this platform's sockets: three clients of WebRTC, another protocol beside them, and a stranger who asks for its address. */
 class RealSharedPortTest {
-    private val memory = BufferFactory.deterministic()
+    private val memory = SharedMemory()
+    private val clientMemory = SharedMemory()
 
     /** A protocol whose datagrams begin with a byte that QUIC's might. */
     private object Other : DatagramClaim<AnyPeerDatagramChannel> {
@@ -57,6 +56,17 @@ class RealSharedPortTest {
 
         override fun handle(lane: AnyPeerDatagramChannel): AnyPeerDatagramChannel = lane
     }
+
+    private fun webRtcOn(
+        port: WebRtcPort,
+        scope: CoroutineScope,
+    ): WebRtcSupport =
+        webRtc(scope) {
+            ownStack {
+                sockets = WebRtcSockets.On(port)
+                bufferFactory = memory
+            }
+        }
 
     private suspend fun bound(scope: CoroutineScope): AnyPeerDatagramChannel =
         ConnectionScope(scope, TransportConfig.Default.withBufferFactory(memory))
@@ -102,11 +112,10 @@ class RealSharedPortTest {
                         .getOrElse { throw AssertionError("$it") }
                 val (other, rtc) = shared.handles
                 scope.launch { other.receiveEach { d -> d.payload.copy().use { other.send(d.peer, it) } } }
-                val server =
-                    assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { sockets = WebRtcSockets.On(rtc) } }).webRtc
-                assertFailsWith<IllegalArgumentException> { webRtc(scope) { ownStack { sockets = WebRtcSockets.On(rtc) } } }
+                val server = assertIs<WebRtcSupport.Available>(webRtcOn(rtc, scope)).webRtc
+                assertFailsWith<IllegalArgumentException> { webRtcOn(rtc, scope) }
 
-                val network = UdpIceNetwork(memory)
+                val network = UdpIceNetwork(clientMemory)
                 val clients =
                     List(3) {
                         val far = server.peerConnection()
@@ -115,10 +124,10 @@ class RealSharedPortTest {
                                 scope,
                                 network,
                                 IceGatheringPolicy { GatherPlan(listOf(addressOf("127.0.0.1", 0))) },
-                                PureKotlinDtls(DtlsConfig(bufferFactory = memory)),
+                                PureKotlinDtls(DtlsConfig(bufferFactory = clientMemory)),
                                 PeerConnectionConfig.Default
-                                    .withIce(IceConfig(bufferFactory = memory))
-                                    .withSctp(SctpConfig(bufferFactory = memory)),
+                                    .withIce(IceConfig(bufferFactory = clientMemory))
+                                    .withSctp(SctpConfig(bufferFactory = clientMemory)),
                             )
                         scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it) } }
                         scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it) } }
@@ -164,6 +173,8 @@ class RealSharedPortTest {
                 shared.close()
                 network.close()
                 scope.coroutineContext.job.cancelAndJoin()
+                memory.assertAllBack()
+                clientMemory.assertAllBack()
             }
         }
 }

@@ -59,6 +59,8 @@ kotlin {
             kotlin.srcDir(rootProject.file("test-support/shared-port"))
             dependencies { implementation(libs.socket.io.testkit) }
         }
+        // A phone under test and its peer on a computer (scripts/phone-two-networks.sh).
+        for (side in listOf("jvmTest", "androidDeviceTest")) named(side) { kotlin.srcDir(rootProject.file("test-support/phone")) }
         jvmTest.dependencies {
             implementation(libs.socket.quic.quiche)
             runtimeOnly(libs.socket.quic.natives)

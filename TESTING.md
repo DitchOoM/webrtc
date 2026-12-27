@@ -321,6 +321,7 @@ not just labeled ones.
 ./gradlew allTests                    # T0/TA/TB across all modules + platforms
 ./gradlew :webrtc-stun:jvmTest        # one module
 ./gradlew :webrtc-ice:testAndroidHostTest   # TP: Robolectric — real ConnectivityManager, no emulator
+scripts/phone-two-networks.sh emulator-5554   # an emulator with mobile and Wi-Fi: a path over mobile lives on when Wi-Fi becomes the default
 # Fuzz (time-boxed)
 ./gradlew :webrtc-stun:stunHeaderFuzz # example; Jazzer, jvmTest lane
 

@@ -22,9 +22,12 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 - **On Android a connection keeps a path that works when the system prefers another network.** An unbound socket leaves by the default network whatever its address, so what
   went over mobile was refused from the moment Wi-Fi came up, also when that Wi-Fi led nowhere. Each socket is now bound to the network that has its address, and one whose
-  address came back as part of another network is opened anew there. News of the networks closes nothing.
+  address came back as part of another network is opened anew there. News of the networks closes nothing. Beside a VPN no socket is bound, so none goes round it.
 - **Every STUN server is asked, over IPv4 and IPv6.** A server's name was looked up as one address, so the other family had no server-reflexive candidate, and of several
   servers only the first was asked, so a dead one meant none at all. The first answer for an end settles it.
+- **This host's own addresses go to the peer at once**, and no longer wait until the names of the STUN and TURN servers are looked up. A name nobody answers for holds up neither
+  the connection nor another server.
+- **The questions to STUN servers begin 20 ms apart** (RFC 8445 section 14), and do not all leave together when there are several servers and addresses.
 
 ### Changed
 

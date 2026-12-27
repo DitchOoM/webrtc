@@ -342,10 +342,14 @@ What was heard through a relay says nothing here: it names an address in the rel
 Two connections between the same two ports cannot be told apart by an address, so they take it from each other with every answer: one connection for each pair of ports. DTLS connection
 ids (RFC 9146) would lift that.
 
-**What is bounded.** 65,536 sessions; for each 32 addresses (the one in use is never the one that goes), 32 open questions and 128 waiting datagrams; 4,096 waiting datagrams for all (6 MB, made as they are needed), of
+**What is bounded.** 65,536 sessions; for each 32 addresses (one that has not answered goes first, and the one in use never), 32 open questions and 128 waiting datagrams; 4,096 waiting datagrams for all (6 MB, made as they are needed), of
 which one session has an eighth of what is left at most, so that many that are flooded leave room for the others. The
-table is a fixed array of immutable chains, changed by compare and set, and its keys are the numbers of an address and not its objects. A session's entries go
+table is a fixed array of immutable chains, changed by compare and set, and its keys are the numbers of an address and not its objects. Where a key goes is drawn anew for each
+table, so nobody can choose addresses that all go to one chain. A session's entries go
 when it closes. Finding whose a datagram is and handing it over costs no heap memory.
+
+**Who reads it.** One coroutine for each port, on a limited view of `Dispatchers.IO`: it has a thread while there is something to read, also when the application holds every thread of the
+shared dispatchers. The sessions run on the two threads all sockets of this library have.
 
 **Why no ICE-lite.** It would save a server its own checks and those for consent. Those are the questions whose answers prove an address here, and they also open the
 server's own firewall or router. A lite server is one with a public address and nothing in front of it, and full ICE serves that one as well.

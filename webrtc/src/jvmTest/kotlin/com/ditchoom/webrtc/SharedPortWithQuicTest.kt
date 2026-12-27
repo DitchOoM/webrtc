@@ -125,7 +125,7 @@ class SharedPortWithQuicTest {
         port: WebRtcPort,
         gathering: IceGatheringPolicy,
     ): NativePeerConnection {
-        val sessions = SharedPortNetwork(network, port.take(), BufferFactory.Default, backgroundScope.coroutineContext)
+        val sessions = SharedPortNetwork(network, port.channel, BufferFactory.Default, backgroundScope.coroutineContext)
         untilTheEnd().coroutineContext.job.invokeOnCompletion { sessions.close() }
         return session(backgroundScope, sessions, gathering)
     }

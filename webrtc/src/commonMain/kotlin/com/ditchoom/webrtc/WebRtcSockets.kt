@@ -33,18 +33,18 @@ public sealed interface WebRtcSockets {
 
 /**
  * WebRTC's part of a UDP port that the application has opened: what it gets for `claim(WebRtcClaim)` when it shares the port. One [WebRtc] is on it, for
- * as many connections as there are. When that is closed the port gives WebRTC's datagrams to nobody, and the other protocols on it go on.
+ * as many connections as there are; for a second one [webRtc] answers [WebRtcUnavailable.PortTaken]. When that is closed the port gives WebRTC's datagrams to nobody, and the other protocols on it go on.
  */
 public class WebRtcPort internal constructor(
     internal val channel: SharedPortChannel,
 ) {
     private val taken = AtomicBoolean(false)
 
-    /** @throws IllegalArgumentException when a [WebRtc] is or was on it. */
-    internal fun take(): SharedPortChannel {
-        require(taken.compareAndSet(expectedValue = false, newValue = true)) { "$this has a WebRtc already: a part of a port is for one" }
-        return channel
-    }
+    /** The first to ask has it for good. */
+    internal inline fun <T> take(
+        first: (SharedPortChannel) -> T,
+        later: () -> T,
+    ): T = if (taken.compareAndSet(expectedValue = false, newValue = true)) first(channel) else later()
 
     override fun toString(): String = "WebRtcPort(${channel.local})"
 }

@@ -66,7 +66,7 @@ public sealed interface WebRtcSupport {
         public val webRtc: WebRtc,
     ) : WebRtcSupport
 
-    /** There is none, and no setting changes that: [why] is about the platform and not about the moment. */
+    /** There is none, and asking again does not change that. */
     public class Unavailable internal constructor(
         public val why: WebRtcUnavailable,
     ) : WebRtcSupport {
@@ -78,20 +78,22 @@ public sealed interface WebRtcSupport {
     }
 }
 
-/** Why a platform has no WebRTC. */
+/** Why there is no WebRTC. */
 public sealed interface WebRtcUnavailable {
     /**
      * JavaScript (Node) and WebAssembly outside a browser. There is no `RTCPeerConnection`, and our own stack, which runs there, has no UDP sockets
      * it can use.
      */
     public data object NoDatagramTransport : WebRtcUnavailable
+
+    /** Another [WebRtc] is or was on the port of [WebRtcSockets.On]. One serves all connections of a port. */
+    public data object PortTaken : WebRtcUnavailable
 }
 
 /**
  * WebRTC on this platform: this library's own stack on the JVM, Android, Linux and Apple's systems, and the browser's in a page.
  *
- * @throws IllegalArgumentException when the settings of [OwnStackConfig.sctp] do not go together, or another [WebRtc] is on the port of
- * [WebRtcSockets.On] already.
+ * @throws IllegalArgumentException when the settings of [OwnStackConfig.sctp] do not go together.
  */
 public fun webRtc(
     scope: CoroutineScope,

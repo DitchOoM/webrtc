@@ -33,6 +33,7 @@ import com.ditchoom.quic.quiche.link.QuicClaim
 import com.ditchoom.sansio.Fields
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.connectionScope
+import com.ditchoom.udp.ShareLimits
 import com.ditchoom.udp.bindUdp
 import com.ditchoom.udp.share
 import com.ditchoom.webrtc.Description
@@ -58,7 +59,9 @@ suspend fun serveOnePort(
     connectionScope {
         val udp = bindUdp(at).orReturn { return@connectionScope Outcome.failed(it) }
         coroutineScope {
-            val shared = udp.share(this) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
+            // Clients that begin at the same time arrive in one burst, and what is more than waits here is lost: 64 by default. 1024 take 4 MB for each protocol.
+            val room = (ShareLimits.Default.withInboxSlots(1024) as ShareLimits.Made.Ok).limits
+            val shared = udp.share(this, room) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
             val (quic, rtc) = shared.handles
             val webRtc =
                 when (val support = webRtc(this) { ownStack { sockets = WebRtcSockets.On(rtc) } }) {

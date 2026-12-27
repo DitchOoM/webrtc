@@ -39,7 +39,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -113,7 +112,7 @@ class RealSharedPortTest {
                 val (other, rtc) = shared.handles
                 scope.launch { other.receiveEach { d -> d.payload.copy().use { other.send(d.peer, it) } } }
                 val server = assertIs<WebRtcSupport.Available>(webRtcOn(rtc, scope)).webRtc
-                assertFailsWith<IllegalArgumentException> { webRtcOn(rtc, scope) }
+                assertEquals(WebRtcUnavailable.PortTaken, assertIs<WebRtcSupport.Unavailable>(webRtcOn(rtc, scope)).why)
 
                 val network = UdpIceNetwork(clientMemory)
                 val clients =

@@ -211,9 +211,8 @@ phones we measured. The library needs no keep rules of yours.
 ### A server with many clients
 
 One `WebRtc` for the process shares its settings and one limit between all connections: together they start one connectivity
-check every 5 ms at most (RFC 8445 section 14.2), which is 200 a second. Connections beyond that are not refused, they find their path later. A server
-that has to take more new clients a second than that uses several `WebRtc` instances, each with a limit of its own. Connections that are up do not
-count.
+check every 5 ms at most (RFC 8445 section 14.2), which is 200 a second. Connections beyond that are not refused, they find their path later. They take turns,
+and each has its share. A server that has to take more new clients a second than that uses several `WebRtc` instances, each with a limit of its own. Connections that are up do not count.
 
 ### HTTP/3 and WebRTC on port 443
 
@@ -231,7 +230,9 @@ suspend fun serveOnePort(
     connectionScope {
         val udp = bindUdp(at).orReturn { return@connectionScope Outcome.failed(it) }
         coroutineScope {
-            val shared = udp.share(this) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
+            // Clients that begin at the same time arrive in one burst, and what is more than waits here is lost: 64 by default. 1024 take 4 MB for each protocol.
+            val room = (ShareLimits.Default.withInboxSlots(1024) as ShareLimits.Made.Ok).limits
+            val shared = udp.share(this, room) { claim(QuicClaim) to claim(WebRtcClaim) }.orReturn { return@coroutineScope Outcome.failed(it) }
             val (quic, rtc) = shared.handles
             val webRtc =
                 when (val support = webRtc(this) { ownStack { sockets = WebRtcSockets.On(rtc) } }) {

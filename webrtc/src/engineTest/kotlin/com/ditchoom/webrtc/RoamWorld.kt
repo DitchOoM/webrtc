@@ -288,9 +288,10 @@ internal class RoamWorld(
         phone.negotiate(peer)
         peer.negotiate(phone)
         phone.talk(peer)
-        first.pc.createDataChannel(DataChannelConfig(label = "first"))
+        val channel = first.pc.createDataChannel(DataChannelConfig(label = "first"))
         phone.pc.connectionState.first { it is PeerConnectionState.Connected }
         peer.pc.connectionState.first { it is PeerConnectionState.Connected }
+        channel.state.first { it is DataChannelState.Open }
         peer.talk(phone)
         delay(8_000)
         assertEquals(MOBILE, phone.local())

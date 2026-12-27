@@ -118,7 +118,7 @@ class DefaultNetworkMovesTest {
 
         /** Data gets from each side to the other within a round trip, over mobile. */
         suspend fun stillConnected() {
-            for (side in listOf(phone, peer)) assertIs<IceConnectionState.Connected>(side.ice.state)
+            for (side in listOf(phone, peer)) assertTrue(side.ice.state is IceConnectionState.Connected || side.ice.state is IceConnectionState.Completed)
             assertEquals(MOBILE, (phone.ice.path.carrier as DataCarrier.Riding).pair.local.localSocket.ip.toString())
             for ((from, to) in listOf(phone to peer, peer to phone)) {
                 val before = to.upper.received.size

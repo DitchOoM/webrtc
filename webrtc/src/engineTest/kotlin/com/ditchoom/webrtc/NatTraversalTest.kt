@@ -18,8 +18,8 @@ import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunServerMachine
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeout
@@ -100,18 +100,21 @@ class NatTraversalTest {
     ): CandidatePair {
         val a = session(scope.backgroundScope, alice, aliceGathering)
         val b = session(scope.backgroundScope, bob, bobGathering)
-        scope.backgroundScope.launch { a.localIceCandidates.receiveAsFlow().collect { b.addIceCandidate(it) } }
-        scope.backgroundScope.launch { b.localIceCandidates.receiveAsFlow().collect { a.addIceCandidate(it) } }
+        scope.backgroundScope.launch { b.hearAll(a.localIceCandidates) }
+        scope.backgroundScope.launch { a.hearAll(b.localIceCandidates) }
         val offer = a.createOffer().sdp
         a.setLocalDescription(SdpType.Offer, offer)
         b.setRemoteDescription(SdpType.Offer, offer)
         val answer = b.createAnswer().sdp
         b.setLocalDescription(SdpType.Answer, answer)
         a.setRemoteDescription(SdpType.Answer, answer)
-        val state =
-            withTimeout(120_000) { a.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
-        val connected = assertIs<PeerConnectionState.Connected>(state, "connected: $state")
-        withTimeout(120_000) { b.connectionState.first { it is PeerConnectionState.Connected } }
+        for (side in listOf(a, b)) {
+            val state =
+                withTimeout(120_000) { side.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed } }
+            assertIs<PeerConnectionState.Connected>(state, "connected: $state")
+        }
+        delay(SETTLED) // the first pair that works carries until the better ones have been tried
+        val connected = assertIs<PeerConnectionState.Connected>(a.connectionState.value)
         return assertIs<SelectedPath.Known>(connected.path).pair
     }
 
@@ -248,4 +251,9 @@ class NatTraversalTest {
             assertIs<IpAddress.V4>(pair.remote.address.ip, "the unusable IPv6 pair is abandoned for the working IPv4 path: $pair")
             assertEquals(CandidateType.ServerReflexive, pair.remote.type, "the working path is server-reflexive through the full-cone NAT")
         }
+
+    private companion object {
+        /** Virtual milliseconds in which every pair has been tried. */
+        const val SETTLED = 5_000L
+    }
 }

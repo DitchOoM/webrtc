@@ -18,7 +18,7 @@ class Call(
  * Trickle ICE (RFC 8838) over a [signaling] that stays open as long as the call does: nothing waits until all is known, and when the phone goes from
  * Wi-Fi to mobile the two sides find each other again. The side that answers is [EchoServer]. When both sides may offer, take [PerfectNegotiation].
  */
-fun callAndStay(
+suspend fun callAndStay(
     scope: CoroutineScope,
     webRtc: WebRtc,
     signaling: Signaling,

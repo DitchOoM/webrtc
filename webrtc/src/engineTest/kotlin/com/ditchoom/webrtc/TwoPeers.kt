@@ -64,11 +64,13 @@ internal class TwoPeers(
         to.answerTo(from)
     }
 
+    /** Until data channels are up as well. */
     suspend fun connect(): DataChannel {
         val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
         negotiate()
         connected(alice)
         connected(bob)
+        withTimeout(LONG) { channel.state.first { it is DataChannelState.Open } }
         return channel
     }
 

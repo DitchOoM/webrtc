@@ -327,11 +327,10 @@ public final class com/ditchoom/webrtc/ice/IceGatheringNotice$ServerUrlRejected 
 }
 
 public abstract interface class com/ditchoom/webrtc/ice/IcePorts {
-	public static final field LAST_PORT I
 }
 
-public final class com/ditchoom/webrtc/ice/IcePorts$Any : com/ditchoom/webrtc/ice/IcePorts {
-	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IcePorts$Any;
+public final class com/ditchoom/webrtc/ice/IcePorts$OfTheSystem : com/ditchoom/webrtc/ice/IcePorts {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/IcePorts$OfTheSystem;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

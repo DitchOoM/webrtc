@@ -127,7 +127,7 @@ internal class PhoneSystem(
             override fun openWithoutWaiting(spec: LinkSpec): Opening = Opening.Settled(open(spec))
 
             override fun open(spec: LinkSpec): Opened {
-                val at = (spec.bind as LinkBind.At).local.toTransportAddress()
+                val at = (spec.bind as LinkBind.At).end.toTransportAddress()
                 val refused = pins
                 if (refused != null && spec.binding != NetworkBinding.DefaultRoute) return Opened.Refused(refused)
                 if (networkFor(spec.binding) == null && spec.binding != NetworkBinding.DefaultRoute) {

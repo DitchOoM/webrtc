@@ -87,7 +87,9 @@ class DefaultNetworkMovesTest {
         val phonesNetwork =
             UdpIceNetwork(
                 lazyOf(system.loops),
-                Clock { Nanos(test.currentTime * 1_000_000) },
+                object : Clock {
+                    override fun now(): Nanos = Nanos(test.currentTime * 1_000_000)
+                },
                 networks = lazy { system.addressNetworks() },
             )
         private val names = PeerKey.v4(9, 0xC0000201L) to PeerKey.v4(9, 0xC0000202L)

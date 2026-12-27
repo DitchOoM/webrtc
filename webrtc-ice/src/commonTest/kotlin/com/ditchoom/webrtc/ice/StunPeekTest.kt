@@ -73,7 +73,19 @@ class StunPeekTest {
     @Test
     fun aQuestionThatAsksForMoreIsNotAnswered() {
         assertEquals(StunKind.Other, kindOf(message { addUInt(StunAttributeType(0x0003u), 6u) }))
-        assertEquals(StunKind.Other, kindOf(message { addMessageIntegrity(memory.allocate(4.bytes).apply { writeInt(1); resetForRead() }) }))
+        assertEquals(
+            StunKind.Other,
+            kindOf(
+                message {
+                    addMessageIntegrity(
+                        memory.allocate(4.bytes).apply {
+                            writeInt(1)
+                            resetForRead()
+                        },
+                    )
+                },
+            ),
+        )
         assertEquals(StunKind.Question, kindOf(message { addText(StunAttributeType(0x8022u), "some software") }), "that may be passed over")
     }
 

@@ -22,7 +22,6 @@ import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.endpoint
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
-import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -452,5 +451,11 @@ public class SharedPortNetwork(
 /** Whether this key's address is [ip]. */
 internal fun PeerKey.isAt(ip: IpAddress): Boolean {
     val v4 = v4Of(ip)
-    return if (v4 != NOT_V4) family == PeerFamily.V4 && lo == v4 else family == PeerFamily.V6 && ip is IpAddress.V6 && hi == ip.hi && lo == ip.lo
+    return if (v4 !=
+        NOT_V4
+    ) {
+        family == PeerFamily.V4 && lo == v4
+    } else {
+        family == PeerFamily.V6 && ip is IpAddress.V6 && hi == ip.hi && lo == ip.lo
+    }
 }

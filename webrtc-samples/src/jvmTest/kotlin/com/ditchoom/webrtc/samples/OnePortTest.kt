@@ -61,7 +61,8 @@ class OnePortTest {
                 val serving = CompletableDeferred<Port>()
                 val server =
                     launch {
-                        certificate.withPemFiles { tls -> serveOnePort(BindTo.loopback(LocalPort.Ephemeral), tls) { serving.complete(it) } }
+                        certificate
+                            .withPemFiles { tls -> serveOnePort(BindTo.loopback(LocalPort.Ephemeral), tls) { serving.complete(it) } }
                             .getOrElse { throw AssertionError("not serving: $it") }
                     }
                 val port = serving.await()

@@ -23,7 +23,6 @@ import com.ditchoom.io.datagram.ReceiveResult
 import com.ditchoom.io.datagram.ReceivedDatagram
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.webrtc.stun.IpAddress as StunIp
 import com.ditchoom.webrtc.stun.StunAttributeType
 import com.ditchoom.webrtc.stun.StunClass
 import com.ditchoom.webrtc.stun.StunMessageBuilder
@@ -37,6 +36,7 @@ import java.lang.management.ManagementFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.ditchoom.webrtc.stun.IpAddress as StunIp
 
 /** What a datagram costs on its way through a shared port, in bytes of the heap: nothing, whosever it is, and also one of a stranger's. */
 class SharedPortAllocatesNothingTest {
@@ -153,7 +153,12 @@ class SharedPortAllocatesNothingTest {
                 Row("a question", peer, message(StunClass.Request) { addFingerprint() }, delivered = 0, answered = 1),
                 Row("a question over IPv6", peerV6, message(StunClass.Request), delivered = 0, answered = 1),
                 Row("a stranger's data", stranger, data(), delivered = 0),
-                Row("a check for nobody", stranger, message(StunClass.Request) { addText(StunAttributeType.Username, "nobody:x") }, delivered = 0),
+                Row(
+                    "a check for nobody",
+                    stranger,
+                    message(StunClass.Request) { addText(StunAttributeType.Username, "nobody:x") },
+                    delivered = 0,
+                ),
             )
         val lender = DatagramLender()
         val handler = DatagramHandler { port.each(it) }

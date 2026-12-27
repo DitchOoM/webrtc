@@ -98,7 +98,14 @@ public fun sharedPortGathering(
         val plan = system.plan()
         val hosts =
             when (val ip = local.ip) {
-                is IpAddress.V4 -> if (ip.bits == 0) plan.hosts.filter { it.ip is com.ditchoom.webrtc.stun.IpAddress.V4 } else listOf(local.toEnd())
+                is IpAddress.V4 ->
+                    if (ip.bits ==
+                        0
+                    ) {
+                        plan.hosts.filter { it.ip is com.ditchoom.webrtc.stun.IpAddress.V4 }
+                    } else {
+                        listOf(local.toEnd())
+                    }
                 is IpAddress.V6 -> if (ip.hi == 0L && ip.lo == 0L) plan.hosts else listOf(local.toEnd())
             }
         GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer)

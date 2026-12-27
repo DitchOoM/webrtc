@@ -39,15 +39,15 @@ import com.ditchoom.quic.quiche.Quiche
 import com.ditchoom.quic.quiche.bindQuic
 import com.ditchoom.quic.quiche.connectQuic
 import com.ditchoom.quic.quiche.link.QuicClaim
-import com.ditchoom.quic.write
 import com.ditchoom.quic.trust.PeerCertificateSupport
+import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.connectionScope
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapabilities
 import com.ditchoom.udp.DatagramSendOptions
-import com.ditchoom.udp.SharedPort
 import com.ditchoom.udp.ShareLimits
+import com.ditchoom.udp.SharedPort
 import com.ditchoom.udp.share
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
@@ -162,7 +162,8 @@ class SharedPortWithQuicTest {
                     withContext(Dispatchers.Default) {
                         certificate.withPemFiles { tls -> bindQuic(Quiche, server.handles.first, Alpn("echo"), tls, options) }
                     }.getOrElse { throw AssertionError("not serving: $it") }
-                val serving = launch(Dispatchers.Default) { listener.serve { handleStreams { if (this is QuicStream) readEach { write(this) } } } }
+                val serving =
+                    launch(Dispatchers.Default) { listener.serve { handleStreams { if (this is QuicStream) readEach { write(this) } } } }
                 val quic =
                     withContext(Dispatchers.Default) {
                         connectQuic(Quiche, client.handles.first, server.localAddress, Host("localhost"), Alpn("echo"), options)

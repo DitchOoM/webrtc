@@ -117,7 +117,12 @@ internal class PortSlots(
     val NONE_FREE: PortSlot get() = nothing
 
     companion object {
-        val NO_ADDRESS: SocketAddress = SocketAddress(com.ditchoom.address.IpAddress.V4(0), com.ditchoom.address.Port(1))
+        val NO_ADDRESS: SocketAddress =
+            SocketAddress(
+                com.ditchoom.address.IpAddress
+                    .V4(0),
+                com.ditchoom.address.Port(1),
+            )
         private const val ONE_CHANGE = 1L shl Int.SIZE_BITS
 
         private fun pack(

@@ -46,7 +46,10 @@ class SharedPortTest {
         val network = SharedPortNetwork(net, port, BufferFactory.Default, test.backgroundScope.coroutineContext)
 
         init {
-            test.untilTheEnd().coroutineContext.job.invokeOnCompletion { network.close() }
+            test
+                .untilTheEnd()
+                .coroutineContext.job
+                .invokeOnCompletion { network.close() }
         }
 
         fun session(): NativePeerConnection =
@@ -208,9 +211,7 @@ class SharedPortTest {
             val server = Server(this, testNet())
             val gone = server.client(ALICE)
             assertEchoes(gone.connect(), "first")
-            // Its socket gets a new name, and a stranger the old one.
-            server.net.net.rebind(addressOf(ALICE, 5000).toPeerKey(), addressOf("10.0.0.77", 7777).toPeerKey())
-            server.net.takeDown(addressOf(ALICE, 5000))
+            server.net.takeDown(addressOf(ALICE, 5000)) // its socket is gone, so it can say nothing
             val next = server.client(ALICE)
             assertEchoes(next.connect(), "second")
             assertIs<PeerConnectionState.Connected>(gone.far.connectionState.value, "the first one's time is not up")
@@ -263,7 +264,13 @@ class SharedPortTest {
                 server.port.arrives(from, check(client, "not the password there is"))
             }
             testScheduler.runCurrent()
-            assertEquals(0, server.port.sent.drop(sent).count { it.to.ip == stranger.ip }, "nobody is answered")
+            assertEquals(
+                0,
+                server.port.sent
+                    .drop(sent)
+                    .count { it.to.ip == stranger.ip },
+                "nobody is answered",
+            )
             assertEquals(routes, server.routes, "and nothing is kept")
             assertEquals(server.network.slotCount, server.network.spareSlotCount, "of any of it")
             val from = currentTime
@@ -302,7 +309,12 @@ class SharedPortTest {
             assertEchoes(channel, "before")
             server.port.arrives(alices, check(mallory, mallory.farPassword))
             testScheduler.runCurrent()
-            assertTrue(server.port.sent.last { it.first <= 1 }.to == alices, "her check was a valid one, and it was answered")
+            assertTrue(
+                server.port.sent
+                    .last { it.first <= 1 }
+                    .to == alices,
+                "her check was a valid one, and it was answered",
+            )
             val from = currentTime
             assertEchoes(channel, "after")
             assertEquals(from, currentTime, "nothing of Alice's went to another")

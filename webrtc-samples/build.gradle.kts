@@ -17,6 +17,7 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":webrtc"))
         }
+        // HTTP/3 beside WebRTC on one port, for a server.
         jvmMain.dependencies {
             implementation(libs.socket.http3)
             implementation(libs.socket.quic.quiche)

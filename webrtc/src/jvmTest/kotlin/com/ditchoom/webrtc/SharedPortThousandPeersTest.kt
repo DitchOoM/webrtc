@@ -56,7 +56,9 @@ class SharedPortThousandPeersTest {
             for ((i, pair) in pairs.withIndex()) assertEquals("again $i", pair.channel.nextText())
             assertEquals(1, net.sessionEnds.count { it.port.toInt() == 443 })
             val direct = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean::class.java).first { it.name == "direct" }.memoryUsed
-            println("$PEERS peers: $direct bytes of direct memory for both sides, ${network.slotCount} slots of memory, ${network.overflowed} datagrams without room, ${network.strangers} nobody's")
+            println(
+                "$PEERS peers: $direct bytes of direct memory for both sides, ${network.slotCount} slots of memory, ${network.overflowed} datagrams without room, ${network.strangers} nobody's",
+            )
             for (pair in pairs) {
                 pair.near.close()
                 pair.far.close()

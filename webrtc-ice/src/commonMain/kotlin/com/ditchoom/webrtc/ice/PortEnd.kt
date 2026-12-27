@@ -80,7 +80,12 @@ internal class PortEnd(
     /** Nothing to wait on: [onNews] wakes the whole machine. */
     override val waits: LinkWaits get() = LinkWaits.Callbacks(LoopWake())
 
-    private val limit = PayloadLimit.of(port.maxPayload.inWholeBytes.coerceIn(1, SharedPortNetwork.SLOT_BYTES.toLong()).toInt())
+    private val limit =
+        PayloadLimit.of(
+            port.maxPayload.inWholeBytes
+                .coerceIn(1, SharedPortNetwork.SLOT_BYTES.toLong())
+                .toInt(),
+        )
 
     override fun maxPayload(peer: PeerKey): PayloadLimit = limit
 

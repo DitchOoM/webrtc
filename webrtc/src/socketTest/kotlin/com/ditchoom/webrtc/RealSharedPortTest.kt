@@ -70,7 +70,16 @@ class RealSharedPortTest {
     ): Int {
         val socket = bound(scope)
         val answers = Channel<Int>(Channel.UNLIMITED)
-        val reading = scope.launch { socket.receiveEach { if (it.peer == to) answers.trySend(it.payload.copy().use { b -> b.get(b.position()).toInt() }) } }
+        val reading =
+            scope.launch {
+                socket.receiveEach {
+                    if (it.peer.ip == to.ip &&
+                        it.peer.port == to.port
+                    ) {
+                        answers.trySend(it.payload.copy().use { b -> b.get(b.position()).toInt() })
+                    }
+                }
+            }
         socket.ask()
         return withTimeout(10.seconds) { answers.receive() }.also {
             socket.close()
@@ -84,7 +93,13 @@ class RealSharedPortTest {
             withTimeout(60.seconds) {
                 val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
                 val socket = bound(scope)
-                val shared = socket.share(scope, bufferFactory = memory) { claim(Other) to claim(WebRtcClaim) }.getOrElse { throw AssertionError("$it") }
+                val shared =
+                    socket
+                        .share(
+                            scope,
+                            bufferFactory = memory,
+                        ) { claim(Other) to claim(WebRtcClaim) }
+                        .getOrElse { throw AssertionError("$it") }
                 val (other, rtc) = shared.handles
                 scope.launch { other.receiveEach { d -> d.payload.copy().use { other.send(d.peer, it) } } }
                 val server =
@@ -107,7 +122,11 @@ class RealSharedPortTest {
                             )
                         scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it) } }
                         scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it) } }
-                        scope.launch { far.incomingDataChannels.receiveAsFlow().collect { c -> scope.launch { runCatching { c.echoAll() } } } }
+                        scope.launch {
+                            far.incomingDataChannels.receiveAsFlow().collect { c ->
+                                scope.launch { runCatching { c.echoAll() } }
+                            }
+                        }
                         val channel = near.createDataChannel("chat")
                         far.setRemoteDescription(near.setLocalDescription())
                         near.setRemoteDescription(far.setLocalDescription())
@@ -116,7 +135,9 @@ class RealSharedPortTest {
                 for ((i, client) in clients.withIndex()) assertEquals("client $i", TwoPeers.echo(client.second, "client $i"))
                 for ((near, _) in clients) {
                     val path = assertIs<PeerConnectionState.Connected>(near.connectionState.value).path
-                    val port = assertIs<SelectedPath.Known>(path).pair.remote.address.port
+                    val port =
+                        assertIs<SelectedPath.Known>(path)
+                            .pair.remote.address.port
                     assertEquals(socket.localAddress.port.number, port.toInt())
                 }
 

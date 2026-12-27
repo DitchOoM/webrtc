@@ -82,10 +82,14 @@ scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate
 // The first offer, and another one whenever the way has to be found anew: after restartIce(), which IceRestartPolicy calls for you.
 scope.launch {
     pc.negotiationNeeded.collect { need ->
-        if (need is NegotiationNeed.Needed) signaling.send(pc.setLocalDescription())
+        if (need is NegotiationNeed.Needed) unlessOver { signaling.send(pc.setLocalDescription()) }
     }
 }
 ```
+
+When either side hangs up, offers and candidates may still be under way. These calls then throw a `WebRtcException` whose `kind` says that the connection is
+over, such as `WebRtcErrorKind.Closed`. `unlessOver` catches that, in
+[the samples](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/Signaling.kt).
 
 The side that answers sends a new answer for each offer, as the
 [echo server](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/EchoServer.kt) does.

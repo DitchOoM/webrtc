@@ -31,16 +31,18 @@ suspend fun callAndStay(
     // The first offer, and another one whenever the way has to be found anew: after restartIce(), which IceRestartPolicy calls for you.
     scope.launch {
         pc.negotiationNeeded.collect { need ->
-            if (need is NegotiationNeed.Needed) signaling.send(pc.setLocalDescription())
+            if (need is NegotiationNeed.Needed) unlessOver { signaling.send(pc.setLocalDescription()) }
         }
     }
 
     // What the peer says, in any order: a candidate that overtakes its description is kept for it.
     scope.launch {
         signaling.receiveEach { signal ->
-            when (signal) {
-                is Signal.Describe -> pc.setRemoteDescription(signal.description)
-                is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+            unlessOver {
+                when (signal) {
+                    is Signal.Describe -> pc.setRemoteDescription(signal.description)
+                    is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+                }
             }
         }
     }

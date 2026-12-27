@@ -24,8 +24,8 @@ class PerfectNegotiation(
 
     init {
         scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
-        scope.launch { pc.negotiationNeeded.collect { if (it is NegotiationNeed.Needed) offer() } }
-        scope.launch { signaling.receiveEach(::hear) }
+        scope.launch { pc.negotiationNeeded.collect { if (it is NegotiationNeed.Needed) unlessOver { offer() } } }
+        scope.launch { signaling.receiveEach { unlessOver { hear(it) } } }
     }
 
     private suspend fun offer() {

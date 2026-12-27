@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
@@ -104,6 +105,34 @@ class ProgramsTest {
             }
             call.pc.close()
             page.cancel()
+        }
+
+    /** The peer's last words are under way while the application hangs up. They end nothing of the page. */
+    @Test
+    fun whatThePeerSaysAfterTheCallIsOverHarmsNobody() =
+        with { webRtc ->
+            val other = webRtc.peerConnection()
+            other.createDataChannel("chat")
+            val offer = other.setLocalDescription()
+            val candidate = other.localIceCandidates.receive()
+            val calls =
+                listOf<suspend (CoroutineScope, Signaling) -> PeerConnection>(
+                    { page, here -> callAndStay(page, webRtc, here).pc },
+                    { page, here -> webRtc.peerConnection().also { PerfectNegotiation(it, here, polite = true, page) } },
+                )
+            for (call in calls) {
+                val page = this + Job(coroutineContext.job)
+                // Each send ends when the one before it was heard.
+                val wire = Channel<String>()
+                val pc = call(page, Signaling(Channel(Channel.UNLIMITED), wire))
+                pc.close()
+                val there = Signaling(wire, Channel())
+                there.send(candidate)
+                there.send(offer)
+                there.send(candidate)
+                page.cancel()
+            }
+            other.close()
         }
 
     @Test

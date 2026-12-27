@@ -3,6 +3,8 @@ package com.ditchoom.webrtc.samples
 import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.IceCandidateInit
 import com.ditchoom.webrtc.IceTrickle
+import com.ditchoom.webrtc.WebRtcErrorKind
+import com.ditchoom.webrtc.WebRtcException
 import com.ditchoom.webrtc.toInit
 import com.ditchoom.webrtc.typeName
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +19,25 @@ sealed interface Signal {
     class Trickle(
         val candidate: IceTrickle,
     ) : Signal
+}
+
+/**
+ * Does [what] with a connection, unless that is over. Offers and candidates may still be under way when either side hangs up, and are of no use then: how
+ * the connection ended, its `connectionState` says.
+ */
+internal suspend fun unlessOver(what: suspend () -> Unit) {
+    try {
+        what()
+    } catch (e: WebRtcException) {
+        when (e.kind) {
+            is WebRtcErrorKind.Closed, is WebRtcErrorKind.Network, is WebRtcErrorKind.Peer.Failed -> Unit
+            is WebRtcErrorKind.UsedWrongly,
+            is WebRtcErrorKind.Peer.UnusableDescription,
+            is WebRtcErrorKind.Peer.UnusableCandidate,
+            is WebRtcErrorKind.Internal,
+            -> throw e
+        }
+    }
 }
 
 /** A way to the peer and back. */

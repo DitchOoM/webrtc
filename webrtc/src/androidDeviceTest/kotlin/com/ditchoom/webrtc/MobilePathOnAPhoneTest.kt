@@ -121,6 +121,7 @@ class MobilePathOnAPhoneTest {
         val webRtc: WebRtc,
         private val scope: CoroutineScope,
         private val signalling: SignallingBySocket,
+        private val memory: SharedMemory,
     ) {
         /** The local address the data goes over. */
         fun local(): String =
@@ -141,13 +142,15 @@ class MobilePathOnAPhoneTest {
             webRtc.close()
             signalling.close()
             scope.cancel()
+            memory.assertAllBack()
         }
     }
 
     private suspend fun connect(): Session {
         val scope = CoroutineScope(Dispatchers.Default)
+        val memory = SharedMemory()
         val signalling = SignallingBySocket(Socket(peer.address, peer.port))
-        val webRtc = assertIs<WebRtcSupport.Available>(webRtc(scope)).webRtc
+        val webRtc = assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { bufferFactory = memory } }).webRtc
         val pc = webRtc.peerConnection()
         scope.launch { pc.connectionState.collect { note("$it") } }
         scope.launch { pc.diagnostics.collect { note("diagnostic: $it") } }
@@ -155,7 +158,7 @@ class MobilePathOnAPhoneTest {
         signalling.serve(scope, pc)
         signalling.send(pc.setLocalDescription())
         pc.awaitConnected()
-        return Session(pc, chat, webRtc, scope, signalling)
+        return Session(pc, chat, webRtc, scope, signalling, memory)
     }
 
     /** An echo every 200 ms for [time]; how long the longest took. */

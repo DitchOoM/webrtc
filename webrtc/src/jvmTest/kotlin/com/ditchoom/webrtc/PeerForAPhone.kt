@@ -6,6 +6,7 @@ import com.ditchoom.webrtc.ice.UdpIceNetwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.net.DatagramPacket
@@ -13,6 +14,7 @@ import java.net.DatagramSocket
 import java.net.ServerSocket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.concurrent.thread
 import kotlin.test.Test
 
@@ -28,6 +30,7 @@ class PeerForAPhone {
     fun echoes() {
         val port = System.getenv("WEBRTC_PHONE_PORT")?.toInt() ?: return
         val until = System.nanoTime() + System.getenv("WEBRTC_PHONE_SECONDS").toLong() * 1_000_000_000
+        val ended = ConcurrentLinkedQueue<Result<Unit>>()
         val udp = DatagramSocket(port)
         thread(isDaemon = true) {
             val packet = DatagramPacket(ByteArray(2_000), 2_000)
@@ -51,29 +54,36 @@ class PeerForAPhone {
                         continue
                     }
                 thread(isDaemon = true) {
-                    serve(
-                        SignallingBySocket(
-                            socket,
-                            System.getenv("WEBRTC_PHONE_AT") to System.getenv("WEBRTC_PHONE_SEEN_AS"),
-                        ),
-                    )
+                    val signalling = SignallingBySocket(socket, System.getenv("WEBRTC_PHONE_AT") to System.getenv("WEBRTC_PHONE_SEEN_AS"))
+                    ended += runCatching { serve(signalling) }
                 }
             }
         }
         udp.close()
+        for (session in ended) session.getOrThrow()
     }
 
     private fun serve(signalling: SignallingBySocket) =
         runBlocking {
             val scope = CoroutineScope(Dispatchers.Default)
             val at = addressOf(System.getenv("WEBRTC_PHONE_AT"), 0)
-            val webRtc = webRtcOver(UdpIceNetwork(), scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(at)) } })
+            val memory = SharedMemory()
+            val webRtc =
+                webRtcOver(UdpIceNetwork(), scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(at)) } }) {
+                    ownStack {
+                        bufferFactory =
+                            memory
+                    }
+                }
             val pc = webRtc.peerConnection()
             signalling.serve(scope, pc)
             scope.launch { pc.connectionState.collect { println("peer: $it") } }
-            for (channel in pc.incomingDataChannels) launch { println("peer: ${channel.echoAll()}") }
+            coroutineScope {
+                for (channel in pc.incomingDataChannels) launch { println("peer: ${channel.echoAll()}") }
+            }
             webRtc.close()
             signalling.close()
             scope.cancel()
+            memory.assertAllBack()
         }
 }

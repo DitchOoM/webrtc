@@ -335,7 +335,7 @@ private class Tap(
                 ): EndOpened =
                     when (val opened = loop.open(at, fragmentation)) {
                         is EndOpened.Opened -> EndOpened.Opened(opened.local, End(opened.local.ip.toString(), opened.link))
-                        is EndOpened.Refused -> opened
+                        is EndOpened.None -> opened
                     }
             }
         }

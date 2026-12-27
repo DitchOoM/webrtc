@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc
 
+import com.ditchoom.webrtc.ice.IcePorts
 import com.ditchoom.webrtc.ice.SharedPortChannel
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -10,6 +11,27 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 public sealed interface WebRtcSockets {
     /** Each connection opens sockets of its own, on each address of this host and on ports the system picks. What a client wants. */
     public data object Own : WebRtcSockets
+
+    /**
+     * As [Own], on ports from [first] to [last] only, both included: a host whose firewall lets those through. When none of them is free at an address,
+     * the connection does without that address, and says so with [SessionDiagnostic.CandidateUnavailable] and `NetworkRefusal.NoPortFree`.
+     *
+     * A connection has one port for each address of this host until it has found its way, and one for each of these and each TURN server.
+     *
+     * @throws IllegalArgumentException when there is no such range.
+     */
+    public class OwnIn(
+        public val first: Int,
+        public val last: Int,
+    ) : WebRtcSockets {
+        internal val ports = IcePorts.Range(first, last)
+
+        override fun equals(other: Any?): Boolean = other is OwnIn && other.ports == ports
+
+        override fun hashCode(): Int = ports.hashCode()
+
+        override fun toString(): String = "OwnIn($ports)"
+    }
 
     /**
      * All connections are on the one port [port] is a part of, which the application has opened and others may use as well: a server has HTTP/3 and

@@ -32,6 +32,7 @@ import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import com.ditchoom.udp.DatagramLoop as SharedLoop
@@ -54,12 +55,19 @@ public class UdpIceNetwork internal constructor(
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
     /** Asked from the first session on: what they know then is there before it gathers. */
     private val networks: Lazy<AddressNetworks> = lazy { systemAddressNetworks() },
+    ports: IcePorts = IcePorts.Any,
 ) : IceNetwork {
-    public constructor(bufferFactory: BufferFactory = networkBuffer()) : this(lazy { loopsOfThisHost(bufferFactory) })
+    /** @param ports what an end gets that asks for no port of its own. */
+    public constructor(
+        bufferFactory: BufferFactory = networkBuffer(),
+        ports: IcePorts = IcePorts.Any,
+    ) : this(lazy { loopsOfThisHost(bufferFactory) }, ports = ports)
+
+    private val ports = PortSupply.of(ports)
 
     override val setup: CoroutineContext get() = blockingThreads
 
-    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator, networks.value)
+    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator, networks.value, ports)
 
     override fun networkChanged() {
         if (loops.isInitialized()) loops.value.engine.networkChanged()
@@ -82,6 +90,29 @@ public class UdpIceNetwork internal constructor(
  */
 private const val THREADS = 2
 
+/** Where the port of an end comes from that asks for none. */
+private sealed interface PortSupply {
+    data object OfTheSystem : PortSupply
+
+    /** The ports of [range] in turn, so that one just given back rests while the others are used. */
+    class OutOf(
+        val range: IcePorts.Range,
+    ) : PortSupply {
+        val size: Int = range.last - range.first + 1
+        private val drawn = AtomicInt(0)
+
+        fun next(): UShort = (range.first + drawn.fetchAndAdd(1).mod(size)).toUShort()
+    }
+
+    companion object {
+        fun of(ports: IcePorts): PortSupply =
+            when (ports) {
+                IcePorts.Any -> OfTheSystem
+                is IcePorts.Range -> OutOf(ports)
+            }
+    }
+}
+
 internal fun loopsOfThisHost(factory: BufferFactory): DatagramLoops =
     when (val found = DatagramEngines.ofThisHost(factory)) {
         is EngineFound.Ready -> found.loops(MonotonicClock, LoopsOptions.Default.withThreads(THREADS).withName("webrtc"))
@@ -94,13 +125,36 @@ private class UdpEnds(
     private val clock: Clock,
     private val enumerator: InterfaceEnumerator,
     private val networks: AddressNetworks,
+    private val ports: PortSupply,
 ) : HostingLoop {
     private val engine: DatagramEngine get() = loops.engine
 
     override fun now(): Nanos = clock.now()
 
-    /** On the machine's thread, so where the system takes long to bind a socket, the other sessions of that thread wait as well. */
     override fun open(
+        at: TransportAddress,
+        fragmentation: EndFragmentation,
+    ): EndOpened =
+        when (ports) {
+            PortSupply.OfTheSystem -> openAt(at, fragmentation)
+            is PortSupply.OutOf -> if (at.port.toInt() == 0) openIn(ports, at.ip, fragmentation) else openAt(at, fragmentation)
+        }
+
+    /** At the first port of [supply] that no other socket holds. */
+    private fun openIn(
+        supply: PortSupply.OutOf,
+        ip: IpAddress,
+        fragmentation: EndFragmentation,
+    ): EndOpened {
+        repeat(supply.size) {
+            val opened = openAt(TransportAddress(ip, supply.next()), fragmentation)
+            if (opened !is EndOpened.Refused || opened.why != DatagramRefusal.Address.InUse) return opened
+        }
+        return EndOpened.NoPortFree(supply.range)
+    }
+
+    /** On the machine's thread, so where the system takes long to bind a socket, the other sessions of that thread wait as well. */
+    private fun openAt(
         at: TransportAddress,
         fragmentation: EndFragmentation,
     ): EndOpened {

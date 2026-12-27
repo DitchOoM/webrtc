@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.webrtc.ice.IcePorts
 import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.ice.sharedPortGathering
 import com.ditchoom.webrtc.ice.systemIceGathering
@@ -8,12 +9,8 @@ import com.ditchoom.webrtc.ice.udpSharedPortNetwork
 internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
     val own = config.ownStack
     return when (val sockets = own.sockets) {
-        WebRtcSockets.Own ->
-            Platform.Has(
-                OwnStack(config, UdpIceNetwork(own.bufferFactory)) { iceServers, offer, notice ->
-                    systemIceGathering(iceServers, offer, onNotice = notice)
-                },
-            )
+        WebRtcSockets.Own -> ownSockets(config, IcePorts.Any)
+        is WebRtcSockets.OwnIn -> ownSockets(config, sockets.ports)
         is WebRtcSockets.On ->
             sockets.port.take(
                 first = { port ->
@@ -27,3 +24,13 @@ internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
             )
     }
 }
+
+private fun ownSockets(
+    config: WebRtcConfig,
+    ports: IcePorts,
+): Platform =
+    Platform.Has(
+        OwnStack(config, UdpIceNetwork(config.ownStack.bufferFactory, ports)) { iceServers, offer, notice ->
+            systemIceGathering(iceServers, offer, onNotice = notice)
+        },
+    )

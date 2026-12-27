@@ -194,6 +194,7 @@ internal class VirtualIceNetwork(
             val opened =
                 when (val end = open(TransportAddress(ip, port), EndFragmentation.Allowed)) {
                     is EndOpened.Refused -> return GroupOpened.Refused(end.why)
+                    is EndOpened.NoPortFree -> return GroupOpened.Refused(DatagramRefusal.Address.InUse)
                     is EndOpened.Opened -> end
                 }
             val at = TransportAddress(group, port).toPeerKey()

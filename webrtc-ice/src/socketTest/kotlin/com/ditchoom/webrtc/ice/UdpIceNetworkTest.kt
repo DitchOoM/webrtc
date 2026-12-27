@@ -1,8 +1,11 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class)
+@file:OptIn(ExperimentalAtomicApi::class, InternalDatagramLoopApi::class, InternalSocketApi::class)
 
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
+import com.ditchoom.buffer.ByteCount
+import com.ditchoom.buffer.ByteOrder
+import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.deterministic
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.io.datagram.DatagramHost
@@ -42,6 +45,8 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -347,6 +352,39 @@ class UdpIceNetworkTest {
         check(UdpIceNetwork(lazyOf(loops))) { network ->
             assertSame(left, network.close(Shutdown.Graceful(3.seconds)))
             assertEquals<List<Shutdown>>(listOf(Shutdown.Graceful(3.seconds)), asked)
+        }
+    }
+
+    /** The one port of the range is another socket's. */
+    @Test
+    fun aRangeWithoutAFreePortIsToldAsWhatItIs() =
+        check { others ->
+            val held = assertIs<EndOpened.Opened>(others.enter().open(loopback, EndFragmentation.Allowed))
+            val only = held.local.port.toInt()
+            check(UdpIceNetwork(factory, IcePorts.Range(only, only))) { network ->
+                val none = assertIs<EndOpened.NoPortFree>(network.enter().open(loopback, EndFragmentation.Allowed))
+                assertEquals(IcePorts.Range(only, only), none.among)
+            }
+            held.link.close()
+        }
+
+    /** What the loops read into and write from is the application's to choose, on every system, and it has all of it back. */
+    @Test
+    fun theLoopsMemoryIsOfTheFactoryTheyWereGiven() {
+        val taken = AtomicInt(0)
+        val given =
+            object : BufferFactory by factory {
+                override fun allocate(
+                    size: ByteCount,
+                    byteOrder: ByteOrder,
+                ): PlatformBuffer = factory.allocate(size, byteOrder).also { taken.fetchAndAdd(1) }
+            }
+        check(UdpIceNetwork(given)) { network ->
+            val server = Driving(this, network, loopback, factory) { StunServerMachine() }
+            askedAndAnswered(network, server.end.local)
+            assertTrue(taken.load() > 0, "the loops took memory of somebody else")
+            server.loop.stop()
+            server.loop.join()
         }
     }
 

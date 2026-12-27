@@ -347,8 +347,8 @@ public class IceGatherer(
                 homes[opened.local.toPeerKey()] = opened.home
                 opened.local
             }
-            is EndOpened.Refused -> {
-                sink.onNotice(IceGatheringNotice.AddressUnusable(address, opened.why.asNetworkRefusal()))
+            is EndOpened.None -> {
+                sink.onNotice(IceGatheringNotice.AddressUnusable(address, opened.refusal))
                 null
             }
         }
@@ -479,9 +479,9 @@ public class IceGatherer(
                 homes[end] = opened.home
                 ice.hintNetworkBetter()
             }
-            is EndOpened.Refused -> {
+            is EndOpened.None -> {
                 homes.remove(end)
-                sink.onNotice(IceGatheringNotice.AddressUnusable(end.toTransportAddress(), opened.why.asNetworkRefusal()))
+                sink.onNotice(IceGatheringNotice.AddressUnusable(end.toTransportAddress(), opened.refusal))
                 onLinkLost(end, DatagramRefusal.LinkRefusal.Closed, now)
             }
         }

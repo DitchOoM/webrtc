@@ -48,7 +48,7 @@ internal class NarrowRoute(
         ): EndOpened =
             when (val opened = inner.open(at, fragmentation)) {
                 is EndOpened.Opened -> EndOpened.Opened(opened.local, End(opened.link, fragmentation))
-                is EndOpened.Refused -> opened
+                is EndOpened.None -> opened
             }
     }
 

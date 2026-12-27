@@ -226,7 +226,7 @@ class LostSocketInUseTest {
                         when (val opened = loop.open(at, fragmentation)) {
                             is EndOpened.Opened ->
                                 if (at == which) EndOpened.Opened(opened.local, End(opened.link)) else opened
-                            is EndOpened.Refused -> opened
+                            is EndOpened.None -> opened
                         }
                 }
             }

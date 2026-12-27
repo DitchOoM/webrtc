@@ -7,6 +7,17 @@ public sealed interface NetworkRefusal {
     /** Another socket holds the address and port. */
     public data object AddressInUse : NetworkRefusal
 
+    /** Other sockets hold every port of [among] at the address. */
+    public class NoPortFree(
+        public val among: IcePorts.Range,
+    ) : NetworkRefusal {
+        override fun equals(other: Any?): Boolean = other is NoPortFree && other.among == among
+
+        override fun hashCode(): Int = among.hashCode()
+
+        override fun toString(): String = "NoPortFree(among=$among)"
+    }
+
     /** No interface of this host has the address. */
     public data object AddressNotLocal : NetworkRefusal
 

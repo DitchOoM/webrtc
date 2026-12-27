@@ -78,7 +78,7 @@ public sealed interface LoopNetwork {
     public val routes: PortRoutes get() = PortRoutes.OwnSockets
 
     /**
-     * Opens a UDP end at [at]; port 0 lets the system choose, and [EndOpened.Opened.local] tells which it chose. [fragmentation] holds for
+     * Opens a UDP end at [at]; port 0 leaves the choice to the network, and [EndOpened.Opened.local] tells what it was. [fragmentation] holds for
      * everything the end sends. It sends by the network that has its address, whichever one the system prefers now or later, where the system can be
      * told so.
      */
@@ -169,10 +169,27 @@ public sealed interface EndOpened {
         public val home: EndHome = EndHome.Routes,
     ) : EndOpened
 
+    /** There is no end, for [refusal]. */
+    @InternalIceApi
+    public sealed interface None : EndOpened {
+        public val refusal: NetworkRefusal
+    }
+
+    /** The system said no. */
     @InternalIceApi
     public class Refused(
         public val why: DatagramRefusal,
-    ) : EndOpened
+    ) : None {
+        override val refusal: NetworkRefusal get() = why.asNetworkRefusal()
+    }
+
+    /** Every port that may be used there is taken. */
+    @InternalIceApi
+    public class NoPortFree(
+        public val among: IcePorts.Range,
+    ) : None {
+        override val refusal: NetworkRefusal get() = NetworkRefusal.NoPortFree(among)
+    }
 }
 
 /** The network an end sends by, which an open end cannot leave. */

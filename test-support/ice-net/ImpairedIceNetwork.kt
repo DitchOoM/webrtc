@@ -76,7 +76,7 @@ internal class ImpairedIceNetwork(
         ): EndOpened =
             when (val opened = inner.open(at, fragmentation)) {
                 is EndOpened.Opened -> EndOpened.Opened(opened.local, ImpairedEnd(opened.local, opened.link).also { links += it })
-                is EndOpened.Refused -> opened
+                is EndOpened.None -> opened
             }
 
         override suspend fun park(until: DatagramWake) {

@@ -229,4 +229,21 @@ class DefaultNetworkMovesTest {
         const val WIFI = "10.0.1.9"
         const val PEER = "10.0.0.7"
     }
+
+    /** Two addresses and one free port among three at each: the next one that is free is taken, and what is asked for by its number is not moved. */
+    @Test
+    fun anEndHasAPortOfTheRange() =
+        runTest {
+            val net = VirtualIceNetwork(factory) { currentTime * 1_000_000 }
+            val phone = PhoneSystem.Network(101, MOBILE)
+            val system = PhoneSystem(net, backgroundScope, factory).also { it.has(phone, phone) }
+            val network = UdpIceNetwork(lazyOf(system.loops), networks = lazy { system.addressNetworks() }, ports = IcePorts.Range(7000, 7002))
+            val ends = network.enter()
+
+            fun open(port: Int) = ends.open(at(MOBILE, port), EndFragmentation.Allowed)
+            assertEquals(7001, assertIs<EndOpened.Opened>(open(7001)).local.port.toInt())
+            assertEquals(9000, assertIs<EndOpened.Opened>(open(9000)).local.port.toInt())
+            assertEquals(listOf(7000, 7002), List(2) { assertIs<EndOpened.Opened>(open(0)).local.port.toInt() })
+            assertEquals(IcePorts.Range(7000, 7002), assertIs<EndOpened.NoPortFree>(open(0)).among)
+        }
 }

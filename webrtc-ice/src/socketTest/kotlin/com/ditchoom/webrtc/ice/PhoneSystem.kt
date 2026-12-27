@@ -135,6 +135,7 @@ internal class PhoneSystem(
                 }
                 return when (val end = hosting.open(at, EndFragmentation.Allowed)) {
                     is EndOpened.Refused -> Opened.Refused(end.why as DatagramRefusal.OpenRefusal)
+                    is EndOpened.NoPortFree -> Opened.Refused(DatagramRefusal.Address.InUse)
                     is EndOpened.Opened -> {
                         opened += end.local to spec.binding
                         Opened.Link(

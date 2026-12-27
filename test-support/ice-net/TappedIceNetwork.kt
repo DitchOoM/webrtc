@@ -46,7 +46,7 @@ internal class TappedIceNetwork(
         ): EndOpened =
             when (val opened = inner.open(at, fragmentation)) {
                 is EndOpened.Opened -> EndOpened.Opened(opened.local, TappedEnd(opened.link))
-                is EndOpened.Refused -> opened
+                is EndOpened.None -> opened
             }
     }
 

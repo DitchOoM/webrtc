@@ -52,7 +52,7 @@ internal class DamagedCopies(
         ): EndOpened =
             when (val opened = inner.open(at, fragmentation)) {
                 is EndOpened.Opened -> EndOpened.Opened(opened.local, End(opened.link).also { ends += it })
-                is EndOpened.Refused -> opened
+                is EndOpened.None -> opened
             }
 
         override suspend fun park(until: DatagramWake) = if (ends.any { it.waiting.isNotEmpty() }) yield() else inner.park(until)

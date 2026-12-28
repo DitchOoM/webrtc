@@ -649,6 +649,21 @@ class IceGathererTest {
             assertTrue(v4(1, 4000) in network.openEnds)
         }
 
+    /** An application's own monitor may know of fewer addresses than the plan has. What it never named has not gone. */
+    @Test
+    fun anAddressTheMonitorNeverNamedKeepsItsEnd() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000), v4(3, 4001)), stunServers = listOf(stunServer), newAddresses = open))
+            a.has(v4(1, 0))
+            delay(1)
+            assertEquals(setOf(v4(1, 4000), v4(3, 4001)), network.openEnds)
+            a.has(v4(1, 0), v4(5, 0))
+            delay(1)
+            assertEquals(setOf(v4(1, 0).ip, v4(3, 0).ip, v4(5, 0).ip), network.openEnds.map { it.ip }.toSet())
+        }
+
     @Test
     fun aGenerationTakesNoMoreThanSoManyNewAddresses() =
         runTest {

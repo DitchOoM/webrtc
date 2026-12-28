@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.sctp.Tsn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
@@ -99,6 +100,19 @@ class PathAnsweredTest {
         assertEquals(all, numbers(sent(path(2u))))
         assertEquals(1.seconds, checkNotNull(a.nextDeadline(now)) - now)
         assertEquals(emptyList(), sent(path(2u)), "the same path again is no news")
+    }
+
+    /** A window of a new path goes at once (RFC 8261 section 6.1) and not all that was lost, and a path that changes again has nothing sent twice. */
+    @Test
+    fun noMoreThanTheWindowOfANewPathGoesAtOnce() {
+        sent(path(1u))
+        repeat(400) { say() }
+        val first = a.congestionWindowBytes
+        timeOut(2)
+        val again = numbers(sent(path(2u)))
+        assertTrue(again.size * 100 in 1..first, "${again.size} of 100 bytes in a window of $first")
+        assertEquals(emptyList(), sent(path(3u)))
+        assertEquals(emptyList(), sent(path(2u)))
     }
 
     /** What is on its way over a path that worked arrives, as a rule. */

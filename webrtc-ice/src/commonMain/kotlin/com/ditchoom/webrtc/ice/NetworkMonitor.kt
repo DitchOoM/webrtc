@@ -52,7 +52,8 @@ public fun List<LocalInterface>.networkOf(address: IpAddress): AddressNetwork {
 
 /**
  * Which addresses this host has, and when that changes. A change is a **hint**: it has the pair in use checked once more and may lead the
- * application to restart ICE. It never closes an end or ends a connection; only an unanswered consent check does (RFC 7675).
+ * application to restart ICE. An address that was there and is gone takes the sockets on it along, but never the one in use or the last one, and it ends
+ * no connection; only an unanswered consent check does (RFC 7675).
  */
 public interface NetworkMonitor {
     /** The interfaces there are now. */

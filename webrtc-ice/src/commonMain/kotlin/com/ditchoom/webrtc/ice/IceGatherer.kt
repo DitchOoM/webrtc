@@ -347,6 +347,9 @@ public class IceGatherer(
     /** The host's addresses that a candidate can stand on, as they were told last. */
     private var present: Set<IpAddress> = emptySet()
 
+    /** Those that were [present] once and are no more. One that nobody ever named is not among them: a monitor of the application's may not know it. */
+    private val departed = HashSet<IpAddress>()
+
     /** Those of [present] that came after the plan of the newest generation, and that it has not tried. */
     private val newcomers = LinkedHashSet<IpAddress>()
 
@@ -379,6 +382,8 @@ public class IceGatherer(
         watch = Watch.Kept
         if (!known) for (ip in addresses) if (ip !in present) newcomers += ip
         present = addresses
+        departed += gone
+        departed -= addresses
         newcomers.removeAll(gone)
         join(host)
         for (generation in gathering()) {
@@ -390,6 +395,7 @@ public class IceGatherer(
                     generation.relays.none { it.local.ip == ip }
             }
         }
+        departed.retainAll { ip -> gathering().any { g -> g.hosts.any { it.ip == ip } || g.relays.any { it.local.ip == ip } } }
         ice.applyCommands(now) // whoever asks next what the agent stands on gets the answer for these
     }
 
@@ -461,16 +467,16 @@ public class IceGatherer(
         now: Nanos,
     ) {
         val carrying = (ice.carrier as? DataCarrier.Riding)?.path?.fromBase
-        val hosts = generation.hosts.filter { it.ip !in present && it != carrying }
-        val relays = generation.relays.filter { it.local.ip !in present && (carrying == null || !it.gives(carrying)) }
+        val hosts = generation.hosts.filter { it.ip in departed && it != carrying }
+        val relays = generation.relays.filter { it.local.ip in departed && (carrying == null || !it.gives(carrying)) }
         if (hosts.isEmpty() && relays.isEmpty()) return
         if (hosts.size == generation.hosts.size && relays.size == generation.relays.size) return
         generation.hosts.removeAll(hosts)
-        generation.besides.removeAll { it.ip !in present }
+        generation.besides.removeAll { it.ip in departed }
         generation.asking.removeAll { it.local in hosts }
         generation.lost.removeAll(hosts)
         generation.relays.removeAll(relays)
-        generation.spared.removeAll { it.ip !in present }
+        generation.spared.removeAll { it.ip in departed }
         for (local in hosts) {
             if (generations().any { local in it.hosts }) continue
             reflexive.onLinkLost(local.toPeerKey(), DatagramRefusal.LinkRefusal.Closed, now)

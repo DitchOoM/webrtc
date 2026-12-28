@@ -80,6 +80,9 @@ internal interface SessionEvents : ChannelArrivals {
     /** Nothing comes over the pair in use any more, and no other address is known. The system may have one and not have said so: a dead Wi-Fi passes for a good one for ten seconds. */
     fun onSilent()
 
+    /** The host can use an address that the peer cannot be told of any more: [SessionMachine.wantsMove] may say yes now. */
+    fun onNewWay()
+
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: ChannelsOnWire)
 
@@ -577,6 +580,13 @@ internal class SessionMachine(
     override fun onGathered(ufrag: Ufrag) = events.onGathered(ufrag)
 
     override fun onNotice(notice: IceGatheringNotice) = events.onDiagnostic(SessionDiagnostic.CandidateUnavailable(notice))
+
+    /** The restart that its coming led to was too early for it. One that is cut off waits for nothing; the others are for [wantsMove]. */
+    override fun onOpensTooLate(address: IpAddress) {
+        if (verdict != Verdict.None || farewell != Farewell.NotYet) return
+        if (isCutOff()) events.onRestartHelps(RestartReason.Opens(address))
+        events.onNewWay()
+    }
 
     override fun onRelayRefusal(refusal: TurnPermissionRefusal) =
         events.onDiagnostic(SessionDiagnostic.RelayPermissionRefused(refusal.relay, refusal.peer, refusal.error))

@@ -161,7 +161,7 @@ public sealed interface IceGatheringNotice {
         override fun toString(): String = "InterfacesUnavailable($reason)"
     }
 
-    /** No end could be opened at [address]. */
+    /** No end could be opened at [address], also after five seconds where the system says that it does not have the address: it may list one before it can be used. */
     public class AddressUnusable(
         public val address: TransportAddress,
         public val why: NetworkRefusal,

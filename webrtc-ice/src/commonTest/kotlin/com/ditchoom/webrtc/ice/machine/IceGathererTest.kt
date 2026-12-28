@@ -129,6 +129,12 @@ class IceGathererTest {
             notices += notice
         }
 
+        val tooLate = ArrayList<IpAddress>()
+
+        override fun onOpensTooLate(address: IpAddress) {
+            tooLate += address
+        }
+
         override fun later(command: LoopCommand) = loop.post(command)
 
         fun gather(
@@ -750,6 +756,137 @@ class IceGathererTest {
                 assertEquals(setOf(v4(1, 4000)), network.openEnds)
                 assertFalse(a.gatherer.lacks())
             }
+        }
+
+    /** The system lists an IPv6 address one to two seconds before it lets anybody use it (RFC 4862 section 5.4). */
+    @Test
+    fun anAddressThatOpensOnlyLaterIsToldInTheSameGeneration() =
+        runTest {
+            for (planned in listOf(true, false)) {
+                val network = network()
+                val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+                val begins = currentTime
+                network.refuses = { it.ip == v4(3, 0).ip && currentTime < begins + 1_790 }
+                val hosts = if (planned) listOf(v4(1, 4000), v4(3, 0)) else listOf(v4(1, 4000))
+                a.gather(GatherPlan(hosts, stunServers = listOf(stunServer), newAddresses = open))
+                a.has(v4(1, 0), v4(3, 0))
+                delay(1_700)
+                assertEquals(1, a.gathered.size)
+                assertEquals(emptyList(), a.complete)
+                delay(600)
+                assertEquals(listOf(v4(1, 0).ip, v4(3, 0).ip), a.gathered.map { it.candidate.address.ip })
+                delay(60_000)
+                assertEquals(1, a.complete.size)
+                assertTrue(a.notices.none { it is IceGatheringNotice.AddressUnusable }, "${a.notices}")
+                assertEquals(2, network.openEnds.size)
+                assertEquals(emptyList(), a.tooLate)
+            }
+        }
+
+    /** Nothing opens at all: ICE is told that no end is left when the tries are over, and the application once. */
+    @Test
+    fun anAddressThatNeverOpensIsTriedForFiveSecondsAndToldOnce() =
+        runTest {
+            val network = network()
+            val tried = ArrayList<Long>()
+            network.refuses = { tried.add(currentTime) }
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000))))
+            delay(4_999)
+            assertEquals(emptyList(), a.notices)
+            assertEquals(emptyList(), a.complete)
+            delay(60_000)
+            assertEquals(List(11) { it * 500L }, tried)
+            assertIs<IceGatheringNotice.AddressUnusable>(a.notices.single())
+            assertEquals(1, a.complete.size)
+            assertIs<IceConnectionState.Failed>(a.ice.state)
+        }
+
+    /** What time does not change is told at once and tried once. */
+    @Test
+    fun aPortThatIsTakenIsNotTriedAgain() =
+        runTest {
+            val network = network()
+            val b = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            b.gather(GatherPlan(listOf(v4(1, 4000))))
+            delay(1)
+            var tried = 0
+            network.refuses = {
+                tried++
+                false
+            }
+            val a = Side(this, network, IceRole.Controlling, 2, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000), v4(3, 0))))
+            delay(1)
+            assertIs<IceGatheringNotice.AddressUnusable>(a.notices.single())
+            assertEquals(1, a.complete.size)
+            delay(60_000)
+            assertEquals(2, tried)
+        }
+
+    @Test
+    fun anAddressThatGoesBeforeItOpensIsNotTriedAgain() =
+        runTest {
+            val network = network()
+            var tried = 0
+            network.refuses = { it.ip == v4(3, 0).ip && ++tried > 0 }
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), newAddresses = open, stunServers = listOf(stunServer)))
+            a.has(v4(1, 0), v4(3, 0))
+            delay(600)
+            assertEquals(2, tried)
+            a.has(v4(1, 0))
+            delay(60_000)
+            assertEquals(2, tried)
+        }
+
+    /** Where only relays are told, the relay's own end is what does not open. Each server is asked once in the end, also one that is found meanwhile. */
+    @Test
+    fun aRelayWaitsForItsAddressToo() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            network.refuses = { it.ip == v4(1, 0).ip && currentTime < 1_200 }
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val silent = TurnServer(v4(92, 3478), "alice", "secret")
+            a.gather(
+                GatherPlan(
+                    listOf(v4(1, 0)),
+                    turnServers = listOf(silent),
+                    offer = CandidateOffer.RelayedOnly,
+                    later = LaterServers.LookedUp { },
+                ),
+            )
+            delay(600)
+            a.finds(FoundServer.Turn(TurnServer(turnServer, "alice", "secret")))
+            a.loop.post(LoopCommand { _, _ -> a.gatherer.gatherNoMore(a.gatherer.round) })
+            delay(10_000)
+            assertEquals(1, server.live)
+            assertIs<IceCandidate.Relayed>(a.gathered.single().candidate)
+            assertEquals(2, network.openEnds.count { it.ip == v4(1, 0).ip }, "one end for each server")
+        }
+
+    /** A pair is nominated before it opens, and the peer can be told nothing more in this generation: a restart would bring it, and not before. */
+    @Test
+    fun anAddressThatOpensAfterTheNominationIsLacked() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            network.refuses = { it.ip == v4(3, 0).ip && currentTime < 1_790 }
+            a.gather(GatherPlan(listOf(v4(1, 4000), v4(3, 0)), newAddresses = open))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            a.has(v4(1, 0), v4(3, 0))
+            delay(1)
+            signal(a, b)
+            delay(1_700)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertFalse(a.gatherer.lacks(), "a restart now would not bring it")
+            delay(60_000)
+            assertEquals(listOf(v4(3, 0).ip), a.tooLate)
+            assertTrue(a.gatherer.lacks())
+            assertEquals(1, a.gathered.size)
+            assertTrue(network.openEnds.none { it.ip == v4(3, 0).ip }, "the socket it was tried with is closed")
         }
 
     private suspend fun TestScope.connected(network: VirtualIceNetwork): Pair<Side, Side> {

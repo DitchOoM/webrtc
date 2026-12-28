@@ -17,6 +17,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.jvm.JvmInline
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -53,6 +54,9 @@ public interface GatheringSink {
 
     public fun onNotice(notice: IceGatheringNotice)
 
+    /** A socket opens at [address] now, which the system refused before, and the newest generation can tell nobody of it any more ([IceGatherer.lacks]). */
+    public fun onOpensTooLate(address: IpAddress)
+
     /** A TURN server will not relay to a peer. */
     public fun onRelayRefusal(refusal: TurnPermissionRefusal)
 
@@ -70,6 +74,7 @@ public interface GatheringSink {
  *
  * What the host's addresses become is told to it by [hostHas]. An address that comes gets an end in the newest generation, and its candidates go to the
  * peer at once, as long as that generation [isOpen]. After that no candidate may be told in it, and [lacks] says that a restart would bring one.
+ * An address at which no socket opens yet is tried again for five seconds, because a system lists one before it can be used.
  *
  * Everything is called on the loop; the functions that take a host, between two turns.
  */
@@ -160,6 +165,13 @@ public class IceGatherer(
     /** Whether the session knows that a generation has all its candidates. */
     private enum class EndOfCandidates { NotYet, Told }
 
+    /** The system has no socket at [address] yet. It is asked again at [due], and [left] times after that. */
+    private class Awaited(
+        val address: TransportAddress,
+        val due: Nanos,
+        val left: Int,
+    )
+
     /** [server] was asked which address the network gives [local]. */
     private data class Asked(
         val local: TransportAddress,
@@ -177,6 +189,9 @@ public class IceGatherer(
         val besides = ArrayList<TransportAddress>()
         val relays = ArrayList<Relay>()
         val lost = HashSet<TransportAddress>()
+
+        /** What was tried and may open yet. */
+        val awaited = ArrayList<Awaited>()
 
         /** What STUN servers have not answered yet. */
         val asking = HashSet<Asked>()
@@ -307,13 +322,14 @@ public class IceGatherer(
         ) {
             return
         }
+        if (g.awaited.isNotEmpty() && mayTell(g)) return
         if (g.asking.any { it.local !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
         g.end = EndOfCandidates.Told
         sink.onGathered(g.ufrag)
     }
 
     private fun tellWhenNothingIsLeft(g: Generation) {
-        if (g.supply != Supply.PlanCarriedOut || g.hosts.any { it !in g.lost }) return
+        if (g.supply != Supply.PlanCarriedOut || g.awaited.isNotEmpty() || g.hosts.any { it !in g.lost }) return
         if (g.relays.any { it.turn.state != TurnState.Released && it.turn.state !is TurnState.Failed }) return
         g.supply = Supply.NothingLeftTold
         ice.noLocalEnds(g.tag)
@@ -387,6 +403,7 @@ public class IceGatherer(
         newcomers.removeAll(gone)
         join(host)
         for (generation in gathering()) {
+            generation.awaited.removeAll { it.address.ip in gone }
             leave(generation, host, now)
             // One whose end stays is still known when it comes back.
             generation.tried.removeAll { ip ->
@@ -460,6 +477,58 @@ public class IceGatherer(
         relink()
     }
 
+    private enum class Retry { NotNow, Begun }
+
+    private var retry = Retry.NotNow
+
+    /** Every flush asks this. */
+    private fun awaitsAny(): Boolean =
+        current.awaited.isNotEmpty() ||
+            when (val p = proposed) {
+                Proposed.None -> false
+                is Proposed.Made -> p.generation.awaited.isNotEmpty()
+            }
+
+    /** Has what is due among the [Generation.awaited] tried again, between two turns. Answers when the next one is. */
+    private fun retryWhenDue(now: Nanos): DatagramWake {
+        if (retry == Retry.Begun || !awaitsAny()) return DatagramWake.Idle
+        var wake = DatagramWake.Idle
+        for (g in gathering()) for (each in g.awaited) wake = wake.earlier(DatagramWake.at(each.due))
+        if (gathering().none { g -> g.awaited.any { it.due.raw <= now.raw } }) return wake
+        retry = Retry.Begun
+        sink.later { host, at ->
+            retry = Retry.NotNow
+            for (g in gathering()) {
+                val due = g.awaited.filter { it.due.raw <= at.raw }
+                g.awaited.removeAll(due)
+                for (each in due) tryAgain(each, g, host)
+            }
+            relink()
+        }
+        return DatagramWake.Idle
+    }
+
+    private fun tryAgain(
+        awaited: Awaited,
+        generation: Generation,
+        host: DatagramHost,
+    ) {
+        if (generation.end == EndOfCandidates.NotYet && mayTell(generation)) {
+            openAt(awaited.address, generation, generation.stunServers, generation.turnServers, host, awaited.left)
+        } else if (watch != Watch.Nobody && generation === gathering().last()) {
+            // Only a restart can tell of it, and it is worth one when a socket opens there.
+            when (val opened = network.open(awaited.address, fragmentation)) {
+                is EndOpened.None -> refused(awaited.address, opened, generation, awaited.left)
+                is EndOpened.Opened -> {
+                    opened.link.close()
+                    generation.tried -= awaited.address.ip
+                    newcomers += awaited.address.ip
+                    sink.onOpensTooLate(awaited.address.ip)
+                }
+            }
+        }
+    }
+
     /** Closes the ends of [generation] on addresses the host has no more ([hostHas]). */
     private fun leave(
         generation: Generation,
@@ -519,23 +588,24 @@ public class IceGatherer(
         join(host)
     }
 
-    /** Opens what [generation] has at [address]: an end that asks [stunServers], and a relay for each of [turnServers]. */
+    /**
+     * Opens what [generation] has at [address]: an end that asks [stunServers], and a relay for each of [turnServers]. When nothing opens there yet, it is
+     * tried again, [left] times at most.
+     */
     private fun openAt(
         address: TransportAddress,
         generation: Generation,
         stunServers: List<TransportAddress>,
         turnServers: List<TurnServer>,
         host: DatagramHost,
+        left: Int = TRIES,
     ) {
         generation.tried += address.ip
         when (generation.offer) {
-            CandidateOffer.RelayedOnly -> {
-                generation.besides += address
-                for (server in turnServers) openRelay(generation, address, server, generation.offer, host)
-            }
+            CandidateOffer.RelayedOnly -> openRelays(generation, address, turnServers, host, left)
             CandidateOffer.All -> {
                 // A port that is shared is the same for every generation, and so is the end on it.
-                val local = if (generations().any { address in it.hosts }) address else openEnd(address, host) ?: return
+                val local = if (generations().any { address in it.hosts }) address else openEnd(address, generation, host, left) ?: return
                 generation.hosts += local
                 generation.besides += local
                 val preference = generation.nextPreference(local.ip)
@@ -543,6 +613,29 @@ public class IceGatherer(
                 give(generation, IceCandidate.host(local, localPreference = preference), generation.offer)
                 for (stun in stunServers) ask(generation, local, stun)
                 for (server in turnServers) openRelay(generation, local, server, generation.offer, host)
+            }
+        }
+    }
+
+    /**
+     * A relay from [address] for each of [servers], where nothing but relays is told. While no socket opens there it is as if the address were not there yet:
+     * the servers that are found meanwhile are asked with the others.
+     */
+    private fun openRelays(
+        generation: Generation,
+        address: TransportAddress,
+        servers: List<TurnServer>,
+        host: DatagramHost,
+        left: Int,
+    ) {
+        if (generation.awaited.any { it.address.ip == address.ip }) return
+        if (address !in generation.besides) generation.besides += address
+        for (server in servers) {
+            val isFirst = generation.relays.none { it.local.ip == address.ip }
+            openRelay(generation, address, server, generation.offer, host, if (isFirst) left else 0)
+            if (generation.awaited.any { it.address.ip == address.ip }) {
+                generation.besides -= address
+                return
             }
         }
     }
@@ -573,7 +666,12 @@ public class IceGatherer(
                     CandidateOffer.RelayedOnly -> Unit
                 }
             is FoundServer.Turn -> {
-                for (beside in generation.besides) openRelay(generation, beside, server.server, offer, host)
+                for (beside in generation.besides.toList()) {
+                    when (offer) {
+                        CandidateOffer.All -> openRelay(generation, beside, server.server, offer, host)
+                        CandidateOffer.RelayedOnly -> openRelays(generation, beside, listOf(server.server), host, TRIES)
+                    }
+                }
                 relink()
             }
         }
@@ -593,7 +691,9 @@ public class IceGatherer(
 
     private fun openEnd(
         address: TransportAddress,
+        generation: Generation,
         host: DatagramHost,
+        left: Int,
     ): TransportAddress? =
         when (val opened = network.open(address, fragmentation)) {
             is EndOpened.Opened -> {
@@ -602,10 +702,30 @@ public class IceGatherer(
                 opened.local
             }
             is EndOpened.None -> {
-                sink.onNotice(IceGatheringNotice.AddressUnusable(address, opened.refusal))
+                refused(address, opened, generation, left)
                 null
             }
         }
+
+    private fun refused(
+        address: TransportAddress,
+        why: EndOpened.None,
+        generation: Generation,
+        left: Int,
+    ) {
+        if (why.mayPass && left > 0) {
+            generation.awaited += Awaited(address, network.now().after(TRY_EVERY), left - 1)
+        } else {
+            sink.onNotice(IceGatheringNotice.AddressUnusable(address, why.refusal))
+        }
+    }
+
+    /**
+     * A system lists an address while it still looks whether another host has it, and says of it meanwhile what it says of one it does not have (IPv6: RFC 4862
+     * section 5.4; Windows does so for IPv4 too). Every other refusal is about the port, the family or a permission, and time changes none of them.
+     */
+    private val EndOpened.None.mayPass: Boolean
+        get() = this is EndOpened.Refused && why == DatagramRefusal.Address.Unavailable
 
     private fun openRelay(
         generation: Generation,
@@ -613,9 +733,10 @@ public class IceGatherer(
         server: TurnServer,
         offer: CandidateOffer,
         host: DatagramHost,
+        left: Int = 0,
     ) {
         if (server.address.ip.family != beside.ip.family) return
-        val local = openEnd(TransportAddress(beside.ip, 0u), host) ?: return
+        val local = openEnd(TransportAddress(beside.ip, 0u), generation, host, left) ?: return
         val step = Step(reflexive)
         val turn = TurnMachine(step, local.toPeerKey(), server.address.toPeerKey(), server.username, server.password, factory)
         turn.allocate()
@@ -740,6 +861,7 @@ public class IceGatherer(
     /** Hands every relay back to its server; [isOver] when all have been answered or given up. */
     public fun beginClose() {
         for (g in generations()) {
+            g.awaited.clear()
             val given = g.relays.filter { handBack(it) }
             g.relays.removeAll(given)
             returning += given
@@ -879,10 +1001,11 @@ public class IceGatherer(
     ): DatagramWake {
         val wake = bottom.onFlush(out, now)
         val settled = settle(now)
+        val retried = retryWhenDue(now)
         val asked = askPermissions()
         for (g in gathering()) tellWhenComplete(g)
         tellWhenNothingIsLeft()
-        return if (ice.hasCommands || asked) DatagramWake.at(now) else wake.earlier(settled)
+        return if (ice.hasCommands || asked) DatagramWake.at(now) else wake.earlier(settled).earlier(retried)
     }
 
     /** Has our relays let the peer in at every address it named, before anything is sent there. Whether there is a request to send. */
@@ -1109,5 +1232,12 @@ public class IceGatherer(
          * next ones wait for a restart, and those have pauses between them.
          */
         const val MOST_JOINED = 16
+
+        /**
+         * An address that the system has and lets nobody use yet is tried again so often, for five seconds. Linux looks for one to two seconds
+         * (measured: 1.8), macOS as long, and Windows three for IPv4.
+         */
+        val TRY_EVERY: Duration = 500.milliseconds
+        const val TRIES = 10
     }
 }

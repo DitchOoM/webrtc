@@ -24,6 +24,11 @@ internal sealed interface RestartReason {
         val addresses: Set<IpAddress>,
     ) : RestartReason
 
+    /** A socket opens at [address] now. The restart that was asked for when the host got it came too early. */
+    data class Opens(
+        val address: IpAddress,
+    ) : RestartReason
+
     /** The system sends by another network than the pair in use stands on. Each is a fact of its own: [MovePolicy] has its own pauses. */
     class Move : RestartReason
 }

@@ -340,6 +340,7 @@ public class NativePeerConnection(
         val gathered = Channel<Gathered>(Channel.UNLIMITED)
         val restartHelps = Channel<RestartReason>(Channel.CONFLATED)
         val silent = Channel<Unit>(Channel.CONFLATED)
+        val newWays = Channel<Unit>(Channel.CONFLATED)
 
         /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
         fun silence() {
@@ -368,6 +369,10 @@ public class NativePeerConnection(
 
         override fun onSilent() {
             silent.trySend(Unit)
+        }
+
+        override fun onNewWay() {
+            newWays.trySend(Unit)
         }
 
         override fun onChannels(channels: ChannelsOnWire) {
@@ -561,6 +566,7 @@ public class NativePeerConnection(
                         ask = { restarts.restartWouldHelp(RestartReason.Move()) },
                     )
                 wire.helper(::report) { moves.run() }
+                wire.helper(::report) { for (way in listener.newWays) moves.look() }
                 // A restart that was under way may have ended elsewhere.
                 wire.helper(::report) { connectionState.collect { if (it is PeerConnectionState.Connected) moves.look() } }
                 wire.onLoop { _, _ -> gathering.watchBegins() }

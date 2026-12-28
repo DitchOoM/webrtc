@@ -48,7 +48,7 @@ class GatheringNothingTest {
             val pc = session(backgroundScope, net, hostAt("10.0.0.1", 4000))
             pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
             assertEquals(noEnds, outcome(pc))
-            assertEquals(0, currentTime)
+            assertEquals(5_000, currentTime, "an address the system has may be one that it lets nobody use yet")
         }
 
     @Test

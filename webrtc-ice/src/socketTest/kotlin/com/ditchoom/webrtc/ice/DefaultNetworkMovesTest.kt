@@ -63,6 +63,8 @@ class DefaultNetworkMovesTest {
 
         override fun onNotice(notice: IceGatheringNotice) = Unit
 
+        override fun onOpensTooLate(address: IpAddress) = Unit
+
         override fun onRelayRefusal(refusal: TurnPermissionRefusal) = Unit
 
         override fun later(command: LoopCommand) = loop.post(command)

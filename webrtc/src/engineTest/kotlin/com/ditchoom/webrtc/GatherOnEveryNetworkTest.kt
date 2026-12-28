@@ -223,6 +223,27 @@ class GatherOnEveryNetworkTest {
             world.nothingLostOrTwice()
         }
 
+    /** The pair is silent and a restart looks for whatever answers: the word of the system, which goes over to a dead network, holds up no other one. */
+    @Test
+    fun theDefaultNetworkGetsNoHeadStartOnceThePairIsSilent() =
+        sessionTest {
+            for (after in listOf(1L, 45L, 100L, 140L)) {
+                val world = RoamWorld(this)
+                world.phone.addresses.value = listOf(MOBILE, WIFI, WIFI_2)
+                world.connected()
+                world.dies(MOBILE)
+                world.dies(WIFI)
+                while (world.phone.asked.isEmpty()) delay(1)
+                val asked = currentTime
+                delay(after)
+                world.phone.defaultIs("wifi", WIFI)
+                world.phone.pc.connectionState.first { it is PeerConnectionState.Connected && world.phone.local() == WIFI_2 }
+                assertTrue(currentTime - asked <= 600, "$after: after ${currentTime - asked} ms")
+                delay(20_000)
+                world.nothingLostOrTwice()
+            }
+        }
+
     /** The data waits for nothing but the path: neither for a timer that has backed off nor for another one, and it goes on evenly after that. */
     @Test
     fun afterAnOutageTheDataFlowsWithThePath() {

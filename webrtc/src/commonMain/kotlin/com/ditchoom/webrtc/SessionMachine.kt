@@ -385,11 +385,11 @@ internal class SessionMachine(
 
     /**
      * The system sends by [network] now. It says nothing about the pair in use, which goes on; whether to move is for [wantsMove]. A restart that is under
-     * way for another reason moves it there as well.
+     * way for another reason moves it there as well, unless the pair is silent: then whatever answers first is right, as in [preferred].
      */
     fun defaultIs(network: DefaultNetwork) {
         learnDefault(network)
-        if (ice.hasProposal || ice.isSearching) wayOn().let { if (it.isNotEmpty()) gatherer.prefer(it) }
+        if (!ice.isStranded && (ice.hasProposal || ice.isSearching)) wayOn().let { if (it.isNotEmpty()) gatherer.prefer(it) }
     }
 
     private fun learnDefault(network: DefaultNetwork) {

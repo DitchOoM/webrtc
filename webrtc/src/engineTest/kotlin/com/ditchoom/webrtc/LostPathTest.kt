@@ -7,6 +7,7 @@ import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -128,6 +129,49 @@ class LostPathTest {
             testScheduler.advanceTimeBy(25.seconds)
             p.alice.restartIce()
             p.alice.setLocalDescription() // and its answer never comes
+            val askedAt = currentTime
+            p.alice.connectionState.first { it is PeerConnectionState.Failed }
+            assertEquals(30_000, currentTime - askedAt)
+        }
+
+    /** An application whose signalling is slow or gone offers again and again, by itself or as a policy asks it. */
+    @Test
+    fun offersThatNobodyAnswersDoNotRenewTheTime() =
+        sessionTest {
+            for (takesBack in listOf(false, true)) {
+                val p = peers()
+                p.connect()
+                p.cut()
+                p.alice.lost()
+                testScheduler.advanceTimeBy(25.seconds)
+                val askedAt = currentTime
+                backgroundScope.launch {
+                    while (p.alice.connectionState.value !is PeerConnectionState.Failed) {
+                        p.alice.restartIce()
+                        p.alice.setLocalDescription()
+                        delay(7.seconds)
+                        if (takesBack && p.alice.connectionState.value !is PeerConnectionState.Failed) p.alice.rollback()
+                    }
+                }
+                p.alice.connectionState.first { it is PeerConnectionState.Failed }
+                assertEquals(30_000, currentTime - askedAt, "takes back: $takesBack")
+            }
+        }
+
+    /** The peer has answered and no pair works: that restart is over, and the next one has its own time. */
+    @Test
+    fun aRestartThatWasAnsweredIsFollowedByOneWithAllOfTheTime() =
+        sessionTest {
+            val p = peers()
+            p.connect()
+            p.cut()
+            p.alice.lost()
+            p.alice.restartIce()
+            p.negotiate()
+            p.alice.lost()
+            testScheduler.advanceTimeBy(25.seconds)
+            p.alice.restartIce()
+            p.alice.setLocalDescription()
             val askedAt = currentTime
             p.alice.connectionState.first { it is PeerConnectionState.Failed }
             assertEquals(30_000, currentTime - askedAt)

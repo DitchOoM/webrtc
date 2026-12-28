@@ -650,7 +650,7 @@ class RestartPolicyTest {
 
     /** The connection ends when its patience does: asking does not keep it alive for ever. */
     @Test
-    fun theLastAttemptIsTheEnd() =
+    fun offersThatNobodyAnswersEndWithThePatience() =
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnLostPath }, patience = 30.seconds)
             phone.connect()
@@ -660,8 +660,8 @@ class RestartPolicyTest {
             phone.clear()
             phone.peers.alice.connectionState
                 .first { it is PeerConnectionState.Failed }
-            assertTrue(phone.asked.last() < 30_000)
-            assertEquals(phone.asked.last() + 30_000, currentTimeSince(phone))
+            assertTrue(phone.asked.size > 3 && phone.asked.last() < 30_000, "${phone.asked}")
+            assertEquals(phone.asked.first() + 30_000, currentTimeSince(phone), "nobody has answered: it is one restart")
         }
 
     private companion object {

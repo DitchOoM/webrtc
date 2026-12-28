@@ -23,7 +23,8 @@ public class WebRtcConfig private constructor(
     public val candidates: CandidateOffer,
     /**
      * How long a connection whose path is [lost][PeerConnectionState.Lost] may come back before it is over, as [PeerConnectionState.Failed], and
-     * gives back what it holds. Each attempt to bring it back has the whole time. 30 seconds.
+     * gives back what it holds. Each restart that is to bring it back has the whole time, and one that the peer does not answer is one restart
+     * however many offers are made for it. 30 seconds.
      *
      * That is as long again as it takes to notice (RFC 7675), so a peer that says nothing for a minute has gone. An application on a phone should set
      * about two minutes: a lift or a tunnel can take that minute, and then the connection would be over just when the network is back, before the

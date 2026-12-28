@@ -24,6 +24,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Fixed
 
+- **`lostPathPatience` is for one restart and not for each of its offers.** An application that offered again and again while nobody answered kept a dead connection alive for ever.
 - **On Android a connection keeps a path that works when the system prefers another network.** An unbound socket leaves by the default network whatever its address, so what
   went over mobile was refused from the moment Wi-Fi came up, also when that Wi-Fi led nowhere. Each socket is now bound to the network that has its address, and one whose
   address came back as part of another network is opened anew there. News of the networks closes nothing. Beside a VPN no socket is bound, so none goes round it.

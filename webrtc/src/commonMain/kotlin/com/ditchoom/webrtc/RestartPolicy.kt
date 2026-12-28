@@ -17,7 +17,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * When an [IceRestartPolicy] asks for a restart. Each time costs the application an exchange over its signalling, so there is [FLOOR] between any
  * two, whatever they are for. While the path is lost it asks again after a restart that did not help, with a pause that grows from
- * [FIRST_PAUSE] to [LONGEST_PAUSE], and for no longer than [patience] after the loss: the connection ends with the last attempt.
+ * [FIRST_PAUSE] to [LONGEST_PAUSE], and for no longer than [patience] after the loss.
  *
  * Something new ([restartWouldHelp]) comes before the pause is over, and the pauses begin again after it. It only makes a try earlier; it ends nothing. A
  * [RestartReason] that a restart was asked for already is nothing new, whatever the state of the connection: it waits for the pause, which doubles each time.
@@ -137,7 +137,7 @@ internal class RestartPolicy(
             when {
                 since !is Loss.Since -> loss = Loss.Since(now())
                 (now().raw - since.time.raw).nanoseconds < patience -> return Next.AgainForTheLoss
-                // The connection ends when the last attempt has had its time, unless the network brings something new.
+                // The connection ends, unless the restart that is under way or something new from the network brings a path.
                 else -> combine(states, hints) { s, h -> isWell(s) || h.isNotEmpty() }.first { it }
             }
         }

@@ -291,8 +291,9 @@ internal class SessionMachine(
         host: DatagramHost,
         now: Nanos,
     ): GatheringRound {
+        if (attempt == Attempt.None && !ice.hasProposal) patience = Patience.NotAsked // a new attempt has all of it
+        attempt = Attempt.Unanswered
         gatherer.restart(host, now, generation)
-        patience = Patience.NotAsked // a new attempt has all of it
         addressesTold = 0
         tellings = Tellings.Something
         derive()
@@ -649,6 +650,19 @@ internal class SessionMachine(
 
     private var patience: Patience = Patience.NotAsked
 
+    /**
+     * The restart that is under way. It is one however many offers it takes: an offer that is made again, or taken back and made again, has what is left of
+     * the time, or a connection nobody answers would never end.
+     */
+    private enum class Attempt {
+        None,
+
+        /** The peer has answered none of its offers. */
+        Unanswered,
+    }
+
+    private var attempt = Attempt.None
+
     /** What the path was lost for last, until there is one again. */
     private sealed interface Loss {
         data object None : Loss
@@ -680,6 +694,7 @@ internal class SessionMachine(
         val lost = loss
         if (lost !is Loss.Of || (published !is PeerConnectionState.Lost && !ice.hasProposal)) {
             patience = Patience.NotAsked
+            attempt = Attempt.None
             return DatagramWake.Idle
         }
         if (patience == Patience.NotAsked) {

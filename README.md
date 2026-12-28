@@ -219,7 +219,9 @@ easier with [one port for all](#http3-and-webrtc-on-port-443).
 
 **What the peer learns of this host.** A connection tells the peer this host's addresses as they are, those of its local network too, and
 whoever carries your signalling can read them. With `HostNames.Published` it tells random names (`<uuid>.local`) instead, which only hosts on the
-same network can look up, by multicast. In a browser the browser decides, and it usually tells names.
+same network can look up, by multicast. In a browser the browser decides, and it usually tells names. That goes for a network that comes later as
+well: by default its addresses, and the public one a `stun:` server sees there, are told in the restart that follows, also for mobile beside Wi-Fi or
+beside a VPN. `iceRestart = IceRestartPolicy.OnLostPath` tells them only when the path is lost, and `candidates = CandidateOffer.RelayedOnly` tells none.
 
 Looking a name up needs a `WifiManager.MulticastLock` on Android and the multicast networking entitlement on iOS, tvOS and watchOS. With the
 default you can do without: a browser's name is then not found, `diagnostics` says so, and the browser comes to the addresses it was told. With

@@ -162,6 +162,9 @@ internal class RoamHost(
     /** When its application was asked for an offer. */
     val asked = ArrayList<Long>()
 
+    /** How many answers came for an offer that is no more. */
+    var refused = 0
+
     /** When each number arrived. */
     val got = ArrayList<Pair<Int, Long>>()
     private val inbox = Channel<RoamSignal>(Channel.UNLIMITED)
@@ -173,9 +176,10 @@ internal class RoamHost(
         signal: RoamSignal,
     ) {
         val takes = world.signalling
+        val later = if (signal is RoamSignal.Trickle) world.tricklesLater() else 0
         if (takes == NEVER) return
         test.backgroundScope.launch {
-            delay(takes)
+            delay(takes + later)
             world.signalsPass.first { it }
             to.inbox.send(signal)
         }
@@ -212,7 +216,13 @@ internal class RoamHost(
                         val clash = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
                         ignoring = !polite && clash
                         if (ignoring) continue
-                        pc.setRemoteDescription(signal.description)
+                        try {
+                            pc.setRemoteDescription(signal.description)
+                        } catch (e: WebRtcException) {
+                            if (!world.answersMayComeLate || isOffer) throw e
+                            refused++
+                            continue
+                        }
                         if (isOffer) send(other, RoamSignal.Describe(pc.setLocalDescription()))
                     }
                 }
@@ -292,6 +302,12 @@ internal class RoamWorld(
     val rode = ArrayList<Pair<String, Long>>()
     val net = test.testNet().also { it.net.latencyNanos = LATENCY * 1_000_000 }
     var signalling = 40L
+
+    /** An application here takes offers back, and goes on when an answer to one of them comes after that. */
+    var answersMayComeLate = false
+
+    /** How much longer than a description each candidate takes. */
+    var tricklesLater: () -> Long = { 0 }
 
     /** The names of the STUN servers are looked up after the addresses were read. */
     var planTakes = 0L

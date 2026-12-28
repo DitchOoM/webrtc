@@ -237,7 +237,8 @@ class GatherOnEveryNetworkTest {
                 val asked = currentTime
                 delay(after)
                 world.phone.defaultIs("wifi", WIFI)
-                world.phone.pc.connectionState.first { it is PeerConnectionState.Connected && world.phone.local() == WIFI_2 }
+                world.phone.pc.connectionState
+                    .first { it is PeerConnectionState.Connected && world.phone.local() == WIFI_2 }
                 assertTrue(currentTime - asked <= 600, "$after: after ${currentTime - asked} ms")
                 delay(20_000)
                 world.nothingLostOrTwice()

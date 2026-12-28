@@ -23,7 +23,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A sample of trickle ICE** over a signalling that stays open, with the restart after a change of network: `callAndStay`, and in the README.
 
 - **An ICE restart is asked for when the network changes, without a setting** (`IceRestartPolicy.Automatic`, the default in place of `Manual`; breaking for whoever relied on that). The
-  application sees `negotiationNeeded`, and makes and sends the offer as for the first one. An application that does nothing about it keeps its connection as before.
+  application sees `negotiationNeeded`, also one that is a server with sockets of its own (set `Manual` there), and a `when` over the policies needs a case more. It makes and sends the offer as for the first one. An application that does nothing about it keeps its connection as before.
   Connections on a shared port (`WebRtcSockets.On`) are a server's and ask for nothing. All connections of a `WebRtc` listen to the system once.
 
 ### Fixed

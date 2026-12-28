@@ -39,6 +39,10 @@ public sealed interface IceRestartPolicy {
      * peer as it did the first one. **An application that has no way to its peer any more, or does not look, loses nothing by that**: no socket
      * is closed and nothing is sent for it, the connection stays [Connected][PeerConnectionState.Connected] on the path it has as long as that works, and
      * is [Lost][PeerConnectionState.Lost] and [Failed][PeerConnectionState.Failed] at the times it would be with [Manual].
+     *
+     * A restart is needed until the peer has answered one. So an application that takes its offer back is asked again at once, and while its signalling is
+     * down it waits before it offers again. An answer does not say which offer it is for: one that comes after its offer was taken back is not to be applied
+     * to the next offer.
      */
     public data object Automatic : IceRestartPolicy
 

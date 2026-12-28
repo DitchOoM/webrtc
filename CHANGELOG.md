@@ -28,6 +28,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Fixed
 
+- **After an outage the data flows as soon as there is a path again.** What had timed out on the old path was sent on the new one only when a timer of a second or more had run out there.
 - **`lostPathPatience` is for one restart and not for each of its offers.** An application that offered again and again while nobody answered kept a dead connection alive for ever.
 - **On Android a connection keeps a path that works when the system prefers another network.** An unbound socket leaves by the default network whatever its address, so what
   went over mobile was refused from the moment Wi-Fi came up, also when that Wi-Fi led nowhere. Each socket is now bound to the network that has its address, and one whose

@@ -86,6 +86,30 @@ class PathAnsweredTest {
         assertEquals(deadline, a.nextDeadline(now))
     }
 
+    private fun path(number: UInt) =
+        SctpEvent.PathChanged(SctpPathProfile.Assessed(PathIdentity(number), PathAddressFamily.Ipv4, PathOverheadBytes(65)))
+
+    /** The last try went into the path that is gone. Waiting for a timer of the new path kept a connection silent a second longer than its outage. */
+    @Test
+    fun whatTimedOutOnThePathBeforeGoesOnTheNewOneAtOnce() {
+        sent(path(1u))
+        val all = numbers((1..3).flatMap { say() })
+        timeOut(3)
+        now += 100.milliseconds
+        assertEquals(all, numbers(sent(path(2u))))
+        assertEquals(1.seconds, checkNotNull(a.nextDeadline(now)) - now)
+        assertEquals(emptyList(), sent(path(2u)), "the same path again is no news")
+    }
+
+    /** What is on its way over a path that worked arrives, as a rule. */
+    @Test
+    fun whatHasNotTimedOutIsNotSentTwice() {
+        sent(path(1u))
+        repeat(3) { say() }
+        now += 100.milliseconds
+        assertEquals(emptyList(), sent(path(2u)))
+    }
+
     @Test
     fun aMessageThatMayGoOnceIsNotTheOneThatGoes() {
         val once = SctpSendOptions(StreamId(0), PayloadProtocolId.WebRtcBinary, reliability = Reliability.MaxRetransmits(0))

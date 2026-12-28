@@ -1918,8 +1918,15 @@ public class SctpAssociation internal constructor(
                 is SctpPathProfile.Assessed -> previous.identity != profile.identity
             }
         if (migrated) {
+            // What timed out on the path before was sent into nothing, the last try as well, so it is not on its way: the new path gets it now, and not
+            // when a timer of its own has run out. After no timeout it may still arrive, and stays in flight.
+            val wasFailing = ride.retransmitErrors > 0
             ride = ride.onNewPath()
             deadlines = deadlines.copy(t3 = Deadline.Unarmed)
+            if (wasFailing) {
+                tcb.liveOrElse { return }.retransmission.onT3Timeout()
+                abandonExpired(now, out)
+            }
         }
         trySend(now, out)
     }

@@ -223,6 +223,36 @@ class GatherOnEveryNetworkTest {
             world.nothingLostOrTwice()
         }
 
+    /** The data waits for nothing but the path: neither for a timer that has backed off nor for another one, and it goes on evenly after that. */
+    @Test
+    fun afterAnOutageTheDataFlowsWithThePath() {
+        for (dark in listOf(700L, 2_000L, 12_000L, 60_000L)) {
+            for (to in listOf(listOf(MOBILE), listOf(WIFI), listOf(WIFI, WIFI_2))) {
+                sessionTest {
+                    val world = RoamWorld(this)
+                    if (to.size == 2) world.peer.addresses.value = listOf(BOB, "10.0.0.22")
+                    world.connected()
+                    world.isDark = true
+                    world.phone.addresses.value = emptyList()
+                    delay(dark)
+                    world.isDark = false
+                    if (MOBILE !in to) world.dies(MOBILE)
+                    val back = currentTime
+                    world.phone.addresses.value = to
+                    delay(30_000)
+                    for (h in listOf(world.phone, world.peer)) {
+                        val gaps = (listOf(back) + h.got.map { it.second }.filter { it > back }).zipWithNext { a, b -> b - a }
+                        // Before its timer of one second has run out nothing is taken for lost.
+                        val soon = maxOf(500, 1_300 - dark)
+                        assertTrue(gaps.first() <= soon, "$dark to $to: after ${gaps.first()} ms")
+                        assertTrue(gaps.drop(1).all { it <= 300 }, "$dark to $to: ${gaps.filter { it > 300 }}")
+                    }
+                    world.nothingLostOrTwice()
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------ every order
 
     private enum class Act {

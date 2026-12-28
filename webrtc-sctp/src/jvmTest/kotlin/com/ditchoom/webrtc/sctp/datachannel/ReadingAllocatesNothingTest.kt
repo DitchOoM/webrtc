@@ -23,23 +23,35 @@ class ReadingAllocatesNothingTest {
             client.open(DataChannelConfig(label = "numbers"))
             val theirs = server.accept()
             val message = InboundDelivery.Unmetered(DataChannelPayload.Text("x"))
-            var read = 0
+            val reads = Reads()
 
             suspend fun round(): Pair<Long, Long> {
                 val before = threads.currentThreadAllocatedBytes
                 repeat(MESSAGES) { theirs.deliver(message) }
                 val arrived = threads.currentThreadAllocatedBytes
-                val reader = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { theirs.receiveEach { read++ } }
+                val reader = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { theirs.receiveEach(reads) }
                 val done = threads.currentThreadAllocatedBytes
                 reader.cancel()
                 return (arrived - before) to (done - arrived)
             }
             round() // whatever is loaded or compiled once
             val (arriving, reading) = round()
-            assertEquals(2 * MESSAGES, read)
+            assertEquals(2 * MESSAGES, reads.count)
             assertTrue(arriving < 16L * MESSAGES, "$arriving bytes for $MESSAGES arrivals")
             assertTrue(reading < MESSAGES, "$reading bytes for reading $MESSAGES messages")
         }
+
+    /**
+     * The application's block as a class: a suspend lambda makes a continuation for each call, which only the optimising compiler takes away, and when
+     * that has happened is the machine's matter. Here what is counted is this library's.
+     */
+    private class Reads : suspend (DataChannelPayload) -> Unit {
+        var count = 0
+
+        override suspend fun invoke(message: DataChannelPayload) {
+            count++
+        }
+    }
 
     private companion object {
         const val MESSAGES = 100_000

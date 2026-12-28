@@ -131,6 +131,11 @@ private class UdpEnds(
 
     override fun now(): Nanos = clock.now()
 
+    override fun networkOf(
+        address: IpAddress,
+        interfaces: List<LocalInterface>,
+    ): AddressNetwork = networks.networkOf(address, interfaces)
+
     override fun open(
         at: TransportAddress,
         fragmentation: EndFragmentation,

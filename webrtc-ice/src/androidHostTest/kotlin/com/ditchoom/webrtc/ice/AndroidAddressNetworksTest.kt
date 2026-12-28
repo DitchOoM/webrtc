@@ -89,6 +89,26 @@ class AndroidAddressNetworksTest {
             networks.bindingOf(IpAddress.V4(0x7F000001u)),
             "loopback is in no network",
         )
+        // The interface table would call the two addresses of mobile two networks when one of them is lent.
+        val tag = networks.networkOf(IpAddress.V4(0x0A010005u), emptyList())
+        assertTrue(tag is AddressNetwork.Is)
+        assertEquals(tag, networks.networkOf(checkNotNull(IpAddress.V6.parse("2001:db8:5::1")), emptyList()))
+        val other = networks.networkOf(IpAddress.V4(0xC0000207u), emptyList())
+        assertTrue(other is AddressNetwork.Is && other != tag)
+        val unlisted = IpAddress.V4(0x7F000001u)
+        val table =
+            listOf(
+                LocalInterface(
+                    NetworkId("lo"),
+                    com.ditchoom.webrtc.stun
+                        .TransportAddress(unlisted, 0u),
+                ),
+            )
+        assertEquals<AddressNetwork>(
+            AddressNetwork.NotKnown,
+            networks.networkOf(unlisted, table),
+            "the names of interfaces are no networks here",
+        )
         networks.close()
         assertTrue(shadowOf(manager).networkCallbacks.isEmpty(), "it gives its callbacks back")
     }

@@ -299,7 +299,14 @@ public class IceGatherer(
     private fun tellWhenComplete(g: Generation) {
         if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited || g.supply == Supply.ServersAwaited) return
         // On a host that is on no network gathering has not begun: the first one that comes is what the peer waits for.
-        if (watch != Watch.Nobody && g.hosts.isEmpty() && g.relays.isEmpty() && g.newAddresses is NewAddresses.GetAnEnd && mayTell(g)) return
+        if (watch != Watch.Nobody &&
+            g.hosts.isEmpty() &&
+            g.relays.isEmpty() &&
+            g.newAddresses is NewAddresses.GetAnEnd &&
+            mayTell(g)
+        ) {
+            return
+        }
         if (g.asking.any { it.local !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
         g.end = EndOfCandidates.Told
         sink.onGathered(g.ufrag)
@@ -331,6 +338,12 @@ public class IceGatherer(
 
     private var watch = Watch.Nobody
 
+    /** What the host has, as it was told or read last. */
+    private var interfaces: List<LocalInterface> = emptyList()
+
+    /** Which network has [address]. */
+    public fun networkOf(address: IpAddress): AddressNetwork = network.networkOf(address, interfaces)
+
     /** The host's addresses that a candidate can stand on, as they were told last. */
     private var present: Set<IpAddress> = emptySet()
 
@@ -348,15 +361,17 @@ public class IceGatherer(
     }
 
     /**
-     * The host has [addresses] now, and no others. The ones that came get an end in the newest generation if that [isOpen]. The ones that went take their
+     * The host has [has] now, and nothing else a candidate can stand on. The ones that came get an end in the newest generation if that [isOpen]. The ones that went take their
      * ends and candidates with them; not the end that carries the data and not the last one there is, because the system's word is a hint, and whether
      * the peer still answers there is for the checks to say.
      */
     public fun hostHas(
-        addresses: Set<IpAddress>,
+        has: List<LocalInterface>,
         host: DatagramHost,
         now: Nanos,
     ) {
+        interfaces = has
+        val addresses = has.mapTo(LinkedHashSet()) { it.address.ip }
         val gone = present - addresses
         val newest = gathering().last()
         // A policy that wants to be asked has been, for the addresses there were at the beginning.
@@ -369,7 +384,11 @@ public class IceGatherer(
         for (generation in gathering()) {
             leave(generation, host, now)
             // One whose end stays is still known when it comes back.
-            generation.tried.removeAll { ip -> ip in gone && generation.hosts.none { it.ip == ip } && generation.relays.none { it.local.ip == ip } }
+            generation.tried.removeAll { ip ->
+                ip in gone &&
+                    generation.hosts.none { it.ip == ip } &&
+                    generation.relays.none { it.local.ip == ip }
+            }
         }
         ice.applyCommands(now) // whoever asks next what the agent stands on gets the answer for these
     }
@@ -479,6 +498,7 @@ public class IceGatherer(
         val generation = awaiting(asked) ?: return
         generation.offer = plan.offer
         generation.newAddresses = plan.newAddresses
+        if (watch != Watch.Kept) interfaces = plan.interfaces
         generation.stunServers += plan.stunServers
         generation.turnServers += plan.turnServers
         for (address in plan.hosts.sortedBy { it.ip !in preferred }) openAt(address, generation, plan.stunServers, plan.turnServers, host)
@@ -953,8 +973,13 @@ public class IceGatherer(
     /** Asks [spareEnds] which of [unused] stay. A relay that the server has not given yet is nothing to keep. */
     private fun spare(unused: Unused) {
         val ends = ArrayList<OpenEnd>(unused.hosts.size + unused.relays.size)
-        unused.hosts.mapTo(ends) { OpenEnd.Host(it) }
-        for (relay in unused.relays) (relay.stage as? RelayStage.Given)?.let { ends += OpenEnd.Relay(relay.local, it.relayed) }
+        unused.hosts.mapTo(ends) { OpenEnd.Host(it, networkOf(it.ip)) }
+        for (relay in unused.relays) {
+            (relay.stage as? RelayStage.Given)?.let {
+                ends +=
+                    OpenEnd.Relay(relay.local, it.relayed, networkOf(relay.local.ip))
+            }
+        }
         val kept = spareEnds.kept(ends, unused.needed)
         for (end in ends) if (end in kept) current.spared += end.local
     }

@@ -40,16 +40,24 @@ public fun systemIceGathering(
 ): IceGatheringPolicy =
     IceGatheringPolicy {
         val servers = known(iceServers, onNotice)
-        val hosts =
+        val interfaces =
             when (val snapshot = withContext(blockingThreads) { enumerator.enumerate() }) {
                 is InterfaceSnapshot.Unavailable -> {
                     onNotice(IceGatheringNotice.InterfacesUnavailable(snapshot.reason))
                     emptyList()
                 }
-                is InterfaceSnapshot.Enumerated -> snapshot.interfaces.gatherable(includeLoopback)
+                is InterfaceSnapshot.Enumerated -> snapshot.interfaces
             }
         val later = if (servers.named.isEmpty()) LaterServers.None else LaterServers.LookedUp { resolver.each(servers.named, onNotice, it) }
-        GatherPlan(hosts, servers.stun, servers.turn, offer, later, NewAddresses.GetAnEnd())
+        GatherPlan(
+            interfaces.gatherable(includeLoopback),
+            servers.stun,
+            servers.turn,
+            offer,
+            later,
+            NewAddresses.GetAnEnd(),
+            interfaces,
+        )
     }
 
 /** A server that has a name in place of an address, and what it is once that is known. */

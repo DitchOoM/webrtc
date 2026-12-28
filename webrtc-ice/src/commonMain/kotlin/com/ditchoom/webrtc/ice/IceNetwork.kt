@@ -78,6 +78,15 @@ public sealed interface LoopNetwork {
     public val routes: PortRoutes get() = PortRoutes.OwnSockets
 
     /**
+     * Which network has [address], a host's that has [interfaces]. A system that has a table of routes for each network says it itself (Android), and
+     * elsewhere it is the interface. It does not wait.
+     */
+    public fun networkOf(
+        address: IpAddress,
+        interfaces: List<LocalInterface>,
+    ): AddressNetwork = interfaces.networkOf(address)
+
+    /**
      * Opens a UDP end at [at]; port 0 leaves the choice to the network, and [EndOpened.Opened.local] tells what it was. [fragmentation] holds for
      * everything the end sends. It sends by the network that has its address, whichever one the system prefers now or later, where the system can be
      * told so.

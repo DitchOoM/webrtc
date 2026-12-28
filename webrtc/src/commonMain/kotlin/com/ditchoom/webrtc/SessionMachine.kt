@@ -13,6 +13,7 @@ import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
+import com.ditchoom.webrtc.ice.AddressNetwork
 import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DataCarrier
@@ -177,7 +178,8 @@ internal class SessionMachine(
             { events.onRestartHelps(RestartReason.Silence(usable.ips())) },
             events::onSilent,
         )
-    private val gatherer = IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation(), config.iceConfig.ta, config.spareEnds)
+    private val gatherer =
+        IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation(), config.iceConfig.ta, config.spareEnds)
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var verdict: Verdict = Verdict.None
@@ -347,7 +349,7 @@ internal class SessionMachine(
         onHost = interfaces
         usable = interfaces.filter { it.isGatherable }
         ice.setUsable(usable)
-        gatherer.hostHas(usable.ips(), host, now)
+        gatherer.hostHas(usable, host, now)
     }
 
     /**
@@ -365,7 +367,7 @@ internal class SessionMachine(
         onHost = interfaces
         usable = interfaces.filter { it.isGatherable }
         ice.setUsable(usable)
-        if (verdict == Verdict.None && farewell == Farewell.NotYet) gatherer.hostHas(usable.ips(), host, now)
+        if (verdict == Verdict.None && farewell == Farewell.NotYet) gatherer.hostHas(usable, host, now)
         val lacks = restartLacks()
         return verdict == Verdict.None && usable.isNotEmpty() && (isCutOff() || lacks)
     }
@@ -456,8 +458,11 @@ internal class SessionMachine(
                 ?.local
                 ?.localSocket
                 ?.ip ?: return emptySet()
-        val network = usable.firstOrNull { it.address.ip == at }?.networkId ?: return emptySet()
-        val stays = usable.filter { it.networkId == network }.ips()
+        val stays =
+            when (val network = gatherer.networkOf(at)) {
+                AddressNetwork.NotKnown -> setOf(at)
+                is AddressNetwork.Is -> usable.ips().filterTo(LinkedHashSet()) { gatherer.networkOf(it) == network }
+            }
         return if (usable.any { it.address.ip !in stays }) stays else emptySet()
     }
 

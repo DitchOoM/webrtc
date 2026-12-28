@@ -21,6 +21,12 @@ internal interface AddressNetworks {
     /** The binding for a socket at [address]: [NetworkBinding.DefaultRoute] when nobody says whose it is, or when it makes no difference here. It does not wait. */
     fun bindingOf(address: IpAddress): NetworkBinding
 
+    /** Which network has [address], for whoever compares two of them. It does not wait. */
+    fun networkOf(
+        address: IpAddress,
+        interfaces: List<LocalInterface>,
+    ): AddressNetwork = interfaces.networkOf(address)
+
     fun close()
 
     /** The system goes by a socket's address, or has nothing else to be asked for. */
@@ -47,6 +53,15 @@ internal class MonitoredNetworks(
             NetworkOfAddress.Unknown -> NetworkBinding.DefaultRoute
             is NetworkOfAddress.Is -> bind(owner.id)
         }
+    }
+
+    /** As the monitor says, and not by the interface: a network has a second one for the IPv4 address it lends to its applications. */
+    override fun networkOf(
+        address: IpAddress,
+        interfaces: List<LocalInterface>,
+    ): AddressNetwork {
+        val id = (monitor.linkAddresses.value.networkOf(address) as? NetworkOfAddress.Is)?.id as? SystemNetworkId.Link
+        return if (id == null) AddressNetwork.NotKnown else AddressNetwork.Is(id.asOurs())
     }
 
     private val NetworkState.isTunnel: Boolean

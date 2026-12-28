@@ -24,6 +24,32 @@ public class LocalInterface(
     override fun toString(): String = "LocalInterface(networkId=$networkId, address=$address)"
 }
 
+/** Which of this host's networks has an address. Two addresses are on the same way out when both are [Is] with the same [Is.id]. */
+@InternalIceApi
+public sealed interface AddressNetwork {
+    /** Nobody says, or two networks have it. It is neither the network of another address nor a different one. */
+    @InternalIceApi
+    public data object NotKnown : AddressNetwork
+
+    @InternalIceApi
+    public data class Is(
+        public val id: NetworkId,
+    ) : AddressNetwork
+}
+
+/** The network of [address] where every interface is a network of its own, as on the JVM, Linux and Apple's systems. */
+@InternalIceApi
+public fun List<LocalInterface>.networkOf(address: IpAddress): AddressNetwork {
+    var found: AddressNetwork = AddressNetwork.NotKnown
+    for (has in this) {
+        if (has.address.ip != address) continue
+        val here = AddressNetwork.Is(has.networkId)
+        if (found != AddressNetwork.NotKnown && found != here) return AddressNetwork.NotKnown
+        found = here
+    }
+    return found
+}
+
 /**
  * Which addresses this host has, and when that changes. A change is a **hint**: it has the pair in use checked once more and may lead the
  * application to restart ICE. It never closes an end or ends a connection; only an unanswered consent check does (RFC 7675).

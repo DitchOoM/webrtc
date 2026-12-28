@@ -8,16 +8,20 @@ public sealed interface OpenEnd {
     /** Where its socket is on this host. */
     public val local: TransportAddress
 
+    /** The network its socket is on. */
+    public val network: AddressNetwork
+
     /** What a candidate on it has as its base (RFC 8445 section 5.1.1). */
     public val base: TransportAddress
 
     @InternalIceApi
     public class Host(
         override val local: TransportAddress,
+        override val network: AddressNetwork,
     ) : OpenEnd {
         override val base: TransportAddress get() = local
 
-        override fun toString(): String = "Host($local)"
+        override fun toString(): String = "Host($local, $network)"
     }
 
     /** A relay's address on a TURN server, which is spoken to from [local]. */
@@ -25,10 +29,11 @@ public sealed interface OpenEnd {
     public class Relay(
         override val local: TransportAddress,
         public val relayed: TransportAddress,
+        override val network: AddressNetwork,
     ) : OpenEnd {
         override val base: TransportAddress get() = relayed
 
-        override fun toString(): String = "Relay($relayed from $local)"
+        override fun toString(): String = "Relay($relayed from $local, $network)"
     }
 }
 

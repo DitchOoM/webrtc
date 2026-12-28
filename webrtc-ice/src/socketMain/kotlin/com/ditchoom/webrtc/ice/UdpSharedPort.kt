@@ -101,7 +101,15 @@ public fun sharedPortGathering(
                 is IpAddress.V4 -> if (ip.bits == 0) plan.on(port) { it is com.ditchoom.webrtc.stun.IpAddress.V4 } else local.alone()
                 is IpAddress.V6 -> if (ip.hi == 0L && ip.lo == 0L) plan.on(port) { true } else local.alone()
             }
-        GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer, plan.later, newAddresses)
+        GatherPlan(
+            hosts.map { TransportAddress(it.ip, port) },
+            plan.stunServers,
+            plan.turnServers,
+            plan.offer,
+            plan.later,
+            newAddresses,
+            plan.interfaces,
+        )
     }
 }
 

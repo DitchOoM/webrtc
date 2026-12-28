@@ -9,6 +9,7 @@ import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.AddressNetwork
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DatagramLoop
@@ -30,8 +31,10 @@ import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LaterServers
+import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
+import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.NewAddresses
 import com.ditchoom.webrtc.ice.OpenEnd
 import com.ditchoom.webrtc.ice.ReflexiveFailure
@@ -139,7 +142,14 @@ class IceGathererTest {
         fun sends(number: Int) = loop.post(LoopCommand { _, _ -> upper.send(byteArrayOf(0x16, number.toByte())) })
 
         fun has(vararg addresses: TransportAddress) =
-            loop.post(LoopCommand { host, now -> gatherer.hostHas(addresses.mapTo(LinkedHashSet()) { it.ip }, host, now) })
+            loop.post(
+                LoopCommand {
+                    host,
+                    now,
+                    ->
+                    gatherer.hostHas(addresses.map { LocalInterface(NetworkId("net${it.ip}"), it) }, host, now)
+                },
+            )
 
         fun restart() = loop.post(LoopCommand { host, now -> gatherer.restart(host, now) })
     }
@@ -399,6 +409,7 @@ class IceGathererTest {
             val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, spare = keeps)
             val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
             a.gather(turn(v4(1, 4000), v4(3, 4001)), preferred = setOf(v4(1, 0).ip))
+            a.has(v4(1, 0), v4(3, 0))
             b.gather(GatherPlan(listOf(v4(2, 5000))))
             delay(1_000)
             assertEquals(2, server.live)
@@ -407,6 +418,12 @@ class IceGathererTest {
             assertEquals(v4(1, 4000), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
             assertEquals(1, asked.size)
             assertEquals(listOf(v4(1, 0).ip, v4(3, 0).ip), asked.single().filterIsInstance<OpenEnd.Relay>().map { it.local.ip })
+            assertEquals(
+                listOf(1, 3, 3).map {
+                    AddressNetwork.Is(NetworkId("net${v4(it, 0).ip}"))
+                },
+                asked.single().sortedBy { "${it.local}" }.map { it.network },
+            )
             assertEquals(listOf(v4(3, 4001)), asked.single().filterIsInstance<OpenEnd.Host>().map { it.base })
             assertEquals(1, server.live)
             val ours = network.openEnds.filter { it.ip == v4(1, 0).ip || it.ip == v4(3, 0).ip }
@@ -496,10 +513,28 @@ class IceGathererTest {
             delay(1)
             assertFalse(a.gatherer.lacks())
             assertEquals(listOf(v4(1, 4000).ip, v4(3, 0).ip), a.gathered.map { it.candidate.address.ip })
-            assertEquals(2, a.gathered.map { it.candidate.priority }.toSet().size)
-            network.net.rebind(a.gathered.last().candidate.address.toPeerKey(), v4(200, 61_000).toPeerKey())
+            assertEquals(
+                2,
+                a.gathered
+                    .map { it.candidate.priority }
+                    .toSet()
+                    .size,
+            )
+            network.net.rebind(
+                a.gathered
+                    .last()
+                    .candidate.address
+                    .toPeerKey(),
+                v4(200, 61_000).toPeerKey(),
+            )
             delay(5_000)
-            assertEquals(v4(200, 61_000), a.gathered.filter { it.candidate is IceCandidate.ServerReflexive }.single().candidate.address)
+            assertEquals(
+                v4(200, 61_000),
+                a.gathered
+                    .filter { it.candidate is IceCandidate.ServerReflexive }
+                    .single()
+                    .candidate.address,
+            )
             delay(20_000)
             assertEquals(1, a.complete.size)
             assertFalse(a.gatherer.isOpen)
@@ -601,7 +636,13 @@ class IceGathererTest {
             a.has(v4(1, 0))
             delay(1_000)
             assertEquals(1, server.live, "the relay was handed back")
-            assertEquals(listOf(v4(1, 0).ip), network.openEnds.map { it.ip }.filter { it != turnServer.ip }.distinct())
+            assertEquals(
+                listOf(v4(1, 0).ip),
+                network.openEnds
+                    .map { it.ip }
+                    .filter { it != turnServer.ip }
+                    .distinct(),
+            )
             a.has()
             delay(1_000)
             assertEquals(1, server.live)
@@ -632,7 +673,9 @@ class IceGathererTest {
             val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
             val silent = TurnServer(v4(92, 3478), "alice", "secret")
             val plan = turn(v4(1, 0))
-            a.gather(GatherPlan(plan.hosts, turnServers = plan.turnServers + silent, offer = CandidateOffer.RelayedOnly, newAddresses = open))
+            a.gather(
+                GatherPlan(plan.hosts, turnServers = plan.turnServers + silent, offer = CandidateOffer.RelayedOnly, newAddresses = open),
+            )
             a.has(v4(1, 0))
             delay(1_000)
             a.has(v4(1, 0), v4(3, 0))

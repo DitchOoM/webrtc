@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlin.jvm.JvmInline
 import com.ditchoom.address.IpAddress as SocketIpAddress
+import com.ditchoom.network.NetworkId as SystemNetworkId
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
 /**
@@ -85,7 +86,7 @@ internal fun defaultNetworkOf(
                     if (state.canRouteOffLink) {
                         // The two flows are read one after the other: until both speak of the same network it has no address yet.
                         DefaultNetwork.Is(
-                            NetworkId(state.id.toString()),
+                            state.id.asOurs(),
                             addresses.byLink[state.id].orEmpty().mapTo(LinkedHashSet()) { it.asOurs() },
                         )
                     } else {
@@ -93,6 +94,9 @@ internal fun defaultNetworkOf(
                     }
             }
     }
+
+/** The name a network of the system has with us, wherever it is named. */
+internal fun SystemNetworkId.asOurs(): NetworkId = NetworkId(toString())
 
 internal fun SocketIpAddress.asOurs(): IpAddress =
     when (this) {

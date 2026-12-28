@@ -31,7 +31,8 @@ public sealed interface CandidateOffer {
  * from every one of [turnServers] of its family. [offer] says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
  *
  * What is in the plan is carried out at once. Servers whose addresses have to be looked up first come [later], and nothing waits for them but themselves.
- * What becomes of an address that this host gets afterwards is in [newAddresses].
+ * What becomes of an address that this host gets afterwards is in [newAddresses]. The [interfaces] say which network each of the [hosts] is on, as far as
+ * whoever makes the plan has read them ([AddressNetwork]).
  */
 @InternalIceApi
 public class GatherPlan(
@@ -41,6 +42,7 @@ public class GatherPlan(
     public val offer: CandidateOffer = CandidateOffer.All,
     public val later: LaterServers = LaterServers.None,
     public val newAddresses: NewAddresses = NewAddresses.ByRestart,
+    public val interfaces: List<LocalInterface> = emptyList(),
 )
 
 /** What an address is for that this host gets after a [GatherPlan] was made. */

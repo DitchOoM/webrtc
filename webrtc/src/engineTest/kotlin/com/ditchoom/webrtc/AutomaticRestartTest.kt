@@ -1,8 +1,13 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.webrtc.ice.GatherPlan
+import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.NetworkMonitor
+import com.ditchoom.webrtc.ice.NewAddresses
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -10,6 +15,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.take
@@ -88,6 +95,55 @@ class AutomaticRestartTest {
                 delay(1.seconds)
                 assertEquals<NegotiationNeed>(NegotiationNeed.NotNeeded, p.alice.negotiationNeeded.value)
             }
+        }
+
+    /**
+     * A restart on no network does not say that it has no more candidates, because it waits for the first network that comes. When the monitor stops, nobody
+     * would tell of that one, and the peer hears the end.
+     */
+    @Test
+    fun whenTheMonitorStopsNobodyWaitsForANetwork() =
+        sessionTest {
+            val stops = CompletableDeferred<Unit>()
+            val monitor =
+                object : NetworkMonitor {
+                    val has = MutableStateFlow(listOf(on(ALICE)))
+
+                    override fun interfaces() = has.value
+
+                    override val changes: Flow<List<LocalInterface>> =
+                        merge(
+                            has.drop(1),
+                            flow {
+                                stops.await()
+                                error("it stops")
+                            },
+                        )
+                }
+            val gathering =
+                IceGatheringPolicy {
+                    GatherPlan(monitor.has.value.map { TransportAddress(it.address.ip, 0u) }, newAddresses = NewAddresses.GetAnEnd())
+                }
+            val net = testNet()
+            val policy = PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnNetworkChange(monitor))
+            val p =
+                TwoPeers(
+                    backgroundScope,
+                    net,
+                    session(backgroundScope, net, gathering, config = policy),
+                    session(backgroundScope, net, GenerationalGathering(BOB, 5000)),
+                )
+            p.connect()
+            monitor.has.value = emptyList()
+            delay(1.seconds)
+            val before = p.endsToldByAlice
+            p.alice.restartIce()
+            p.alice.setLocalDescription()
+            delay(5.seconds)
+            assertEquals(before, p.endsToldByAlice)
+            stops.complete(Unit)
+            delay(1.seconds)
+            assertEquals(before + 1, p.endsToldByAlice)
         }
 
     /** A second connection reads the addresses, and one comes before it listens. The monitor is told of it once, for all of them. */

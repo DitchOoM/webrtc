@@ -27,6 +27,10 @@ internal class TwoPeers(
     /** Every candidate line alice has told. */
     val toldByAlice = ArrayList<String>()
 
+    /** How often alice has told that there are no more. */
+    var endsToldByAlice = 0
+        private set
+
     constructor(
         scope: CoroutineScope,
         net: VirtualIceNetwork,
@@ -40,7 +44,10 @@ internal class TwoPeers(
     init {
         scope.launch {
             bob.hearAll(alice.localIceCandidates) {
-                if (it is IceTrickle.Candidate) toldByAlice += it.line
+                when (it) {
+                    is IceTrickle.Candidate -> toldByAlice += it.line
+                    is IceTrickle.EndOfCandidates -> endsToldByAlice++
+                }
                 true
             }
         }

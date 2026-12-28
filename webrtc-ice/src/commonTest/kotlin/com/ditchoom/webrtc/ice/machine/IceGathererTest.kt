@@ -612,6 +612,27 @@ class IceGathererTest {
             assertEquals(emptyList(), a.notices)
         }
 
+    /** Nor a relayed one, when the relay is given that late. */
+    @Test
+    fun aRelayThatIsGivenAfterTheNominationIsNotTold() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, spare = SpareEnds { all, _ -> all })
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000)))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1)
+            signal(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertEquals(emptyList(), a.complete)
+            val server = serveTurn(network)
+            delay(2_000) // and before what is not needed is closed
+            assertEquals(1, server.live)
+            assertIs<IceCandidate.Host>(a.gathered.single().candidate)
+            assertEquals(1, a.complete.size)
+        }
+
     /** A server whose name was looked up is one of the plan's for an address that comes after that. */
     @Test
     fun anAddressThatComesAsksAServerThatWasFoundLater() =

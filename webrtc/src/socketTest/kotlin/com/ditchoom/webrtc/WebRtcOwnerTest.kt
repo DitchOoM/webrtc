@@ -59,6 +59,14 @@ class WebRtcOwnerTest {
             )
         }
 
+    /** Automatic restarts are nothing without news of the network, and an application is not told that it has none. */
+    @Test
+    fun the_systems_network_is_watched_on_every_platform_with_sockets() {
+        val stack = assertIs<OwnStack>(assertIs<Platform.Has>(platformWebRtc(WebRtcConfig.Builder().build())).webRtc)
+        assertIs<WatchedNetwork.By>(stack.system())
+        stack.close()
+    }
+
     @Test
     fun cancelling_the_scope_ends_a_connection_that_never_began() =
         check { scope ->

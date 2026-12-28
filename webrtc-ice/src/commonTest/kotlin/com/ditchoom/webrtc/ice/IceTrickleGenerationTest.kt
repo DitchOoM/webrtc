@@ -185,6 +185,23 @@ class IceTrickleGenerationTest {
         assertTrue(f.discards().isEmpty())
     }
 
+    /** A restart begins on no network, and the host gets one before the peer has answered: there is something to wait for again, and it is said. */
+    @Test
+    fun a_restart_that_had_no_end_and_gets_one_has_not_failed() {
+        val f = Fixture()
+        f.handle(IceEvent.Restart(f.agent.drawGeneration()))
+        f.handle(IceEvent.NoLocalEnds(CandidateGeneration.Untagged))
+        assertEquals(IceConnectionState.Failed(IceFailureReason.NoLocalCandidates), f.states().last())
+        f.gather()
+        assertEquals(IceConnectionState.New, f.states().last())
+        assertEquals(f.agent.state, f.states().last())
+        f.signal(PEER_UFRAG_1)
+        assertTrue(f.agent.state !is IceConnectionState.Failed, "nor when the peer has answered it")
+        f.trickle(REMOTE_A, CandidateGeneration.Untagged)
+        f.pump()
+        assertTrue(f.checkedAddresses().contains(REMOTE_A))
+    }
+
     // ---- fixture plumbing ---------------------------------------------------------------------------
 
     /**
@@ -220,7 +237,7 @@ class IceTrickleGenerationTest {
             gather()
         }
 
-        private fun gather() {
+        fun gather() {
             handle(IceEvent.AddLocalCandidate(IceCandidate.host(localAt(locals++))))
         }
 
@@ -247,6 +264,8 @@ class IceTrickleGenerationTest {
 
         /** Every remote address the agent has actually sent a connectivity check to. */
         fun checkedAddresses(): Set<TransportAddress> = outputs.filterIsInstance<IceOutput.Transmit>().map { it.to }.toSet()
+
+        fun states(): List<IceConnectionState> = outputs.filterIsInstance<IceOutput.ConnectionStateChanged>().map { it.state }
 
         fun discards(): List<CandidateDiscardReason> = outputs.filterIsInstance<IceOutput.RemoteCandidateDiscarded>().map { it.reason }
     }

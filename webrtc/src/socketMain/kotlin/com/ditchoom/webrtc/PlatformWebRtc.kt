@@ -15,7 +15,12 @@ internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
             sockets.port.take(
                 first = { port ->
                     Platform.Has(
-                        OwnStack(config, udpSharedPortNetwork(port, own.bufferFactory)) { iceServers, offer, notice ->
+                        // A server's: its one port stays where it is, whatever networks come and go.
+                        OwnStack(
+                            config,
+                            udpSharedPortNetwork(port, own.bufferFactory),
+                            { WatchedNetwork.None },
+                        ) { iceServers, offer, notice ->
                             sharedPortGathering(port.local, iceServers, offer, onNotice = notice)
                         },
                     )

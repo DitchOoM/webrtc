@@ -37,15 +37,15 @@ public fun webRtcOver(
     configure: WebRtcConfig.Builder.() -> Unit = {},
 ): WebRtc {
     val config = WebRtcConfig.Builder().apply(configure).build()
-    return WebRtc(scope, config, OwnStack(config, network, gathering = gathering))
+    return WebRtc(scope, config, OwnStack(config, network, { WatchedNetwork.None }, gathering))
 }
 
 /** The sessions of this library's own stack, which share [network], the settings and the limit of the connectivity checks. */
 internal class OwnStack(
     private val config: WebRtcConfig,
     private val network: IceNetwork,
-    /** What [IceRestartPolicy.Automatic] is to watch. */
-    private val system: () -> WatchedNetwork = { WatchedNetwork.None },
+    /** What [IceRestartPolicy.Automatic] is to watch. Without a default: whoever leaves it out would have no automatic restart, and nothing would say so. */
+    internal val system: () -> WatchedNetwork,
     private val gathering: OwnStackGathering,
 ) : PlatformWebRtc {
     private val own = config.ownStack

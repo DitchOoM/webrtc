@@ -90,6 +90,23 @@ class AutomaticRestartTest {
             }
         }
 
+    /** A second connection reads the addresses, and one comes before it listens. The monitor is told of it once, for all of them. */
+    @Test
+    fun aChangeWhileAConnectionBeginsToListenIsNotLost() =
+        sessionTest {
+            val monitor = Monitor()
+            val one = sharedMonitor(monitor, backgroundScope)
+            connected { WatchedNetwork.By(one) }
+            val more = listOf(on(ALICE), on("10.0.0.77"))
+            val reads =
+                object : NetworkMonitor by one {
+                    override fun interfaces() = one.interfaces().also { monitor.has.value = more }
+                }
+            val second = connected { WatchedNetwork.By(reads) }
+            delay(1.seconds)
+            assertIs<NegotiationNeed.Needed>(second.alice.negotiationNeeded.value)
+        }
+
     /** Android counts callbacks, and a monitor tells one listener of each change. */
     @Test
     fun anyNumberOfConnectionsListenAsOne() =

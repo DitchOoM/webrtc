@@ -37,6 +37,7 @@ import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.MdnsHostName
 import com.ditchoom.webrtc.ice.MdnsNameCheck
+import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.Ufrag
@@ -1507,9 +1508,15 @@ public class NativePeerConnection(
         moves: MovePolicy,
     ) {
         if (monitor !is NetworkImprovements || monitor !is DefaultNetworks) report(SessionDiagnostic.NetworkMonitorTellsAddressesOnly)
-        val first = monitor.interfaces()
-        wire.onLoop { host, now -> hasAtFirst(first, host, now) }
         coroutineScope {
+            // It is listened to before it is read, or a change between the two would be told to nobody. Only the newest set counts.
+            val changes = Channel<List<LocalInterface>>(Channel.CONFLATED)
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                monitor.changes.collect { changes.send(it) }
+                changes.close()
+            }
+            val first = monitor.interfaces()
+            wire.onLoop { host, now -> hasAtFirst(first, host, now) }
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
             launch {
                 (monitor as? NetworkImprovements)?.improvements?.collect {
@@ -1525,7 +1532,7 @@ public class NativePeerConnection(
                     moves.look()
                 }
             }
-            monitor.changes.collect { interfaces ->
+            for (interfaces in changes) {
                 network.networkChanged()
                 val wanted =
                     wire.onLoop { host, now ->

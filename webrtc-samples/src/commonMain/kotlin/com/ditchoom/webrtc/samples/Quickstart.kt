@@ -18,8 +18,6 @@ import com.ditchoom.webrtc.awaitConnected
 import com.ditchoom.webrtc.createDataChannel
 import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.IceServerCredentials
-import com.ditchoom.webrtc.ice.NetworkMonitorSupport
-import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import com.ditchoom.webrtc.sctp.DeliveryOrder
 import com.ditchoom.webrtc.sctp.association.PathMtuPolicy
 import com.ditchoom.webrtc.sctp.association.Reliability
@@ -152,10 +150,7 @@ fun settings(scope: CoroutineScope): WebRtcSupport =
             hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
             gracefulShutdownTimeout = 1.seconds
             sctp { pathMtu = PathMtuPolicy.Discover() }
-            when (val support = systemNetworkMonitor()) {
-                is NetworkMonitorSupport.Available -> iceRestart = IceRestartPolicy.OnNetworkChange(support.monitor)
-                is NetworkMonitorSupport.Unavailable -> println("a move to another network goes unnoticed: ${support.reason}")
-            }
+            iceRestart = IceRestartPolicy.OnLostPath // when a path is lost, and not already when the network changes
         }
     }
 

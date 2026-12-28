@@ -116,6 +116,7 @@ import kotlin.time.Instant
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  * @param limit of the connectivity checks, for all sessions that share it.
  * @param jitter of the time between checks and between restarts.
+ * @param watched what [IceRestartPolicy.Automatic] watches, asked when the first description is applied and not on the application's thread.
  */
 @InternalWebRtcApi
 @OptIn(ExternalPeerConnectionImplementation::class)
@@ -127,6 +128,7 @@ public class NativePeerConnection(
     private val config: PeerConnectionConfig = PeerConnectionConfig.Default,
     private val limit: CheckLimit = CheckLimit(),
     private val jitter: Jitter = Jitter.fresh(),
+    private val watched: () -> WatchedNetwork = { WatchedNetwork.None },
 ) : PeerConnection {
     /** What became of the data channels. */
     private sealed interface ChannelsUp {
@@ -496,6 +498,7 @@ public class NativePeerConnection(
     /** Puts the session on the wire, with [nextGeneration] as its first. */
     private suspend fun begin(role: IceRole): Announced.FirstSession {
         val own = certificate as? Certificate.AtHand ?: throw wrongState(JsepError.NotOurDescription)
+        val policy = restartPolicyNow()
         val generation = nextGeneration
         val port = network.enter()
         val listener = Listener(SupervisorJob(scope.coroutineContext[Job]))
@@ -532,8 +535,8 @@ public class NativePeerConnection(
             }
         }
         wire.helper(::report) { bindWaitingChannels() }
-        when (val policy = config.iceRestartPolicy) {
-            IceRestartPolicy.Manual -> Unit
+        when (policy) {
+            IceRestartPolicy.Manual, IceRestartPolicy.Automatic -> Unit
             IceRestartPolicy.OnLostPath -> {
                 val restarts = restartPolicy(wire, generation)
                 wire.helper(::report) { restarts.run() }
@@ -568,6 +571,20 @@ public class NativePeerConnection(
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
         return Announced.FirstSession(wire, generation)
+    }
+
+    /** [PeerConnectionConfig.iceRestartPolicy], and for [IceRestartPolicy.Automatic] what that is here. */
+    private suspend fun restartPolicyNow(): IceRestartPolicy {
+        val set = config.iceRestartPolicy
+        if (set != IceRestartPolicy.Automatic) return set
+        var here: IceRestartPolicy = IceRestartPolicy.Manual
+        guarded({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) {
+            when (val found = withContext(network.setup) { watched() }) {
+                WatchedNetwork.None -> Unit
+                is WatchedNetwork.By -> here = IceRestartPolicy.OnNetworkChange(found.monitor)
+            }
+        }
+        return here
     }
 
     private fun report(threw: Throwable) = report(SessionDiagnostic.InternalFailure(threw))

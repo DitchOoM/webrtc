@@ -30,7 +30,7 @@ private fun ownSockets(
     ports: IcePorts,
 ): Platform =
     Platform.Has(
-        OwnStack(config, UdpIceNetwork(config.ownStack.bufferFactory, ports)) { iceServers, offer, notice ->
+        OwnStack(config, UdpIceNetwork(config.ownStack.bufferFactory, ports), WatchedNetwork::ofTheSystem) { iceServers, offer, notice ->
             systemIceGathering(iceServers, offer, onNotice = notice)
         },
     )

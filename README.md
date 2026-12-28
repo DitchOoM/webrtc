@@ -175,8 +175,9 @@ pc.connectionState.collect { state ->
 }
 ```
 
-`ownStack { iceRestart = IceRestartPolicy.OnNetworkChange(monitor) }` calls `restartIce()` for you. On a phone that is the one to have, because it
-does not wait for the loss.
+A change of the network calls `restartIce()` for you (`IceRestartPolicy.Automatic`, the default) and does not wait for the loss: `negotiationNeeded` says so, and
+all an application has to do is to make the offer and send it, as for the first one. One that does not look, or has no way to its peer any more, keeps the
+connection it has for as long as that works. Set `ownStack { iceRestart = IceRestartPolicy.Manual }` to be asked for nothing.
 
 A phone needs more patience than the 30 seconds: `lostPathPatience = 2.minutes`. After a minute without any network, in a lift or a tunnel, the
 loss is noticed after 24 to 30 seconds, and 30 seconds later the connection is `Failed`, at about the moment when the network returns. Its
@@ -207,10 +208,7 @@ webRtc(scope) {
         hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
         gracefulShutdownTimeout = 1.seconds
         sctp { pathMtu = PathMtuPolicy.Discover() }
-        when (val support = systemNetworkMonitor()) {
-            is NetworkMonitorSupport.Available -> iceRestart = IceRestartPolicy.OnNetworkChange(support.monitor)
-            is NetworkMonitorSupport.Unavailable -> println("a move to another network goes unnoticed: ${support.reason}")
-        }
+        iceRestart = IceRestartPolicy.OnLostPath // when a path is lost, and not already when the network changes
     }
 }
 ```
@@ -389,9 +387,8 @@ where the handshake depends on a native library being present.
   (RFC 8261 §6.1) rather than carrying a dead link's measurements onto a live one.
 - **A network monitor** — `systemNetworkMonitor()` is push-based where the OS offers a signal
   (`ConnectivityManager`, `AF_NETLINK`, `NWPathMonitor`, the JDK-21 routing socket) and polls where it
-  does not. Pair it with `IceRestartPolicy.OnNetworkChange` to restart automatically when the selected
-  pair's interface goes away. The default stays `Manual`, because a restart is a renegotiation only your
-  signaling channel can carry.
+  does not. By default (`IceRestartPolicy.Automatic`) every connection asks for an ICE restart when it changes
+  the network. A restart is a renegotiation, so your signaling channel carries it.
 
 Deliberately **not** implemented: SCTP multihoming — which is **forbidden on this wire**, not merely
 skipped (RFC 8831 §5 and RFC 8261 §6.1 permit exactly one address per association, so implementing it

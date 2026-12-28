@@ -26,10 +26,21 @@ import kotlin.time.Duration.Companion.seconds
  */
 public sealed interface IceRestartPolicy {
     /**
-     * Only [PeerConnection.restartIce] asks. The default. It is what a server wants: the client is the one whose network changes, and a client
+     * Only [PeerConnection.restartIce] asks. It is what a server wants: the client is the one whose network changes, and a client
      * that has gone would be asked in vain.
      */
     public data object Manual : IceRestartPolicy
+
+    /**
+     * The default: [OnNetworkChange] with the [monitor of this platform][com.ditchoom.webrtc.ice.systemNetworkMonitor] where it has one, and [Manual]
+     * where it has none and for the connections of [WebRtcSockets.On], which are a server's.
+     *
+     * To ask is all it does. [PeerConnection.negotiationNeeded] says [NegotiationNeed.Needed], and the application makes the offer and carries it to the
+     * peer as it did the first one. **An application that has no way to its peer any more, or does not look, loses nothing by that**: no socket
+     * is closed and nothing is sent for it, the connection stays [Connected][PeerConnectionState.Connected] on the path it has as long as that works, and
+     * is [Lost][PeerConnectionState.Lost] and [Failed][PeerConnectionState.Failed] at the times it would be with [Manual].
+     */
+    public data object Automatic : IceRestartPolicy
 
     /**
      * Asks when the path is [lost][PeerConnectionState.Lost], and again after a restart that did not help: after 1, 2, 4 seconds and so on up

@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 
 /** What a session of this library's own stack gathers. */
@@ -35,25 +37,54 @@ public fun webRtcOver(
     configure: WebRtcConfig.Builder.() -> Unit = {},
 ): WebRtc {
     val config = WebRtcConfig.Builder().apply(configure).build()
-    return WebRtc(scope, config, OwnStack(config, network, gathering))
+    return WebRtc(scope, config, OwnStack(config, network, gathering = gathering))
 }
 
 /** The sessions of this library's own stack, which share [network], the settings and the limit of the connectivity checks. */
 internal class OwnStack(
     private val config: WebRtcConfig,
     private val network: IceNetwork,
+    /** What [IceRestartPolicy.Automatic] is to watch. */
+    private val system: () -> WatchedNetwork = { WatchedNetwork.None },
     private val gathering: OwnStackGathering,
 ) : PlatformWebRtc {
     private val own = config.ownStack
     private val limit = CheckLimit()
     private val dtls = PureKotlinDtls(DtlsConfig(bufferFactory = own.bufferFactory))
-    private val shared =
+    private val settings =
         PeerConnectionConfig.Default
             .withIce(own.ice)
             .withSctp(own.sctp)
-            .withIceRestartPolicy(own.iceRestart)
             .withLostPathPatience(config.lostPathPatience)
             .withGracefulShutdownTimeout(own.gracefulShutdownTimeout)
+
+    /** One for all connections, made when the first of them wants it. */
+    private val watch = MutableStateFlow<WatchedNetwork>(WatchedNetwork.None)
+
+    private fun watched(
+        scope: CoroutineScope,
+        find: () -> WatchedNetwork,
+    ): WatchedNetwork {
+        if (watch.value == WatchedNetwork.None) {
+            when (val found = find()) {
+                WatchedNetwork.None -> Unit // a reading that failed may work for the next connection
+                is WatchedNetwork.By ->
+                    watch.compareAndSet(WatchedNetwork.None, WatchedNetwork.By(sharedMonitor(found.monitor, scope + network.setup)))
+            }
+        }
+        return watch.value
+    }
+
+    /** The monitor an application names is watched for all connections at once as well. */
+    private fun IceRestartPolicy.shared(scope: CoroutineScope): IceRestartPolicy =
+        when (this) {
+            IceRestartPolicy.Automatic, IceRestartPolicy.Manual, IceRestartPolicy.OnLostPath -> this
+            is IceRestartPolicy.OnNetworkChange ->
+                when (val one = watched(scope) { WatchedNetwork.By(monitor) }) {
+                    WatchedNetwork.None -> this
+                    is WatchedNetwork.By -> IceRestartPolicy.OnNetworkChange(one.monitor)
+                }
+        }
 
     override fun close() = network.close()
 
@@ -63,6 +94,7 @@ internal class OwnStack(
         scope: CoroutineScope,
         iceServers: List<IceServer>,
     ): NativePeerConnection {
+        val shared = settings.withIceRestartPolicy(own.iceRestart.shared(scope))
         val names = SessionNames(scope, network, own.bufferFactory)
         lateinit var session: NativePeerConnection
         val notice: (IceGatheringNotice) -> Unit = { session.noticed(it) }
@@ -79,6 +111,7 @@ internal class OwnStack(
                         HostNames.Published -> shared.withMdnsResolver(names).withMdnsAdvertising(MdnsAdvertisePolicy.Advertise(names))
                     },
                 limit = limit,
+                watched = { watched(scope, system) },
             )
         names.belongTo(session)
         session.makeCertificate()

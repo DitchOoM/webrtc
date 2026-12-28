@@ -22,6 +22,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   that comes and less and less often when they keep coming. An address that goes takes its sockets with it, except the one in use.
 - **A sample of trickle ICE** over a signalling that stays open, with the restart after a change of network: `callAndStay`, and in the README.
 
+- **An ICE restart is asked for when the network changes, without a setting** (`IceRestartPolicy.Automatic`, the default in place of `Manual`; breaking for whoever relied on that). The
+  application sees `negotiationNeeded`, and makes and sends the offer as for the first one. An application that does nothing about it keeps its connection as before.
+  Connections on a shared port (`WebRtcSockets.On`) are a server's and ask for nothing. All connections of a `WebRtc` listen to the system once.
+
 ### Fixed
 
 - **`lostPathPatience` is for one restart and not for each of its offers.** An application that offered again and again while nobody answered kept a dead connection alive for ever.

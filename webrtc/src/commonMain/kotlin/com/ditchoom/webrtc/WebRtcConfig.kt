@@ -92,7 +92,7 @@ public class OwnStackConfig private constructor(
         public var bufferFactory: BufferFactory = networkBuffer()
 
         /** @see OwnStackConfig.iceRestart */
-        public var iceRestart: IceRestartPolicy = IceRestartPolicy.Manual
+        public var iceRestart: IceRestartPolicy = IceRestartPolicy.Automatic
 
         /** @see OwnStackConfig.gracefulShutdownTimeout */
         public var gracefulShutdownTimeout: Duration = 2.seconds

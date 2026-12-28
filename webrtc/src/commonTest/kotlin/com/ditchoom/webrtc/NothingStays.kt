@@ -48,6 +48,7 @@ internal fun session(
     config: PeerConnectionConfig = PeerConnectionConfig.Default,
     limit: CheckLimit = CheckLimit(),
     jitter: Jitter = Jitter.fresh(),
+    watched: () -> WatchedNetwork = { WatchedNetwork.None },
 ): NativePeerConnection {
     val held = scope.coroutineContext.held
     val life = held.life(scope)
@@ -62,6 +63,7 @@ internal fun session(
                 .withSctp(config.sctpConfig.with(held.counted(config.sctpConfig.bufferFactory, "SCTP"))),
             limit,
             jitter,
+            watched,
         )
     held.toClose += pc::close
     return pc

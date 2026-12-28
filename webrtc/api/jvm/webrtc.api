@@ -228,6 +228,13 @@ public final class com/ditchoom/webrtc/IceCandidateInit {
 public abstract interface class com/ditchoom/webrtc/IceRestartPolicy {
 }
 
+public final class com/ditchoom/webrtc/IceRestartPolicy$Automatic : com/ditchoom/webrtc/IceRestartPolicy {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/IceRestartPolicy$Automatic;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/IceRestartPolicy$Manual : com/ditchoom/webrtc/IceRestartPolicy {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/IceRestartPolicy$Manual;
 	public fun equals (Ljava/lang/Object;)Z

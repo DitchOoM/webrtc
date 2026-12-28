@@ -470,12 +470,38 @@ internal class SessionMachine(
         return if (usable.any { it.address.ip !in stays }) stays else emptySet()
     }
 
-    /** Carries out [plan]. When it replaces a pair that still works, [preferred] come first. */
+    /** Whether it is known where a restart is to leave the data. */
+    private sealed interface Stay {
+        data object Known : Stay
+
+        /** The change that led to the generation of [round] had the pair in use asked as well, and it has not answered yet. */
+        class WhenItAnswers(
+            val round: GatheringRound,
+        ) : Stay
+    }
+
+    private var stay: Stay = Stay.Known
+
+    /**
+     * Carries out [plan]. When it replaces a pair that still works, [preferred] come first. The pair was just asked whether it does, as a rule, and
+     * its answer comes before that of the peer to our offer.
+     */
     fun gather(
         plan: GatherPlan,
         round: GatheringRound,
         host: DatagramHost,
-    ) = gatherer.gather(plan, round, host, preferred())
+    ) {
+        if (round == gatherer.round) stay = if (ice.isSilent && !ice.isStranded) Stay.WhenItAnswers(round) else Stay.Known
+        gatherer.gather(plan, round, host, preferred())
+    }
+
+    private fun stayIfAnswered() {
+        val waits = stay as? Stay.WhenItAnswers ?: return
+        val isOver = waits.round != gatherer.round || !(ice.hasProposal || ice.isSearching)
+        if (!isOver && ice.isSilent) return
+        stay = Stay.Known
+        if (!isOver) preferred().let { if (it.isNotEmpty()) gatherer.prefer(it) }
+    }
 
     /**
      * The system has a network again or a better one, perhaps with the [interfaces] there were. The pair in use is asked at once if it owes an answer.
@@ -636,6 +662,7 @@ internal class SessionMachine(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
+        stayIfAnswered()
         val wake = gatherer.onFlush(out, now)
         ice.drain(::onIce)
         derive() // first: a peer that is up and gone in one flush was there

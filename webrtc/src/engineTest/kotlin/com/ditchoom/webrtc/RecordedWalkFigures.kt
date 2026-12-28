@@ -35,7 +35,7 @@ internal val WALKS_WHEN_ALL_IS_TOLD: List<String> =
 
 internal val WALKS_WHEN_ADDRESSES_ARE_TOLD: List<String> =
     listOf(
-        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 188 | 199 | 1",
+        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 187 | 182 | 1",
         "Wi-Fi to mobile and back within three seconds | Goes | 0 | 596 | 588 | 2",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Stays | 12050 | 12289 | 12193 | 0",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Goes | 12050 | 12289 | 12193 | 0",
@@ -53,11 +53,11 @@ internal val WALKS_WHEN_ADDRESSES_ARE_TOLD: List<String> =
         "nothing arrives, what is sent does | Goes | 1090 | 1741 | 738 | 1",
         "mobile that never carries | Stays | 60220 | 61507 | 61446 | 2",
         "mobile that never carries | Goes | 60220 | 61507 | 61446 | 2",
-        "mobile to Wi-Fi | Stays | 0 | 191 | 178 | 1",
+        "mobile to Wi-Fi | Stays | 0 | 172 | 177 | 1",
         "mobile to Wi-Fi | Goes | 0 | 573 | 577 | 1",
         "Wi-Fi to mobile | Stays | 8660 | 8825 | 8812 | 1",
         "Wi-Fi to mobile | Goes | 8660 | 8825 | 8812 | 1",
-        "a flight | Stays | 0 | 190 | 183 | 3",
+        "a flight | Stays | 0 | 183 | 198 | 3",
         "a flight | Goes | 0 | 570 | 570 | 4",
         "no service | Stays | 60150 | 60641 | 60613 | 6",
         "no service | Goes | 60150 | 60641 | 60613 | 6",

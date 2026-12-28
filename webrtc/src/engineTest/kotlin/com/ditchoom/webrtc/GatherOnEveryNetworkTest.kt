@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.InternalLinkLoopApi
+import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.SpareEnds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -65,6 +66,29 @@ class GatherOnEveryNetworkTest {
             assertEquals(listOf(MOBILE, WIFI, WIFI_2), world.phone.toldOf(later))
             assertEquals(MOBILE, world.phone.local())
             world.isWell(at)
+        }
+
+    /**
+     * The pair in use is on one of two addresses of its network, and another network comes. The restart for it leaves the data on the network it is on, by its
+     * other address where the first one takes no new socket.
+     */
+    @Test
+    fun theDataStaysOnItsNetworkAndNotOnlyOnItsAddress() =
+        sessionTest {
+            for (own in listOf(true, false)) {
+                val world = RoamWorld(this, hearing = Hearing.Addresses)
+                world.networkOf = { if (it == WIFI) NetworkId("wifi") else NetworkId("mobile") }
+                world.phone.addresses.value = listOf(MOBILE, WIFI_2)
+                world.connected()
+                val at = currentTime
+                if (!own) world.net.refuses = { it.ip == addressOf(MOBILE, 0).ip }
+                world.phone.addresses.value = listOf(WIFI, MOBILE, WIFI_2)
+                delay(1_000)
+                delay(10_000)
+                assertEquals(1, world.phone.asked.size)
+                assertEquals(if (own) MOBILE else WIFI_2, world.phone.local())
+                world.isWell(at)
+            }
         }
 
     /** The first exchange is not over and a server has not answered yet, so the generation is open: no second offer. */

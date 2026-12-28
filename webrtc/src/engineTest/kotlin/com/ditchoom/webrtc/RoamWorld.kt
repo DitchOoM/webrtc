@@ -79,7 +79,7 @@ internal class RoamHost(
         NetworkMonitor,
         DefaultNetworks,
         NetworkImprovements {
-        override fun interfaces() = addresses.value.map { LocalInterface(NetworkId(it), addressOf(it, 0)) }
+        override fun interfaces() = addresses.value.map { LocalInterface(world.networkOf(it), addressOf(it, 0)) }
 
         override val changes: Flow<List<LocalInterface>> get() =
             if (world.hearing ==
@@ -305,6 +305,9 @@ internal class RoamWorld(
 
     /** An application here takes offers back, and goes on when an answer to one of them comes after that. */
     var answersMayComeLate = false
+
+    /** The network that has an address: each its own one, unless a test says otherwise. */
+    var networkOf: (String) -> NetworkId = ::NetworkId
 
     /** How much longer than a description each candidate takes. */
     var tricklesLater: () -> Long = { 0 }

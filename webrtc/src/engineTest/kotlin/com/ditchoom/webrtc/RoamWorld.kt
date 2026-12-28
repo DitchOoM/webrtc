@@ -24,6 +24,7 @@ import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.NewAddresses
 import com.ditchoom.webrtc.ice.ParkedLoop
+import com.ditchoom.webrtc.ice.SpareEnds
 import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -121,7 +122,8 @@ internal class RoamHost(
             config =
                 PeerConnectionConfig.Default
                     .withIceRestartPolicy(if (watches) IceRestartPolicy.OnNetworkChange(Monitor()) else IceRestartPolicy.Manual)
-                    .withLostPathPatience(10.minutes),
+                    .withLostPathPatience(10.minutes)
+                    .withSpareEnds(world.spare),
             jitter = Jitter(Random(port)::nextDouble),
         )
 
@@ -278,6 +280,7 @@ internal class RoamWorld(
     val hearing: Hearing = Hearing.All,
     /** They never answer, and each end waits for them: that long a generation may still tell candidates. */
     val stun: List<TransportAddress> = emptyList(),
+    val spare: SpareEnds = SpareEnds.None,
 ) {
     /** While it is false what the two sides signal waits. */
     val signalsPass = MutableStateFlow(true)

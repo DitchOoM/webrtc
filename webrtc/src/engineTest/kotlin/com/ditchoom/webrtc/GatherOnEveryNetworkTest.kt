@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.InternalLinkLoopApi
+import com.ditchoom.webrtc.ice.SpareEnds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -199,6 +200,27 @@ class GatherOnEveryNetworkTest {
                 assertTrue(world.phone.asked.size <= 7, "${world.phone.asked.map { it - at }}")
                 if (!dark) world.isWell(at)
             }
+        }
+
+    /** A policy keeps the end on the other network open. It goes with its network or its connection, and a restart has another in its place. */
+    @Test
+    fun theOtherNetworkStaysOpenWhenAPolicySaysSo() =
+        sessionTest {
+            val world = RoamWorld(this, spare = SpareEnds { unneeded, _ -> unneeded })
+            world.connected()
+            world.phone.addresses.value = listOf(MOBILE, WIFI)
+            delay(60_000)
+            assertEquals(setOf(MOBILE, WIFI), ipsOf(world.phone.ends))
+            assertEquals(2, world.phone.ends.size)
+            assertEquals(MOBILE, world.phone.local())
+            world.phone.pc.restartIce()
+            delay(60_000)
+            assertEquals(setOf(MOBILE, WIFI), ipsOf(world.phone.ends))
+            assertEquals(2, world.phone.ends.size)
+            world.phone.addresses.value = listOf(MOBILE)
+            delay(1)
+            assertEquals(setOf(MOBILE), ipsOf(world.phone.ends))
+            world.nothingLostOrTwice()
         }
 
     // ------------------------------------------------------------------------------------------------ every order

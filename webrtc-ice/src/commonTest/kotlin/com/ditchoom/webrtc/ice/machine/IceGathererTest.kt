@@ -33,7 +33,9 @@ import com.ditchoom.webrtc.ice.LaterServers
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.NewAddresses
+import com.ditchoom.webrtc.ice.OpenEnd
 import com.ditchoom.webrtc.ice.ReflexiveFailure
+import com.ditchoom.webrtc.ice.SpareEnds
 import com.ditchoom.webrtc.ice.TurnFailure
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.TurnServer
@@ -84,13 +86,14 @@ class IceGathererTest {
         local: PeerKey,
         remote: PeerKey,
         scope: CoroutineScope = test.backgroundScope,
+        spare: SpareEnds = SpareEnds.None,
     ) : GatheringSink {
         val gathered = ArrayList<GatheredCandidate>()
         val notices = ArrayList<IceGatheringNotice>()
         val upper = PayloadPeer(local, remote)
         val ice = IceMachine(IceAgent(role, Random(seed), IceConfig(bufferFactory = factory)), upper, local, remote)
         private val port = network.enter()
-        val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed)
+        val gatherer = IceGatherer(port, ice, factory, this, EndFragmentation.Allowed, spareEnds = spare)
         val loop: DatagramLoop =
             driveDatagrams(scope, port, factory) {
                 Driven(
@@ -378,6 +381,42 @@ class IceGathererTest {
             assertEquals(0, server.live)
             assertEquals(setOf(v4(1, 4000)), network.openEnds.filter { it.ip == v4(1, 0).ip }.toSet())
             assertIs<IcePath.Nominated>(a.ice.path)
+        }
+
+    /** Asked once for each end that is not needed, with the relays; what it keeps stays with its candidates, and the rest is closed as without it. */
+    @Test
+    fun aPolicySaysWhatStaysOpenWhenThePairHasSettled() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val asked = ArrayList<List<OpenEnd>>()
+            val keeps =
+                SpareEnds { unneeded, needed ->
+                    asked += unneeded
+                    assertEquals(setOf(v4(1, 4000)), needed)
+                    unneeded.filter { it.local.ip == v4(3, 0).ip }
+                }
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, spare = keeps)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000), v4(3, 4001)), preferred = setOf(v4(1, 0).ip))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1_000)
+            assertEquals(2, server.live)
+            signal(a, b)
+            delay(20_000)
+            assertEquals(v4(1, 4000), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+            assertEquals(1, asked.size)
+            assertEquals(listOf(v4(1, 0).ip, v4(3, 0).ip), asked.single().filterIsInstance<OpenEnd.Relay>().map { it.local.ip })
+            assertEquals(listOf(v4(3, 4001)), asked.single().filterIsInstance<OpenEnd.Host>().map { it.base })
+            assertEquals(1, server.live)
+            val ours = network.openEnds.filter { it.ip == v4(1, 0).ip || it.ip == v4(3, 0).ip }
+            assertEquals(1, ours.count { it.ip == v4(1, 0).ip })
+            assertEquals(2, ours.count { it.ip == v4(3, 0).ip })
+            a.loop.stop()
+            b.loop.stop()
+            delay(5_000)
+            assertEquals(0, server.live, "the relay that was kept is handed back at the end")
+            assertEquals(emptyList(), network.openEnds.filter { it.ip != turnServer.ip })
         }
 
     @Test

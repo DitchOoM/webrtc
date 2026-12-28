@@ -126,6 +126,14 @@ class RestartPolicyTest {
         }
     }
 
+    /** It has mobile beside its Wi-Fi, and the peer has been told. */
+    private suspend fun Phone.knowsBoth() {
+        hasButOnly(works = WIFI, WIFI, MOBILE)
+        delay(20.seconds)
+        assertEquals(1, asked.size)
+        clear()
+    }
+
     private fun TestScope.passes(time: Duration) {
         testScheduler.advanceTimeBy(time)
         testScheduler.runCurrent()
@@ -467,7 +475,7 @@ class RestartPolicyTest {
             phone.clear()
             phone.hasButOnly(works = WIFI, WIFI, MOBILE)
             passes(4.seconds)
-            assertEquals(emptyList(), phone.asked, "another address is no reason to leave one that works")
+            assertEquals(listOf(0L), phone.asked, "the peer is told of another address, and the data stays")
             for ((from, to) in listOf(WIFI to MOBILE, MOBILE to WIFI, WIFI to MOBILE)) {
                 phone.clear()
                 phone.hasButOnly(works = to, WIFI, MOBILE, stranded = from)
@@ -491,7 +499,7 @@ class RestartPolicyTest {
             phone.clear()
             phone.hasButOnly(works = WIFI, WIFI, MOBILE)
             passes(4.seconds)
-            assertEquals(emptyList(), phone.asked, "another address is no reason to leave one that works")
+            assertEquals(listOf(0L), phone.asked, "the peer is told of another address, and the data stays")
             phone.clear()
             phone.hasButOnly(works = MOBILE, WIFI, MOBILE, stranded = WIFI)
             channel.send("on its way")
@@ -534,8 +542,7 @@ class RestartPolicyTest {
             phone.connect()
             val fromBob = phone.peers.bob.createDataChannel(DataChannelConfig(label = "news"))
             fromBob.openId()
-            phone.hasButOnly(works = WIFI, WIFI, MOBILE)
-            phone.clear()
+            phone.knowsBoth()
             phone.isNotHeard()
             repeat(100) {
                 fromBob.send("$it")
@@ -550,7 +557,7 @@ class RestartPolicyTest {
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.connect()
-            phone.clear()
+            phone.knowsBoth()
             repeat(20) {
                 phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
                 passes(2_400.milliseconds)
@@ -588,7 +595,7 @@ class RestartPolicyTest {
             phone.clear()
             phone.hasButOnly(works = MOBILE, WIFI, LEFT_OUT, stranded = WIFI)
             passes(20.seconds)
-            assertEquals(1, phone.asked.size, "${phone.asked}")
+            assertEquals(listOf(0L, 4_000L), phone.asked, "for the address that came, and for the silence")
         }
 
     /** The system refuses for a moment, the next check is lost, and the one after it arrives. */
@@ -597,7 +604,7 @@ class RestartPolicyTest {
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             val channel = phone.connect()
-            phone.clear()
+            phone.knowsBoth()
             phone.hasButOnly(works = WIFI, WIFI, MOBILE, stranded = WIFI)
             channel.send("on its way")
             passes(300.milliseconds)
@@ -614,7 +621,7 @@ class RestartPolicyTest {
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             val channel = phone.connect()
-            phone.clear()
+            phone.knowsBoth()
             repeat(5) {
                 phone.hasButOnly(works = WIFI, WIFI, MOBILE, stranded = WIFI)
                 channel.send("$it")

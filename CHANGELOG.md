@@ -16,6 +16,10 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 - **A range of ports for the connections' sockets**: `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }`. An address at which none of them is free is told with
   `NetworkRefusal.NoPortFree`.
+- **A network that comes gets candidates at once, also beside one that works** (`IceRestartPolicy.OnNetworkChange`). While the connection still looks for its path they are trickled in
+  the same exchange, so a phone that gets its addresses one after the other needs one restart and not one for each. After that the peer can be told only by an ICE restart (RFC 8838
+  section 13): the application is asked for one, and the data stays where it is. **An application therefore sees `negotiationNeeded` more often than before**, once for each address
+  that comes and less and less often when they keep coming. An address that goes takes its sockets with it, except the one in use.
 - **A sample of trickle ICE** over a signalling that stays open, with the restart after a change of network: `callAndStay`, and in the README.
 
 ### Fixed

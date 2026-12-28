@@ -96,21 +96,22 @@ public fun sharedPortGathering(
     val port = local.port.number.toUShort()
     return IceGatheringPolicy {
         val plan = system.plan()
-        val hosts =
+        val (hosts, newAddresses) =
             when (val ip = local.ip) {
-                is IpAddress.V4 ->
-                    if (ip.bits ==
-                        0
-                    ) {
-                        plan.hosts.filter { it.ip is com.ditchoom.webrtc.stun.IpAddress.V4 }
-                    } else {
-                        listOf(local.toEnd())
-                    }
-                is IpAddress.V6 -> if (ip.hi == 0L && ip.lo == 0L) plan.hosts else listOf(local.toEnd())
+                is IpAddress.V4 -> if (ip.bits == 0) plan.on(port) { it is com.ditchoom.webrtc.stun.IpAddress.V4 } else local.alone()
+                is IpAddress.V6 -> if (ip.hi == 0L && ip.lo == 0L) plan.on(port) { true } else local.alone()
             }
-        GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer, plan.later)
+        GatherPlan(hosts.map { TransportAddress(it.ip, port) }, plan.stunServers, plan.turnServers, plan.offer, plan.later, newAddresses)
     }
 }
+
+/** An end at each of this host's addresses that the wildcard stands for, now and later. */
+private fun GatherPlan.on(
+    port: UShort,
+    isMeant: (com.ditchoom.webrtc.stun.IpAddress) -> Boolean,
+): Pair<List<TransportAddress>, NewAddresses> = hosts.filter { isMeant(it.ip) } to NewAddresses.GetAnEnd(port, isMeant)
+
+private fun SocketAddress.alone(): Pair<List<TransportAddress>, NewAddresses> = listOf(toEnd()) to NewAddresses.NotUsed
 
 private fun SocketAddress.toEnd(): TransportAddress =
     com.ditchoom.io.datagram.PeerKey

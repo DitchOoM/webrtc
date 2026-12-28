@@ -545,13 +545,7 @@ public class NativePeerConnection(
                 wire.helper(::report) {
                     for (silent in listener.silent) {
                         val interfaces = policy.monitor.interfaces()
-                        if (wire.onLoop {
-                                _,
-                                _,
-                                ->
-                                wantsRestart(interfaces)
-                            }
-                        ) {
+                        if (wire.onLoop { host, now -> wantsRestart(interfaces, host, now) }) {
                             restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
                         }
                     }
@@ -565,7 +559,11 @@ public class NativePeerConnection(
                 wire.helper(::report) { moves.run() }
                 // A restart that was under way may have ended elsewhere.
                 wire.helper(::report) { connectionState.collect { if (it is PeerConnectionState.Connected) moves.look() } }
-                wire.helper({ report(SessionDiagnostic.NetworkWatcherStopped(it)) }) { watchNetwork(wire, policy.monitor, restarts, moves) }
+                wire.onLoop { _, _ -> gathering.watchBegins() }
+                wire.helper({ stopped ->
+                    report(SessionDiagnostic.NetworkWatcherStopped(stopped))
+                    wire.post { gathering.watchEnds() }
+                }) { watchNetwork(wire, policy.monitor, restarts, moves) }
             }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
@@ -1492,12 +1490,14 @@ public class NativePeerConnection(
         moves: MovePolicy,
     ) {
         if (monitor !is NetworkImprovements || monitor !is DefaultNetworks) report(SessionDiagnostic.NetworkMonitorTellsAddressesOnly)
+        val first = monitor.interfaces()
+        wire.onLoop { host, now -> hasAtFirst(first, host, now) }
         coroutineScope {
             launch { monitor.probeFailures.collect { report(SessionDiagnostic.InterfaceProbeFailed(it)) } }
             launch {
                 (monitor as? NetworkImprovements)?.improvements?.collect {
                     val interfaces = monitor.interfaces()
-                    if (wire.onLoop { _, _ -> networkIsBetter(interfaces) }) {
+                    if (wire.onLoop { host, now -> networkIsBetter(interfaces, host, now) }) {
                         restarts.restartWouldHelp(RestartReason.BetterNetwork(interfaces.usable()))
                     }
                 }
@@ -1511,11 +1511,12 @@ public class NativePeerConnection(
             monitor.changes.collect { interfaces ->
                 network.networkChanged()
                 val wanted =
-                    wire.onLoop { _, _ ->
+                    wire.onLoop { host, now ->
                         agent.hintNetworkChanged()
-                        wantsRestart(interfaces)
+                        wantsRestart(interfaces, host, now)
                     }
                 if (wanted) restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
+                moves.look()
             }
             coroutineContext.cancelChildren()
         }

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.StunErrorCode
 import com.ditchoom.webrtc.stun.TransportAddress
 
@@ -30,6 +31,7 @@ public sealed interface CandidateOffer {
  * from every one of [turnServers] of its family. [offer] says how much of that the peer may learn; with [CandidateOffer.RelayedOnly] the [hosts] are only where the relays are reached from.
  *
  * What is in the plan is carried out at once. Servers whose addresses have to be looked up first come [later], and nothing waits for them but themselves.
+ * What becomes of an address that this host gets afterwards is in [newAddresses].
  */
 @InternalIceApi
 public class GatherPlan(
@@ -38,7 +40,30 @@ public class GatherPlan(
     public val turnServers: List<TurnServer> = emptyList(),
     public val offer: CandidateOffer = CandidateOffer.All,
     public val later: LaterServers = LaterServers.None,
+    public val newAddresses: NewAddresses = NewAddresses.ByRestart,
 )
+
+/** What an address is for that this host gets after a [GatherPlan] was made. */
+@InternalIceApi
+public sealed interface NewAddresses {
+    /** Nothing: the ends are where the plan has them and nowhere else, as for a socket the application has bound. */
+    @InternalIceApi
+    public data object NotUsed : NewAddresses
+
+    /** Something that the policy is asked about in the plan for an ICE restart, and only there. */
+    @InternalIceApi
+    public data object ByRestart : NewAddresses
+
+    /**
+     * It gets an end on [port] (0 lets the system choose) and asks the plan's servers from there: in the generation the plan is for while that may still
+     * tell the peer candidates (RFC 8838 section 13), and by an ICE restart after that. One that [isWanted] says no to is not used.
+     */
+    @InternalIceApi
+    public class GetAnEnd(
+        public val port: UShort = 0u,
+        public val isWanted: (IpAddress) -> Boolean = { true },
+    ) : NewAddresses
+}
 
 /** Servers a [GatherPlan] cannot name yet. */
 @InternalIceApi

@@ -68,6 +68,9 @@ public interface GatheringSink {
  * proposes one beside the current one, and [rollback] closes the ends it got; once the agent has put it in the current one's place, the
  * outgoing generation's stay open for as long as data rides them (RFC 8445 section 9).
  *
+ * What the host's addresses become is told to it by [hostHas]. An address that comes gets an end in the newest generation, and its candidates go to the
+ * peer at once, as long as that generation [isOpen]. After that no candidate may be told in it, and [lacks] says that a restart would bring one.
+ *
  * Everything is called on the loop; the functions that take a host, between two turns.
  */
 @InternalIceApi
@@ -179,8 +182,17 @@ public class IceGatherer(
         var end = EndOfCandidates.NotYet
         var supply = Supply.PlanAwaited
 
-        /** What its plan named, whether an end could be opened there or not. */
+        /** What its plan named and what came since, whether an end could be opened there or not. What has gone is not in it. */
         val tried = HashSet<IpAddress>()
+
+        /** The servers its ends ask, for those that come later. */
+        val stunServers = ArrayList<TransportAddress>()
+        val turnServers = ArrayList<TurnServer>()
+        var offer: CandidateOffer = CandidateOffer.All
+        var newAddresses: NewAddresses = NewAddresses.ByRestart
+
+        /** How many addresses have got an end after its plan. */
+        var joined = 0
         private val seenOfFamily = HashMap<UByte, Int>()
 
         /** Candidates of one family on several ends get distinct preferences (RFC 8445 section 5.1.2.2). */
@@ -282,6 +294,8 @@ public class IceGatherer(
 
     private fun tellWhenComplete(g: Generation) {
         if (g.end == EndOfCandidates.Told || g.supply == Supply.PlanAwaited || g.supply == Supply.ServersAwaited) return
+        // On a host that is on no network gathering has not begun: the first one that comes is what the peer waits for.
+        if (watch != Watch.Nobody && g.hosts.isEmpty() && g.relays.isEmpty() && g.newAddresses is NewAddresses.GetAnEnd && mayTell(g)) return
         if (g.asking.any { it.local !in g.lost } || g.relays.any { it.stage == RelayStage.Asked }) return
         g.end = EndOfCandidates.Told
         sink.onGathered(g.ufrag)
@@ -294,11 +308,158 @@ public class IceGatherer(
         ice.noLocalEnds(g.tag)
     }
 
-    /** Whether the plan of the newest generation is carried out and did not name one of [addresses], which came too late for it. */
+    /** Whether the plan of the newest generation is carried out and one of [addresses] was not tried in it. */
     public fun missed(addresses: Set<IpAddress>): Boolean {
         val newest = gathering().last()
         return newest.supply != Supply.PlanAwaited && addresses.any { it !in newest.tried }
     }
+
+    // ------------------------------------------------------------------------------------------------ the host's addresses
+
+    /** Whether anybody tells what the host's addresses become. */
+    private enum class Watch {
+        Nobody,
+
+        /** Somebody will, and has told nothing yet. */
+        Begun,
+        Kept,
+    }
+
+    private var watch = Watch.Nobody
+
+    /** The host's addresses that a candidate can stand on, as they were told last. */
+    private var present: Set<IpAddress> = emptySet()
+
+    /** Those of [present] that came after the plan of the newest generation, and that it has not tried. */
+    private val newcomers = LinkedHashSet<IpAddress>()
+
+    /** [hostHas] will be told what the host has, from now on. */
+    public fun watchBegins() {
+        if (watch == Watch.Nobody) watch = Watch.Begun
+    }
+
+    /** [hostHas] is told nothing more: nobody waits for an address that comes. */
+    public fun watchEnds() {
+        watch = Watch.Nobody
+    }
+
+    /**
+     * The host has [addresses] now, and no others. The ones that came get an end in the newest generation if that [isOpen]. The ones that went take their
+     * ends and candidates with them; not the end that carries the data and not the last one there is, because the system's word is a hint, and whether
+     * the peer still answers there is for the checks to say.
+     */
+    public fun hostHas(
+        addresses: Set<IpAddress>,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        val gone = present - addresses
+        val newest = gathering().last()
+        // A policy that wants to be asked has been, for the addresses there were at the beginning.
+        val known = watch != Watch.Kept && newest.supply != Supply.PlanAwaited && newest.newAddresses !is NewAddresses.GetAnEnd
+        watch = Watch.Kept
+        if (!known) for (ip in addresses) if (ip !in present) newcomers += ip
+        present = addresses
+        newcomers.removeAll(gone)
+        join(host)
+        for (generation in gathering()) {
+            leave(generation, host, now)
+            // One whose end stays is still known when it comes back.
+            generation.tried.removeAll { ip -> ip in gone && generation.hosts.none { it.ip == ip } && generation.relays.none { it.local.ip == ip } }
+        }
+        ice.applyCommands(now) // whoever asks next what the agent stands on gets the answer for these
+    }
+
+    /** The newest generation is to move the data to [addresses], if it has an end there: they come first from now on ([IceEvent.Prefer]). */
+    public fun prefer(addresses: Set<IpAddress>) {
+        val newest = gathering().last()
+        if (newest.hosts.any { it.ip in addresses } || newest.relays.any { it.local.ip in addresses }) ice.prefer(addresses, newest.tag)
+    }
+
+    /**
+     * Whether the newest generation may still tell the peer of candidates: not after its end-of-candidates (RFC 8838 section 13: "an agent MUST NOT
+     * trickle any new candidates within this ICE session"), and not once a pair is nominated (the same section: "in all cases").
+     */
+    public val isOpen: Boolean
+        get() {
+            val newest = gathering().last()
+            return newest.newAddresses is NewAddresses.GetAnEnd &&
+                newest.end == EndOfCandidates.NotYet &&
+                newest.joined < MOST_JOINED &&
+                mayTell(newest)
+        }
+
+    /** Whether nothing is nominated yet among the pairs of [generation], and nothing has ended it. */
+    private fun mayTell(generation: Generation): Boolean =
+        if (generation === current) {
+            !ice.isCurrentNominated && ice.currentState !is IceConnectionState.Failed
+        } else {
+            true // the peer has not answered it
+        }
+
+    /** Whether the host has an address the newest generation does not know of and cannot tell the peer any more: only a restart brings its candidates. */
+    public fun lacks(): Boolean {
+        val newest = gathering().last()
+        if (newest.supply == Supply.PlanAwaited) return false
+        dropTried(newest)
+        return newcomers.isNotEmpty() && !isOpen
+    }
+
+    private fun dropTried(generation: Generation) {
+        newcomers.removeAll(generation.tried)
+        when (val how = generation.newAddresses) {
+            NewAddresses.NotUsed -> newcomers.clear()
+            NewAddresses.ByRestart -> Unit
+            is NewAddresses.GetAnEnd -> newcomers.removeAll { !how.isWanted(it) }
+        }
+    }
+
+    /** Gives the [newcomers] an end each in the newest generation. */
+    private fun join(host: DatagramHost) {
+        val generation = gathering().last()
+        val how = generation.newAddresses as? NewAddresses.GetAnEnd ?: return
+        if (generation.supply == Supply.PlanAwaited) return
+        dropTried(generation)
+        if (newcomers.isEmpty()) return
+        while (newcomers.isNotEmpty() && isOpen) {
+            val ip = newcomers.first()
+            newcomers -= ip
+            generation.joined++
+            if (generation.supply == Supply.NothingLeftTold) generation.supply = Supply.PlanCarriedOut
+            openAt(TransportAddress(ip, how.port), generation, generation.stunServers, generation.turnServers, host)
+        }
+        relink()
+    }
+
+    /** Closes the ends of [generation] on addresses the host has no more ([hostHas]). */
+    private fun leave(
+        generation: Generation,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        val carrying = (ice.carrier as? DataCarrier.Riding)?.path?.fromBase
+        val hosts = generation.hosts.filter { it.ip !in present && it != carrying }
+        val relays = generation.relays.filter { it.local.ip !in present && (carrying == null || !it.gives(carrying)) }
+        if (hosts.isEmpty() && relays.isEmpty()) return
+        if (hosts.size == generation.hosts.size && relays.size == generation.relays.size) return
+        generation.hosts.removeAll(hosts)
+        generation.besides.removeAll { it.ip !in present }
+        generation.asking.removeAll { it.local in hosts }
+        generation.lost.removeAll(hosts)
+        generation.relays.removeAll(relays)
+        for (local in hosts) {
+            if (generations().any { local in it.hosts }) continue
+            reflexive.onLinkLost(local.toPeerKey(), DatagramRefusal.LinkRefusal.Closed, now)
+            closeLink(local, host, now)
+        }
+        for (relay in relays) {
+            (relay.stage as? RelayStage.Given)?.let { ice.onLinkLost(it.relayed.toPeerKey(), DatagramRefusal.LinkRefusal.Closed, now) }
+            if (handBack(relay)) returning += relay else close(relay, host, now)
+        }
+        relink()
+    }
+
+    // ------------------------------------------------------------------------------------------------ a plan
 
     /**
      * Opens what [plan] names, unless the generation it was made for ([asked]) is gone. Ends on [preferred] addresses come first, and get a head start
@@ -311,37 +472,48 @@ public class IceGatherer(
         preferred: Set<IpAddress> = emptySet(),
     ) {
         val generation = awaiting(asked) ?: return
-        for (address in plan.hosts.sortedBy { it.ip !in preferred }) {
-            generation.tried += address.ip
-            when (plan.offer) {
-                CandidateOffer.RelayedOnly -> {
-                    generation.besides += address
-                    for (server in plan.turnServers) openRelay(generation, address, server, plan.offer, host)
-                }
-                CandidateOffer.All -> {
-                    // A port that is shared is the same for every generation, and so is the end on it.
-                    val local = if (generations().any { address in it.hosts }) address else openEnd(address, host) ?: continue
-                    generation.hosts += local
-                    generation.besides += local
-                    val preference = generation.nextPreference(local.ip)
-                    preferences[local.toPeerKey()] = preference
-                    give(generation, IceCandidate.host(local, localPreference = preference), plan.offer)
-                    for (stun in plan.stunServers) ask(generation, local, stun)
-                    for (server in plan.turnServers) openRelay(generation, local, server, plan.offer, host)
-                }
-            }
-        }
+        generation.offer = plan.offer
+        generation.newAddresses = plan.newAddresses
+        generation.stunServers += plan.stunServers
+        generation.turnServers += plan.turnServers
+        for (address in plan.hosts.sortedBy { it.ip !in preferred }) openAt(address, generation, plan.stunServers, plan.turnServers, host)
         generation.supply =
             when (plan.later) {
                 LaterServers.None -> Supply.PlanCarriedOut
                 is LaterServers.LookedUp -> Supply.ServersAwaited
             }
-        if (generation.hosts.any { it.ip in preferred } ||
-            generation.relays.any { it.local.ip in preferred }
-        ) {
-            ice.prefer(preferred, generation.tag)
-        }
+        if (generation === gathering().last()) prefer(preferred)
         relink()
+        if (generation.round == GatheringRound(0) && plan.newAddresses !is NewAddresses.GetAnEnd) newcomers.clear()
+        join(host)
+    }
+
+    /** Opens what [generation] has at [address]: an end that asks [stunServers], and a relay for each of [turnServers]. */
+    private fun openAt(
+        address: TransportAddress,
+        generation: Generation,
+        stunServers: List<TransportAddress>,
+        turnServers: List<TurnServer>,
+        host: DatagramHost,
+    ) {
+        generation.tried += address.ip
+        when (generation.offer) {
+            CandidateOffer.RelayedOnly -> {
+                generation.besides += address
+                for (server in turnServers) openRelay(generation, address, server, generation.offer, host)
+            }
+            CandidateOffer.All -> {
+                // A port that is shared is the same for every generation, and so is the end on it.
+                val local = if (generations().any { address in it.hosts }) address else openEnd(address, host) ?: return
+                generation.hosts += local
+                generation.besides += local
+                val preference = generation.nextPreference(local.ip)
+                preferences[local.toPeerKey()] = preference
+                give(generation, IceCandidate.host(local, localPreference = preference), generation.offer)
+                for (stun in stunServers) ask(generation, local, stun)
+                for (server in turnServers) openRelay(generation, local, server, generation.offer, host)
+            }
+        }
     }
 
     /** One of the [GatherPlan.later] servers of the plan for [asked] is found: it is asked from the ends that are still open. */
@@ -353,6 +525,10 @@ public class IceGatherer(
     ) {
         val generation = gathering().firstOrNull { it.round == asked && it.supply == Supply.ServersAwaited } ?: return
         if (generation === current && ice.neededEnds() is NeededEnds.Only) return // it has settled on a pair without it
+        when (server) {
+            is FoundServer.Stun -> generation.stunServers += server.address
+            is FoundServer.Turn -> generation.turnServers += server.server
+        }
         when (server) {
             is FoundServer.Stun ->
                 when (offer) {
@@ -427,6 +603,7 @@ public class IceGatherer(
     ): IceCredentials {
         withdraw(host, now)
         lastRound = lastRound.next()
+        newcomers.clear() // its plan is asked for after this, and knows them
         network.routes.begins(generation.credentials.ufrag)
         proposed = Proposed.Made(Generation(lastRound, generation.credentials.ufrag))
         return ice.restart(now, generation)
@@ -482,6 +659,7 @@ public class IceGatherer(
         now: Nanos,
     ) {
         homes.remove(local.toPeerKey())
+        preferences.remove(local.toPeerKey())
         host.remove(local.toPeerKey(), now)
     }
 
@@ -795,7 +973,7 @@ public class IceGatherer(
             is ReflexiveAnswer.Mapped ->
                 if (answer.isTranslated) {
                     for (generation in gathering()) {
-                        if (generation.asking.removeAll { it.local == local }) {
+                        if (generation.asking.removeAll { it.local == local } && mayTell(generation)) {
                             give(generation, serverReflexive(answer.mapped, local, server), CandidateOffer.All)
                         }
                     }
@@ -825,7 +1003,7 @@ public class IceGatherer(
         val stage = relay.stage
         if (stage == RelayStage.Asked && state is TurnState.Allocated) {
             relay.stage = RelayStage.Given(state.relayed)
-            if (generation in gathering()) give(generation, relayed(state.relayed, relay, generation), relay.offer)
+            if (generation in gathering() && mayTell(generation)) give(generation, relayed(state.relayed, relay, generation), relay.offer)
         } else if (state is TurnState.Failed && (stage == RelayStage.Asked || stage is RelayStage.Given)) {
             relay.stage = RelayStage.Gone
             sink.onNotice(IceGatheringNotice.RelayUnavailable(relay.local, relay.server, state.why))
@@ -875,5 +1053,12 @@ public class IceGatherer(
 
         /** How long an end is kept for a server's last answer: three transmissions of a request (RFC 8489 section 6.2.1). */
         val RETURN_LIMIT: Duration = 2.seconds
+
+        /**
+         * How many addresses get an end in one generation after its plan. The peer keeps every candidate it was told until the next restart, and is told of
+         * none that went (RFC 8838 has no word for that), so a network that comes and goes takes one by one of the hundred it may keep. The
+         * next ones wait for a restart, and those have pauses between them.
+         */
+        const val MOST_JOINED = 16
     }
 }

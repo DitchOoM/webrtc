@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  * Interfaces and names are read again for every plan: an ICE restart exists because they may have changed (RFC 8445 section 9). Ports
  * are the system's choice, because the ends of the outgoing generation are still open while the new one gathers.
  *
- * This host's addresses do not wait for the name of a server ([GatherPlan.later]).
+ * This host's addresses do not wait for the name of a server ([GatherPlan.later]). An address the host gets later is gathered on as well
+ * ([GatherPlan.newAddresses]), where somebody watches for it.
  *
  * Loopback is left out unless [includeLoopback]. IPv6 link-local addresses always are: a candidate has no place for the zone without
  * which they mean nothing (RFC 4007).
@@ -48,7 +49,7 @@ public fun systemIceGathering(
                 is InterfaceSnapshot.Enumerated -> snapshot.interfaces.gatherable(includeLoopback)
             }
         val later = if (servers.named.isEmpty()) LaterServers.None else LaterServers.LookedUp { resolver.each(servers.named, onNotice, it) }
-        GatherPlan(hosts, servers.stun, servers.turn, offer, later)
+        GatherPlan(hosts, servers.stun, servers.turn, offer, later, NewAddresses.GetAnEnd())
     }
 
 /** A server that has a name in place of an address, and what it is once that is known. */

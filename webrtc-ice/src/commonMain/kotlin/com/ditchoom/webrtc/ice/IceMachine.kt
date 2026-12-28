@@ -204,6 +204,9 @@ public class IceMachine(
     /** See [IceAgent.standsOn]. */
     public fun standsOn(interfaces: List<LocalInterface>): Boolean = agent.standsOn(interfaces)
 
+    /** See [IceAgent.isCurrentNominated]. */
+    internal val isCurrentNominated: Boolean get() = agent.isCurrentNominated
+
     /** See [IceAgent.isSearching]. */
     public val isSearching: Boolean get() = agent.isSearching
 

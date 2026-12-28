@@ -32,6 +32,7 @@ import com.ditchoom.webrtc.ice.IceRole
 import com.ditchoom.webrtc.ice.LaterServers
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
+import com.ditchoom.webrtc.ice.NewAddresses
 import com.ditchoom.webrtc.ice.ReflexiveFailure
 import com.ditchoom.webrtc.ice.TurnFailure
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
@@ -133,6 +134,9 @@ class IceGathererTest {
             loop.post(LoopCommand { host, _ -> gatherer.gatherFrom(server, CandidateOffer.All, gatherer.round, host) })
 
         fun sends(number: Int) = loop.post(LoopCommand { _, _ -> upper.send(byteArrayOf(0x16, number.toByte())) })
+
+        fun has(vararg addresses: TransportAddress) =
+            loop.post(LoopCommand { host, now -> gatherer.hostHas(addresses.mapTo(LinkedHashSet()) { it.ip }, host, now) })
 
         fun restart() = loop.post(LoopCommand { host, now -> gatherer.restart(host, now) })
     }
@@ -434,6 +438,182 @@ class IceGathererTest {
             assertEquals(before, a.ice.localCredentials)
             assertEquals(pair, a.ice.path)
             assertEquals(setOf(v4(1, 4000), v4(2, 5000)), network.openEnds)
+        }
+
+    private val open = NewAddresses.GetAnEnd()
+
+    /** What is still asked keeps the generation open; without a question the end of the candidates is told at once. */
+    @Test
+    fun anAddressThatComesGetsAnEndAndAsksTheServersOfThePlan() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), stunServers = listOf(stunServer), newAddresses = open))
+            a.has(v4(1, 0))
+            delay(1)
+            assertTrue(a.gatherer.isOpen)
+            a.has(v4(1, 0), v4(3, 0))
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            delay(1)
+            assertFalse(a.gatherer.lacks())
+            assertEquals(listOf(v4(1, 4000).ip, v4(3, 0).ip), a.gathered.map { it.candidate.address.ip })
+            assertEquals(2, a.gathered.map { it.candidate.priority }.toSet().size)
+            network.net.rebind(a.gathered.last().candidate.address.toPeerKey(), v4(200, 61_000).toPeerKey())
+            delay(5_000)
+            assertEquals(v4(200, 61_000), a.gathered.filter { it.candidate is IceCandidate.ServerReflexive }.single().candidate.address)
+            delay(20_000)
+            assertEquals(1, a.complete.size)
+            assertFalse(a.gatherer.isOpen)
+        }
+
+    /** RFC 8838 section 13: nothing more is told after the end of the candidates, so the address waits for a restart and is in its plan. */
+    @Test
+    fun afterTheEndOfTheCandidatesAnAddressIsLackedUntilARestart() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), newAddresses = open))
+            a.has(v4(1, 0))
+            delay(1)
+            assertEquals(1, a.complete.size)
+            assertFalse(a.gatherer.lacks())
+            a.has(v4(1, 0), v4(3, 0))
+            delay(1)
+            assertEquals(1, a.gathered.size)
+            assertTrue(a.gatherer.lacks())
+            assertEquals(setOf(v4(1, 4000)), network.openEnds)
+            a.restart()
+            delay(1)
+            assertFalse(a.gatherer.lacks(), "the plan that is awaited names it")
+            a.gather(GatherPlan(listOf(v4(1, 4001), v4(3, 4002)), newAddresses = open))
+            delay(1)
+            assertFalse(a.gatherer.lacks())
+        }
+
+    /** The same section: "in all cases" not after a nomination, however long a server still has to answer. */
+    @Test
+    fun afterANominationAnAddressIsLackedToo() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), stunServers = listOf(stunServer), newAddresses = open))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            a.has(v4(1, 0))
+            delay(1)
+            signal(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            assertEquals(emptyList(), a.complete)
+            a.has(v4(1, 0), v4(3, 0))
+            delay(1)
+            assertEquals(1, a.gathered.size)
+            assertTrue(a.gatherer.lacks())
+        }
+
+    /** On no network a restart's gathering has not begun; the first one that comes is told in it. */
+    @Test
+    fun aRestartOnNoNetworkTellsNoEndOfItsCandidates() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.loop.post(LoopCommand { _, _ -> a.gatherer.watchBegins() })
+            a.restart()
+            a.gather(GatherPlan(emptyList(), newAddresses = open))
+            delay(1_000)
+            a.has()
+            delay(1_000)
+            assertEquals(emptyList(), a.complete)
+            a.has(v4(1, 0))
+            delay(1)
+            assertEquals(1, a.gathered.size)
+            assertEquals(1, a.complete.size)
+        }
+
+    /** The plan is still made when the address comes: it is in it or not, and gets one end in either case. */
+    @Test
+    fun anAddressThatComesBeforeThePlanGetsOneEnd() =
+        runTest {
+            for (named in listOf(true, false)) {
+                val network = network()
+                val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+                a.has(v4(1, 0), v4(3, 0))
+                delay(1)
+                assertEquals(emptySet(), network.openEnds)
+                a.gather(GatherPlan(if (named) listOf(v4(1, 0), v4(3, 0)) else listOf(v4(1, 0)), newAddresses = open))
+                delay(1)
+                assertEquals(setOf(v4(1, 0).ip, v4(3, 0).ip), network.openEnds.map { it.ip }.toSet())
+                assertEquals(2, network.openEnds.size)
+            }
+        }
+
+    /** Its candidate cannot be taken back (there is no word for that), and nothing is sent from it any more. The last end stays. */
+    @Test
+    fun anAddressThatGoesTakesItsEndAndItsRelayWithIt() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(turn(v4(1, 4000), v4(3, 4001)))
+            a.has(v4(1, 0), v4(3, 0))
+            delay(1_000)
+            assertEquals(2, server.live)
+            assertEquals(4, network.openEnds.count { it.ip != turnServer.ip })
+            a.has(v4(1, 0))
+            delay(1_000)
+            assertEquals(1, server.live, "the relay was handed back")
+            assertEquals(listOf(v4(1, 0).ip), network.openEnds.map { it.ip }.filter { it != turnServer.ip }.distinct())
+            a.has()
+            delay(1_000)
+            assertEquals(1, server.live)
+            assertTrue(v4(1, 4000) in network.openEnds)
+        }
+
+    @Test
+    fun aGenerationTakesNoMoreThanSoManyNewAddresses() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), stunServers = listOf(stunServer), newAddresses = open))
+            for (n in 10..60) {
+                a.has(v4(1, 0), v4(n, 0))
+                delay(1)
+                assertTrue(network.openEnds.size <= 2)
+            }
+            assertEquals(1 + 16, a.gathered.size)
+            assertTrue(a.gatherer.lacks())
+        }
+
+    /** Only the relay's candidate is told, also for an address that comes. */
+    @Test
+    fun aNewAddressIsNotToldWhereOnlyRelaysAre() =
+        runTest {
+            val network = network()
+            serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val silent = TurnServer(v4(92, 3478), "alice", "secret")
+            val plan = turn(v4(1, 0))
+            a.gather(GatherPlan(plan.hosts, turnServers = plan.turnServers + silent, offer = CandidateOffer.RelayedOnly, newAddresses = open))
+            a.has(v4(1, 0))
+            delay(1_000)
+            a.has(v4(1, 0), v4(3, 0))
+            delay(1_000)
+            assertEquals(relayEnds.toSet(), a.gathered.map { it.candidate.address }.toSet())
+        }
+
+    @Test
+    fun aPolicyThatWantsNoNewAddressesOrNotThisOneGetsNone() =
+        runTest {
+            for (how in listOf(NewAddresses.NotUsed, NewAddresses.GetAnEnd { it != v4(3, 0).ip })) {
+                val network = network()
+                val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+                a.gather(GatherPlan(listOf(v4(1, 4000)), stunServers = listOf(stunServer), newAddresses = how))
+                a.has(v4(1, 0))
+                a.has(v4(1, 0), v4(3, 0))
+                delay(1)
+                assertEquals(setOf(v4(1, 4000)), network.openEnds)
+                assertFalse(a.gatherer.lacks())
+            }
         }
 
     private suspend fun TestScope.connected(network: VirtualIceNetwork): Pair<Side, Side> {

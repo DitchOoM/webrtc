@@ -118,7 +118,7 @@ class MoveEarlyTest {
             world.dies(MOBILE)
             delay(20_000)
             assertEquals(WIFI, world.phone.local())
-            assertEquals(listOf(1L), world.phone.asked.map { it - at })
+            assertEquals(listOf(0L), world.phone.asked.map { it - at })
             assertTrue(world.peer.longestSilence(at) <= 300)
             world.nothingLostOrTwice()
         }
@@ -145,7 +145,7 @@ class MoveEarlyTest {
 
     /** The second address comes while the descriptions for the first are on their way, and the first one works. */
     @Test
-    fun aSecondAddressIsNotTriedWhenTheFirstHelps() =
+    fun aSecondAddressIsToldWhenTheFirstHasHadItsTime() =
         sessionTest {
             val world = RoamWorld(this)
             world.connected()
@@ -158,7 +158,8 @@ class MoveEarlyTest {
             world.phone.defaultIs("wifi", WIFI, WIFI_2)
             delay(20_000)
             assertEquals(WIFI, world.phone.local())
-            assertEquals(listOf(0L), world.phone.asked.map { it - at })
+            assertEquals(listOf(0L, 1_500L), world.phone.asked.map { it - at })
+            assertEquals(listOf(WIFI), world.rodeSince(at + 1_500))
             world.nothingLostOrTwice()
         }
 
@@ -237,7 +238,7 @@ class MoveEarlyTest {
             world.nothingLostOrTwice()
         }
 
-    /** A cable beside the default network, or a tunnel: a pair that never stood on the default network is not moved. */
+    /** A cable beside the default network, or a tunnel: a pair that never stood on the default network is not moved. The peer is told of the new one. */
     @Test
     fun aPairOnAnotherNetworkStays() =
         sessionTest {
@@ -247,7 +248,9 @@ class MoveEarlyTest {
             world.phone.addresses.value = listOf(MOBILE, WIFI)
             world.phone.defaultIs("wifi", WIFI)
             delay(20_000)
-            assertEquals(emptyList(), world.phone.asked)
+            assertEquals(listOf(10_000L), world.phone.asked)
+            assertEquals(MOBILE, world.phone.local())
+            assertEquals(listOf(MOBILE), world.rodeSince(10_000))
         }
 
     /**
@@ -281,7 +284,8 @@ class MoveEarlyTest {
                     world.phone.longestSilence(at) <= 2_000,
                     "with $signalling, $planTakes, $comes: silent for ${world.phone.longestSilence(at)} ms",
                 )
-                assertEquals(2, world.phone.asked.size, "with $signalling, $planTakes, $comes: ${world.phone.asked.map { it - at }}")
+                // Told that there is no more, the peer cannot be told of it; as long as the restart is on no network, it is told.
+                assertEquals(1, world.phone.asked.size, "with $signalling, $planTakes, $comes: ${world.phone.asked.map { it - at }}")
                 world.nothingLostOrTwice()
             }
         }

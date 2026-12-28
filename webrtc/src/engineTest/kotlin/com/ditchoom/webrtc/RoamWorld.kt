@@ -8,6 +8,7 @@ import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.DefaultNetworks
 import com.ditchoom.webrtc.ice.EndFragmentation
@@ -21,6 +22,7 @@ import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
+import com.ditchoom.webrtc.ice.NewAddresses
 import com.ditchoom.webrtc.ice.ParkedLoop
 import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -44,7 +47,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 private sealed interface RoamSignal {
@@ -111,7 +116,7 @@ internal class RoamHost(
             IceGatheringPolicy {
                 val found = addresses.value.map { addressOf(it, port++) }
                 delay(world.planTakes)
-                GatherPlan(found)
+                GatherPlan(found, stunServers = world.stun, newAddresses = NewAddresses.GetAnEnd())
             },
             config =
                 PeerConnectionConfig.Default
@@ -119,6 +124,27 @@ internal class RoamHost(
                     .withLostPathPatience(10.minutes),
             jitter = Jitter(Random(port)::nextDouble),
         )
+
+    /** What it told the peer to trickle, and when. */
+    val told = ArrayList<Pair<IceTrickle, Long>>()
+
+    /** The addresses it told candidates of since [time]. */
+    fun toldOf(time: Long = 0): List<String> =
+        told.filter { it.second >= time }.mapNotNull { (it.first as? IceTrickle.Candidate)?.line?.split(' ')?.get(4) }
+
+    /** Nothing of a generation is told after its end of candidates (RFC 8838 section 13). */
+    fun nothingAfterTheEnd() {
+        val ended = HashSet<CandidateGeneration>()
+        for ((trickle, at) in told) {
+            when (trickle) {
+                is IceTrickle.Candidate -> assertFalse(trickle.generation in ended, "$trickle at $at")
+                is IceTrickle.EndOfCandidates -> assertTrue(ended.add(trickle.generation), "told twice")
+            }
+        }
+    }
+
+    val ends: List<TransportAddress> get() = world.net.openEnds.filter { it.ip.toString().startsWith(network) }
+    private val network = first.substringBeforeLast('.') + "."
 
     fun defaultIs(
         name: String,
@@ -148,13 +174,19 @@ internal class RoamHost(
         if (takes == NEVER) return
         test.backgroundScope.launch {
             delay(takes)
+            world.signalsPass.first { it }
             to.inbox.send(signal)
         }
     }
 
     fun negotiate(other: RoamHost) {
         val scope = test.backgroundScope
-        scope.launch { for (c in pc.localIceCandidates) send(other, RoamSignal.Trickle(c)) }
+        scope.launch {
+            for (c in pc.localIceCandidates) {
+                told += c to test.currentTime
+                send(other, RoamSignal.Trickle(c))
+            }
+        }
         scope.launch {
             pc.negotiationNeeded.collect {
                 if (it !is NegotiationNeed.Needed) return@collect
@@ -205,8 +237,8 @@ internal class RoamHost(
         test.backgroundScope.launch {
             other.pc.incomingDataChannels
                 .receiveAsFlow()
-                .first { it.config.label == "numbers" }
-                .receiveEach { other.got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
+                .firstOrNull { it.config.label == "numbers" }
+                ?.receiveEach { other.got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
         }
     }
 
@@ -244,7 +276,15 @@ internal class RoamWorld(
     peerWatches: Boolean = false,
     phoneWatches: Boolean = true,
     val hearing: Hearing = Hearing.All,
+    /** They never answer, and each end waits for them: that long a generation may still tell candidates. */
+    val stun: List<TransportAddress> = emptyList(),
 ) {
+    /** While it is false what the two sides signal waits. */
+    val signalsPass = MutableStateFlow(true)
+
+    /** While it is true nothing reaches anybody. */
+    var isDark = false
+
     /** From which address data left, and when, of both sides. */
     val rode = ArrayList<Pair<String, Long>>()
     val net = test.testNet().also { it.net.latencyNanos = LATENCY * 1_000_000 }
@@ -272,7 +312,7 @@ internal class RoamWorld(
     init {
         net.net.dropRule =
             VirtualDatagramNet.DropRule { from, to, _ ->
-                from.toTransportAddress().ip.toString() in dead || to.toTransportAddress().ip.toString() in dead
+                isDark || from.toTransportAddress().ip.toString() in dead || to.toTransportAddress().ip.toString() in dead
             }
     }
 
@@ -284,12 +324,16 @@ internal class RoamWorld(
         dead -= ip
     }
 
-    suspend fun connected() {
-        val begins = test.currentTime
+    suspend fun begins(): DataChannel {
         phone.negotiate(peer)
         peer.negotiate(phone)
         phone.talk(peer)
-        val channel = first.pc.createDataChannel(DataChannelConfig(label = "first"))
+        return first.pc.createDataChannel(DataChannelConfig(label = "first"))
+    }
+
+    suspend fun connected() {
+        val begins = test.currentTime
+        val channel = begins()
         phone.pc.connectionState.first { it is PeerConnectionState.Connected }
         peer.pc.connectionState.first { it is PeerConnectionState.Connected }
         channel.state.first { it is DataChannelState.Open }

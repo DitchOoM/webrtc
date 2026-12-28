@@ -282,6 +282,9 @@ public class IceAgent internal constructor(
         return if (newest.localCandidates.isEmpty()) newest.supply == LocalSupply.Open else newest.localCandidates.any { it.isLeft() }
     }
 
+    /** Whether a pair of the current generation has been nominated, whatever became of it. */
+    internal val isCurrentNominated: Boolean get() = current.selection != Selection.None
+
     /** Whether the newest generation still looks for its pair. */
     public val isSearching: Boolean get() = newest.selected == null
 
@@ -614,7 +617,8 @@ public class IceAgent internal constructor(
         val candidate = event.candidate
         if (generation.localCandidates.any { it.address == candidate.address && it.type == candidate.type }) return
         generation.localCandidates += candidate
-        if (generation === current) formPairs(now, out) // a proposed one has no one to check yet
+        generation.supply = LocalSupply.Open // it may have had none while the host was on no network
+        if (generation === current) formPairs(now, out) else publishState(out) // a proposed one has no one to check yet
     }
 
     private fun onAddRemoteCandidate(

@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -524,11 +525,11 @@ class PeerConnectionRestartTest {
         }
 
     @Test
-    fun an_unrelated_interface_appearing_does_not_restart() =
+    fun an_interface_that_appears_is_offered_once_and_the_session_stays_where_it_is() =
         sessionTest {
-            // The guard against restart churn. A VPN or virtual adapter coming up changes the interface set
-            // on a perfectly healthy session; a policy that restarted on *any* change would tear a working
-            // path down for it, repeatedly, on exactly the mobile devices this feature exists to serve.
+            // A VPN or virtual adapter coming up changes the interface set on a perfectly healthy session. The peer is told of the
+            // new address by one restart, since the end of the candidates was told (RFC 8838 section 13), and the data stays on
+            // the pair's own network while that is negotiated: nothing is torn down for it.
             val monitor = ScriptedMonitor(listOf(iface("wifi", ALICE_IP)))
             val f = connectedPeers(aliceRestartPolicy = IceRestartPolicy.OnNetworkChange(monitor))
             val channel = f.alice.createDataChannel(DataChannelConfig(label = "restart/churn"))
@@ -537,10 +538,7 @@ class PeerConnectionRestartTest {
 
             monitor.emit(listOf(iface("wifi", ALICE_IP), iface("vpn", "10.0.0.77")))
 
-            assertNull(
-                withTimeoutOrNull(QUIET) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } },
-                "an interface set that still carries the selected pair is not a reason to renegotiate",
-            )
+            withTimeout(QUIET) { f.alice.negotiationNeeded.first { it is NegotiationNeed.Needed } }
             assertEquals(pairBefore, knownPair(f.alice.connectionState.value), "the healthy session is untouched")
             assertEquals("after", echo(channel, "after"))
         }

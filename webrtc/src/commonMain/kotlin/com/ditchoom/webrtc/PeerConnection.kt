@@ -41,8 +41,11 @@ public sealed interface IceRestartPolicy {
      * What an application on a phone wants: asks as soon as the address the connection uses is gone from this host and there is another one,
      * as [monitor] tells it. Without any address it waits for one. When the path is lost it asks as [OnLostPath] does. It also asks when the system
      * goes over to another network and leaves the one the connection uses, where the system says so (Android, Apple): a phone on its Wi-Fi again
-     * keeps mobile for two seconds only. Data goes on over the old network until the new one has answered. Any other change of the network asks
-     * for nothing, or every virtual adapter that comes would disturb a healthy connection.
+     * keeps mobile for two seconds only. Data goes on over the old network until the new one has answered.
+     *
+     * An address that comes beside the ones there are is told to the peer as well: at once while the connection still looks for its path, and by a
+     * restart after that (RFC 8838 section 13). A connection that works stays on its network meanwhile and afterwards, and addresses that come again and
+     * again are asked for less and less, 30 seconds apart in the end. An address that goes takes its sockets with it, but never the one in use.
      *
      * [systemNetworkMonitor][com.ditchoom.webrtc.ice.systemNetworkMonitor] is the monitor of this platform, or says why it has none.
      */

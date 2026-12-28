@@ -1906,7 +1906,15 @@ public class IceAgent internal constructor(
         // A generation whose consent was revoked is not retained. Retention exists to do two things §9 promises — keep data flowing on
         // the old pair and keep answering the peer's consent checks on it — and RFC 7675 §5.1 forbids both on a 5-tuple whose consent is
         // gone. Retaining it would republish `path` as Restarting over a dead pair: continuity claimed over a closed door.
-        (outgoing.selection as? Selection.Nominated)?.let { retained = RetainedGeneration.Retained(it) }
+        //
+        // The peer may have gone over to that one in between all the same: its last checks and their answers are on their way. So it is kept like
+        // any other the data has left.
+        when (val chosen = outgoing.selection) {
+            is Selection.Nominated -> retained = RetainedGeneration.Retained(chosen)
+            Selection.None, is Selection.EndGone ->
+                if (outgoing.verified.isNotEmpty()) left += Left(outgoing, now + config.consentTimeout)
+            is Selection.Revoked -> Unit
+        }
         adopted.role = outgoing.role
         current = adopted
         proposal = Proposal.None

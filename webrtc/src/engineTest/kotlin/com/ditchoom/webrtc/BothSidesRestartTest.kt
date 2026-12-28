@@ -167,4 +167,30 @@ class BothSidesRestartTest {
                 for (phone in listOf(alice, bob)) phone.pc.close()
             }
         }
+
+    /**
+     * The second restart overtakes the end of the first one: a side that has nominated its pair already sends over it, while the other one, which has not
+     * heard so yet, goes on to the next restart. It still hears what comes there.
+     */
+    @Test
+    fun aRestartThatOvertakesAnotherOneLosesNothing() {
+        for (phoneOffers in listOf(true, false)) {
+            for (after in 65L..155L step 10) {
+                sessionTest {
+                    val world = RoamWorld(this, phoneOffers)
+                    world.connected()
+                    val at = currentTime
+                    world.peer.pc.restartIce()
+                    delay(after)
+                    world.phone.pc.restartIce()
+                    delay(5_000)
+                    for (h in listOf(world.phone, world.peer)) {
+                        assertTrue(h.longestSilence(at) <= 200, "after $after: silent for ${h.longestSilence(at)} ms")
+                        assertEquals(1, h.ends.size)
+                    }
+                    world.nothingLostOrTwice()
+                }
+            }
+        }
+    }
 }

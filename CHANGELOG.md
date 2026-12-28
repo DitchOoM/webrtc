@@ -32,6 +32,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   half second for up to five seconds, and is told to the peer in the same exchange, or by one more restart when that is over. Until then an address that never opens keeps
   end-of-candidates waiting as well.
 - **A restart beside a pair that works leaves the data on its network** also when the change of network that led to it had the pair asked whether it still works.
+- **A restart that overtakes the end of the one before loses no data.** What the peer sent over the pair it had just nominated was dropped.
 - **After an outage the data flows as soon as there is a path again.** What had timed out on the old path was sent on the new one only when a timer of a second or more had run out there.
 - **`lostPathPatience` is for one restart and not for each of its offers.** An application that offered again and again while nobody answered kept a dead connection alive for ever.
 - **On Android a connection keeps a path that works when the system prefers another network.** An unbound socket leaves by the default network whatever its address, so what

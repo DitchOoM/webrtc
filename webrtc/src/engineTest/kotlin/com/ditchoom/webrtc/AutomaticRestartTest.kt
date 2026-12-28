@@ -129,6 +129,35 @@ class AutomaticRestartTest {
             assertEquals(2, monitor.registered)
         }
 
+    /** The same through the entry an application has: the system's monitor, and one that it names itself. */
+    @Test
+    fun allConnectionsOfAWebRtcListenAsOne() =
+        sessionTest {
+            for (named in listOf(false, true)) {
+                val monitor = Monitor()
+                val net = testNet()
+                val config =
+                    WebRtcConfig
+                        .Builder()
+                        .apply { ownStack { if (named) iceRestart = IceRestartPolicy.OnNetworkChange(monitor) } }
+                        .build()
+                val stack =
+                    OwnStack(config, net, { if (named) WatchedNetwork.None else WatchedNetwork.By(monitor) }) { _, _, _ ->
+                        GenerationalGathering(ALICE, 4000)
+                    }
+                val connections = List(3) { stack.peerConnection(backgroundScope, emptyList()) }
+                for (one in connections) {
+                    one.createDataChannel("chat")
+                    one.setLocalDescription()
+                }
+                delay(1.seconds)
+                assertEquals(1, monitor.listeners, "named by the application: $named")
+                for (one in connections) one.close()
+                delay(1.seconds)
+                assertEquals(0, monitor.listeners)
+            }
+        }
+
     @Test
     fun whatTheMonitorThrowsIsToldToEachAndBreaksNothing() =
         sessionTest {

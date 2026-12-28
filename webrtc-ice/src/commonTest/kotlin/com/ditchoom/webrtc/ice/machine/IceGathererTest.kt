@@ -585,6 +585,45 @@ class IceGathererTest {
             assertTrue(a.gatherer.lacks())
         }
 
+    /** And no server-reflexive one either, when the server's answer comes after the nomination. */
+    @Test
+    fun whatAServerSaysAfterTheNominationIsNotTold() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), stunServers = listOf(stunServer), newAddresses = open))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1)
+            signal(a, b)
+            delay(1_000)
+            assertIs<IcePath.Nominated>(a.ice.path)
+            network.net.rebind(v4(1, 4000).toPeerKey(), v4(200, 61_000).toPeerKey())
+            network.serve(backgroundScope, StunServerMachine(), factory, stunServer)
+            delay(20_000)
+            assertEquals(1, a.complete.size, "the server has answered")
+            assertIs<IceCandidate.Host>(a.gathered.single().candidate)
+            assertEquals(emptyList(), a.notices)
+        }
+
+    /** A server whose name was looked up is one of the plan's for an address that comes after that. */
+    @Test
+    fun anAddressThatComesAsksAServerThatWasFoundLater() =
+        runTest {
+            val network = network()
+            val server = StunServerMachine()
+            network.serve(backgroundScope, server, factory, stunServer)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB)
+            a.gather(GatherPlan(listOf(v4(1, 4000)), later = LaterServers.LookedUp { }, newAddresses = open))
+            a.has(v4(1, 0))
+            a.finds(FoundServer.Stun(stunServer))
+            delay(5_000)
+            assertEquals(1, server.served)
+            a.has(v4(1, 0), v4(3, 0))
+            delay(5_000)
+            assertEquals(2, server.served)
+        }
+
     /** On no network a restart's gathering has not begun; the first one that comes is told in it. */
     @Test
     fun aRestartOnNoNetworkTellsNoEndOfItsCandidates() =

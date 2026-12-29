@@ -171,6 +171,10 @@ internal class RoamHost(
     /** How many answers came for an offer that is no more. */
     var refused = 0
 
+    /** When the connection took a number from it for the last time. */
+    var lastSaid = 0L
+        private set
+
     /** When each number arrived. */
     val got = ArrayList<Pair<Int, Long>>()
     private val inbox = Channel<RoamSignal>(Channel.UNLIMITED)
@@ -203,6 +207,7 @@ internal class RoamHost(
             pc.negotiationNeeded.collect {
                 if (it !is NegotiationNeed.Needed) return@collect
                 asked += test.currentTime
+                delay(world.offerTakes)
                 makingOffer = true
                 try {
                     send(other, RoamSignal.Describe(pc.setLocalDescription()))
@@ -244,6 +249,7 @@ internal class RoamHost(
             while (true) {
                 try {
                     channel.send("${n++}")
+                    lastSaid = test.currentTime
                 } catch (lost: WebRtcException) {
                     if (lost.kind is WebRtcErrorKind.Closed) return@launch // the test is over
                     assertIs<WebRtcErrorKind.Network>(lost.kind)
@@ -318,6 +324,9 @@ internal class RoamWorld(
 
     /** How much longer than a description each candidate takes. */
     var tricklesLater: () -> Long = { 0 }
+
+    /** How long an application takes to make an offer when it is asked for one. */
+    var offerTakes = 0L
 
     /** The names of the STUN servers are looked up after the addresses were read. */
     var planTakes = 0L

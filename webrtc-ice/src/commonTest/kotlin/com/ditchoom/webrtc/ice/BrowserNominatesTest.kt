@@ -161,6 +161,7 @@ class BrowserNominatesTest {
         val peer: Peer,
         ours: List<TransportAddress>,
         dead: Set<TransportAddress> = emptySet(),
+        preferred: TransportAddress = PREFERRED,
     ) {
         private val dead = dead.toMutableSet()
         private val factory = BufferFactory.managed()
@@ -177,7 +178,7 @@ class BrowserNominatesTest {
         init {
             peer.world = this
             ours.forEach { take(IceEvent.AddLocalCandidate(IceCandidate.host(it))) }
-            take(IceEvent.Prefer(setOf(PREFERRED.ip)))
+            take(IceEvent.Prefer(setOf(preferred.ip)))
             take(IceEvent.SetRemoteCredentials(theirs))
             take(IceEvent.AddRemoteCandidate(IceCandidate.host(BROWSER)))
         }
@@ -239,10 +240,21 @@ class BrowserNominatesTest {
             elapsed = end
         }
 
+        /** Nothing arrives at [end] or leaves it any more. */
+        fun dies(end: TransportAddress) {
+            dead += end
+        }
+
         /** The socket of [end], one of ours, is closed under it. */
         fun closes(end: TransportAddress) {
             dead += end
             take(IceEvent.LocalEndLost(end))
+        }
+
+        /** The pair on [end] is kept ready beside the one in use. */
+        fun keepsReady(end: TransportAddress) {
+            val now = start + elapsed
+            agent.keepSecond(agent.mayBeSecond(now).single { it.pair.local.base == end }.pair, now)
         }
 
         val state: IceConnectionState get() = agent.state
@@ -352,6 +364,27 @@ class BrowserNominatesTest {
         world.check(THIRD, world.newId(), nominates = true)
         assertEquals(THIRD, world.stands)
         assertTrue(world.state is IceConnectionState.Connected || world.state is IceConnectionState.Completed, "${world.state}")
+    }
+
+    /**
+     * The pair on the address we prefer works, and one of a higher priority is kept ready on the network the data has left. A browser that nominates it once
+     * does not take the data back there; when the preferred one is dead too, we follow.
+     */
+    @Test
+    fun whatIsKeptReadyDoesNotTakeTheDataBackByANomination() {
+        val world = World(Told(), listOf(OLD, THIRD), preferred = OLD)
+        world.check(OLD, world.newId(), nominates = true)
+        world.runTo(10.seconds)
+        assertEquals(OLD, world.stands)
+        world.keepsReady(THIRD)
+        world.runTo(11.seconds)
+        world.check(THIRD, world.newId(), nominates = true)
+        world.runTo(20.seconds)
+        assertEquals(OLD, world.stands)
+        world.dies(OLD)
+        world.check(THIRD, world.newId(), nominates = true)
+        world.runTo(23.seconds)
+        assertEquals(THIRD, world.stands)
     }
 
     private companion object {

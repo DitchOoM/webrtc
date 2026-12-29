@@ -3,6 +3,8 @@ package com.ditchoom.webrtc
 import com.ditchoom.network.NetworkKind
 import com.ditchoom.webrtc.ice.SecondRoute
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
@@ -213,6 +215,30 @@ class SecondRouteTest {
                 delay(60_000)
                 assertEquals(VPN, world.phone.local(), "signals $signals")
             }
+        }
+
+    /**
+     * The peer closes while our last messages are on their way. The old way works, so it is over for us when they are acknowledged, a round trip after the last
+     * of them, and not before because the last restart found no other way.
+     */
+    @Test
+    fun theGoodbyeOverTheOldWayIsHeardToItsEnd() =
+        sessionTest {
+            val world = onBoth(phoneOffers = true)
+            world.signalsPass.value = true
+            world.dies(VPN)
+            world.net.net.latencyNanos = 500L * 1_000_000
+            world.vpnComesUp()
+            val state = world.phone.pc.connectionState
+            do {
+                delay(10_000)
+                state.first { it is PeerConnectionState.Connected }
+                delay(200) // the next restart is not asked for at once
+            } while (state.value !is PeerConnectionState.Connected)
+            world.signalsPass.value = false
+            backgroundScope.launch { world.peer.pc.close() }
+            assertEquals(PeerConnectionState.Closed(Side.Peer), state.first { it is PeerConnectionState.Closed })
+            assertTrue(currentTime - world.phone.lastSaid >= 1_000, "over ${currentTime - world.phone.lastSaid} ms after the last message")
         }
 
     /** A search that finds nothing takes about 40 s, so without a pause there are 91 an hour; 61 with it. The wait for the next one begins at its end. */

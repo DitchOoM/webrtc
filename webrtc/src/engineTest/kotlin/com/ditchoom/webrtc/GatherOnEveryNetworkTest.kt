@@ -134,6 +134,31 @@ class GatherOnEveryNetworkTest {
             }
         }
 
+    /**
+     * The search goes on for a network that leads nowhere when another one comes, too late to be told in it, and the application takes eight seconds to make
+     * the offer that is asked for. It is asked for once, so what comes after that is offered at once and not after the longest pause.
+     */
+    @Test
+    fun anApplicationThatIsSlowToOfferIsAskedOnce() =
+        sessionTest {
+            val world = RoamWorld(this)
+            world.connected()
+            world.dies(MOBILE)
+            world.dies(WIFI)
+            world.phone.addresses.value = listOf(WIFI)
+            delay(3_000)
+            world.offerTakes = 8_000
+            world.phone.addresses.value = listOf(WIFI, WIFI_2)
+            delay(20_000)
+            assertEquals(WIFI_2, world.phone.local())
+            assertEquals(2, world.phone.asked.size)
+            world.offerTakes = 0
+            val at = currentTime
+            world.phone.addresses.value = listOf(WIFI, WIFI_2, "10.0.1.70")
+            delay(40_000)
+            assertEquals(listOf(0L), world.phone.asked.drop(2).map { it - at })
+        }
+
     /** The restart begins on no network at all, and the first one that comes is told in it. */
     @Test
     fun aRestartThatBeganOnNoNetworkGetsTheFirstThatComes() =

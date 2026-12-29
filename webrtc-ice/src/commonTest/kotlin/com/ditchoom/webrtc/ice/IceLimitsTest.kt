@@ -33,7 +33,8 @@ class IceLimitsTest {
     private fun agent(
         role: IceRole,
         seed: Int,
-    ) = IceAgent(role, Random(seed), IceConfig())
+        config: IceConfig = IceConfig(),
+    ) = IceAgent(role, Random(seed), config)
 
     private fun address(
         ip: String,
@@ -179,6 +180,30 @@ class IceLimitsTest {
         assertFalse(alice.isPeerAddress(address("10.0.0.3", 5000)), "an answer from elsewhere")
         alice.handle(IceEvent.DatagramReceived(at, peer, answer.slice()), now)
         assertTrue(alice.isPeerAddress(peer), "its answer verified")
+        alice.close()
+        bob.close()
+    }
+
+    /**
+     * The first pair that answers carries the data until one is nominated. A peer that only answers, because it has our candidates not yet or is a lite one,
+     * has not reached us over it, so nothing but its answer speaks for it when better pairs come than there is room for.
+     */
+    @Test
+    fun a_pair_that_has_answered_does_not_make_room() {
+        val at = address("10.0.0.1", 4000)
+        val answering = address("10.0.0.2", 5000)
+        val alice = agent(IceRole.Controlled, 1, IceConfig(mostPairs = 4))
+        val bob = agent(IceRole.Controlling, 2)
+        bob.handle(IceEvent.AddLocalCandidate(IceCandidate.host(answering, localPreference = 1)), now)
+        alice.handle(IceEvent.AddLocalCandidate(IceCandidate.host(at)), now)
+        alice.handle(IceEvent.SetRemoteCredentials(bob.localCredentials), now)
+        alice.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(answering, localPreference = 1)), now)
+        val check = alice.handle(IceEvent.TimerFired, now).transmitted()
+        val answer = bob.handle(IceEvent.DatagramReceived(answering, at, check.slice()), now).transmitted()
+        alice.handle(IceEvent.DatagramReceived(at, answering, answer.slice()), now)
+        for (port in 1..20) alice.handle(IceEvent.AddRemoteCandidate(IceCandidate.host(address("192.0.2.7", port))), now)
+        alice.handle(IceEvent.TimerFired, now)
+        assertEquals(answering, assertIs<DataCarrier.Riding>(alice.carrier()).pair.remote.address)
         alice.close()
         bob.close()
     }

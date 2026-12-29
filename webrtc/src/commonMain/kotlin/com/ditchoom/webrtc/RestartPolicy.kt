@@ -5,6 +5,7 @@ import com.ditchoom.outcome.FailureKind
 import com.ditchoom.outcome.ProtocolAuthor
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.Reconnect
+import com.ditchoom.sansio.ReconnectDecide
 import com.ditchoom.sansio.after
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
 /**
- * When an [IceRestartPolicy] asks for a restart. How long to wait is not decided here: that is the [plan], the one by which a session over TCP or QUIC
+ * When an [IceRestartPolicy] asks for a restart. How long to wait is not decided here: that is [decide]'s, the plan by which a session over TCP or QUIC
  * dials again. A restart is this connection's dial, and a path that is lost, or a restart that found none, is the end it is asked about: it waits ever
  * longer after each, 30 seconds at most, and no longer than [patience] after the loss. The first restart does not wait. The wait begins when the attempt has ended, which a restart
  * does by itself ([com.ditchoom.webrtc.ice.IceConfig.establishmentTimeout]); one that is under way is not cut short by the next.
@@ -38,10 +39,13 @@ internal class RestartPolicy(
     private val states: Flow<PeerConnectionState>,
     private val patience: Duration,
     private val now: suspend () -> Nanos,
-    private val plan: Reconnect = PLAN,
+    private val decide: ReconnectDecide = Reconnect.Exponential,
     private val holds: suspend (RestartReason) -> Boolean = { true },
     private val ask: suspend () -> Unit,
 ) {
+    /** With half the pace for hints of every session: a phone that leaves Wi-Fi has a second address some hundred milliseconds after the first. */
+    private val plan = Reconnect.with(decide).withHintPace(HINT_PACE)
+
     /** What was told since the last request: one restart is for all of it. */
     private val hints = MutableStateFlow<Set<RestartReason>>(emptySet())
 
@@ -196,7 +200,7 @@ internal class RestartPolicy(
         val asked = (last as? Last.Asked)?.at?.raw ?: 0
         val ended = maxOf(asked, (loss as? Loss.Of)?.ended?.raw ?: 0)
         val floor = notBefore(at)
-        return Reconnect.Exponential.decide(NoWay, tries, Nanos(ended)).fold({ Due.Never }) { Due.At(Nanos(maxOf(it.raw, floor.raw))) }
+        return decide.decide(NoWay, tries, Nanos(ended)).fold({ Due.Never }) { Due.At(Nanos(maxOf(it.raw, floor.raw))) }
     }
 
     private fun notBefore(at: Nanos): Nanos = (last as? Last.Asked)?.at?.after(plan.hintPace) ?: at
@@ -224,7 +228,6 @@ internal class RestartPolicy(
     }
 
     companion object {
-        /** The plan of every session, with half its pace for hints: a phone that leaves Wi-Fi has a second address some hundred milliseconds after the first. */
-        val PLAN: Reconnect = Reconnect.with(Reconnect.Exponential).withHintPace(500.milliseconds)
+        val HINT_PACE: Duration = 500.milliseconds
     }
 }

@@ -2,6 +2,9 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.sansio.ReconnectDecide
+import com.ditchoom.sansio.ReconnectDecision
+import com.ditchoom.sansio.after
 import com.ditchoom.webrtc.ice.CandidatePair
 import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.DefaultNetworks
@@ -402,7 +405,7 @@ class RestartPolicyTest {
 
     /** What is left of the pause between two requests, whatever they are for. */
     private fun TestScope.untilItMayAsk(phone: Phone): Long =
-        phone.asked.lastOrNull()?.let { maxOf(0, it + RestartPolicy.PLAN.hintPace.inWholeMilliseconds - currentTimeSince(phone)) } ?: 0
+        phone.asked.lastOrNull()?.let { maxOf(0, it + RestartPolicy.HINT_PACE.inWholeMilliseconds - currentTimeSince(phone)) } ?: 0
 
     @Test
     fun anAddressRightAfterARequestWaitsForThePauseBetweenTwo() =
@@ -627,6 +630,35 @@ class RestartPolicyTest {
                 .first { it is PeerConnectionState.Connected }
             assertEquals(listOf(20_000L), phone.asked)
             assertTrue(currentTimeSince(phone) < 21_000, "it took ${currentTimeSince(phone)} ms")
+        }
+
+    /** The waits are those of the plan it was given, whichever that is. */
+    @Test
+    fun anotherPlanIsAskedAndNotTheUsualOne() =
+        sessionTest {
+            val states =
+                MutableStateFlow<PeerConnectionState>(
+                    PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired)),
+                )
+            val attempts = ArrayList<Int>()
+            val asked = ArrayList<Long>()
+            val everySevenSecondsTwice =
+                ReconnectDecide { _, attempt, now ->
+                    attempts += attempt
+                    if (attempt > 2) ReconnectDecision.GiveUp else ReconnectDecision.retryAt(now.after(7.seconds))
+                }
+            val policy =
+                RestartPolicy(
+                    states,
+                    patience = 1.minutes * 60,
+                    now = { Nanos(currentTime * 1_000_000) },
+                    decide = everySevenSecondsTwice,
+                    ask = { asked += currentTime },
+                )
+            backgroundScope.launch { policy.run() }
+            delay(30.minutes)
+            assertEquals(listOf(0L, 7_000L, 14_000L), asked)
+            assertEquals(setOf(1, 2, 3), attempts.toSet())
         }
 
     /** The plan leaves the other address out, so a restart does not help, and is not asked for again and again. */

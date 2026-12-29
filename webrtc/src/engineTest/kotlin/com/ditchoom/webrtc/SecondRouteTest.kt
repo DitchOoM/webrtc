@@ -215,6 +215,19 @@ class SecondRouteTest {
             }
         }
 
+    /** A search that finds nothing takes about 40 s, so without a pause there are 91 an hour; 61 with it. The wait for the next one begins at its end. */
+    @Test
+    fun besideAVpnThatLeadsNowhereASearchIsFollowedByAWait() =
+        sessionTest {
+            val world = onBoth(phoneOffers = true)
+            world.dies(VPN)
+            world.signalsPass.value = true
+            world.phone.asked.clear()
+            world.vpnComesUp()
+            delay(3_600_000)
+            assertTrue(world.phone.asked.size in 20..75, "${world.phone.asked.size} offers")
+        }
+
     /** What it costs: a question every 20 to 25 seconds, from the side that has two networks. */
     @Test
     fun anHourOfASecondRouteIsLessThanTwoHundredQuestions() =

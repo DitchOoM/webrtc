@@ -7,6 +7,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.bytes
+import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.writeText
 import com.ditchoom.webrtc.ice.IceAttributes.asPriority
 import com.ditchoom.webrtc.ice.IceAttributes.asTieBreaker
@@ -1640,6 +1641,7 @@ public class IceAgent internal constructor(
                         current.byTransaction[check.transaction.transactionId] = entry
                         out += transmit(entry.pair.local.base, entry.pair.remote.address, output.datagram)
                     } else {
+                        output.datagram.freeIfNeeded() // the same request again, in whose place one with an id of its own goes
                         repetition(entry, check, now, out)
                     }
                 }

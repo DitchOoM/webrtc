@@ -67,6 +67,21 @@ class SlowMobileNetworkTest {
         /** What the phone's application sees. */
         val seen = ArrayList<PeerConnectionState>()
 
+        /** One number a second goes from the phone to the peer: when each went, and which arrived when. */
+        val sentAt = ArrayList<Long>()
+        val got = ArrayList<Pair<Int, Long>>()
+
+        /** The network carries for a minute: every number that went out in it has arrived [patience] later, in order, and nothing was lost meanwhile. */
+        suspend fun carriesForAMinute(patience: Duration) {
+            val since = test.currentTime
+            delay(60.seconds + patience)
+            val due = sentAt.count { it <= since + 60_000 }
+            assertTrue(due >= 60, "$due numbers went out")
+            assertTrue(got.size >= due, "$due went out until then, ${got.size} arrived: $seen, home ${home.connectionState.value}")
+            assertEquals(got.indices.toList(), got.map { it.first })
+            assertEquals(0, seen.count { it is PeerConnectionState.Lost }, "$seen")
+        }
+
         suspend fun begins() {
             test.backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { phone.connectionState.collect { seen += it } }
             for ((from, to) in listOf(phone to home, home to phone)) {
@@ -79,7 +94,23 @@ class SlowMobileNetworkTest {
                     }
                 }
             }
-            phone.createDataChannel("p2p")
+            val channel = phone.createDataChannel("p2p")
+            test.backgroundScope.launch {
+                home.incomingDataChannels.receive().receiveEach { got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
+            }
+            test.backgroundScope.launch {
+                try {
+                    channel.openId()
+                    var number = 0
+                    while (true) {
+                        channel.send("${number++}")
+                        sentAt += test.currentTime
+                        delay(1.seconds)
+                    }
+                } catch (over: WebRtcException) {
+                    // The test is over, or the connection is, which [carriesForAMinute] sees.
+                }
+            }
             exchange()
         }
 
@@ -113,6 +144,8 @@ class SlowMobileNetworkTest {
                 assertTrue(took != null, "$roundTrip: ${meeting.seen}, home ${meeting.home.connectionState.value}")
                 assertEquals(1, meeting.seen.count { it is PeerConnectionState.Connecting }, "$roundTrip: ${meeting.seen}")
                 assertEquals(0, meeting.seen.count { it is PeerConnectionState.Lost }, "$roundTrip: ${meeting.seen}")
+                delay(roundTrip * 6) // the handshakes of DTLS and SCTP and of the channel
+                meeting.carriesForAMinute(patience = roundTrip * 3)
             }
         }
     }
@@ -127,6 +160,8 @@ class SlowMobileNetworkTest {
                 val took = meeting.connected(120.seconds)
                 assertTrue(took != null && took <= (deadFor + 9.seconds).inWholeMilliseconds, "$deadFor: $took, ${meeting.seen}")
                 assertEquals(0, meeting.seen.count { it is PeerConnectionState.Lost }, "$deadFor: ${meeting.seen}")
+                delay(5.seconds)
+                meeting.carriesForAMinute(patience = 5.seconds)
             }
         }
     }

@@ -179,6 +179,59 @@ class PatienceTest {
         assertTrue(two.elapsed > 39_500.milliseconds, "it was nominated after ${two.elapsed}, and this test is about later")
     }
 
+    /**
+     * The controlled agent's pair answered at the beginning, and the nomination comes [nominatedAfter] that. Then nothing arrives from [deadAfter] the
+     * nomination on, for [deadFor], which is shorter than a consent and loses nobody the connection.
+     */
+    private fun aLateNominationAndASilence(
+        nominatedAfter: Duration,
+        deadAfter: Duration,
+        deadFor: Duration,
+    ) {
+        var dead = Duration.INFINITE..Duration.INFINITE
+        val two = agents(25.milliseconds) { two, _, _ -> two.elapsed !in dead }
+        two.losesNominations = true
+        two.signal(listOf(IceCandidate.host(MOBILE)), listOf(IceCandidate.host(ROUTER)))
+        two.run(nominatedAfter) { false }
+        two.losesNominations = false
+        two.watches = { from, message, _ ->
+            if (from == MOBILE && message.isRequest && dead.start.isInfinite()) {
+                val arrives = two.elapsed + 25.milliseconds + deadAfter
+                dead = arrives..arrives + deadFor
+            }
+        }
+        two.run(60.seconds) {
+            val what = "nominated after $nominatedAfter, dead for $deadFor from $deadAfter later"
+            assertTrue(two.bob.state !is IceConnectionState.Failed, "$what: ${two.bob.state} after ${two.elapsed}")
+            false
+        }
+        assertTrue(two.areConnected, "${two.alice.state}, ${two.bob.state}")
+    }
+
+    /** Its consent begins with the check that goes out when it is taken into use, and not with the answer from long ago. */
+    @Test
+    fun aPairThatIsNominatedLongAfterItAnsweredHasAWholeConsent() = aLateNominationAndASilence(10.seconds, 1.seconds, 21.seconds)
+
+    /** What is left of the consent may be too little for one answer that is lost, so the pair is used when it has answered again. */
+    @Test
+    fun aPairWhoseConsentIsNearlyOverIsAskedBeforeItIsUsed() = aLateNominationAndASilence(26.seconds, Duration.ZERO, 3.seconds)
+
+    /**
+     * The addresses are the peer's word, and may be somebody's who never asked for this (RFC 8445 section 19.5.1): with as many as are kept, each of ours
+     * asks them no more often in all than the seven times of the RFC's own repetitions, and no more than one goes out each 5 ms.
+     */
+    @Test
+    fun aPeerThatNamesManyAddressesGetsNoMoreChecksThanWithTheRfcsRepetitions() {
+        val two = agents(10.milliseconds) { _, _, _ -> false }
+        val asked = ArrayList<Duration>()
+        two.watches = { from, message, _ -> if (from in OURS && message.isRequest) asked += two.elapsed }
+        two.signal(OURS.map(IceCandidate::host), (1..100).map { IceCandidate.host(literal("203.0.113.$it", 9)) })
+        two.run(5.seconds * 60) { false }
+        assertTrue(asked.size <= OURS.size * 100 * 7, "${asked.size} checks")
+        val inASecond = asked.groupingBy { it.inWholeSeconds }.eachCount().values.max()
+        assertTrue(inASecond <= 200, "$inASecond in one second")
+    }
+
     /** Where the host has no address there is nothing to be patient for. */
     @Test
     fun withoutAnAddressItEndsAtOnce() {
@@ -239,6 +292,8 @@ class PatienceTest {
         val ROUTER = literal("192.0.2.9", 5000)
         val PHONE = listOf(MOBILE, literal("198.51.100.7", 4001))
         val HOME = listOf(ROUTER, literal("10.0.0.2", 5001))
+
+        val OURS = PHONE + literal("100.64.0.2", 4002)
 
         val LONGEST_GAP = 4.seconds
         const val WORLDS = 3_000

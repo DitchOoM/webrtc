@@ -64,6 +64,19 @@ class SecondPairTest : IceWorlds() {
         if (net.now.raw < until.raw) net.advanceTo(until)
     }
 
+    /** Bob sends for good where alice does not, a hundred datagrams a second. Both pairs are asked about it once a second, and not for each datagram. */
+    @Test
+    fun dataThatStaysOnTheOtherPairIsAQuestionASecond() {
+        val s = Scene()
+        repeat(1_000) {
+            s.dataAt(s.other)
+            s.w.goesOn(10)
+        }
+        // Two checks for each of ten seconds, at most three for consent, and one of the pair that is kept ready.
+        assertTrue(s.sent in 10..24, "${s.sent} checks in ten seconds")
+        assertEquals(s.used, s.alice.selected?.local?.base, "it answers, so it stays")
+    }
+
     /** Nobody sends any data, so only alice's nomination says that she has gone. Without it bob finds out when his own pair counts as silent, up to ten seconds later. */
     @Test
     fun thePeerIsToldOfTheMoveAtOnce() {

@@ -682,7 +682,7 @@ public class IceAgent internal constructor(
         val used = current.selection as? Selection.Nominated ?: return out
         if (!used.consent.settled || used.consent.doubt != Doubt.None) return out
         val entry = current.checklist.firstOrNull { it.pair.local.base == localBase && it.pair.remote.address == source } ?: return out
-        if (entry === used.entry || entry.asked == Asked.Never) return out
+        if (entry === used.entry) return out
         used.ask(now)
         driveQuestions(used, now, out)
         if (entry.state == CheckState.Succeeded) startCheck(entry, CheckPurpose.Connectivity, now, out)

@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.network.open
-import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
@@ -13,7 +12,7 @@ internal actual fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
     InterfaceChangeTrigger.Signalled(
         platformMonitorSignals(
             open = { SocketNetworkMonitor.open() },
-            signals = { monitor -> listOf(monitor.state.map { it.linkTopology() }, monitor.linkAddresses) },
+            signals = ::signalsOf,
             improvements = { monitor -> monitor.state.improvements() },
             defaults = { monitor -> monitor.defaultNetworks() },
             close = { it.close() },

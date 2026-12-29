@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * When a way counts as silent, and when it is left for what, is decided by socket's RouteSilence and RouteChoice, for QUIC and for WebRTC. This library had its
+ * When a way counts as silent, when it is left for what, and which networks may be used is decided by socket's RouteSilence, RouteChoice and AllowedRoutes, for QUIC and for WebRTC. This library had its
  * own of each once, and two that decide the same come to differ.
  */
 class OneRouteLogicTest {
@@ -23,7 +23,17 @@ class OneRouteLogicTest {
     fun theSharedClassesDecideAndNothingBesideThem() {
         assertEquals(setOf("Questions.kt"), whoSays("RouteSilence("))
         assertEquals(setOf("SessionRoutes.kt"), whoSays("RouteChoice("))
-        for (old in listOf("MovePolicy", "wantsMove", "wantsRestart", "silentFrom", "isStranded(", "onStranded")) {
+        assertEquals(setOf("HostAddresses.kt"), whoSays("AllowedRoutes("))
+        for (old in listOf(
+            "MonitoredNetworks",
+            "bindingOf(",
+            "MovePolicy",
+            "wantsMove",
+            "wantsRestart",
+            "silentFrom",
+            "isStranded(",
+            "onStranded",
+        )) {
             assertEquals(emptySet(), whoSays(old), old)
         }
     }

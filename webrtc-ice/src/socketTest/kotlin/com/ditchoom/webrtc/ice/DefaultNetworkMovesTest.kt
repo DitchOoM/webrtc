@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.PayloadPeer
@@ -86,6 +87,7 @@ class DefaultNetworkMovesTest {
         test: TestScope,
         tells: Boolean = true,
         refusesOthers: Boolean = false,
+        around: AroundVpn = AroundVpn.Never,
     ) {
         val mobile = PhoneSystem.Network(101, MOBILE, refusesOthers = refusesOthers)
         val wifi = PhoneSystem.Network(102, WIFI, refusesOthers = refusesOthers)
@@ -99,7 +101,7 @@ class DefaultNetworkMovesTest {
 
                     override suspend fun sleepUntil(time: Nanos) = delay((time.raw - now().raw) / 1_000_000)
                 },
-                networks = lazy { system.addressNetworks() },
+                addresses = lazy { system.addresses(around) },
             )
         private val names = PeerKey.v4(9, 0xC0000201L) to PeerKey.v4(9, 0xC0000202L)
         val phone = Side(phonesNetwork, test.backgroundScope, IceRole.Controlling, 1, names)
@@ -235,21 +237,41 @@ class DefaultNetworkMovesTest {
             )
         }
 
-    /** A socket of the network below a VPN would go round it. One that is there already goes on. */
+    /** What the user has put into a VPN does not go beside it: no socket is opened there, and one that is open is not sent from until the VPN has gone. */
     @Test
-    fun besideAVpnNoSocketIsBoundToTheNetworkBelowIt() =
+    fun besideAVpnNothingIsSentAndNothingIsOpened() =
         runTest {
             val w = World(this)
             w.connected()
+            val ends = w.phonesNetwork.enter()
             w.system.tunnels(true)
             delay(1_000)
-            w.stillConnected()
-            val ends = w.phonesNetwork.enter()
-            assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4001), EndFragmentation.Allowed))
+            val before = w.system.sent
+            w.phone.loop.post(LoopCommand { _, _ -> w.phone.upper.send(byteArrayOf(0x16, 1)) })
+            delay(5_000)
+            assertEquals(before, w.system.sent, "neither data nor a question")
+            assertEquals(
+                NetworkRefusal.BesideVpn,
+                assertIs<EndOpened.NotAllowed>(ends.open(at(MOBILE, 4001), EndFragmentation.Allowed)).refusal,
+            )
             w.system.tunnels(false)
+            delay(1_000)
+            w.stillConnected()
             assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4002), EndFragmentation.Allowed))
             val mobile = handle(w.mobile.handle)
-            assertEquals(listOf(mobile, NetworkBinding.DefaultRoute, mobile), w.system.opened.map { it.second })
+            assertEquals(listOf(mobile, mobile), w.system.opened.map { it.second }, "and the first end is the one it was")
+        }
+
+    /** The application's word. */
+    @Test
+    fun aConnectionThatMayGoAroundAVpnGoesOn() =
+        runTest {
+            val w = World(this, around = AroundVpn.Allowed)
+            w.connected()
+            w.system.tunnels(true)
+            delay(60_000)
+            w.stillConnected()
+            assertIs<EndOpened.Opened>(w.phonesNetwork.enter().open(at(MOBILE, 4001), EndFragmentation.Allowed))
         }
 
     /** An engine that binds to no network, or a system that does not allow it: the socket is opened as the system's routes have it. */
@@ -301,7 +323,7 @@ class DefaultNetworkMovesTest {
             val phone = PhoneSystem.Network(101, MOBILE)
             val system = PhoneSystem(net, backgroundScope, factory).also { it.has(phone, phone) }
             val network =
-                UdpIceNetwork(lazyOf(system.loops), networks = lazy { system.addressNetworks() }, ports = IcePorts.Range(7000, 7002))
+                UdpIceNetwork(lazyOf(system.loops), addresses = lazy { system.addresses() }, ports = IcePorts.Range(7000, 7002))
             val ends = network.enter()
 
             fun open(port: Int) = ends.open(at(MOBILE, port), EndFragmentation.Allowed)

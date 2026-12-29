@@ -27,6 +27,15 @@ public sealed interface NetworkRefusal {
     /** A firewall, a sandbox or a privacy setting does not allow it. */
     public data object NotPermitted : NetworkRefusal
 
+    /**
+     * It is an address of a network beside a VPN, and the connection may not go around one ([OwnStackConfig.aroundVpn][com.ditchoom.webrtc.OwnStackConfig]). It
+     * is also said of every address but the one the system sends from where the system cannot tell that its default network is no VPN, as on a desktop's JVM.
+     */
+    public data object BesideVpn : NetworkRefusal
+
+    /** It is an address of a network the application has not allowed, or one of which the system does not say what it is. */
+    public data object NetworkNotAllowed : NetworkRefusal
+
     /** There is no route to the peer: the network has gone or never reached there, or a host on the way does not pass on what we send. */
     public data object NoRoute : NetworkRefusal
 

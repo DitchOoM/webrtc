@@ -1,8 +1,13 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.address.AllowedNetworks
+import com.ditchoom.address.InterfaceKind
+import com.ditchoom.webrtc.ice.IceGatheringNotice
+import com.ditchoom.webrtc.ice.NetworkRefusal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
@@ -30,12 +35,16 @@ class WebRtcOwnerTest {
             }
         }
 
-    private fun make(scope: CoroutineScope): WebRtc =
+    private fun make(
+        scope: CoroutineScope,
+        more: OwnStackConfig.Builder.() -> Unit = {},
+    ): WebRtc =
         assertIs<WebRtcSupport.Available>(
             webRtc(scope) {
                 ownStack {
                     hostNames = HostNames.ResolvedOnly
                     bufferFactory = memory
+                    more()
                 }
             },
         ).webRtc
@@ -66,6 +75,19 @@ class WebRtcOwnerTest {
         assertIs<WatchedNetwork.By>(stack.system())
         stack.close()
     }
+
+    /** The machine that runs this has no mobile data, so a connection that may use nothing else says of each address that it was left out. */
+    @Test
+    fun the_networks_an_application_allows_are_the_ones_that_are_used() =
+        check { scope ->
+            val webRtc = make(scope) { networks = AllowedNetworks.only(InterfaceKind.Cellular) }
+            val pc = webRtc.peerConnection()
+            pc.createDataChannel("chat")
+            pc.setLocalDescription()
+            val left = pc.diagnostics.filterIsInstance<SessionDiagnostic.CandidateUnavailable>().first()
+            assertEquals(NetworkRefusal.NetworkNotAllowed, assertIs<IceGatheringNotice.AddressUnusable>(left.notice).why)
+            webRtc.close()
+        }
 
     @Test
     fun cancelling_the_scope_ends_a_connection_that_never_began() =

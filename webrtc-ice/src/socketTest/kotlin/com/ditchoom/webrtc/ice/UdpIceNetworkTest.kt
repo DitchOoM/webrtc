@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
@@ -399,7 +400,7 @@ class UdpIceNetworkTest {
 
     @Test
     fun anAddressThisHostDoesNotHaveIsRefusedWithItsReason() =
-        check { network ->
+        check(UdpIceNetwork(factory, addresses = lazy { HostAddresses.ofTheSystem(around = AroundVpn.Allowed) })) { network ->
             val elsewhere = TransportAddress(IpAddress.V4(0xC0000201u), 0u) // 192.0.2.1, documentation only (RFC 5737)
             assertEquals(
                 DatagramRefusal.Address.Unavailable,

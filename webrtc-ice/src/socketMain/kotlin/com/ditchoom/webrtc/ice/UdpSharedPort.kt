@@ -78,7 +78,8 @@ public class UdpSharedPort(
 public fun udpSharedPortNetwork(
     channel: SharedPortChannel,
     bufferFactory: BufferFactory,
-): IceNetwork = SharedPortNetwork(UdpIceNetwork(bufferFactory), channel, bufferFactory, portReading())
+    addresses: Lazy<HostAddresses>,
+): IceNetwork = SharedPortNetwork(UdpIceNetwork(bufferFactory, addresses = addresses), channel, bufferFactory, portReading())
 
 /**
  * As [systemIceGathering], with one port for every session: an end where [local] is bound, or on each address of this host when that is the wildcard.
@@ -87,12 +88,17 @@ public fun udpSharedPortNetwork(
 @InternalIceApi
 public fun sharedPortGathering(
     local: SocketAddress,
+    addresses: Lazy<HostAddresses>,
     iceServers: List<IceServer>,
     offer: CandidateOffer,
     enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
     onNotice: (IceGatheringNotice) -> Unit,
 ): IceGatheringPolicy {
-    val system = systemIceGathering(iceServers, offer, enumerator, onNotice = onNotice)
+    val system =
+        systemIceGathering(addresses, iceServers, offer, enumerator) {
+            // The application has named the one address there is an end on, so what the others are for is no news.
+            if (it !is IceGatheringNotice.AddressUnusable || local.isWildcard) onNotice(it)
+        }
     val port = local.port.number.toUShort()
     return IceGatheringPolicy {
         val plan = system.plan()
@@ -117,7 +123,17 @@ public fun sharedPortGathering(
 private fun GatherPlan.on(
     port: UShort,
     isMeant: (com.ditchoom.webrtc.stun.IpAddress) -> Boolean,
-): Pair<List<TransportAddress>, NewAddresses> = hosts.filter { isMeant(it.ip) } to NewAddresses.GetAnEnd(port, isMeant)
+): Pair<List<TransportAddress>, NewAddresses> {
+    val each = newAddresses as NewAddresses.GetAnEnd
+    return hosts.filter { isMeant(it.ip) } to NewAddresses.GetAnEnd(port) { isMeant(it) && each.isWanted(it) }
+}
+
+private val SocketAddress.isWildcard: Boolean
+    get() =
+        when (val ip = ip) {
+            is IpAddress.V4 -> ip.bits == 0
+            is IpAddress.V6 -> ip.hi == 0L && ip.lo == 0L
+        }
 
 private fun SocketAddress.alone(): Pair<List<TransportAddress>, NewAddresses> = listOf(toEnd()) to NewAddresses.NotUsed
 

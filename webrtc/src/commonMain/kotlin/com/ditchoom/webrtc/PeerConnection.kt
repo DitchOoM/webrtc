@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
@@ -8,6 +9,7 @@ import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.SecondRoute
+import com.ditchoom.webrtc.ice.WEBRTC_AROUND_VPN
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -155,6 +157,8 @@ public class PeerConnectionConfig private constructor(
     public val mdnsAdvertising: MdnsAdvertisePolicy,
     /** [OwnStackConfig.secondRoute]. */
     public val secondRoute: SecondRoute,
+    /** [OwnStackConfig.aroundVpn]. */
+    public val aroundVpn: AroundVpn,
 ) {
     public fun withIce(iceConfig: IceConfig): PeerConnectionConfig = with(iceConfig = iceConfig)
 
@@ -178,6 +182,8 @@ public class PeerConnectionConfig private constructor(
 
     public fun withSecondRoute(secondRoute: SecondRoute): PeerConnectionConfig = with(secondRoute = secondRoute)
 
+    public fun withAroundVpn(aroundVpn: AroundVpn): PeerConnectionConfig = with(aroundVpn = aroundVpn)
+
     private fun with(
         iceConfig: IceConfig = this.iceConfig,
         sctpConfig: SctpConfig = this.sctpConfig,
@@ -189,6 +195,7 @@ public class PeerConnectionConfig private constructor(
         trickleGeneration: TrickleGenerationPolicy = this.trickleGeneration,
         mdnsAdvertising: MdnsAdvertisePolicy = this.mdnsAdvertising,
         secondRoute: SecondRoute = this.secondRoute,
+        aroundVpn: AroundVpn = this.aroundVpn,
     ): PeerConnectionConfig =
         PeerConnectionConfig(
             iceConfig,
@@ -201,6 +208,7 @@ public class PeerConnectionConfig private constructor(
             trickleGeneration,
             mdnsAdvertising,
             secondRoute,
+            aroundVpn,
         )
 
     @InternalWebRtcApi
@@ -218,6 +226,7 @@ public class PeerConnectionConfig private constructor(
                 trickleGeneration = TrickleGenerationPolicy.Tagged,
                 mdnsAdvertising = MdnsAdvertisePolicy.Disabled,
                 secondRoute = SecondRoute.Ready,
+                aroundVpn = WEBRTC_AROUND_VPN,
             )
     }
 }

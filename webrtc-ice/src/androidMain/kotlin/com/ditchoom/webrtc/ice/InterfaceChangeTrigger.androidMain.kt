@@ -4,7 +4,6 @@ import com.ditchoom.network.MonitorMechanism
 import com.ditchoom.network.androidOrNull
 import com.ditchoom.network.hasAndroidApplicationContext
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
 
@@ -67,7 +66,7 @@ internal actual fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
  * new [MonitorMechanism] variant is a compile error here rather than a silent claim of reactivity —
  * which is the failure mode this whole type exists to prevent.
  */
-private fun triggerFor(
+internal fun triggerFor(
     mechanism: MonitorMechanism,
     pollInterval: Duration,
     open: () -> SocketNetworkMonitor?,
@@ -84,7 +83,7 @@ private fun triggerFor(
                     // INTERNET-before-VALIDATED window would signal a network change that moved no
                     // address. See [platformMonitorSignals].
                     signals = { monitor ->
-                        if (monitor == null) emptyList() else listOf(monitor.state.map { it.linkTopology() }, monitor.linkAddresses)
+                        if (monitor == null) emptyList() else signalsOf(monitor)
                     },
                     improvements = { monitor -> monitor?.state?.improvements() ?: emptyFlow() },
                     defaults = { monitor -> monitor?.defaultNetworks() ?: emptyFlow() },

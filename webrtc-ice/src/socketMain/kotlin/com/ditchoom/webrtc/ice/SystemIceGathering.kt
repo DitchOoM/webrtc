@@ -1,9 +1,13 @@
+@file:OptIn(InternalSocketApi::class)
+
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.Host
 import com.ditchoom.address.HostParse
 import com.ditchoom.transport.HostResolver
+import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.Resolution
+import com.ditchoom.transport.network.AddressUse
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.coroutineScope
@@ -11,11 +15,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The [IceGatheringPolicy] an application uses: an end on each address of this host, and the servers of [iceServers].
+ * The [IceGatheringPolicy] an application uses: an end on each address of this host that [addresses] let it use, and the servers of [iceServers].
  *
  * ```kotlin
  * val network = UdpIceNetwork() // one for the process: its threads end with network.close()
- * val pc = NativePeerConnection(scope, network, systemIceGathering(iceServers))
+ * val pc = NativePeerConnection(scope, network, systemIceGathering(network.addresses, iceServers))
  * ```
  *
  * Interfaces and names are read again for every plan: an ICE restart exists because they may have changed (RFC 8445 section 9). Ports
@@ -31,6 +35,7 @@ import kotlinx.coroutines.withContext
  */
 @InternalIceApi
 public fun systemIceGathering(
+    addresses: Lazy<HostAddresses>,
     iceServers: List<IceServer> = emptyList(),
     offer: CandidateOffer = CandidateOffer.All,
     enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
@@ -40,13 +45,19 @@ public fun systemIceGathering(
 ): IceGatheringPolicy =
     IceGatheringPolicy {
         val servers = known(iceServers, onNotice)
+        val here = withContext(blockingThreads) { addresses.value.also { it.awaitWord() } }
         val interfaces =
-            when (val snapshot = withContext(blockingThreads) { enumerator.enumerate() }) {
-                is InterfaceSnapshot.Unavailable -> {
-                    onNotice(IceGatheringNotice.InterfacesUnavailable(snapshot.reason))
+            when (val reading = withContext(blockingThreads) { here.read(enumerator) }) {
+                is HostAddresses.Reading.Unavailable -> {
+                    onNotice(IceGatheringNotice.InterfacesUnavailable(reading.snapshot.reason))
                     emptyList()
                 }
-                is InterfaceSnapshot.Enumerated -> snapshot.interfaces
+                is HostAddresses.Reading.Read -> {
+                    for ((ip, why) in reading.refused) {
+                        if (!ip.isLinkLocalV6) onNotice(IceGatheringNotice.AddressUnusable(TransportAddress(ip, 0u), why))
+                    }
+                    reading.allowed
+                }
             }
         val later = if (servers.named.isEmpty()) LaterServers.None else LaterServers.LookedUp { resolver.each(servers.named, onNotice, it) }
         GatherPlan(
@@ -55,7 +66,7 @@ public fun systemIceGathering(
             servers.turn,
             offer,
             later,
-            NewAddresses.GetAnEnd(),
+            NewAddresses.GetAnEnd { here.at(it) is AddressUse.With },
             interfaces,
         )
     }

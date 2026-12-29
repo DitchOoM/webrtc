@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
+import com.ditchoom.transport.network.AddressUse
 import com.ditchoom.webrtc.stun.IpAddress
 import org.junit.Assume.assumeTrue
 import java.net.Inet4Address
@@ -63,11 +64,15 @@ class NetworksOfAPhoneTest {
                     .fold(0u) { all, byte -> (all shl 8) or byte.toUByte().toUInt() }
             val wanted: NetworkBinding = handle(mobile.networkHandle)
             repeat(20) {
-                val networks = systemAddressNetworks()
+                val networks = HostAddresses.ofTheSystem()
                 val begins = System.nanoTime()
-                while (networks.bindingOf(IpAddress.V4(address)) != wanted && System.nanoTime() - begins < 5_000_000_000) Thread.yield()
+                while ((networks.at(IpAddress.V4(address)) as? AddressUse.With)?.binding != wanted &&
+                    System.nanoTime() - begins < 5_000_000_000
+                ) {
+                    Thread.yield()
+                }
                 Log.i("two-networks", "known after ${(System.nanoTime() - begins) / 1_000} us")
-                assertEquals(wanted, networks.bindingOf(IpAddress.V4(address)))
+                assertEquals(wanted, (networks.at(IpAddress.V4(address)) as? AddressUse.With)?.binding)
                 networks.close()
             }
         } finally {

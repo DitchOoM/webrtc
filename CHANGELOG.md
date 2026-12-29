@@ -20,6 +20,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **A second way to the peer is kept ready, and the data goes there at once when the one in use dies**, without waiting for an offer (`ownStack { secondRoute = SecondRoute.Ready }`, the
   default). It is on another network than the one in use where the host has one, and costs about 160 questions an hour, some 40 kB with their answers. The application is asked for an
   offer after that as before. `SecondRoute.None` closes every other socket after three seconds, as until now.
+- **A choice of networks**: `ownStack { networks = AllowedNetworks.allBut(InterfaceKind.Cellular) }`. An address of another network has no socket and is not told to the peer.
 - **A range of ports for the connections' sockets**: `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }`. An address at which none of them is free is told with
   `NetworkRefusal.NoPortFree`.
 - **A network that comes gets candidates at once, also beside one that works** (`IceRestartPolicy.OnNetworkChange`). While the connection still looks for its path they are trickled in
@@ -34,6 +35,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Changed
 
+- **Nothing goes beside a VPN any more, unless the application says so** (`ownStack { aroundVpn = AroundVpn.Allowed }`). An address beside one has no socket and is not told to the peer
+  or to a server, and an end that is open there is not sent from while the VPN is up. `diagnostics` names it with `NetworkRefusal.BesideVpn`. Where the system cannot tell that its default
+  network is no VPN, on every JVM of a desktop or a server, a connection has only the address the system sends from. **A server on a JVM that offers several addresses sets `Allowed`.**
 - **A lost path may come back for two minutes and not for 30 seconds** (`lostPathPatience`), in a browser too. A server whose clients come and go may set less.
 - **A connection looks for its path for 39.5 seconds, as RFC 8863 recommends, and never ends before that because its checks have failed.** It was 30 seconds, and less where a router or a
   peer refused the checks. The application sees `Connecting` for as long (`Restarting` during a restart) and `Lost` after it. `IceConfig.establishmentTimeout` still sets it.

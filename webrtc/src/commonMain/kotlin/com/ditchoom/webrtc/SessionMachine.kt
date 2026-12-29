@@ -43,7 +43,6 @@ import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.Silence
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
-import com.ditchoom.webrtc.ice.WEBRTC_AROUND_VPN
 import com.ditchoom.webrtc.ice.asNetworkRefusal
 import com.ditchoom.webrtc.ice.carrier
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
@@ -177,7 +176,7 @@ internal class SessionMachine(
         )
     private val gatherer =
         IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation(), config.iceConfig.ta, config.secondRoute)
-    private val routes = SessionRoutes(ice, gatherer, WEBRTC_AROUND_VPN, events::onRestartHelps, events::onSilent)
+    private val routes = SessionRoutes(ice, gatherer, config.aroundVpn, events::onRestartHelps, events::onSilent)
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var verdict: Verdict = Verdict.None

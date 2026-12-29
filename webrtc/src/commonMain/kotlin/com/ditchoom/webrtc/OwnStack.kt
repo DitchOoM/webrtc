@@ -58,6 +58,7 @@ internal class OwnStack(
             .withLostPathPatience(config.lostPathPatience)
             .withGracefulShutdownTimeout(own.gracefulShutdownTimeout)
             .withSecondRoute(own.secondRoute)
+            .withAroundVpn(own.aroundVpn)
 
     /** One for all connections, made when the first of them wants it. */
     private val watch = MutableStateFlow<WatchedNetwork>(WatchedNetwork.None)

@@ -415,30 +415,36 @@ public final class com/ditchoom/webrtc/NegotiationNeed$Reason : java/lang/Enum {
 }
 
 public final class com/ditchoom/webrtc/OwnStackConfig {
-	public synthetic fun <init> (Lcom/ditchoom/webrtc/WebRtcSockets;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/webrtc/ice/SecondRoute;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcom/ditchoom/webrtc/WebRtcSockets;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/address/AroundVpn;Lcom/ditchoom/address/AllowedNetworks;Lcom/ditchoom/webrtc/ice/SecondRoute;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAroundVpn ()Lcom/ditchoom/address/AroundVpn;
 	public final fun getBufferFactory ()Lcom/ditchoom/buffer/BufferFactory;
 	public final fun getGracefulShutdownTimeout-UwyO8pc ()J
 	public final fun getHostNames ()Lcom/ditchoom/webrtc/HostNames;
 	public final fun getIce ()Lcom/ditchoom/webrtc/ice/IceConfig;
 	public final fun getIceRestart ()Lcom/ditchoom/webrtc/IceRestartPolicy;
+	public final fun getNetworks ()Lcom/ditchoom/address/AllowedNetworks;
 	public final fun getSctp ()Lcom/ditchoom/webrtc/sctp/association/SctpConfig;
 	public final fun getSecondRoute ()Lcom/ditchoom/webrtc/ice/SecondRoute;
 	public final fun getSockets ()Lcom/ditchoom/webrtc/WebRtcSockets;
 }
 
 public final class com/ditchoom/webrtc/OwnStackConfig$Builder {
+	public final fun getAroundVpn ()Lcom/ditchoom/address/AroundVpn;
 	public final fun getBufferFactory ()Lcom/ditchoom/buffer/BufferFactory;
 	public final fun getGracefulShutdownTimeout-UwyO8pc ()J
 	public final fun getHostNames ()Lcom/ditchoom/webrtc/HostNames;
 	public final fun getIceRestart ()Lcom/ditchoom/webrtc/IceRestartPolicy;
+	public final fun getNetworks ()Lcom/ditchoom/address/AllowedNetworks;
 	public final fun getSecondRoute ()Lcom/ditchoom/webrtc/ice/SecondRoute;
 	public final fun getSockets ()Lcom/ditchoom/webrtc/WebRtcSockets;
 	public final fun ice (Lkotlin/jvm/functions/Function1;)V
 	public final fun sctp (Lkotlin/jvm/functions/Function1;)V
+	public final fun setAroundVpn (Lcom/ditchoom/address/AroundVpn;)V
 	public final fun setBufferFactory (Lcom/ditchoom/buffer/BufferFactory;)V
 	public final fun setGracefulShutdownTimeout-LRDsOJo (J)V
 	public final fun setHostNames (Lcom/ditchoom/webrtc/HostNames;)V
 	public final fun setIceRestart (Lcom/ditchoom/webrtc/IceRestartPolicy;)V
+	public final fun setNetworks (Lcom/ditchoom/address/AllowedNetworks;)V
 	public final fun setSecondRoute (Lcom/ditchoom/webrtc/ice/SecondRoute;)V
 	public final fun setSockets (Lcom/ditchoom/webrtc/WebRtcSockets;)V
 }

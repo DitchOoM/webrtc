@@ -23,6 +23,7 @@ import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.DatagramLoop
 import com.ditchoom.webrtc.ice.Driven
 import com.ditchoom.webrtc.ice.EndFragmentation
+import com.ditchoom.webrtc.ice.EndHome
 import com.ditchoom.webrtc.ice.EndOpened
 import com.ditchoom.webrtc.ice.GroupOpened
 import com.ditchoom.webrtc.ice.GroupReach
@@ -84,6 +85,14 @@ internal class VirtualIceNetwork(
 
     /** Decides from which addresses the system knows no way, though it still has them. */
     var strands: (TransportAddress) -> Boolean = { false }
+
+    /** Decides which open ends may be sent from: a VPN that comes up leaves one beside it where it is. */
+    var mayStand: (TransportAddress) -> Boolean = { true }
+        set(value) {
+            field = value
+            heardNow = Any()
+        }
+    private var heardNow = Any()
 
     /** The ends open now. */
     val openEnds: Set<TransportAddress> get() = open.keys.toSet()
@@ -160,6 +169,16 @@ internal class VirtualIceNetwork(
     ) : ParkedLoop {
         private val news = Channel<Unit>(Channel.CONFLATED)
 
+        override val heard: Any get() = heardNow
+
+        private inner class Home(
+            private val local: TransportAddress,
+        ) : EndHome {
+            override fun hasLostTheAddress(): Boolean = false
+
+            override fun mayStand(): Boolean = this@VirtualIceNetwork.mayStand(local)
+        }
+
         override fun now(): Nanos {
             val now = Nanos(clockNanos())
             if (now.raw > net.now.raw) net.advanceTo(now)
@@ -180,7 +199,7 @@ internal class VirtualIceNetwork(
             open[local] = link
             owners[local.toPeerKey()] = this
             everOpened += local
-            return EndOpened.Opened(local, link)
+            return EndOpened.Opened(local, link, Home(local))
         }
 
         override fun openGroup(
@@ -195,6 +214,7 @@ internal class VirtualIceNetwork(
                 when (val end = open(TransportAddress(ip, port), EndFragmentation.Allowed)) {
                     is EndOpened.Refused -> return GroupOpened.Refused(end.why)
                     is EndOpened.NoPortFree -> return GroupOpened.Refused(DatagramRefusal.Address.InUse)
+                    is EndOpened.NotAllowed -> return GroupOpened.Refused(DatagramRefusal.LinkRefusal.Broken.Unsupported)
                     is EndOpened.Opened -> end
                 }
             val at = TransportAddress(group, port).toPeerKey()

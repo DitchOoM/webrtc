@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.address.IpParse
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.datagramsim.HostedLoop
@@ -28,7 +29,8 @@ import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.transport.NetworkPin
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
-import com.ditchoom.transport.network.Bindable
+import com.ditchoom.transport.network.BindingPlatform
+import com.ditchoom.transport.network.SystemSources
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.InternalDatagramLoopApi
@@ -46,6 +48,7 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import com.ditchoom.address.IpAddress as SocketIpAddress
 import com.ditchoom.network.NetworkId as SystemNetworkId
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
@@ -80,6 +83,10 @@ internal class PhoneSystem(
 
     /** The address and the network each socket was opened with. */
     val opened = ArrayList<Pair<TransportAddress, NetworkBinding>>()
+
+    /** How many datagrams were written to a socket of its. */
+    var sent = 0
+        private set
 
     /** What the engine says of a socket that is to be bound to a network. */
     var pins: DatagramRefusal.Pin? = null
@@ -126,8 +133,17 @@ internal class PhoneSystem(
 
     private fun parsed(ip: String): SocketIpAddress = (SocketIpAddress.parse(ip) as IpParse.Parsed).address
 
-    fun addressNetworks(): AddressNetworks =
-        MonitoredNetworks(monitor, { Bindable.To(NetworkPin.Handle((it as SystemNetworkId.Link).handle)) }, closing = {})
+    /** It sends from the default network's address, if it has one. */
+    fun addresses(
+        around: AroundVpn = AroundVpn.Never,
+        sources: () -> SystemSources = { SystemSources.Untold },
+    ): HostAddresses =
+        HostAddresses(
+            HostMonitor.Of(monitor, {}) { InterfaceChangeTrigger.Signalled(emptyFlow()) },
+            around = around,
+            platform = BindingPlatform.Android,
+            sourcesNow = sources,
+        )
 
     /** Whether something for [end] gets in. */
     fun reaches(end: TransportAddress): Boolean = networks.any { end.ip.toString() in it.ips && !it.dark }
@@ -152,6 +168,7 @@ internal class PhoneSystem(
                 return when (val end = hosting.open(at, EndFragmentation.Allowed)) {
                     is EndOpened.Refused -> Opened.Refused(end.why as DatagramRefusal.OpenRefusal)
                     is EndOpened.NoPortFree -> Opened.Refused(DatagramRefusal.Address.InUse)
+                    is EndOpened.NotAllowed -> error("the virtual network has no VPN")
                     is EndOpened.Opened -> {
                         opened += end.local to spec.binding
                         Opened.Link(
@@ -176,6 +193,7 @@ internal class PhoneSystem(
         private val inner: DatagramLink,
     ) : DatagramLink by inner {
         override fun send(records: SendRecords): SendResult {
+            sent += records.count
             val by = networkFor(binding)
             val isIts = by != null && local.ip.toString() in by.ips
             if (by != null && isIts && !by.dark) return inner.send(records)

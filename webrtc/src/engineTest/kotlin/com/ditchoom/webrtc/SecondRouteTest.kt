@@ -162,6 +162,27 @@ class SecondRouteTest {
             )
         }
 
+    /**
+     * A VPN comes up during a call, as the system's own monitor tells it: the addresses beside it are gone. From that moment nothing leaves by them, data and
+     * questions alike, though their sockets still work; and the call goes on through the VPN as soon as an offer was answered.
+     */
+    @Test
+    fun aVpnThatComesUpTakesTheCallAlong() =
+        sessionTest {
+            val world = onBoth(phoneOffers = true)
+            world.signalsPass.value = true
+            world.checks.clear()
+            val began = currentTime
+            world.net.mayStand = { "${it.ip}" !in listOf(MOBILE, WIFI) }
+            world.phone.addresses.value = listOf(VPN)
+            world.phone.defaultIs("vpn", VPN, kind = NetworkKind.Vpn())
+            delay(30_000)
+            assertEquals(setOf(VPN, BOB), world.checks.keys)
+            assertEquals(listOf(VPN), world.phone.ends.map { "${it.ip}" })
+            val silence = maxOf(world.phone.longestSilence(began), world.peer.longestSilence(began))
+            assertTrue(silence < 2_000, "$silence ms")
+        }
+
     /** What it costs: a question every 20 to 25 seconds, from the side that has two networks. */
     @Test
     fun anHourOfASecondRouteIsLessThanTwoHundredQuestions() =

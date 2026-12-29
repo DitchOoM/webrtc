@@ -31,12 +31,17 @@ internal expect fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
  * [pollInterval] is used **only** where no platform signal exists. It is injected, and the monitor is
  * caller-clocked, so a fixture drives either path in virtual time.
  */
-public fun systemNetworkMonitor(pollInterval: Duration = DEFAULT_INTERFACE_POLL_INTERVAL): NetworkMonitorSupport {
-    val trigger = platformInterfaceChangeTrigger(pollInterval)
+public fun systemNetworkMonitor(pollInterval: Duration = DEFAULT_INTERFACE_POLL_INTERVAL): NetworkMonitorSupport =
+    watching(systemInterfaceEnumerator(), platformInterfaceChangeTrigger(pollInterval))
+
+internal fun watching(
+    enumerator: InterfaceEnumerator,
+    trigger: InterfaceChangeTrigger,
+): NetworkMonitorSupport {
     // Constructing the monitor IS the enumeration probe — it reads the table once and publishes it on
     // lastSnapshot, so deciding support costs one enumeration, not two. Deciding *reactivity* costs
     // nothing at all: the trigger already knows, and is asked rather than re-derived.
-    val monitor = SystemNetworkMonitor(systemInterfaceEnumerator(), trigger)
+    val monitor = SystemNetworkMonitor(enumerator, trigger)
     return when (val first = monitor.lastSnapshot.value) {
         is InterfaceSnapshot.Unavailable -> NetworkMonitorSupport.Unavailable(first.reason)
         is InterfaceSnapshot.Enumerated ->

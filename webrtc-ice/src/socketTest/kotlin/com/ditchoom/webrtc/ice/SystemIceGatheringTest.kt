@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.address.IpParse
 import com.ditchoom.transport.HostResolver
 import com.ditchoom.transport.Resolution
@@ -21,6 +22,9 @@ import com.ditchoom.address.IpAddress as SocketIpAddress
 class SystemIceGatheringTest {
     private val loopbackV4 = IpAddress.V4(0x7F000001u)
 
+    /** Which of them may be used beside a VPN is for [HostAddressesTest]. */
+    private fun everyAddress() = HostAddresses.ofTheSystem(around = AroundVpn.Allowed)
+
     private fun plan(
         iceServers: List<IceServer> = emptyList(),
         offer: CandidateOffer = CandidateOffer.All,
@@ -28,10 +32,13 @@ class SystemIceGatheringTest {
         enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
         notices: MutableList<IceGatheringNotice> = ArrayList(),
         resolver: HostResolver = HostResolver.platform(),
+        addresses: Lazy<HostAddresses> = lazyOf(everyAddress()),
     ): GatherPlan =
         runBlocking {
             withTimeout(60.seconds) {
-                systemIceGathering(iceServers, offer, enumerator, includeLoopback, resolver) { notices += it }.plan()
+                systemIceGathering(addresses, iceServers, offer, enumerator, includeLoopback, resolver) { notices += it }
+                    .plan()
+                    .also { addresses.value.close() }
             }
         }
 
@@ -59,7 +66,7 @@ class SystemIceGatheringTest {
 
     @Test
     fun thePlansEndsOpenOnThisHost() {
-        val network = UdpIceNetwork()
+        val network = UdpIceNetwork(addresses = lazy { everyAddress() })
         val loop = network.enter()
         for (host in plan().hosts) {
             val opened = assertIs<EndOpened.Opened>(loop.open(host, EndFragmentation.Allowed), "$host")

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.webrtc.ice.HostAddresses
 import com.ditchoom.webrtc.ice.IcePorts
 import com.ditchoom.webrtc.ice.UdpIceNetwork
 import com.ditchoom.webrtc.ice.sharedPortGathering
@@ -14,14 +15,15 @@ internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
         is WebRtcSockets.On ->
             sockets.port.take(
                 first = { port ->
+                    val addresses = config.addresses()
                     Platform.Has(
                         // A server's: its one port stays where it is, whatever networks come and go.
                         OwnStack(
                             config,
-                            udpSharedPortNetwork(port, own.bufferFactory),
+                            udpSharedPortNetwork(port, own.bufferFactory, addresses),
                             { WatchedNetwork.None },
                         ) { iceServers, offer, notice ->
-                            sharedPortGathering(port.local, iceServers, offer, onNotice = notice)
+                            sharedPortGathering(port.local, addresses, iceServers, offer, onNotice = notice)
                         },
                     )
                 },
@@ -33,9 +35,15 @@ internal actual fun platformWebRtc(config: WebRtcConfig): Platform {
 private fun ownSockets(
     config: WebRtcConfig,
     ports: IcePorts,
-): Platform =
-    Platform.Has(
-        OwnStack(config, UdpIceNetwork(config.ownStack.bufferFactory, ports), WatchedNetwork::ofTheSystem) { iceServers, offer, notice ->
-            systemIceGathering(iceServers, offer, onNotice = notice)
+): Platform {
+    val addresses = config.addresses()
+    val network = UdpIceNetwork(config.ownStack.bufferFactory, ports, addresses)
+    return Platform.Has(
+        OwnStack(config, network, { WatchedNetwork.of(addresses.value.watch()) }) { iceServers, offer, notice ->
+            systemIceGathering(addresses, iceServers, offer, onNotice = notice)
         },
     )
+}
+
+/** One for all that gathers, watches and opens sockets. The network closes them. */
+private fun WebRtcConfig.addresses(): Lazy<HostAddresses> = lazy { HostAddresses.ofTheSystem(ownStack.networks, ownStack.aroundVpn) }

@@ -7,7 +7,6 @@ import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
 import com.ditchoom.webrtc.ice.NetworkMonitorSupport
-import com.ditchoom.webrtc.ice.systemNetworkMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,10 +30,10 @@ public sealed interface WatchedNetwork {
 
     @InternalWebRtcApi
     public companion object {
-        /** The monitor of this platform. It reads the interfaces, so it is not for a main thread. */
-        public fun ofTheSystem(): WatchedNetwork =
-            when (val support = systemNetworkMonitor()) {
-                is NetworkMonitorSupport.Available -> By(support.monitor)
+        /** What [found] has to say. */
+        public fun of(found: NetworkMonitorSupport): WatchedNetwork =
+            when (found) {
+                is NetworkMonitorSupport.Available -> By(found.monitor)
                 is NetworkMonitorSupport.Unavailable -> None
             }
     }

@@ -13,6 +13,8 @@ import com.ditchoom.network.installAndroidContext
 import com.ditchoom.network.resetAndroidContextForTesting
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
+import com.ditchoom.transport.NetworkPin
+import com.ditchoom.transport.network.AddressUse
 import com.ditchoom.webrtc.stun.IpAddress
 import org.junit.Before
 import org.junit.Test
@@ -36,6 +38,7 @@ class AndroidAddressNetworksTest {
     private val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val mobile = ShadowNetwork.newInstance(101)
     private val wifi = ShadowNetwork.newInstance(102)
+    private val vpn = ShadowNetwork.newInstance(103)
 
     @Before
     fun nothingInstalled() {
@@ -76,17 +79,17 @@ class AndroidAddressNetworksTest {
     @Test
     fun eachAddressIsBoundToTheNetworkThatHasItWhicheverIsTheDefault() {
         SocketNetworkMonitor.installAndroidApplicationContext(context)
-        val networks = systemAddressNetworks()
+        val networks = HostAddresses.ofTheSystem()
         tell(mobile, NetworkCapabilities.TRANSPORT_CELLULAR, "10.1.0.5/30", "2001:db8:5::1/64")
         tell(wifi, NetworkCapabilities.TRANSPORT_WIFI, "192.0.2.7/24")
 
-        val onMobile: NetworkBinding = NetworkBinding.Handle(mobile.networkHandle)
-        assertEquals(onMobile, networks.bindingOf(IpAddress.V4(0x0A010005u)))
-        assertEquals(onMobile, networks.bindingOf(checkNotNull(IpAddress.V6.parse("2001:db8:5::1"))))
-        assertEquals<NetworkBinding>(NetworkBinding.Handle(wifi.networkHandle), networks.bindingOf(IpAddress.V4(0xC0000207u)))
+        val onMobile: NetworkPin = NetworkPin.Handle(mobile.networkHandle)
+        assertEquals(onMobile, networks.pinOf(IpAddress.V4(0x0A010005u)))
+        assertEquals(onMobile, networks.pinOf(checkNotNull(IpAddress.V6.parse("2001:db8:5::1"))))
+        assertEquals<NetworkPin>(NetworkPin.Handle(wifi.networkHandle), networks.pinOf(IpAddress.V4(0xC0000207u)))
         assertEquals<NetworkBinding>(
             NetworkBinding.DefaultRoute,
-            networks.bindingOf(IpAddress.V4(0x7F000001u)),
+            (networks.at(IpAddress.V4(0x7F000001u)) as AddressUse.With).binding,
             "loopback is in no network",
         )
         // The interface table would call the two addresses of mobile two networks when one of them is lent.
@@ -117,18 +120,33 @@ class AndroidAddressNetworksTest {
     @Test
     fun aLentAddressIsOfTheNetworkWithoutIpv4() {
         SocketNetworkMonitor.installAndroidContext(context)
-        val networks = systemAddressNetworks()
+        val networks = HostAddresses.ofTheSystem()
         tell(mobile, NetworkCapabilities.TRANSPORT_CELLULAR, "2001:db8:5::1/64")
         tell(wifi, NetworkCapabilities.TRANSPORT_WIFI, "192.0.2.7/24")
-        assertEquals<NetworkBinding>(NetworkBinding.Handle(mobile.networkHandle), networks.bindingOf(IpAddress.V4(0xC0000004u)))
+        assertEquals<NetworkPin>(NetworkPin.Handle(mobile.networkHandle), networks.pinOf(IpAddress.V4(0xC0000004u)))
         networks.close()
         assertTrue(shadowOf(manager).networkCallbacks.isNotEmpty(), "the application's monitor is not ours to close")
     }
 
+    /** Mobile is still there when a VPN takes its place as the default network, and the VPN's own address is the one that is left. */
     @Test
-    fun withoutAContextTheSystemsRouteIsTaken() {
-        val networks = systemAddressNetworks()
-        assertEquals<NetworkBinding>(NetworkBinding.DefaultRoute, networks.bindingOf(IpAddress.V4(0x0A010005u)))
+    fun besideAVpnItsOwnAddressIsLeft() {
+        SocketNetworkMonitor.installAndroidApplicationContext(context)
+        val networks = HostAddresses.ofTheSystem()
+        tell(mobile, NetworkCapabilities.TRANSPORT_CELLULAR, "10.1.0.5/30")
+        tell(vpn, NetworkCapabilities.TRANSPORT_VPN, "10.8.0.2/24")
+        assertEquals(NetworkRefusal.BesideVpn, (networks.at(IpAddress.V4(0x0A010005u)) as AddressUse.Not).refusal())
+        assertTrue(networks.at(IpAddress.V4(0x0A080002u)) is AddressUse.With)
         networks.close()
     }
+
+    /** Nobody says which network it is, so it may be one beside a VPN. */
+    @Test
+    fun withoutAContextOnlyTheAddressTheSystemSendsFromIsUsed() {
+        val networks = HostAddresses.ofTheSystem()
+        assertTrue(networks.at(IpAddress.V4(0x0A010005u)) is AddressUse.Not)
+        networks.close()
+    }
+
+    private fun HostAddresses.pinOf(address: IpAddress): NetworkPin = ((at(address) as AddressUse.With).binding as NetworkBinding.To).pin
 }

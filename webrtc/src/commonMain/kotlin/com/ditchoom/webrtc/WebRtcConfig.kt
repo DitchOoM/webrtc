@@ -1,10 +1,13 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.address.AllowedNetworks
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceServer
 import com.ditchoom.webrtc.ice.SecondRoute
+import com.ditchoom.webrtc.ice.WEBRTC_AROUND_VPN
 import com.ditchoom.webrtc.ice.networkBuffer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlin.time.Duration
@@ -77,6 +80,21 @@ public class OwnStackConfig private constructor(
     public val sctp: SctpConfig,
     /** When a connection asks for an ICE restart by itself. */
     public val iceRestart: IceRestartPolicy,
+    /**
+     * Whether a connection may use a network beside a VPN. By default it may not, and then no address of such a network has a socket or is told to the peer or
+     * to a server. A VPN that comes up during a call takes the connection along: nothing is sent beside it from then on, and the next offer brings the way
+     * through it. An address that was left out for this is a [SessionDiagnostic.CandidateUnavailable].
+     *
+     * Android and Apple's systems say which addresses are the VPN's. Another system may not say so much, or not that its default network is no VPN (every JVM on a desktop):
+     * there only the address is used that the system sends from by itself. A server with several addresses on a JVM, and an application that wants the others for
+     * a second route, take [AroundVpn.Allowed].
+     */
+    public val aroundVpn: AroundVpn,
+    /**
+     * Which of this host's networks a connection may use: Wi-Fi and cable only, for example. One that is left out has no socket and is not told to the peer. Where
+     * the system does not say what a network is, it is left out too.
+     */
+    public val networks: AllowedNetworks,
     /** Whether a second way to the peer is kept ready beside the one in use, and what that costs. */
     public val secondRoute: SecondRoute,
     /**
@@ -101,6 +119,12 @@ public class OwnStackConfig private constructor(
         /** @see OwnStackConfig.secondRoute */
         public var secondRoute: SecondRoute = SecondRoute.Ready
 
+        /** @see OwnStackConfig.aroundVpn */
+        public var aroundVpn: AroundVpn = WEBRTC_AROUND_VPN
+
+        /** @see OwnStackConfig.networks */
+        public var networks: AllowedNetworks = AllowedNetworks.All
+
         /** @see OwnStackConfig.gracefulShutdownTimeout */
         public var gracefulShutdownTimeout: Duration = 2.seconds
 
@@ -120,6 +144,8 @@ public class OwnStackConfig private constructor(
                 ice.build(bufferFactory),
                 sctp.build(bufferFactory),
                 iceRestart,
+                aroundVpn,
+                networks,
                 secondRoute,
                 gracefulShutdownTimeout,
             )

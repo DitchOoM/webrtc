@@ -15,6 +15,7 @@ import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
+import com.ditchoom.transport.network.AddressUse
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramEngines
 import com.ditchoom.udp.DatagramLoops
@@ -53,21 +54,25 @@ public class UdpIceNetwork internal constructor(
     private val loops: Lazy<DatagramLoops>,
     private val clock: Clock = MonotonicClock,
     private val enumerator: InterfaceEnumerator = systemInterfaceEnumerator(),
-    /** Asked from the first session on: what they know then is there before it gathers. */
-    private val networks: Lazy<AddressNetworks> = lazy { systemAddressNetworks() },
+    /** Asked from the first session on: what they know then is there before it gathers. It closes them. */
+    public val addresses: Lazy<HostAddresses> = lazy { HostAddresses.ofTheSystem() },
     ports: IcePorts = IcePorts.OfTheSystem,
 ) : IceNetwork {
-    /** @param ports what an end gets that asks for no port of its own. */
+    /**
+     * @param ports what an end gets that asks for no port of its own.
+     * @param addresses which of this host's addresses an end may stand on. They are this network's to close.
+     */
     public constructor(
         bufferFactory: BufferFactory = networkBuffer(),
         ports: IcePorts = IcePorts.OfTheSystem,
-    ) : this(lazy { loopsOfThisHost(bufferFactory) }, ports = ports)
+        addresses: Lazy<HostAddresses> = lazy { HostAddresses.ofTheSystem() },
+    ) : this(lazy { loopsOfThisHost(bufferFactory) }, addresses = addresses, ports = ports)
 
     private val ports = PortSupply.of(ports)
 
     override val setup: CoroutineContext get() = blockingThreads
 
-    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, enumerator, networks.value, ports)
+    override fun enter(): LoopNetwork = UdpEnds(loops.value, clock, addresses.value.among(enumerator), addresses.value, ports)
 
     override fun networkChanged() {
         if (loops.isInitialized()) loops.value.engine.networkChanged()
@@ -75,7 +80,7 @@ public class UdpIceNetwork internal constructor(
 
     override fun close() {
         if (loops.isInitialized()) loops.value.close()
-        if (networks.isInitialized()) networks.value.close()
+        if (addresses.isInitialized()) addresses.value.close()
     }
 
     override suspend fun close(how: Shutdown): ShutdownReport {
@@ -124,7 +129,7 @@ private class UdpEnds(
     private val loops: DatagramLoops,
     private val clock: Clock,
     private val enumerator: InterfaceEnumerator,
-    private val networks: AddressNetworks,
+    private val addresses: HostAddresses,
     private val ports: PortSupply,
 ) : HostingLoop {
     private val engine: DatagramEngine get() = loops.engine
@@ -134,7 +139,9 @@ private class UdpEnds(
     override fun networkOf(
         address: IpAddress,
         interfaces: List<LocalInterface>,
-    ): AddressNetwork = networks.networkOf(address, interfaces)
+    ): AddressNetwork = addresses.networkOf(address, interfaces)
+
+    override val heard: Any get() = addresses.heard
 
     override fun open(
         at: TransportAddress,
@@ -170,7 +177,11 @@ private class UdpEnds(
             }
 
         fun spec(binding: NetworkBinding) = LinkSpec.of(LinkBind.At(at.toPeerKey()), binding).withFragmentation(cut)
-        val binding = networks.bindingOf(at.ip)
+        val binding =
+            when (val use = addresses.at(at.ip)) {
+                is AddressUse.With -> use.binding
+                is AddressUse.Not -> return EndOpened.NotAllowed(use.refusal())
+            }
         val atHome = bound(spec(binding))
         val leftToRoutes = atHome is Opened.Refused && atHome.refusal.leavesItToRoutes
         return when (val opened = if (leftToRoutes) bound(spec(NetworkBinding.DefaultRoute)) else atHome) {
@@ -179,7 +190,7 @@ private class UdpEnds(
                 EndOpened.Opened(
                     opened.local.toTransportAddress(),
                     opened.link,
-                    if (leftToRoutes) EndHome.Routes else Home(at.ip, binding),
+                    Home(at.ip, binding),
                 )
         }
     }
@@ -190,9 +201,11 @@ private class UdpEnds(
         private val binding: NetworkBinding,
     ) : EndHome {
         override fun hasLostTheAddress(): Boolean {
-            val now = networks.bindingOf(address)
-            return now != NetworkBinding.DefaultRoute && now != binding
+            val now = addresses.at(address)
+            return now is AddressUse.With && now.binding != NetworkBinding.DefaultRoute && now.binding != binding
         }
+
+        override fun mayStand(): Boolean = addresses.at(address) is AddressUse.With
     }
 
     /** An engine that binds to no network, or a system that does not let an application choose one (under a VPN), sends as it sees fit. */

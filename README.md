@@ -221,8 +221,14 @@ easier with [one port for all](#http3-and-webrtc-on-port-443).
 **What the peer learns of this host.** A connection tells the peer this host's addresses as they are, those of its local network too, and
 whoever carries your signalling can read them. With `HostNames.Published` it tells random names (`<uuid>.local`) instead, which only hosts on the
 same network can look up, by multicast. In a browser the browser decides, and it usually tells names. That goes for a network that comes later as
-well: by default its addresses, and the public one a `stun:` server sees there, are told in the restart that follows, also for mobile beside Wi-Fi or
-beside a VPN. `iceRestart = IceRestartPolicy.OnLostPath` tells them only when the path is lost, and `candidates = CandidateOffer.RelayedOnly` tells none.
+well: by default its addresses, and the public one a `stun:` server sees there, are told in the restart that follows, also for mobile beside Wi-Fi.
+`iceRestart = IceRestartPolicy.OnLostPath` tells them only when the path is lost, and `candidates = CandidateOffer.RelayedOnly` tells none.
+
+**VPNs, and which networks to use.** While a VPN is up, no address beside it has a socket or is told to the peer or a server, and a call that was on
+Wi-Fi sends nothing there any more: it goes on through the VPN after the next restart. `ownStack { aroundVpn = AroundVpn.Allowed }` lets a connection go
+around it. `ownStack { networks = AllowedNetworks.allBut(InterfaceKind.Cellular) }` keeps a connection off mobile data. `diagnostics` names each address that is
+left out, as `NetworkRefusal.BesideVpn` or `NetworkRefusal.NetworkNotAllowed`. A JVM on a desktop or a server cannot tell a VPN from another network, and
+uses only the address the system sends from; one that has several addresses to offer takes `AroundVpn.Allowed`.
 
 Looking a name up needs a `WifiManager.MulticastLock` on Android and the multicast networking entitlement on iOS, tvOS and watchOS. With the
 default you can do without: a browser's name is then not found, `diagnostics` says so, and the browser comes to the addresses it was told. With

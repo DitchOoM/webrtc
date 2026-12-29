@@ -607,6 +607,13 @@ public final class com/ditchoom/webrtc/ice/NetworkRefusal$AddressNotLocal : com/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$BesideVpn : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$BesideVpn;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/NetworkRefusal$Closed : com/ditchoom/webrtc/ice/NetworkRefusal {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$Closed;
 	public fun equals (Ljava/lang/Object;)Z
@@ -647,6 +654,13 @@ public final class com/ditchoom/webrtc/ice/NetworkRefusal$NativeAccessClosed : c
 	public fun <init> (Ljava/lang/String;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFlag ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/NetworkRefusal$NetworkNotAllowed : com/ditchoom/webrtc/ice/NetworkRefusal {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/NetworkRefusal$NetworkNotAllowed;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

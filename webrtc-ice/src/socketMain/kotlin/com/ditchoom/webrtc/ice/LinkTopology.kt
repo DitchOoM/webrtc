@@ -112,3 +112,9 @@ internal fun SocketIpAddress.asOurs(): IpAddress =
         is SocketIpAddress.V4 -> IpAddress.V4(bits.toUInt())
         is SocketIpAddress.V6 -> IpAddress.V6(hi.toULong(), lo.toULong())
     }
+
+internal fun IpAddress.asSystems(): SocketIpAddress =
+    when (this) {
+        is IpAddress.V4 -> SocketIpAddress.V4(bits.toInt())
+        is IpAddress.V6 -> SocketIpAddress.V6(hi.toLong(), lo.toLong())
+    }

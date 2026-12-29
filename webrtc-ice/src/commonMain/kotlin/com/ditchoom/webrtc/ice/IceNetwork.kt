@@ -87,6 +87,12 @@ public sealed interface LoopNetwork {
     ): AddressNetwork = interfaces.networkOf(address)
 
     /**
+     * Another object each time something was heard on which [EndHome.mayStand] depends. Read at every flush: it makes nothing while it is the same one, and it
+     * does not wait.
+     */
+    public val heard: Any get() = EndHome
+
+    /**
      * Opens a UDP end at [at]; port 0 leaves the choice to the network, and [EndOpened.Opened.local] tells what it was. [fragmentation] holds for
      * everything the end sends. It sends by the network that has its address, whichever one the system prefers now or later, where the system can be
      * told so.
@@ -192,6 +198,12 @@ public sealed interface EndOpened {
         override val refusal: NetworkRefusal get() = why.asNetworkRefusal()
     }
 
+    /** The application's choice of networks leaves the address out, or a VPN is up that nothing may go around. The system was not asked. */
+    @InternalIceApi
+    public class NotAllowed(
+        override val refusal: NetworkRefusal,
+    ) : None
+
     /** Every port that may be used there is taken. */
     @InternalIceApi
     public class NoPortFree(
@@ -209,6 +221,9 @@ public fun interface EndHome {
      * again has the address it had, on what is another network to its system. The loop calls it.
      */
     public fun hasLostTheAddress(): Boolean
+
+    /** Whether the end may still be sent from: not on a network beside a VPN that has come up since, unless the connection may go around it. The loop calls it. */
+    public fun mayStand(): Boolean = true
 
     @InternalIceApi
     public companion object {

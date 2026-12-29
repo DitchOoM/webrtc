@@ -8,6 +8,7 @@ import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
+import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlinx.coroutines.delay
@@ -20,7 +21,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** A session has a socket for each address of its host until it has settled on a way, and then the one it uses (RFC 8445 section 8.3). */
+/** Without a second route a session has a socket for each address of its host until it has settled on a way, and then the one it uses (RFC 8445 section 8.3). */
 class UnusedEndsTest {
     /** [hosts] addresses, each in a network of its own, with new ports in every generation. */
     private fun plans(
@@ -39,7 +40,13 @@ class UnusedEndsTest {
     private fun PeerConnection.localEnd(): TransportAddress =
         assertIs<SelectedPath.Known>(assertIs<PeerConnectionState.Connected>(connectionState.value).path).pair.local.base
 
-    private fun TestScope.peers(net: VirtualIceNetwork = testNet()) = TwoPeers(backgroundScope, net, plans(1, 6), plans(2, 6))
+    private fun TestScope.peers(net: VirtualIceNetwork = testNet()) =
+        TwoPeers(backgroundScope, net, alone(net, plans(1, 6)), alone(net, plans(2, 6)))
+
+    private fun TestScope.alone(
+        net: VirtualIceNetwork,
+        plans: IceGatheringPolicy,
+    ) = session(backgroundScope, net, plans, config = PeerConnectionConfig.Default.withSecondRoute(SecondRoute.None))
 
     @Test
     fun oneEndIsLeftOnEachSideAndTheSessionGoesOn() =

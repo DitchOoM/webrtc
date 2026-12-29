@@ -185,6 +185,30 @@ public class IceMachine(
     /** See [IceAgent.neededEnds]. */
     public fun neededEnds(): NeededEnds = agent.neededEnds()
 
+    /** See [IceAgent.hasSecond]. */
+    internal val hasSecond: Boolean get() = agent.hasSecond
+
+    /** See [IceAgent.mayBeSecond]. */
+    internal fun mayBeSecond(now: Nanos): List<SecondChoice> = agent.mayBeSecond(now.toInstant())
+
+    /** See [IceAgent.keepSecond]. */
+    internal fun keepSecond(
+        pair: CandidatePair,
+        now: Nanos,
+    ) = agent.keepSecond(pair, now.toInstant())
+
+    /** See [IceAgent.leaveGoneAddress]. */
+    public fun leaveGoneAddress(
+        interfaces: List<LocalInterface>,
+        now: Nanos,
+    ) {
+        applyCommands(now)
+        apply(agent.leaveGoneAddress(interfaces, now.toInstant()), now)
+    }
+
+    /** How often the data has gone over to a pair the peer had not agreed on, because the one in use was dead ([SecondRoute]). */
+    public val takeOvers: Int get() = agent.takeOvers
+
     /** The ends of the current generation whose base is not in [kept] are closed. */
     public fun localEndsFreed(kept: Set<TransportAddress>) {
         commands.addLast(IceEvent.LocalEndsFreed(kept))
@@ -344,6 +368,7 @@ public class IceMachine(
             )
             deliverVouched(now)
         } else if (isPeers(from)) {
+            if (pair != null && !pair.carries(d.on, from)) noticeElsewhere(d.on, from, now)
             pass(d, now)
         } else {
             wait(d, now)
@@ -355,6 +380,20 @@ public class IceMachine(
      * compared first, and that costs nothing.
      */
     private fun isPeers(from: PeerKey): Boolean = selected.isTo(from) || agent.isPeerAddress(from.toTransportAddress())
+
+    /** When the agent was told last that data comes over another pair. */
+    private var elsewhereAt: Nanos = Nanos(Long.MIN_VALUE)
+
+    /** Once a second at most: a peer may send over another pair for good, and each datagram that does must cost nothing. */
+    private fun noticeElsewhere(
+        on: PeerKey,
+        from: PeerKey,
+        now: Nanos,
+    ) {
+        if (elsewhereAt.raw != Long.MIN_VALUE && now.raw - elsewhereAt.raw < ELSEWHERE.inWholeNanoseconds) return
+        elsewhereAt = now
+        apply(agent.onPeerCarries(on.toTransportAddress(), from.toTransportAddress(), now.toInstant()), now)
+    }
 
     private class Waiting(
         val datagram: Arrived,
@@ -469,7 +508,7 @@ public class IceMachine(
             answered = PathAnswers.InTime
             return DatagramWake.Idle
         }
-        val silent = questions.silentAt()
+        val silent = questions.silentAt(agent.answerDue)
         if (silent.isBy(now)) {
             if (was is PathAnswers.Silent) return DatagramWake.Idle
             answered = PathAnswers.Silent(if (was is PathAnswers.Late) was.stop else ++stops)
@@ -643,6 +682,8 @@ public class IceMachine(
 
         /** Long enough for a check that was lost once and comes again. */
         private val WAIT = 2.seconds
+
+        private val ELSEWHERE = 1.seconds
 
         /** A whole first flight of a handshake fits. */
         private const val MOST_WAITING_PER_SOURCE = 8

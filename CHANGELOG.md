@@ -14,6 +14,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Added
 
+- **A second way to the peer is kept ready, and the data goes there at once when the one in use dies**, without waiting for an offer (`ownStack { secondRoute = SecondRoute.Ready }`, the
+  default). It is on another network than the one in use where the host has one, and costs about 160 questions an hour, some 40 kB with their answers. The application is asked for an
+  offer after that as before. `SecondRoute.None` closes every other socket after three seconds, as until now.
 - **A range of ports for the connections' sockets**: `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }`. An address at which none of them is free is told with
   `NetworkRefusal.NoPortFree`.
 - **A network that comes gets candidates at once, also beside one that works** (`IceRestartPolicy.OnNetworkChange`). While the connection still looks for its path they are trickled in

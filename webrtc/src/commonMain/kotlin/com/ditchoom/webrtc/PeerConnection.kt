@@ -7,7 +7,7 @@ import com.ditchoom.webrtc.ice.MdnsResolution
 import com.ditchoom.webrtc.ice.MdnsResolver
 import com.ditchoom.webrtc.ice.MdnsUnresolvedReason
 import com.ditchoom.webrtc.ice.NetworkMonitor
-import com.ditchoom.webrtc.ice.SpareEnds
+import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -153,8 +153,8 @@ public class PeerConnectionConfig private constructor(
      * else in `commonMain`, and how a platform consumer turns it on in one line.
      */
     public val mdnsAdvertising: MdnsAdvertisePolicy,
-    /** Which sockets stay open beside those of the path in use, once ICE has settled. Defaults to [SpareEnds.None]: they are closed after three seconds. */
-    public val spareEnds: SpareEnds,
+    /** [OwnStackConfig.secondRoute]. */
+    public val secondRoute: SecondRoute,
 ) {
     public fun withIce(iceConfig: IceConfig): PeerConnectionConfig = with(iceConfig = iceConfig)
 
@@ -176,7 +176,7 @@ public class PeerConnectionConfig private constructor(
 
     public fun withMdnsAdvertising(mdnsAdvertising: MdnsAdvertisePolicy): PeerConnectionConfig = with(mdnsAdvertising = mdnsAdvertising)
 
-    public fun withSpareEnds(spareEnds: SpareEnds): PeerConnectionConfig = with(spareEnds = spareEnds)
+    public fun withSecondRoute(secondRoute: SecondRoute): PeerConnectionConfig = with(secondRoute = secondRoute)
 
     private fun with(
         iceConfig: IceConfig = this.iceConfig,
@@ -188,7 +188,7 @@ public class PeerConnectionConfig private constructor(
         lostPathPatience: Duration = this.lostPathPatience,
         trickleGeneration: TrickleGenerationPolicy = this.trickleGeneration,
         mdnsAdvertising: MdnsAdvertisePolicy = this.mdnsAdvertising,
-        spareEnds: SpareEnds = this.spareEnds,
+        secondRoute: SecondRoute = this.secondRoute,
     ): PeerConnectionConfig =
         PeerConnectionConfig(
             iceConfig,
@@ -200,7 +200,7 @@ public class PeerConnectionConfig private constructor(
             lostPathPatience,
             trickleGeneration,
             mdnsAdvertising,
-            spareEnds,
+            secondRoute,
         )
 
     @InternalWebRtcApi
@@ -217,7 +217,7 @@ public class PeerConnectionConfig private constructor(
                 lostPathPatience = WebRtcConfig.LOST_PATH_PATIENCE,
                 trickleGeneration = TrickleGenerationPolicy.Tagged,
                 mdnsAdvertising = MdnsAdvertisePolicy.Disabled,
-                spareEnds = SpareEnds.None,
+                secondRoute = SecondRoute.Ready,
             )
     }
 }

@@ -16,6 +16,7 @@ import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.NetworkImprovements
 import com.ditchoom.webrtc.ice.NetworkMonitor
+import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlinx.coroutines.delay
@@ -41,6 +42,7 @@ class RestartPolicyTest {
         private val test: TestScope,
         policy: (NetworkMonitor) -> IceRestartPolicy,
         patience: Duration = 10.minutes,
+        second: SecondRoute = SecondRoute.Ready,
     ) {
         private val net = test.testNet()
         private val addresses = MutableStateFlow(listOf(WIFI))
@@ -66,7 +68,12 @@ class RestartPolicyTest {
                             addresses.value.filter { it != LOOPBACK && it != LEFT_OUT }.map { addressOf(it, port++) },
                         )
                     },
-                    config = PeerConnectionConfig.Default.withIceRestartPolicy(policy(monitor)).withLostPathPatience(patience),
+                    config =
+                        PeerConnectionConfig.Default
+                            .withIceRestartPolicy(
+                                policy(monitor),
+                            ).withLostPathPatience(patience)
+                            .withSecondRoute(second),
                 ),
                 session(
                     test.backgroundScope,
@@ -580,11 +587,11 @@ class RestartPolicyTest {
             }
         }
 
-    /** Our checks do not arrive, and the peer's messages do: consent decides about that (RFC 7675 section 5.1), and not we. */
+    /** Our checks do not arrive, and the peer's messages do: consent decides about that (RFC 7675 section 5.1), and not we, unless a second way is ready. */
     @Test
     fun whileThePeerIsHeardAnUnansweredCheckIsNoReasonToMove() =
         sessionTest {
-            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) }, second = SecondRoute.None)
             phone.connect()
             val fromBob = phone.peers.bob.createDataChannel(DataChannelConfig(label = "news"))
             fromBob.openId()

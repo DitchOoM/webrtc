@@ -4,7 +4,6 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.webrtc.ice.NetworkId
-import com.ditchoom.webrtc.ice.SpareEnds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -46,7 +45,8 @@ class GatherOnEveryNetworkTest {
                     assertEquals(listOf(MOBILE), world.rodeSince(at))
                     assertEquals(1, world.phone.asked.size, "one exchange for one network")
                     world.isWell(at)
-                    assertEquals(1, world.phone.ends.size, "${world.phone.ends}")
+                    assertEquals(setOf(MOBILE, WIFI), ipsOf(world.phone.ends))
+                    assertEquals(2, world.phone.ends.size, "${world.phone.ends}")
                 }
             }
         }
@@ -226,11 +226,11 @@ class GatherOnEveryNetworkTest {
             }
         }
 
-    /** A policy keeps the end on the other network open. It goes with its network or its connection, and a restart has another in its place. */
+    /** The end on the other network stays open. It goes with its network or its connection, and a restart has another in its place. */
     @Test
-    fun theOtherNetworkStaysOpenWhenAPolicySaysSo() =
+    fun theOtherNetworkStaysOpen() =
         sessionTest {
-            val world = RoamWorld(this, spare = SpareEnds { unneeded, _ -> unneeded })
+            val world = RoamWorld(this)
             world.connected()
             world.phone.addresses.value = listOf(MOBILE, WIFI)
             delay(60_000)
@@ -378,11 +378,11 @@ class GatherOnEveryNetworkTest {
         assertEquals(emptySet(), world.net.openEnds)
     }
 
-    /** It is connected on one of [here], has given the other ends back and wants nothing. */
+    /** It is connected on one of [here], has given the ends back that neither carry nor are kept ready, and wants nothing. */
     private fun RoamHost.hasSettledOn(here: Collection<String>): Boolean =
         pc.connectionState.value is PeerConnectionState.Connected &&
             local() in here &&
-            ends.size == 1 &&
+            ends.size == minOf(2, here.size) &&
             pc.negotiationNeeded.value == NegotiationNeed.NotNeeded
 
     /** What is done once says it all the second time ([Act.AnswerArrives], [Act.Nomination]), and nothing comes after the close. */

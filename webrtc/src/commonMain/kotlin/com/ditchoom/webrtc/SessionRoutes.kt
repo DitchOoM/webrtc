@@ -247,6 +247,7 @@ internal class SessionRoutes(
 
     private var told: Told = Told.Nobody
     private var moves = 0
+    private var takeOvers = 0
 
     /** The system has a network again or a better one. What owes an answer is asked at once; [lost] says what a restart is for if the path is gone. */
     fun gotBetter(
@@ -266,6 +267,11 @@ internal class SessionRoutes(
     ): DatagramWake {
         association = associated
         if (lacksInSearch()) cut = Cut.For(RestartReason.Addresses(usable.ips()))
+        if (ice.takeOvers != takeOvers) {
+            // The data is on the second pair already. The offer is for a peer that does not follow it there, and for another second one.
+            takeOvers = ice.takeOvers
+            if (cut == Cut.None) cut = Cut.For(RestartReason.Silence(usable.ips()))
+        }
         val due = (choice.wake() as? RouteWake.At)?.let { it.time.raw <= now.raw } == true
         if (ice.routeMoves != moves) news = News.Some
         val quiet = ice.answers is PathAnswers.InTime && told == Told.Nobody

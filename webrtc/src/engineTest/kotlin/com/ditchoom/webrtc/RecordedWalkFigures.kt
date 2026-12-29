@@ -5,7 +5,7 @@ package com.ditchoom.webrtc
 
 internal val WALKS_WHEN_ALL_IS_TOLD: List<String> =
     listOf(
-        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 214 | 190 | 2",
+        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 198 | 176 | 2",
         "Wi-Fi to mobile and back within three seconds | Goes | 0 | 596 | 588 | 2",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Stays | 12050 | 12289 | 12193 | 0",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Goes | 12050 | 12289 | 12193 | 0",
@@ -27,7 +27,7 @@ internal val WALKS_WHEN_ALL_IS_TOLD: List<String> =
         "mobile to Wi-Fi | Goes | 0 | 571 | 573 | 1",
         "Wi-Fi to mobile | Stays | 8660 | 8811 | 8815 | 1",
         "Wi-Fi to mobile | Goes | 8660 | 8811 | 8815 | 1",
-        "a flight | Stays | 0 | 187 | 196 | 4",
+        "a flight | Stays | 0 | 193 | 184 | 4",
         "a flight | Goes | 0 | 570 | 570 | 4",
         "no service | Stays | 60150 | 60641 | 60613 | 9",
         "no service | Goes | 60150 | 60641 | 60613 | 9",
@@ -35,7 +35,7 @@ internal val WALKS_WHEN_ALL_IS_TOLD: List<String> =
 
 internal val WALKS_WHEN_ADDRESSES_ARE_TOLD: List<String> =
     listOf(
-        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 175 | 192 | 1",
+        "Wi-Fi to mobile and back within three seconds | Stays | 0 | 214 | 190 | 1",
         "Wi-Fi to mobile and back within three seconds | Goes | 0 | 596 | 588 | 2",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Stays | 12050 | 12289 | 12193 | 0",
         "Wi-Fi gone for twelve seconds, back with its address, IPv4 | Goes | 12050 | 12289 | 12193 | 0",
@@ -57,7 +57,7 @@ internal val WALKS_WHEN_ADDRESSES_ARE_TOLD: List<String> =
         "mobile to Wi-Fi | Goes | 0 | 571 | 573 | 1",
         "Wi-Fi to mobile | Stays | 8660 | 8811 | 8815 | 1",
         "Wi-Fi to mobile | Goes | 8660 | 8811 | 8815 | 1",
-        "a flight | Stays | 0 | 183 | 198 | 3",
+        "a flight | Stays | 0 | 165 | 194 | 3",
         "a flight | Goes | 0 | 570 | 570 | 4",
         "no service | Stays | 60150 | 60641 | 60613 | 9",
         "no service | Goes | 60150 | 60641 | 60613 | 9",

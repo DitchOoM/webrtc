@@ -86,7 +86,7 @@ public class IceGatherer(
     private val sink: GatheringSink,
     private val fragmentation: EndFragmentation,
     space: Duration = IceConfig.PROPOSED_TA,
-    private val spareEnds: SpareEnds = SpareEnds.None,
+    private val secondRoute: SecondRoute = SecondRoute.None,
 ) : DatagramMachine {
     /** Passes everything to [next]; what lets a layer below ICE come and go while the ones around it stay. */
     private class Step(
@@ -206,9 +206,6 @@ public class IceGatherer(
         val turnServers = ArrayList<TurnServer>()
         var offer: CandidateOffer = CandidateOffer.All
         var newAddresses: NewAddresses = NewAddresses.ByRestart
-
-        /** The ends that are not needed and stay open all the same ([SpareEnds]), by where they are on this host. */
-        val spared = HashSet<TransportAddress>()
 
         /** How many addresses have got an end after its plan. */
         var joined = 0
@@ -545,7 +542,6 @@ public class IceGatherer(
         generation.asking.removeAll { it.local in hosts }
         generation.lost.removeAll(hosts)
         generation.relays.removeAll(relays)
-        generation.spared.removeAll { it.ip in departed }
         for (local in hosts) {
             if (generations().any { local in it.hosts }) continue
             reflexive.onLinkLost(local.toPeerKey(), DatagramRefusal.LinkRefusal.Closed, now)
@@ -1070,47 +1066,65 @@ public class IceGatherer(
     private fun unused(): Unused {
         val needed = ice.neededEnds() as? NeededEnds.Only ?: return NOTHING_UNUSED
         return Unused(
-            hosts = current.hosts.filter { it !in needed.bases && it !in current.spared },
-            relays = current.relays.filter { relay -> relay.local !in current.spared && needed.bases.none { relay.gives(it) } },
+            hosts = current.hosts.filter { it !in needed.bases },
+            relays = current.relays.filter { relay -> needed.bases.none { relay.gives(it) } },
             needed = needed.bases,
         )
     }
 
     /**
-     * Closes the ends beside the one that carries the session, and hands their relays back (RFC 8445 section 8.3), except those that [spareEnds] keeps.
-     * A restart opens them anew.
+     * Closes the ends beside the one that carries the session, and hands their relays back (RFC 8445 section 8.3), except that of the pair which [secondRoute]
+     * keeps ready. A restart opens them anew.
      */
     private fun freeUnused(
         host: DatagramHost,
         now: Nanos,
     ) {
+        if (!unused().any()) return
+        chooseSecond(now)
         val unused = unused()
         if (!unused.any()) return
-        spare(unused)
-        val hosts = unused.hosts.filter { it !in current.spared }
-        val relays = unused.relays.filter { it.local !in current.spared }
-        if (hosts.isEmpty() && relays.isEmpty()) return
-        current.hosts.removeAll(hosts)
-        current.asking.removeAll { it.local in hosts }
-        current.relays.removeAll(relays)
+        current.hosts.removeAll(unused.hosts)
+        current.asking.removeAll { it.local in unused.hosts }
+        current.relays.removeAll(unused.relays)
         ice.localEndsFreed(unused.needed + current.hosts + current.relays.mapNotNull { (it.stage as? RelayStage.Given)?.relayed })
-        for (local in hosts) closeEnd(local, host, now)
-        for (relay in relays) if (handBack(relay)) returning += relay else close(relay, host, now)
+        for (local in unused.hosts) closeEnd(local, host, now)
+        for (relay in unused.relays) if (handBack(relay)) returning += relay else close(relay, host, now)
         relink()
     }
 
-    /** Asks [spareEnds] which of [unused] stay. A relay that the server has not given yet is nothing to keep. */
-    private fun spare(unused: Unused) {
-        val ends = ArrayList<OpenEnd>(unused.hosts.size + unused.relays.size)
-        unused.hosts.mapTo(ends) { OpenEnd.Host(it, networkOf(it.ip)) }
-        for (relay in unused.relays) {
-            (relay.stage as? RelayStage.Given)?.let {
-                ends +=
-                    OpenEnd.Relay(relay.local, it.relayed, networkOf(relay.local.ip))
-            }
-        }
-        val kept = spareEnds.kept(ends, unused.needed)
-        for (end in ends) if (end in kept) current.spared += end.local
+    /** How far a pair is from the one in use: what makes one network die leaves another one alone. */
+    private enum class Apart { SameNetwork, NotKnown, OtherNetwork }
+
+    private fun apart(
+        one: IpAddress,
+        other: IpAddress,
+    ): Apart {
+        val here = networkOf(one) as? AddressNetwork.Is ?: return Apart.NotKnown
+        val there = networkOf(other) as? AddressNetwork.Is ?: return Apart.NotKnown
+        return if (here.id == there.id) Apart.SameNetwork else Apart.OtherNetwork
+    }
+
+    /**
+     * The pair to keep ready beside the one in use: on another network before all else, then one that has answered, then one to the peer's end that is in use,
+     * which the peer keeps open for its own sake.
+     */
+    private fun chooseSecond(now: Nanos) {
+        if (secondRoute == SecondRoute.None || ice.hasSecond) return
+        val used = (ice.path as? IcePath.Nominated)?.pair ?: return
+        val open = current.hosts + current.relays.mapNotNull { (it.stage as? RelayStage.Given)?.relayed }
+        ice
+            .mayBeSecond(now)
+            .filter { it.pair.local.base in open }
+            .maxWithOrNull(
+                compareBy<SecondChoice>(
+                    { apart(used.local.localSocket.ip, it.pair.local.localSocket.ip) },
+                    { it is SecondChoice.Answers },
+                    { it.pair.local !is IceCandidate.Relayed },
+                    { it.pair.remote.address == used.remote.address },
+                    { it.pair.local.priority },
+                ),
+            )?.let { ice.keepSecond(it.pair, now) }
     }
 
     /** Closes the relays that are back at their server, or whose time is up. Answers when the next one's is. */

@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceServer
+import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.ice.networkBuffer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlin.time.Duration
@@ -75,6 +76,8 @@ public class OwnStackConfig private constructor(
     public val sctp: SctpConfig,
     /** When a connection asks for an ICE restart by itself. */
     public val iceRestart: IceRestartPolicy,
+    /** Whether a second way to the peer is kept ready beside the one in use, and what that costs. */
+    public val secondRoute: SecondRoute,
     /**
      * How long a close waits for the peer to hear of it and for what was sent to arrive (RFC 4960 §9.2), before the sockets go. It ends as soon
      * as that is done, and is skipped when there is nobody to tell.
@@ -93,6 +96,9 @@ public class OwnStackConfig private constructor(
 
         /** @see OwnStackConfig.iceRestart */
         public var iceRestart: IceRestartPolicy = IceRestartPolicy.Automatic
+
+        /** @see OwnStackConfig.secondRoute */
+        public var secondRoute: SecondRoute = SecondRoute.Ready
 
         /** @see OwnStackConfig.gracefulShutdownTimeout */
         public var gracefulShutdownTimeout: Duration = 2.seconds
@@ -113,6 +119,7 @@ public class OwnStackConfig private constructor(
                 ice.build(bufferFactory),
                 sctp.build(bufferFactory),
                 iceRestart,
+                secondRoute,
                 gracefulShutdownTimeout,
             )
     }

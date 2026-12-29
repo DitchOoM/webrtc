@@ -171,7 +171,8 @@ class TwoRoamersTest {
             }
             delay(30_000)
             world.assertAgreed(at)
-            assertEquals(1, world.phone.ends.size)
+            assertEquals(setOf(MOBILE, WIFI), world.phone.ends.mapTo(HashSet()) { "${it.ip}" })
+            assertEquals(2, world.phone.ends.size)
         }
 
     /** The application takes an offer back after two seconds, and the answer to it comes after that, when the next one is out. */

@@ -771,6 +771,23 @@ public final class com/ditchoom/webrtc/ice/ReflexiveFailure$Rejected : com/ditch
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/ice/SecondRoute {
+}
+
+public final class com/ditchoom/webrtc/ice/SecondRoute$None : com/ditchoom/webrtc/ice/SecondRoute {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/SecondRoute$None;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ice/SecondRoute$Ready : com/ditchoom/webrtc/ice/SecondRoute {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/SecondRoute$Ready;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/ice/SystemErrorCode {
 }
 

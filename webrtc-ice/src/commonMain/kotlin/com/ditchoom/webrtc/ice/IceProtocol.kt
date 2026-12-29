@@ -352,6 +352,19 @@ internal fun ReadBuffer.releaseReceived() {
     freeIfNeeded()
 }
 
+/** A pair that could be kept ready beside the one in use. */
+internal sealed interface SecondChoice {
+    val pair: CandidatePair
+
+    class Answers(
+        override val pair: CandidatePair,
+    ) : SecondChoice
+
+    class NotAsked(
+        override val pair: CandidatePair,
+    ) : SecondChoice
+}
+
 /** Which local ends of the current generation the agent still has a use for. */
 @InternalIceApi
 public sealed interface NeededEnds {

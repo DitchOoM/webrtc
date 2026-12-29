@@ -95,6 +95,9 @@ internal class Questions(
     }
 
     private var plan: Plan = Plan.Rest
+
+    /** When the silence that stands began. */
+    private var began: Seen = Seen.Never
     private val open = LinkedHashMap<TransactionId, Instant>()
 
     /** The questions that went out in time and have no answer. */
@@ -128,7 +131,7 @@ internal class Questions(
     }
 
     fun sign(now: Instant) {
-        if (wasMissed(now)) route.forget()
+        begins(now)
         plan = Plan.Ask(budget.next(now), pauses = 0)
     }
 
@@ -173,12 +176,25 @@ internal class Questions(
     /** A question goes out now, or a check for consent that is as good. */
     fun asked(now: Instant) {
         val before = plan
-        if (wasMissed(now)) route.forget()
+        begins(now)
         val pauses = if (before is Plan.Ask && !wasMissed(now)) before.pauses else 0
         val stretch = if (pauses > LONGEST) LEAST_JITTER + jitter.next() * JITTER else 1.0
         plan = Plan.Ask(now + pause(pauses) * stretch, minOf(pauses + 1, LONGEST + 1))
         route.asked(now.toNanos())
     }
+
+    /** Before [plan] is another one. A process that was stopped heard nobody, so what was silent before that is silent anew. */
+    private fun begins(now: Instant) {
+        if (wasMissed(now)) {
+            route.forget()
+            began = Seen.At(now)
+        } else if (!isSilent) {
+            began = Seen.At(now)
+        }
+    }
+
+    /** When the silence that stands began, or null when the pair owes nothing. */
+    fun silentSince(): Instant? = if (isSilent) (began as? Seen.At)?.time else null
 
     fun sentAt(id: TransactionId): Instant? = open[id]
 
@@ -197,9 +213,10 @@ internal class Questions(
     /**
      * From when on the pair counts as silent, if nothing is heard before: when [ENOUGH] questions had their time for an answer, and not before
      * that is so without any sign, however close signs have brought them. Only questions that went out in time count, and not a length of time: a
-     * process that was stopped finds that much time has passed, in which it asked nothing and listened to nothing.
+     * process that was stopped finds that much time has passed, in which it asked nothing and listened to nothing. Where an answer takes longer than
+     * that, the first question has [answerDue] for its own.
      */
-    fun silentAt(): SilentAt = route.silentAt(budget.space * SPACES_UNTIL_SILENT)
+    fun silentAt(answerDue: Duration): SilentAt = route.silentAt(maxOf(budget.space * SPACES_UNTIL_SILENT, answerDue))
 
     private companion object {
         /** The pause of this number is the longest: 2 seconds. */

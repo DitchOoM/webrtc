@@ -70,11 +70,11 @@ class SlowLinkTest {
         val COSTS =
             listOf(
                 "a good one: Cost(23, 23, 0)",
-                "slow: Cost(26, 26, 0)",
-                "losing one in ten: Cost(42, 37, 0)",
-                "slow and losing one in ten: Cost(48, 56, 0)",
-                "very slow, losing one in five: Cost(59, 64, 0)",
-                "stopping for two seconds in ten: Cost(59, 60, 0)",
+                "slow: Cost(26, 27, 0)",
+                "losing one in ten: Cost(38, 40, 0)",
+                "slow and losing one in ten: Cost(44, 51, 0)",
+                "very slow, losing one in five: Cost(72, 74, 0)",
+                "stopping for two seconds in ten: Cost(59, 59, 0)",
                 "stopping for three and a half seconds in ten: Cost(89, 88, 0)",
             )
     }

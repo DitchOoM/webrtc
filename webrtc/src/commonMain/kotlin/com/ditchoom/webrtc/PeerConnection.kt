@@ -47,8 +47,9 @@ public sealed interface IceRestartPolicy {
     public data object Automatic : IceRestartPolicy
 
     /**
-     * Asks when the path is [lost][PeerConnectionState.Lost], and again after a restart that did not help: after 1, 2, 4 seconds and so on up
-     * to 30, until the path has been lost for [WebRtcConfig.lostPathPatience]. For an application whose users move but which watches no network:
+     * Asks as soon as the path is [lost][PeerConnectionState.Lost], and again when a restart has ended without one: after a quarter of a second, a half, one
+     * second and so on up to 30, or up to half as long, until the path has been lost for [WebRtcConfig.lostPathPatience]. These are the waits of every
+     * session of the socket library that dials again. A restart looks for the path for 39.5 seconds before it ends. For an application whose users move but which watches no network:
      * it takes until consent has expired, half a minute, to be noticed.
      */
     public data object OnLostPath : IceRestartPolicy

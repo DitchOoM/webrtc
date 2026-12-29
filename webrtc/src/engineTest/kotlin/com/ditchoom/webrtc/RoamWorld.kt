@@ -51,6 +51,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 private sealed interface RoamSignal {
@@ -122,7 +123,7 @@ internal class RoamHost(
             config =
                 PeerConnectionConfig.Default
                     .withIceRestartPolicy(if (watches) IceRestartPolicy.OnNetworkChange(Monitor()) else IceRestartPolicy.Manual)
-                    .withLostPathPatience(10.minutes)
+                    .withLostPathPatience(world.patience)
                     .withSpareEnds(world.spare),
             jitter = Jitter(Random(port)::nextDouble),
         )
@@ -291,6 +292,7 @@ internal class RoamWorld(
     /** They never answer, and each end waits for them: that long a generation may still tell candidates. */
     val stun: List<TransportAddress> = emptyList(),
     val spare: SpareEnds = SpareEnds.None,
+    val patience: Duration = 10.minutes,
 ) {
     /** While it is false what the two sides signal waits. */
     val signalsPass = MutableStateFlow(true)

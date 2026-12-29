@@ -150,11 +150,9 @@ class RestartPolicyTest {
                 .first { it is PeerConnectionState.Lost }
             phone.clear()
             passes(90.seconds)
-            val pauses = phone.asked.zipWithNext { a, b -> b - a }
             assertEquals(0, phone.asked.first())
-            val wanted = listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
-            assertEquals(wanted.size, pauses.size, "$pauses")
-            for ((pause, least) in pauses.zip(wanted)) assertTrue(pause in least..least * 12 / 10, "$pauses")
+            assertTrue(phone.asked.size in 9..12, "${phone.asked}")
+            assertWaitsGrow(phone.asked, slack = 50)
 
             phone.has(MOBILE)
             phone.peers.alice.connectionState
@@ -196,7 +194,6 @@ class RestartPolicyTest {
             RestartPolicy(
                 states = state,
                 patience = 10.minutes,
-                spread = 0.0,
                 now = { Nanos(test.currentTime * 1_000_000) },
                 holds = { holds },
                 ask = { asked += test.currentTime },
@@ -209,6 +206,20 @@ class RestartPolicyTest {
         fun told(vararg ips: String) = policy.restartWouldHelp(RestartReason.Addresses(ips.mapTo(HashSet()) { addressOf(it, 0).ip }))
     }
 
+    /**
+     * The waits after the first of [asked] are those of every session that dials again: from half to all of 250 ms, which doubles each time up to 30 s, and
+     * never closer than two requests may be. What is told once a second comes up to that much later: [slack].
+     */
+    private fun assertWaitsGrow(
+        asked: List<Long>,
+        slack: Long = 1_000,
+    ) {
+        for ((number, wait) in asked.zipWithNext { a, b -> b - a }.withIndex()) {
+            val full = minOf(30_000L, 250L shl number)
+            assertTrue(wait in maxOf(500, full / 2)..maxOf(500, full) + slack, "wait $number is $wait of $full: $asked")
+        }
+    }
+
     /** A silent pair has the addresses read once a second, and none of them is one the restart stands on: the same reason each time. */
     @Test
     fun theSameReasonIsAskedForLessAndLess() =
@@ -218,7 +229,9 @@ class RestartPolicyTest {
                 phone.told(MOBILE)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L, 31_000L, 61_000L), phone.asked)
+            assertEquals(0, phone.asked.first())
+            assertTrue(phone.asked.size in 7..10, "${phone.asked}")
+            assertWaitsGrow(phone.asked)
         }
 
     /** Another address comes in the middle of a pause of eight seconds: it is asked for at once, and the pauses begin again. */
@@ -230,7 +243,11 @@ class RestartPolicyTest {
                 if (it < 9) phone.told(MOBILE) else phone.told(MOBILE, OPERATORS)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 9_000L, 10_000L, 12_000L, 16_000L), phone.asked)
+            val (before, after) = phone.asked.partition { it < 9_000 }
+            assertWaitsGrow(before)
+            assertEquals(9_000, after.first())
+            assertWaitsGrow(after)
+            assertTrue(after.size >= 4, "$after")
         }
 
     /** Two networks take turns and neither gives a path: each is new once, and the pauses grow over both. */
@@ -242,7 +259,9 @@ class RestartPolicyTest {
                 phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 62_000L), phone.asked)
+            assertEquals(listOf(0L, 1_000L), phone.asked.take(2))
+            assertTrue(phone.asked.size in 8..11, "${phone.asked}")
+            assertWaitsGrow(phone.asked.drop(1))
         }
 
     /** The third network is new, also after the other two have taken turns. */
@@ -254,7 +273,7 @@ class RestartPolicyTest {
                 phone.told(if (it % 2 == 0) MOBILE else OPERATORS)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 2_000L, 4_000L, 8_000L), phone.asked)
+            assertWaitsGrow(phone.asked.drop(1))
             phone.told(LEFT_OUT)
             delay(1.seconds)
             assertEquals(10_000L, phone.asked.last())
@@ -273,7 +292,9 @@ class RestartPolicyTest {
             val since = currentTime
             phone.state.value = PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired))
             delay(8.seconds)
-            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L), phone.asked.map { it - since })
+            assertEquals(since, phone.asked.first())
+            assertWaitsGrow(phone.asked, slack = 0)
+            assertTrue(phone.asked.size >= 4, "${phone.asked}")
         }
 
     /** As long as its reason is told again, a restart that ended on the same path did not help. */
@@ -285,7 +306,9 @@ class RestartPolicyTest {
                 phone.told(MOBILE)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L), phone.asked)
+            assertEquals(0, phone.asked.first())
+            assertTrue(phone.asked.size in 5..7, "${phone.asked}")
+            assertWaitsGrow(phone.asked)
         }
 
     /** After a restart that has brought a pair the same reason is as good as new. */
@@ -297,14 +320,15 @@ class RestartPolicyTest {
                 phone.told(MOBILE)
                 delay(1.seconds)
             }
-            assertEquals(listOf(0L, 1_000L, 3_000L), phone.asked)
+            assertWaitsGrow(phone.asked)
+            phone.asked.clear()
             phone.state.value = PeerConnectionState.Connected(OTHER_PATH)
             delay(1.seconds)
             phone.told(MOBILE)
             delay(500)
             phone.told(MOBILE)
             delay(5.seconds)
-            assertEquals(listOf(0L, 1_000L, 3_000L, 5_000L, 6_000L), phone.asked)
+            assertEquals(listOf(5_000L, 5_500L), phone.asked)
         }
 
     /** The pair answers again while the pause lasts, so nobody needs the restart any more. */
@@ -359,7 +383,7 @@ class RestartPolicyTest {
 
     /** What is left of the pause between two requests, whatever they are for. */
     private fun TestScope.untilItMayAsk(phone: Phone): Long =
-        phone.asked.lastOrNull()?.let { maxOf(0, it + RestartPolicy.FLOOR.inWholeMilliseconds - currentTimeSince(phone)) } ?: 0
+        phone.asked.lastOrNull()?.let { maxOf(0, it + RestartPolicy.PLAN.hintPace.inWholeMilliseconds - currentTimeSince(phone)) } ?: 0
 
     @Test
     fun anAddressRightAfterARequestWaitsForThePauseBetweenTwo() =

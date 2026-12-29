@@ -26,6 +26,15 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   application sees `negotiationNeeded`, also one that is a server with sockets of its own (set `Manual` there), and a `when` over the policies needs a case more. It makes and sends the offer as for the first one. An application that does nothing about it keeps its connection as before.
   Connections on a shared port (`WebRtcSockets.On`) are a server's and ask for nothing. All connections of a `WebRtc` listen to the system once.
 
+### Changed
+
+- **A connection looks for its path for 39.5 seconds, as RFC 8863 recommends, and never ends before that because its checks have failed.** It was 30 seconds, and less where a router or a
+  peer refused the checks. The application sees `Connecting` for as long (`Restarting` during a restart) and `Lost` after it. `IceConfig.establishmentTimeout` still sets it.
+- **A path that comes back is found within four seconds.** Checks and questions to STUN and TURN servers without an answer were repeated after ever longer pauses, the last of them 16
+  seconds; now after four at most.
+- **When a restart did not help, the next one is asked for by the plan with which the socket library dials again** (`Reconnect.Exponential`): after a quarter of a second, a half and so on up to 30
+  seconds, counted from the end of the restart. The first is asked for at once, as before.
+
 ### Fixed
 
 - **An address that cannot be used yet is tried again.** Linux checks a new IPv6 address for duplicates for a second or two, and no socket opens on it until then. It is tried every

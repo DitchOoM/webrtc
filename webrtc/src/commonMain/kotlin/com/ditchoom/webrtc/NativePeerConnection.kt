@@ -116,7 +116,7 @@ import kotlin.time.Instant
  * @param gathering which ends, asked once per ICE generation.
  * @param dtls how it speaks DTLS. Every connection makes a certificate of its own.
  * @param limit of the connectivity checks, for all sessions that share it.
- * @param jitter of the time between checks and between restarts.
+ * @param jitter of the time between checks.
  * @param watched what [IceRestartPolicy.Automatic] watches, asked when the first description is applied and not on the application's thread.
  */
 @InternalWebRtcApi
@@ -1493,7 +1493,6 @@ public class NativePeerConnection(
     ) = RestartPolicy(
         states = connectionState,
         patience = config.lostPathPatience,
-        spread = jitter.next(),
         now = { wire.onLoop { _, now -> now } },
         holds = { it !is RestartReason.Silence || wire.onLoop { _, _ -> agent.isSilent } },
         ask = { negotiationLock.withLock { requestIceRestart() } },

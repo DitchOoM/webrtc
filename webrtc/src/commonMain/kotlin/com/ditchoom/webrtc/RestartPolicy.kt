@@ -1,7 +1,11 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.FailureKind
+import com.ditchoom.outcome.ProtocolAuthor
 import com.ditchoom.sansio.Nanos
-import kotlinx.coroutines.delay
+import com.ditchoom.sansio.Reconnect
+import com.ditchoom.sansio.after
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -12,29 +16,29 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * When an [IceRestartPolicy] asks for a restart. Each time costs the application an exchange over its signalling, so there is [FLOOR] between any
- * two, whatever they are for. While the path is lost it asks again after a restart that did not help, with a pause that grows from
- * [FIRST_PAUSE] to [LONGEST_PAUSE], and for no longer than [patience] after the loss.
+ * When an [IceRestartPolicy] asks for a restart. How long to wait is not decided here: that is the [plan], the one by which a session over TCP or QUIC
+ * dials again. A restart is this connection's dial, and a path that is lost, or a restart that found none, is the end it is asked about: it waits ever
+ * longer after each, 30 seconds at most, and no longer than [patience] after the loss. The first restart does not wait. The wait begins when the attempt has ended, which a restart
+ * does by itself ([com.ditchoom.webrtc.ice.IceConfig.establishmentTimeout]); one that is under way is not cut short by the next.
  *
- * Something new ([restartWouldHelp]) comes before the pause is over, and the pauses begin again after it. It only makes a try earlier; it ends nothing. A
- * [RestartReason] that a restart was asked for already is nothing new, whatever the state of the connection: it waits for the pause, which doubles each time.
- * That holds for each reason since the connection was last well, so a network that comes and goes between two sets of addresses is asked for less and less.
+ * Something new ([restartWouldHelp]) is the plan's hint: it is asked for at once, [Reconnect.hintPace] after the last request at the earliest, and the
+ * waits begin again after it. It only makes a try earlier; it ends nothing. A [RestartReason] that a restart was asked for already is nothing new,
+ * whatever the state of the connection, and waits as a loss does. That holds for each reason since the connection was last well, so a network that comes
+ * and goes between two sets of addresses is asked for less and less.
  *
- * A restart is over when it has brought another pair, or when the connection is well after the pause and nothing speaks for one more. A restart that ended on
- * the pair there was, with its reason still told, has not helped, and counts so.
+ * A restart is over when it has brought another pair, or when the connection has been well for [Reconnect.stableAfter] and nothing speaks for one more. A
+ * restart that ended on the pair there was, with its reason still told, has not helped, and counts so.
  *
  * @param now the session's clock.
  * @param holds whether a reason that had to wait still holds.
- * @param spread from 0 to 1, another one for each connection, so that those a server has lost at once do not all come back at once.
  */
 internal class RestartPolicy(
     private val states: Flow<PeerConnectionState>,
     private val patience: Duration,
-    private val spread: Double,
     private val now: suspend () -> Nanos,
+    private val plan: Reconnect = PLAN,
     private val holds: suspend (RestartReason) -> Boolean = { true },
     private val ask: suspend () -> Unit,
 ) {
@@ -49,79 +53,83 @@ internal class RestartPolicy(
     /** All that restarts were asked for since the connection was last well. */
     private var askedFor: Set<RestartReason> = emptySet()
 
-    /** What the last one was for. */
-    private var lastFor: Set<RestartReason> = emptySet()
+    /** The last request, or that there was none. */
+    private sealed interface Last {
+        data object None : Last
 
-    /** The state the connection was in then. */
-    private var askedIn: PeerConnectionState = PeerConnectionState.New
+        /** [state] is the one the connection was in then. */
+        class Asked(
+            val at: Nanos,
+            val state: PeerConnectionState,
+        ) : Last
+    }
 
-    private fun isNews(hint: Set<RestartReason>): Boolean = hint.any { it !in askedFor }
+    private var last: Last = Last.None
+
+    /** Requests in a row that did not help. A move away from a path that works is none of them: a loss after it is asked about as soon as any. */
+    private var tries = 0
 
     private sealed interface Loss {
         data object None : Loss
 
-        class Since(
-            val time: Nanos,
+        /** The path is lost, first at [since], and the attempt that was under way last ended at [ended]. */
+        class Of(
+            val since: Nanos,
+            val ended: Nanos,
+        ) : Loss
+
+        /** A restart is under way for a path that was lost at [since]. */
+        class Sought(
+            val since: Nanos,
         ) : Loss
     }
 
     private var loss: Loss = Loss.None
 
+    /** The connection and what was told, at one moment. */
+    private data class Seen(
+        val state: PeerConnectionState,
+        val told: Set<RestartReason>,
+    )
+
+    private val seen: Flow<Seen> = combine(states, hints, ::Seen)
+
     private sealed interface Next {
         /** There is a path again. */
         data object Settled : Next
 
-        /** The path is lost, and nothing is new. */
-        data object AgainForTheLoss : Next
-
-        data object Told : Next
+        /** Whatever was told is due, the path that is lost, or both. */
+        data object Ask : Next
     }
 
     suspend fun run() {
-        var pause = FIRST_PAUSE
         while (true) {
             when (next()) {
-                Next.Settled -> {
-                    pause = FIRST_PAUSE
-                    settle()
-                    continue
-                }
-                Next.AgainForTheLoss -> lastFor = emptySet()
-                Next.Told -> {
-                    val told = hints.getAndUpdate { emptySet() }
-                    if (isNews(told)) {
-                        pause = FIRST_PAUSE
-                    } else if (told.none { holds(it) }) {
-                        if (isWell(states.first())) {
-                            pause = FIRST_PAUSE
-                            settle()
-                        }
-                        continue
-                    }
-                    lastFor = told
-                    askedFor = askedFor + told
-                }
-            }
-            askedIn = states.first()
-            ask()
-            delay(FLOOR)
-            val after =
-                withTimeoutOrNull(pause * (1 + spread * SPREAD) - FLOOR) {
-                    combine(states, hints, ::Pair).first { (state, hint) -> isNews(hint) || hasMoved(state) }.first
-                } ?: askedIn
-            if (hasMoved(after) || (isWell(states.first()) && hints.value.isEmpty())) {
-                pause = FIRST_PAUSE
-                settle()
-            } else if (lastFor.none { it is RestartReason.Move }) {
-                // A move away from a path that works is no attempt that failed: a loss after it is asked about as soon as any.
-                pause = minOf(pause * 2, LONGEST_PAUSE)
+                Next.Settled -> settle()
+                Next.Ask -> request()
             }
         }
+    }
+
+    private suspend fun request() {
+        val told = hints.getAndUpdate { emptySet() }
+        val state = states.first()
+        if (told.any { it !in askedFor }) {
+            tries = 0
+        } else if (state !is PeerConnectionState.Lost && told.none { holds(it) }) {
+            if (isWell(state)) settle()
+            return
+        }
+        askedFor = askedFor + told
+        if (told.none { it is RestartReason.Move }) tries++
+        ask()
+        last = Last.Asked(now(), state)
     }
 
     /** The same reason may come again and is news then, but not the one that came while the restart was under way. */
     private fun settle() {
         loss = Loss.None
+        tries = 0
         hints.update { it - askedFor }
         askedFor = emptySet()
     }
@@ -129,36 +137,94 @@ internal class RestartPolicy(
     /** Waits until there is something to do. */
     private suspend fun next(): Next {
         while (true) {
-            val (state, hint) =
-                combine(states, hints, ::Pair).first { (state, hint) -> hint.isNotEmpty() || isLoss(state) || isOver(state) }
-            if (isOver(state)) return Next.Settled
-            if (hint.isNotEmpty()) return Next.Told
-            val since = loss
-            when {
-                since !is Loss.Since -> loss = Loss.Since(now())
-                (now().raw - since.time.raw).nanoseconds < patience -> return Next.AgainForTheLoss
-                // The connection ends, unless the restart that is under way or something new from the network brings a path.
-                else -> combine(states, hints) { s, h -> isWell(s) || h.isNotEmpty() }.first { it }
-            }
+            val at = now()
+            val here = seen.first()
+            follow(here.state, at)
+            if (isOver(here.state)) return Next.Settled
+            val due =
+                when {
+                    here.told.any { it !in askedFor } -> Due.At(notBefore(at))
+                    here.told.isNotEmpty() -> planned(at)
+                    here.state is PeerConnectionState.Lost -> if (isPatient(at)) planned(at) else Due.Never
+                    else -> Due.Never
+                }
+            val rest = restsAt(here)
+            if (due is Due.At && due.time.raw <= at.raw) return Next.Ask
+            if (rest is Due.At && rest.time.raw <= at.raw) return Next.Settled
+            awaitChange(here, at, due, rest)
         }
     }
 
+    private sealed interface Due {
+        data object Never : Due
+
+        class At(
+            val time: Nanos,
+        ) : Due
+    }
+
+    /** Until something is another than [here], or one of [times] has come. */
+    private suspend fun awaitChange(
+        here: Seen,
+        at: Nanos,
+        vararg times: Due,
+    ) {
+        val first = times.mapNotNull { (it as? Due.At)?.time?.raw }.minOrNull()
+        val time = if (first == null) Duration.INFINITE else (first - at.raw).nanoseconds
+        withTimeoutOrNull(time) { seen.first { it != here } }
+    }
+
+    private fun follow(
+        state: PeerConnectionState,
+        at: Nanos,
+    ) {
+        val before = loss
+        loss =
+            when (before) {
+                Loss.None -> if (state is PeerConnectionState.Lost) Loss.Of(at, at) else before
+                is Loss.Of -> if (state is PeerConnectionState.Lost) before else Loss.Sought(before.since)
+                is Loss.Sought -> if (state is PeerConnectionState.Lost) Loss.Of(before.since, at) else before
+            }
+    }
+
+    /** The connection ends when its patience does, unless something new from the network brings a path. */
+    private fun isPatient(at: Nanos): Boolean = (loss as? Loss.Of)?.let { (at.raw - it.since.raw).nanoseconds < patience } != false
+
+    /** At once for a path that has just been lost, which is news too. Then what the plan says of an attempt that did not help: it ended when the path was lost again, or was never begun since the request. */
+    private fun planned(at: Nanos): Due {
+        if (tries == 0) return Due.At(notBefore(at))
+        val asked = (last as? Last.Asked)?.at?.raw ?: 0
+        val ended = maxOf(asked, (loss as? Loss.Of)?.ended?.raw ?: 0)
+        val floor = notBefore(at)
+        return Reconnect.Exponential.decide(NoWay, tries, Nanos(ended)).fold({ Due.Never }) { Due.At(Nanos(maxOf(it.raw, floor.raw))) }
+    }
+
+    private fun notBefore(at: Nanos): Nanos = (last as? Last.Asked)?.at?.after(plan.hintPace) ?: at
+
+    /** When a restart that brought no other pair counts as one that helped, if nothing more is told. */
+    private fun restsAt(here: Seen): Due {
+        val asked = last as? Last.Asked ?: return Due.Never
+        val rests = askedFor.isNotEmpty() && here.told.isEmpty() && isWell(here.state)
+        return if (rests) Due.At(asked.at.after(plan.stableAfter)) else Due.Never
+    }
+
     /** The restart has brought a pair: not the one there was, which stays in use until then. */
-    private fun hasMoved(state: PeerConnectionState) = isWell(state) && state != askedIn
+    private fun hasMoved(state: PeerConnectionState) = isWell(state) && state != (last as? Last.Asked)?.state
 
     private fun isWell(state: PeerConnectionState) = state is PeerConnectionState.Connected
 
-    private fun isLoss(state: PeerConnectionState) = state is PeerConnectionState.Lost
+    private fun isOver(state: PeerConnectionState) = (loss != Loss.None && isWell(state)) || (askedFor.isNotEmpty() && hasMoved(state))
 
-    private fun isOver(state: PeerConnectionState) = (loss is Loss.Since && isWell(state)) || (askedFor.isNotEmpty() && hasMoved(state))
+    /** How the plan is told that there is no path. */
+    @OptIn(ProtocolAuthor::class)
+    private object NoWay : Failure {
+        override val kind: FailureKind get() = FailureKind.noConnection
+
+        override fun toString(): String = "Failure/WebRtc/NoWay"
+    }
 
     companion object {
-        /** Between two requests. */
-        val FLOOR = 500.milliseconds
-        val FIRST_PAUSE = 1.seconds
-        val LONGEST_PAUSE = 30.seconds
-
-        /** How much of a pause [spread] can add. */
-        const val SPREAD = 0.2
+        /** The plan of every session, with half its pace for hints: a phone that leaves Wi-Fi has a second address some hundred milliseconds after the first. */
+        val PLAN: Reconnect = Reconnect.with(Reconnect.Exponential).withHintPace(500.milliseconds)
     }
 }

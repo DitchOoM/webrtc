@@ -42,7 +42,7 @@ class IceCheckOrderTest {
         ours: List<IceCandidate>,
         theirs: List<IceCandidate>,
     ): List<Tried> {
-        val agent = IceAgent(IceRole.Controlling, Random(1), IceConfig())
+        val agent = IceAgent(IceRole.Controlling, Random(1), IceConfig(mostPairs = ours.size * theirs.size))
         val peer = IceAgent(IceRole.Controlled, Random(2), IceConfig())
         val tried = LinkedHashMap<Pair<TransportAddress, TransportAddress>, Tried>()
         var now = start

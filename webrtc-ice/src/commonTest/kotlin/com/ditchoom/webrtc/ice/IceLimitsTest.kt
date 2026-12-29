@@ -67,6 +67,50 @@ class IceLimitsTest {
         bob.close()
     }
 
+    /** RFC 8445 section 6.1.2.5. Three addresses here and a hundred there are three hundred pairs. */
+    @Test
+    fun no_more_than_a_hundred_pairs_are_looked_at_or_as_many_as_the_application_says() {
+        for ((config, most) in listOf(IceConfig() to 100, IceConfig(mostPairs = 12) to 12)) {
+            now = start
+            val alice = IceAgent(IceRole.Controlling, Random(1), config)
+            val bob = agent(IceRole.Controlled, 2)
+            alice.handle(IceEvent.SetRemoteCredentials(bob.localCredentials), now)
+            for (i in 1..3) alice.handle(IceEvent.AddLocalCandidate(IceCandidate.host(address("10.0.0.$i", 4000))), now)
+            for (i in 0 until 100) alice.handle(IceEvent.AddRemoteCandidate(host(i)), now)
+            val pairs = alice.pairsCheckedWithin(39)
+            assertEquals(most, pairs.size)
+            assertEquals(3, pairs.map { it.first }.toSet().size, "each address of ours is tried")
+            alice.close()
+            bob.close()
+        }
+    }
+
+    private fun IceAgent.pairsCheckedWithin(seconds: Int): Set<Pair<TransportAddress, TransportAddress>> {
+        val sent = LinkedHashSet<Pair<TransportAddress, TransportAddress>>()
+        while (true) {
+            now = nextDeadline(now)?.takeIf { it - start < seconds.seconds } ?: return sent
+            sent += handle(IceEvent.TimerFired, now).filterIsInstance<IceOutput.Transmit>().map { it.fromBase to it.to }
+        }
+    }
+
+    /** All places are taken by pairs that are being checked, and the peer comes over another one: that one works, so it gets a place. */
+    @Test
+    fun a_pair_the_peer_comes_over_has_a_place_among_a_hundred() {
+        val alice = agent(IceRole.Controlling, 1)
+        val bob = agent(IceRole.Controlled, 2)
+        val at = address("10.0.0.1", 4000)
+        alice.handle(IceEvent.SetRemoteCredentials(bob.localCredentials), now)
+        alice.handle(IceEvent.AddLocalCandidate(IceCandidate.host(at)), now)
+        repeat(100) { alice.handle(IceEvent.AddRemoteCandidate(host(it)), now) }
+        alice.checksSentWithin(10)
+        val from = address("192.0.2.7", 9)
+        val answers = alice.handle(IceEvent.DatagramReceived(at, from, bob.firstCheck(alice, at)), now)
+        assertEquals(2, answers.filterIsInstance<IceOutput.Transmit>().count { it.to == from }, "an answer and a check of our own")
+        assertEquals(100, alice.pairsCheckedWithin(39).size)
+        alice.close()
+        bob.close()
+    }
+
     /** The relay has the lowest priority and is the way that always works, also between hosts with many addresses. */
     @Test
     fun the_relay_is_tried_also_among_many_pairs() {

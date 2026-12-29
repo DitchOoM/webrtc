@@ -21,9 +21,11 @@ class IceManyInterfacesTest {
         assertEquals(emptyList(), lost, "of $INTERFACES interfaces a side, these were never tried or came too late")
     }
 
+    /** A hundred pairs are four for each address, so an application with such hosts says how many it wants looked at. */
     @Test
-    fun a_pair_of_two_different_places_in_the_order_is_found_too() {
-        val lost = PLACES.filter { connectsAfter(it, INTERFACES - 1 - it) == null }
+    fun a_pair_of_two_different_places_in_the_order_is_found_where_the_application_allows_so_many() {
+        val all = IceConfig(mostPairs = INTERFACES * INTERFACES)
+        val lost = PLACES.filter { connectsAfter(it, INTERFACES - 1 - it, all) == null }
         assertEquals(emptyList(), lost, "of $INTERFACES interfaces a side, these were never tried or came too late")
     }
 
@@ -36,9 +38,10 @@ class IceManyInterfacesTest {
     private fun connectsAfter(
         aliceIndex: Int,
         bobIndex: Int,
+        config: IceConfig = IceConfig(),
     ): Duration? {
         val open = setOf(address(1, aliceIndex), address(2, bobIndex))
-        val agents = TwoAgents(latency = 10.milliseconds) { from, to -> from in open && to in open }
+        val agents = TwoAgents(latency = 10.milliseconds, config) { from, to -> from in open && to in open }
         agents.signal(
             List(INTERFACES) { IceCandidate.host(address(1, it), localPreference = 60_000 - it) },
             List(INTERFACES) { IceCandidate.host(address(2, it), localPreference = 60_000 - it) },

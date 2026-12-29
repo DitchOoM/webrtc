@@ -83,7 +83,17 @@ public class IceConfig
          */
         public val establishmentTimeout: Duration = PATIENCE,
         public val bufferFactory: BufferFactory = networkBuffer(),
+        /**
+         * How many pairs of an address of ours and one of the peer's an agent looks at, in all: 100, as RFC 8445 section 6.1.2.5 recommends. A peer that names
+         * many addresses, whoever they belong to, has no more of them asked. Of more pairs those stay that give each address a turn, and among equals the best.
+         * An application whose hosts have a dozen networks each, any two of which may be the pair that works, sets the product of both.
+         */
+        public val mostPairs: Int = MOST_PAIRS,
     ) {
+        init {
+            require(mostPairs >= 1) { "an agent cannot look for a path among $mostPairs pairs" }
+        }
+
         /** What an application may set. Each option is explained at its property. */
         public class Builder
             @InternalIceApi
@@ -93,6 +103,9 @@ public class IceConfig
                 public var consentTimeout: Duration = default.consentTimeout
                 public var establishmentTimeout: Duration = default.establishmentTimeout
 
+                /** @see IceConfig.mostPairs */
+                public var mostPairs: Int = default.mostPairs
+
                 @InternalIceApi
                 public fun build(bufferFactory: BufferFactory): IceConfig =
                     IceConfig(
@@ -100,6 +113,7 @@ public class IceConfig
                         consentTimeout = consentTimeout,
                         establishmentTimeout = establishmentTimeout,
                         bufferFactory = bufferFactory,
+                        mostPairs = mostPairs,
                     )
             }
 
@@ -116,6 +130,9 @@ public class IceConfig
 
             /** The longest time without a check or a question to a STUN server while nothing answers: a network that is back is found in that time. */
             internal val LONGEST_GAP: Duration = 4.seconds
+
+            /** What RFC 8445 section 6.1.2.5 recommends. */
+            public const val MOST_PAIRS: Int = 100
         }
     }
 
@@ -851,6 +868,7 @@ public class IceAgent internal constructor(
         val generation = current
         if (generation.remote !is RemotePeer.Signaled) return
         val known = generation.checklist.mapTo(HashSet()) { it.pair.local to it.pair.remote }
+        val added = ArrayList<PairEntry>()
         for (local in generation.localCandidates) {
             for (remote in generation.remoteCandidates) {
                 if (!compatible(local, remote)) continue
@@ -858,10 +876,12 @@ public class IceAgent internal constructor(
                 val entry = PairEntry(CandidatePair(local, remote), CheckBudget(config.checkPolicy.rto))
                 if (local.base to remote.address in generation.nominatedEarly) entry.nominatedByPeer = true
                 generation.checklist += entry
-                if (local is IceCandidate.Relayed) newRelayPairs += entry.pair
+                if (local is IceCandidate.Relayed) added += entry
             }
         }
         pruneRedundant()
+        keepTheBest()
+        for (entry in added) if (entry in generation.checklist) newRelayPairs += entry.pair
         sortChecklist()
         if (generation.checklist.isNotEmpty() && generation.nextPacingAt == null) generation.nextPacingAt = now
         // Arm the liveness backstop once we have credentials and something to try (even if pairing yields
@@ -898,6 +918,36 @@ public class IceAgent internal constructor(
         }
         generation.checklist.clear()
         generation.checklist += kept
+    }
+
+    /**
+     * RFC 8445 section 6.1.2.5: no more than [IceConfig.mostPairs]. Which ones is decided as [Generation.nextToCheck] orders them, each address having its
+     * turn before any has a second one, and by priority among equals: by priority alone the relays would go first, which are what always works, and then
+     * whole networks of ours. Both agents come to the same pairs so. A pair that has answered is never among those that go, and one over which the
+     * peer has reached us goes last.
+     */
+    private fun keepTheBest() {
+        val generation = current
+        val most = config.mostPairs
+        if (generation.checklist.size <= most) return
+        val (kept, spare) = generation.checklist.partition { it === generation.selected || it.answered != Answered.NotYet }
+        val (reached, others) =
+            spare.sortedByDescending { it.pair.priority(generation.role) }.partition {
+                it.pair.local.base to it.pair.remote.address in generation.reachedBy
+            }
+        val stay = LinkedHashSet(kept)
+        reached.take(maxOf(0, most - stay.size)).let { stay += it }
+        val turns = Turns()
+        for (entry in stay) turns.take(entry)
+        val left = others.toMutableList()
+        while (stay.size < most && left.isNotEmpty()) {
+            val next = left.minBy { turns.of(it) } // the first of equals, and the list is by priority
+            left -= next
+            turns.take(next)
+            stay += next
+        }
+        for (entry in generation.checklist) if (entry !in stay) clearTransaction(entry, becomes = CheckState.Failed)
+        generation.checklist.retainAll(stay)
     }
 
     private fun sortChecklist() = current.checklist.sortByDescending { it.pair.priority(current.role) }
@@ -1260,6 +1310,7 @@ public class IceAgent internal constructor(
             }
         }
 
+        generation.reachedBy += localBase to source
         // Learn a peer-reflexive remote candidate for an unknown source (RFC 8445 §7.3.1.3).
         val remoteCandidate =
             generation.remoteCandidates.firstOrNull { it.address == source }
@@ -1283,8 +1334,10 @@ public class IceAgent internal constructor(
 
         // By address, not by candidate: a check that overtook the peer's description made its address known as peer-reflexive, and the
         // pair that is checked is the one with the host candidate the description then named for the same address.
-        val entry =
+        fun ofThis() =
             generation.checklist.firstOrNull { it.pair.local.base == localBase && it.pair.remote.address == remoteCandidate.address }
+        if (ofThis() == null) formPairs(now, out) // there was no room for it, and now there is
+        val entry = ofThis()
         if (entry == null) {
             // Without the peer's credentials there is no pair to check yet, but its nomination holds for the one that is to come: the
             // peer has its answer and does not nominate again.
@@ -1893,6 +1946,7 @@ public class IceAgent internal constructor(
         for (entry in generation.checklist) if (entry.pair.remote == oldest) clearTransaction(entry, becomes = CheckState.Failed)
         generation.checklist.removeAll { it.pair.remote == oldest }
         generation.nominatedEarly.removeAll { it.second == oldest.address }
+        generation.reachedBy.removeAll { it.second == oldest.address }
         generation.answeredWhileHeld.removeAll { it.second == oldest.address }
         generation.remoteCandidates -= oldest
         if (!generation.names(oldest.address)) generation.verified -= oldest.address
@@ -2395,6 +2449,9 @@ public class IceAgent internal constructor(
         /** Local bases and peer addresses the peer nominated before there was a pair for them. */
         val nominatedEarly = HashSet<Pair<TransportAddress, TransportAddress>>()
 
+        /** Local bases at which the peer's checks arrived, and from where. As many as there can be pairs with the candidates that are kept. */
+        val reachedBy = HashSet<Pair<TransportAddress, TransportAddress>>()
+
         /** Local bases that waited and peer addresses whose plain check was answered there: the peer knows that the pair works. */
         val answeredWhileHeld = HashSet<Pair<TransportAddress, TransportAddress>>()
 
@@ -2708,7 +2765,7 @@ public class IceAgent internal constructor(
         const val ROLE_CONFLICT = 487
         const val SERVER_ERROR = 500
 
-        /** Signaled candidates kept for a generation. They bound the pairs as well: the other side of each is ours. */
+        /** Signaled candidates kept for a generation. What is asked of them is bounded by [IceConfig.mostPairs]. */
         const val MAX_SIGNALED_CANDIDATES = 100
 
         /** Addresses learned from the peer's checks, kept for a generation. */

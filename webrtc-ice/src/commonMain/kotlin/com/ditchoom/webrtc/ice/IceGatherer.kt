@@ -403,11 +403,7 @@ public class IceGatherer(
             generation.awaited.removeAll { it.address.ip in gone }
             leave(generation, host, now)
             // One whose end stays is still known when it comes back.
-            generation.tried.removeAll { ip ->
-                ip in gone &&
-                    generation.hosts.none { it.ip == ip } &&
-                    generation.relays.none { it.local.ip == ip }
-            }
+            generation.forgetTried { it in gone }
         }
         departed.retainAll { ip -> gathering().any { g -> g.hosts.any { it.ip == ip } || g.relays.any { it.local.ip == ip } } }
         ice.applyCommands(now) // whoever asks next what the agent stands on gets the answer for these
@@ -524,6 +520,11 @@ public class IceGatherer(
                 }
             }
         }
+    }
+
+    /** Of the addresses that are [gone] those without an end of this generation are not known to it any more. */
+    private fun Generation.forgetTried(gone: (IpAddress) -> Boolean) {
+        tried.removeAll { ip -> gone(ip) && hosts.none { it.ip == ip } && relays.none { it.local.ip == ip } }
     }
 
     /** Closes the ends of [generation] on addresses the host has no more ([hostHas]). */
@@ -1028,7 +1029,7 @@ public class IceGatherer(
             }
         }
         drain()
-        if (freeing == Freeing.NotNow && unused().any()) {
+        if (freeing == Freeing.NotNow && (unused().any() || secondToKeep(now) is SecondToKeep.Pair)) {
             freeing = Freeing.Begun
             sink.later { host, at ->
                 freeing = Freeing.NotNow
@@ -1080,8 +1081,7 @@ public class IceGatherer(
         host: DatagramHost,
         now: Nanos,
     ) {
-        if (!unused().any()) return
-        chooseSecond(now)
+        (secondToKeep(now) as? SecondToKeep.Pair)?.let { ice.keepSecond(it.pair, now) }
         val unused = unused()
         if (!unused.any()) return
         current.hosts.removeAll(unused.hosts)
@@ -1089,6 +1089,7 @@ public class IceGatherer(
         current.relays.removeAll(unused.relays)
         ice.localEndsFreed(unused.needed + current.hosts + current.relays.mapNotNull { (it.stage as? RelayStage.Given)?.relayed })
         for (local in unused.hosts) closeEnd(local, host, now)
+        current.forgetTried { it !in present } // an address that comes back is a new one
         for (relay in unused.relays) if (handBack(relay)) returning += relay else close(relay, host, now)
         relink()
     }
@@ -1120,28 +1121,37 @@ public class IceGatherer(
         return if (here.id == there.id) Apart.SameNetwork else Apart.OtherNetwork
     }
 
+    private sealed interface SecondToKeep {
+        data object None : SecondToKeep
+
+        class Pair(
+            val pair: CandidatePair,
+        ) : SecondToKeep
+    }
+
     /**
-     * The pair to keep ready beside the one in use: on another network before all else, then one that has answered, then one to the peer's end that is in use,
-     * which the peer keeps open for its own sake.
+     * The pair to keep ready beside the one in use, where none is: one that may answer now, on another network before all else, then one that has answered,
+     * then one to the peer's end that is in use, which the peer keeps open for its own sake.
      */
-    private fun chooseSecond(now: Nanos) {
-        if (secondRoute == SecondRoute.None || ice.hasSecond) return
-        val used = (ice.path as? IcePath.Nominated)?.pair ?: return
+    private fun secondToKeep(now: Nanos): SecondToKeep {
+        if (secondRoute == SecondRoute.None || !ice.lacksSecond(now)) return SecondToKeep.None
+        val used = (ice.carrier as? DataCarrier.Riding)?.pair ?: return SecondToKeep.None // also while an offer waits for its answer
         val open = current.hosts + current.relays.mapNotNull { (it.stage as? RelayStage.Given)?.relayed }
-        ice
+        return ice
             .mayBeSecond(now)
-            .filter { it.pair.local.base in open && mayKeepAt(it.pair.local.localSocket.ip) }
+            .filter { it.pair.local.base in open && mayKeepAt(it.pair.local.localSocket.ip) && it.pair.local.localSocket.ip !in departed }
             // A relay behind the address in use dies with it, and would hold its place at the TURN server for as long as the connection lasts.
             .filter { it.pair.local.localSocket.ip != used.local.localSocket.ip }
             .maxWithOrNull(
                 compareBy<SecondChoice>(
+                    { it.standing != SecondStanding.WorkedBefore },
                     { apart(used.local.localSocket.ip, it.pair.local.localSocket.ip) },
-                    { it is SecondChoice.Answers },
+                    { it.standing == SecondStanding.Answers },
                     { it.pair.local !is IceCandidate.Relayed },
                     { it.pair.remote.address == used.remote.address },
                     { it.pair.local.priority },
                 ),
-            )?.let { ice.keepSecond(it.pair, now) }
+            )?.let { SecondToKeep.Pair(it.pair) } ?: SecondToKeep.None
     }
 
     /** Closes the relays that are back at their server, or whose time is up. Answers when the next one's is. */

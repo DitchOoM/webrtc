@@ -15,6 +15,9 @@ public sealed interface SecondRoute {
      * questions and as many answers an hour, some 40 kB together with their headers. On a phone it takes a network that the system has up anyway: none is
      * switched on for it, and while the default network is a VPN none beside it is used. A host with one address has no second way, and sends nothing more than before.
      *
+     * One that does not answer any more gives way to another that may. Where there is none it is asked once a minute whether its network is back, with three
+     * requests at most, if the peer has ever answered at that address. A way that was left because it fell silent is such a one.
+     *
      * The data goes there when the way in use counts as silent and the second one has answered since, or at once when the address under the way in use is
      * gone. The application is asked for an offer after that as before, for the peers that do not follow by themselves and for a new second way.
      */

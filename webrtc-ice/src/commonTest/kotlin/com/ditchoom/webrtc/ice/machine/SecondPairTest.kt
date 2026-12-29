@@ -1,0 +1,81 @@
+package com.ditchoom.webrtc.ice.machine
+
+import com.ditchoom.buffer.bytes
+import com.ditchoom.datagramsim.MS
+import com.ditchoom.io.datagram.Arrived
+import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.sansio.Nanos
+import com.ditchoom.webrtc.ice.LocalInterface
+import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.SecondStanding
+import com.ditchoom.webrtc.stun.TransportAddress
+import com.ditchoom.webrtc.stun.toPeerKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Alice has two ends that reach bob's one, and keeps the pair of the other end ready beside the one in use. Virtual time, 20 ms each way. */
+class SecondPairTest : IceWorlds() {
+    private val one = v4(0, 1, 4000)
+    private val two = v4(1, 1, 4000)
+    private val bobAt = v4(0, 2, 5000)
+
+    private inner class Scene {
+        val w = world(listOf(one, two), listOf(bobAt), 20)
+        val alice = w.alice
+        val bob = w.bob
+        val used: TransportAddress
+        val other: TransportAddress
+
+        /** The checks alice has sent. */
+        var sent = 0
+
+        init {
+            assertTrue(w.run { w.bothConnected() })
+            w.runFor(10_000) // both have settled
+            used = checkNotNull(alice.selected).local.base
+            other = if (used == one) two else one
+            alice.machine
+                .mayBeSecond(w.net.now)
+                .single { it.pair.local.base == other && it.standing == SecondStanding.Answers }
+                .let { alice.machine.keepSecond(it.pair, w.net.now) }
+            w.runFor(1_000)
+            w.net.dropRule =
+                VirtualDatagramNet.DropRule { from, _, _ ->
+                    if (from != bobAt.toPeerKey()) sent++
+                    false
+                }
+        }
+
+        /** A datagram of bob's data that arrives at [end]. */
+        fun dataAt(end: TransportAddress) {
+            val payload = factory.allocate(20.bytes)
+            repeat(20) { payload.writeByte(FIRST_OF_DTLS) }
+            payload.resetForRead()
+            alice.machine.onDatagram(Arrived().apply { relay(Arrived(), bobAt.toPeerKey(), end.toPeerKey(), payload) }, w.net.now)
+        }
+    }
+
+    /** [millis] pass, also when nothing happens in them. */
+    private fun World.goesOn(millis: Long) {
+        val until = Nanos(net.now.raw + millis * MS)
+        runFor(millis)
+        if (net.now.raw < until.raw) net.advanceTo(until)
+    }
+
+    /** Nobody sends any data, so only alice's nomination says that she has gone. Without it bob finds out when his own pair counts as silent, up to ten seconds later. */
+    @Test
+    fun thePeerIsToldOfTheMoveAtOnce() {
+        val s = Scene()
+        val dead = s.used.toPeerKey()
+        s.w.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from == dead || to == dead }
+        s.alice.machine.leaveGoneAddress(listOf(LocalInterface(NetworkId("other"), s.other)), s.w.net.now)
+        assertEquals(s.other, s.alice.selected?.local?.base)
+        val at = s.w.net.now.raw / MS
+        assertTrue(s.w.run(at + 2_000) { s.bob.selected?.remote?.address == s.other }, "bob is on ${s.bob.selected}")
+    }
+
+    private companion object {
+        const val FIRST_OF_DTLS: Byte = 0x16
+    }
+}

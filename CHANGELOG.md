@@ -19,7 +19,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   `Lost` comes after 30 seconds as before. A `when` over the states needs a case more. In a browser it is what the browser calls `disconnected`, which was `Connecting` here.
 - **A second way to the peer is kept ready, and the data goes there at once when the one in use dies**, without waiting for an offer (`ownStack { secondRoute = SecondRoute.Ready }`, the
   default). It is on another network than the one in use where the host has one, and costs about 160 questions an hour, some 40 kB with their answers. The application is asked for an
-  offer after that as before. `SecondRoute.None` closes every other socket after three seconds, as until now.
+  offer after that as before. `SecondRoute.None` closes every other socket after three seconds, as until now. It works over round trips of several seconds too, and a second way that died
+  is asked once a minute whether it is back.
 - **A choice of networks**: `ownStack { networks = AllowedNetworks.allBut(InterfaceKind.Cellular) }`. An address of another network has no socket and is not told to the peer.
 - **A range of ports for the connections' sockets**: `ownStack { sockets = WebRtcSockets.OwnIn(50_000, 50_999) }`. An address at which none of them is free is told with
   `NetworkRefusal.NoPortFree`.

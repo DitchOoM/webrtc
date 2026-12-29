@@ -271,6 +271,13 @@ public class IceAgent internal constructor(
         return if (path == DataCarrier.None) beforeNomination()?.let { DataCarrier.Riding(it.pair) } ?: DataCarrier.None else path
     }
 
+    /** The addresses of ours at which the peer has answered, in whatever generation. */
+    private val worked = LinkedHashSet<IpAddress>()
+
+    private fun worksAt(address: IpAddress) {
+        if (worked.add(address) && worked.size > MAX_WORKED) worked -= worked.first()
+    }
+
     /** Told each time the peer has shown where it is, first the end of ours it was heard at. */
     internal var shown: (TransportAddress, TransportAddress, ShownBy) -> Unit = { _, _, _ -> }
 
@@ -483,41 +490,57 @@ public class IceAgent internal constructor(
         val nominated = current.selection as? Selection.Nominated ?: return NeededEnds.All
         if (!nominated.consent.settled) return NeededEnds.All
         val second = (current.second as? Second.Kept)?.entry
-        if (second != null && second.answered == Answered.NotYet) return NeededEnds.All // another one may have to take its place
+        if (current.second.isOnTrial) return NeededEnds.All // another one may have to take its place
         val mayStillBeUsed = current.checklist.filter { (it.nominatedByPeer || it.nominatedByUs) && it.state != CheckState.Failed }
         return NeededEnds.Only((mayStillBeUsed + listOfNotNull(nominated.entry, second)).mapTo(HashSet()) { it.pair.local.base })
     }
 
     // ---- the second pair ----------------------------------------------------------------------------
 
-    /** Whether a pair is kept ready beside the one in use ([keepSecond]). */
-    internal val hasSecond: Boolean get() = current.second is Second.Kept
-
-    /** The pairs that could be kept ready: on another end than the one in use, and having answered, or not asked yet because others had a head start. */
-    internal fun mayBeSecond(now: Instant): List<SecondChoice> {
-        val generation = current
-        val used = generation.selected ?: return emptyList()
-        return generation.checklist.mapNotNull {
-            when {
-                it.pair.local.base == used.pair.local.base -> null
-                it.hasConsent(now) -> SecondChoice.Answers(it.pair)
-                it.asSecond == AsSecond.NotTried && generation.holdsBack(it.pair.local) -> SecondChoice.NotAsked(it.pair)
-                else -> null
-            }
-        }
+    /** Whether it is time to choose a pair to keep ready: the search has settled, none is kept, and there may be one. Read for every flush, and costs nothing. */
+    internal fun lacksSecond(now: Instant): Boolean {
+        val used = current.selection as? Selection.Nominated ?: return false
+        if (!used.consent.settled || current.second != Second.None) return false
+        for (i in current.checklist.indices) if (current.checklist[i].standing(used.entry, now) != SecondStanding.Unfit) return true
+        return false
     }
 
+    /** The pairs that could be kept ready, all on another end than the one in use. */
+    internal fun mayBeSecond(now: Instant): List<SecondChoice> {
+        val used = current.selected ?: return emptyList()
+        return current.checklist.map { SecondChoice(it.pair, it.standing(used, now)) }.filter { it.standing != SecondStanding.Unfit }
+    }
+
+    private fun PairEntry.standing(
+        used: PairEntry,
+        now: Instant,
+    ): SecondStanding =
+        when {
+            pair.local.base == used.pair.local.base -> SecondStanding.Unfit
+            hasConsent(now) -> SecondStanding.Answers
+            asSecond == AsSecond.NotTried && current.holdsBack(pair.local) -> SecondStanding.NotAsked
+            pair.local.localSocket.ip in worked -> SecondStanding.WorkedBefore
+            else -> SecondStanding.Unfit
+        }
+
     /**
-     * Keeps [pair], one of [mayBeSecond], ready: it is asked now and then every [SECOND_PAUSE] at most, until it does not answer any more. Both agents may do
-     * this, each for a pair of its own; the other one has nothing to do for it but answer.
+     * Keeps [pair], one of [mayBeSecond], ready: it is asked now and then every [SECOND_PAUSE] at most, until it does not answer any more. One that did not
+     * is asked again each [RETRY_PAUSE] and with a few requests only, as long as there is no better one. Both agents may do this, each for a pair of its
+     * own; the other one has nothing to do for it but answer.
      */
     internal fun keepSecond(
         pair: CandidatePair,
         now: Instant,
     ) {
         val entry = current.checklist.firstOrNull { it.pair == pair } ?: return
+        val standing = entry.standing(current.selected ?: return, now)
         entry.asSecond = AsSecond.Tried
-        current.second = Second.Kept(entry, now)
+        current.second =
+            if (standing == SecondStanding.WorkedBefore) {
+                Second.Kept(entry, now + pauseOf(RETRY_PAUSE), Trial.Again)
+            } else {
+                Second.Kept(entry, now, Trial.First)
+            }
     }
 
     /** The pair that was kept ready is not any more: its end can be closed. */
@@ -535,9 +558,11 @@ public class IceAgent internal constructor(
     ) {
         val second = current.second as? Second.Kept ?: return
         if (current.selection !is Selection.Nominated || second.entry.state is CheckState.InProgress || now < second.askAt) return
-        second.askAt = now + SECOND_PAUSE * (LEAST_OF_PAUSE + (1 - LEAST_OF_PAUSE) * jitter.next())
+        second.askAt = now + pauseOf(SECOND_PAUSE)
         startCheck(second.entry, CheckPurpose.Connectivity, now, out)
     }
+
+    private fun pauseOf(most: Duration): Duration = most * (LEAST_OF_PAUSE + (1 - LEAST_OF_PAUSE) * jitter.next())
 
     /** Whether [entry] is kept ready: by us, or by the peer, which has asked on it not long ago. */
     private fun Generation.isKept(
@@ -1698,6 +1723,7 @@ public class IceAgent internal constructor(
         if (!withKey(remote.password) { message.verifyMessageIntegrity(it, config.bufferFactory) }) return
         if (source != entry.pair.remote.address) return
         generation.verify(source)
+        worksAt(entry.pair.local.localSocket.ip)
         shown(entry.pair.local.base, source, ShownBy.Answer)
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
         entry.answeredAfter(now - sentAt)
@@ -1799,8 +1825,8 @@ public class IceAgent internal constructor(
         clearTransaction(entry, becomes = CheckState.Waiting)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
         if (nominate) entry.nominatedByUs = true
-        val transaction =
-            StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), policyOfAll(generation.checklist.size))
+        val policy = if (generation.isRetry(entry)) policyOfRetry else policyOfAll(generation.checklist.size)
+        val transaction = StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), policy)
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
         generation.turns.take(entry)
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
@@ -1953,6 +1979,13 @@ public class IceAgent internal constructor(
      */
     private fun policyOfAll(pairs: Int): StunRetransmitPolicy =
         config.checkPolicy.withGapsUpTo(maxOf(IceConfig.LONGEST_GAP, config.checkPolicy.rto, SPACE_OF_REPETITIONS * pairs))
+
+    private fun Generation.isRetry(entry: PairEntry): Boolean =
+        entry.answered == Answered.NotYet && (second as? Second.Kept)?.let { it.entry === entry && it.trial == Trial.Again } == true
+
+    /** For a pair that does not answer any more and is only asked whether its network is back: three requests, the last of which has eight seconds for its answer. */
+    private val policyOfRetry: StunRetransmitPolicy =
+        config.checkPolicy.copy(maxTransmissions = minOf(config.checkPolicy.maxTransmissions, REQUESTS_OF_RETRY))
 
     /** The first answer says that the network carries: the nomination has the time for which the pair may carry data ([IceConfig.establishmentTimeout]). */
     private fun allowForNomination(now: Instant) {
@@ -2526,8 +2559,15 @@ public class IceAgent internal constructor(
         class Kept(
             val entry: PairEntry,
             var askAt: Instant,
+            val trial: Trial,
         ) : Second
+
+        /** It has not answered since it was chosen, and others may be better. */
+        val isOnTrial: Boolean get() = this is Kept && trial == Trial.First && entry.answered == Answered.NotYet
     }
+
+    /** Whether a pair was chosen as the second one because it answers or was never asked, or because its address has worked before and there is no other. */
+    private enum class Trial { First, Again }
 
     /** Whether a pair was kept ready, or was to be. One whose turn has passed without an answer has no second one. */
     private enum class AsSecond { NotTried, Tried }
@@ -3003,6 +3043,10 @@ public class IceAgent internal constructor(
         val SECOND_PAUSE: Duration = 25.seconds
         const val LEAST_OF_PAUSE = 0.8
 
+        /** The most between two times that a pair which does not answer any more is asked. With [REQUESTS_OF_RETRY] that is no more than the questions to one that answers. */
+        val RETRY_PAUSE: Duration = 60.seconds
+        const val REQUESTS_OF_RETRY = 3
+
         /** When the third question to a silent pair goes out ([Questions]). That leaves the pairs kept ready 2.5 seconds for their answer until it counts as silent. */
         val LATE: Duration = 1_500.milliseconds
 
@@ -3015,6 +3059,9 @@ public class IceAgent internal constructor(
 
         /** Signaled candidates kept for a generation. What is asked of them is bounded by [IceConfig.mostPairs]. */
         const val MAX_SIGNALED_CANDIDATES = 100
+
+        /** As many addresses as a host has at a time, and those it had not long ago. */
+        const val MAX_WORKED = 16
 
         /** Addresses learned from the peer's checks, kept for a generation. */
         const val MAX_LEARNED_CANDIDATES = 100

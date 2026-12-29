@@ -36,11 +36,14 @@ class SecondRouteTest {
                 val at = currentTime
                 world.dies(MOBILE)
                 world.phone.addresses.value = listOf(WIFI)
+                world.checks.clear()
                 delay(20_000)
                 val (toPhone, toPeer) = world.silences(at)
                 assertTrue(toPeer <= 400, "$phoneOffers: to the peer $toPeer")
                 assertTrue(toPhone <= 2_500, "$phoneOffers: to the phone $toPhone")
                 assertEquals(listOf(WIFI), world.rodeSince(currentTime - 5_000))
+                delay(120_000)
+                assertEquals(setOf(WIFI, BOB), world.checks.keys, "nothing is asked of an address that is gone")
                 world.nothingLostOrTwice()
             }
         }
@@ -82,6 +85,115 @@ class SecondRouteTest {
                 for (silence in world.silences(at)) assertTrue(silence <= 6_500, "$phoneOffers: ${world.silences(at)}")
                 assertEquals(listOf(WIFI), world.rodeSince(currentTime - 5_000))
                 assertEquals(1, world.phone.asked.size, "for a peer that does not follow, and for another second way")
+                world.nothingLostOrTwice()
+            }
+        }
+
+    /**
+     * An answer takes 3 to 9 seconds. Both ways are nominated then, because the choice does not wait that long, so none is left over to close: a second one is
+     * kept ready all the same.
+     */
+    @Test
+    fun aSlowNetworkHasASecondWayToo() =
+        sessionTest {
+            for (phoneOffers in listOf(true, false)) {
+                for (way in listOf(1_500L, 3_000L, 4_500L)) {
+                    val world = RoamWorld(this, phoneOffers = phoneOffers)
+                    world.connected()
+                    world.net.net.latencyNanos = way * 1_000_000
+                    world.signalling = way
+                    world.phone.addresses.value = listOf(MOBILE, WIFI)
+                    delay(120_000)
+                    // The network comes back after the first move, is told to the peer again, and is the second way then.
+                    repeat(2) { move ->
+                        world.signalsPass.value = false
+                        val used = world.phone.local()
+                        val at = currentTime
+                        world.dies(used)
+                        world.phone.addresses.value = listOf(MOBILE, WIFI) - used
+                        delay(60_000)
+                        val (toPhone, toPeer) = world.silences(at)
+                        assertTrue(toPeer <= 400, "$phoneOffers, $way ms, move $move: to the peer $toPeer")
+                        // Our data is there one way later, the peer's pair has the time of an answer and a half, and its data takes one way too.
+                        assertTrue(toPhone <= 5 * way + 1_000, "$phoneOffers, $way ms, move $move: to the phone $toPhone")
+                        world.lives(used)
+                        world.phone.addresses.value = listOf(MOBILE, WIFI)
+                        world.signalsPass.value = true
+                        delay(120_000)
+                    }
+                    world.nothingLostOrTwice()
+                }
+            }
+        }
+
+    /** The second way was dead for three minutes, and nobody said so, nor that it is back. Then the first one dies, and the signalling with it. */
+    @Test
+    fun aSecondWayThatWasDeadForAWhileIsOneAgain() =
+        sessionTest {
+            for (phoneOffers in listOf(true, false)) {
+                val world = onBoth(phoneOffers, hearing = Hearing.Nothing)
+                world.dies(WIFI)
+                delay(180_000)
+                world.lives(WIFI)
+                delay(75_000)
+                val at = currentTime
+                world.dies(MOBILE)
+                delay(30_000)
+                for (silence in world.silences(at)) assertTrue(silence <= 6_500, "$phoneOffers: ${world.silences(at)}")
+                assertEquals(listOf(WIFI), world.rodeSince(currentTime - 5_000))
+                world.nothingLostOrTwice()
+            }
+        }
+
+    /** The way that was left is the second one from then on, without an offer: it takes the data back when the other one dies. */
+    @Test
+    fun theWayThatWasLeftIsTheSecondOne() =
+        sessionTest {
+            for (phoneOffers in listOf(true, false)) {
+                val world = onBoth(phoneOffers, hearing = Hearing.Nothing)
+                var used = MOBILE
+                repeat(4) {
+                    val at = currentTime
+                    world.dies(used)
+                    used = if (used == MOBILE) WIFI else MOBILE
+                    delay(90_000)
+                    for (silence in world.silences(at)) assertTrue(silence <= 6_500, "$phoneOffers, move $it: ${world.silences(at)}")
+                    assertEquals(listOf(used), world.rodeSince(currentTime - 5_000))
+                    world.lives(MOBILE)
+                    world.lives(WIFI)
+                    delay(75_000)
+                }
+                world.nothingLostOrTwice()
+            }
+        }
+
+    /**
+     * Three networks, of which the one that is asked first as the second way leads nowhere, whether it has worked before or not. The third one is not closed
+     * before that is known, and has its turn then.
+     */
+    @Test
+    fun aSecondWayThatNeverAnswersMakesRoomForTheNextOne() =
+        sessionTest {
+            for ((dead, worked) in listOf(WIFI to false, LAN to false, WIFI to true, LAN to true)) {
+                val world = RoamWorld(this)
+                world.connected()
+                if (!worked) world.dies(dead)
+                world.phone.addresses.value = listOf(MOBILE, WIFI, LAN)
+                delay(20_000)
+                if (worked) {
+                    world.dies(dead)
+                    world.phone.pc.restartIce()
+                }
+                delay(120_000)
+                assertEquals(MOBILE, world.phone.local())
+                world.signalsPass.value = false
+                val at = currentTime
+                world.dies(MOBILE)
+                world.phone.addresses.value = listOf(WIFI, LAN)
+                delay(20_000)
+                val (toPhone, toPeer) = world.silences(at)
+                assertTrue(toPeer <= 400, "$dead is dead: to the peer $toPeer")
+                assertTrue(toPhone <= 2_500, "$dead is dead: to the phone $toPhone")
                 world.nothingLostOrTwice()
             }
         }
@@ -272,7 +384,41 @@ class SecondRouteTest {
             assertEquals(1, world.peer.ends.size)
         }
 
+    /** Of two that have worked and lead nowhere now one is tried on, and the other is closed. One that never worked is not tried again. */
+    @Test
+    fun ofTheDeadWaysOneThatHasWorkedIsTriedOn() =
+        sessionTest {
+            for (once in listOf(true, false)) {
+                val world = RoamWorld(this)
+                if (!once) listOf(WIFI, LAN).forEach(world::dies)
+                world.connected()
+                world.phone.addresses.value = listOf(MOBILE, WIFI, LAN)
+                delay(10_000)
+                listOf(WIFI, LAN).forEach(world::dies)
+                if (once) world.phone.pc.restartIce()
+                delay(180_000)
+                val ends = world.phone.ends.map { "${it.ip}" }
+                assertEquals(if (once) 2 else 1, ends.size, "$ends")
+                assertTrue(MOBILE in ends)
+            }
+        }
+
+    /** One that leads nowhere costs no more than one that answers. */
+    @Test
+    fun anHourOfADeadSecondRouteIsLessThanTwoHundredQuestionsToo() =
+        sessionTest {
+            val world = onBoth(phoneOffers = true, hearing = Hearing.Nothing)
+            world.dies(WIFI)
+            delay(90_000)
+            world.checks.clear()
+            delay(3_600_000)
+            val asked = world.checks[WIFI] ?: 0
+            assertTrue(asked in 120..200, "$asked questions")
+            assertEquals(emptyList(), world.phone.asked)
+        }
+
     private companion object {
         const val VPN = "10.0.1.50"
+        const val LAN = "10.0.1.70"
     }
 }

@@ -376,16 +376,23 @@ public sealed interface SecondOn {
 }
 
 /** A pair that could be kept ready beside the one in use. */
-internal sealed interface SecondChoice {
-    val pair: CandidatePair
+internal class SecondChoice(
+    val pair: CandidatePair,
+    val standing: SecondStanding,
+)
 
-    class Answers(
-        override val pair: CandidatePair,
-    ) : SecondChoice
+/** What a pair is worth as the one that is kept ready beside the one in use. */
+internal enum class SecondStanding {
+    /** It cannot be that. */
+    Unfit,
 
-    class NotAsked(
-        override val pair: CandidatePair,
-    ) : SecondChoice
+    /** It does not answer, and the peer has answered at this address of ours before. A network may come back without a word of the system's. */
+    WorkedBefore,
+
+    /** Others had a head start. */
+    NotAsked,
+
+    Answers,
 }
 
 /** Which local ends of the current generation the agent still has a use for. */

@@ -185,8 +185,8 @@ public class IceMachine(
     /** See [IceAgent.neededEnds]. */
     public fun neededEnds(): NeededEnds = agent.neededEnds()
 
-    /** See [IceAgent.hasSecond]. */
-    internal val hasSecond: Boolean get() = agent.hasSecond
+    /** See [IceAgent.lacksSecond]. */
+    internal fun lacksSecond(now: Nanos): Boolean = agent.lacksSecond(now.toInstant())
 
     /** See [IceAgent.secondEnd]. */
     internal val secondEnd: SecondEnd get() = agent.secondEnd

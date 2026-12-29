@@ -187,6 +187,18 @@ class TurnMachineOverVirtualNetTest {
         return World(net, user, turn, server, peer, peer2, clientHost, serverHost, peerHost, peer2Host, clientLink)
     }
 
+    /** Nothing says that the network is back, and a peer behind a strict router has no other way: the server is asked each four seconds at most. */
+    @Test
+    fun theServerIsAskedSoonAfterTheNetworkIsBack() {
+        for (dead in listOf(8_000L, 16_000L, 20_000L)) {
+            val w = world()
+            w.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> w.net.now.raw < dead * MS }
+            w.turn.allocate()
+            assertTrue(w.run { w.allocated }, "$dead: ${w.turn.state}")
+            assertTrue(w.net.now.raw <= (dead + 4_100) * MS, "$dead: allocated after ${w.net.now.raw / MS}")
+        }
+    }
+
     @Test
     fun allocateAnswersTheChallengeAndTheRelayedAddressBecomesTheEndTheLayerAboveWritesFrom() {
         val w = world()

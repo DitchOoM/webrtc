@@ -1131,6 +1131,8 @@ public class IceGatherer(
         ice
             .mayBeSecond(now)
             .filter { it.pair.local.base in open && mayKeepAt(it.pair.local.localSocket.ip) }
+            // A relay behind the address in use dies with it, and would hold its place at the TURN server for as long as the connection lasts.
+            .filter { it.pair.local.localSocket.ip != used.local.localSocket.ip }
             .maxWithOrNull(
                 compareBy<SecondChoice>(
                     { apart(used.local.localSocket.ip, it.pair.local.localSocket.ip) },

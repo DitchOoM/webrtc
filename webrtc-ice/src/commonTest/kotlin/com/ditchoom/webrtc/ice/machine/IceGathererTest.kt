@@ -445,6 +445,25 @@ class IceGathererTest {
             assertEquals(v4(1, 4000), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
         }
 
+    /** A host with one address has no second way: its relay stands behind the same address, so it is handed back as soon as the pair has settled. */
+    @Test
+    fun aRelayBehindTheAddressInUseIsNoSecondPair() =
+        runTest {
+            val network = network()
+            val server = serveTurn(network)
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, second = SecondRoute.Ready)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(turn(v4(1, 4000)))
+            a.has(v4(1, 0))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(100)
+            assertEquals(1, server.live)
+            signal(a, b)
+            delay(20_000)
+            assertEquals(v4(1, 4000), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
+            assertEquals(0, server.live)
+        }
+
     /** With a second network one end on it stays, though the first had the head start, and not the relays: what answers directly is kept. The rest is closed. */
     @Test
     fun aSecondPairOnTheOtherNetworkStaysOpenWhenThePairHasSettled() =

@@ -9,7 +9,7 @@ package com.ditchoom.webrtc.ice
 public sealed interface SecondRoute {
     /**
      * It does, where this host has another address from which the peer answers: on another network than the one in use if there is one, and otherwise
-     * another address on the same (IPv6 beside IPv4), or a relay of ours. All other sockets are closed as under [None].
+     * another address on the same (IPv6 beside IPv4), directly or over a relay of ours there. All other sockets are closed as under [None].
      *
      * The second way is asked every 20 to 25 seconds whether it still answers, because routers forget one that is quiet for 30. That is about 160
      * questions and as many answers an hour, some 40 kB together with their headers. On a phone it takes a network that the system has up anyway: none is

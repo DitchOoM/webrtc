@@ -199,6 +199,21 @@ class TurnMachineOverVirtualNetTest {
         }
     }
 
+    /** The same for the permission of a peer: without it nothing of the peer's comes through the relay, and nobody else asks for it again. */
+    @Test
+    fun aPermissionIsAskedForAgainSoonAfterTheNetworkIsBack() {
+        for (dead in listOf(8_000L, 16_000L, 20_000L)) {
+            val w = world()
+            w.turn.allocate()
+            assertTrue(w.run { w.allocated })
+            val back = w.net.now.raw + dead * MS
+            w.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> w.net.now.raw < back }
+            assertTrue(w.turn.permit(peerEnd))
+            assertTrue(w.run { w.server.permissionsInstalled > 0 }, "$dead: the server heard of no peer")
+            assertTrue(w.net.now.raw <= back + 4_100 * MS, "$dead: permitted ${(w.net.now.raw - back) / MS} ms after the network was back")
+        }
+    }
+
     @Test
     fun allocateAnswersTheChallengeAndTheRelayedAddressBecomesTheEndTheLayerAboveWritesFrom() {
         val w = world()

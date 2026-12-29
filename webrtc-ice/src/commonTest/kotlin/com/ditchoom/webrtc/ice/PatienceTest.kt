@@ -57,6 +57,37 @@ class PatienceTest {
     }
 
     /**
+     * To connect is not enough. Answers that take longer than the first repetition say of no check how long its answer took, and a pair that is given up before
+     * its answer can be there leaves the two agents going from pair to pair until no consent is left.
+     */
+    @Test
+    fun whereEveryAnswerTakesSecondsTheyStayConnectedAndAgree() {
+        for (roundTrip in listOf(1.seconds, 3.seconds, 6.seconds, 9.seconds)) {
+            for (aliceIs in IceRole.entries) {
+                for (later in listOf(Duration.ZERO, roundTrip, roundTrip * 1.5)) {
+                    val two = agents(roundTrip / 2, aliceIs = aliceIs)
+                    two.handle(two.bob, IceEvent.SetRemoteCredentials(two.alice.localCredentials))
+                    for (own in HOME) two.handle(two.bob, IceEvent.AddLocalCandidate(IceCandidate.host(own)))
+                    for (theirs in PHONE) two.handle(two.bob, IceEvent.AddRemoteCandidate(IceCandidate.host(theirs)))
+                    two.run(later) { false }
+                    two.handle(two.alice, IceEvent.SetRemoteCredentials(two.bob.localCredentials))
+                    for (own in PHONE) two.handle(two.alice, IceEvent.AddLocalCandidate(IceCandidate.host(own)))
+                    for (theirs in HOME) two.handle(two.alice, IceEvent.AddRemoteCandidate(IceCandidate.host(theirs)))
+                    val what = "$roundTrip, $aliceIs, $later"
+                    assertTrue(two.run(60.seconds) { two.areConnected }, what)
+                    two.run(120.seconds) {
+                        assertTrue(two.areConnected, "$what: lost after ${two.elapsed}: ${two.alice.state}, ${two.bob.state}")
+                        false
+                    }
+                    val ofAlice = two.alice.selectedPair
+                    val ofBob = two.bob.selectedPair
+                    assertEquals(ofAlice?.local?.address to ofAlice?.remote?.address, ofBob?.remote?.address to ofBob?.local?.address, what)
+                }
+            }
+        }
+    }
+
+    /**
      * What the phone met: its own address outside is learned by a question that takes nine seconds, and is another four and a half on its way to the peer.
      * Before the peer has sent there, its router lets nothing in.
      */
@@ -160,30 +191,47 @@ class PatienceTest {
 
     /**
      * Networks of every kind: how long a way takes, how much is lost, when nothing arrives, which addresses are dead, which router lets in only whom it was
-     * sent to. One that carries again [LONGEST_GAP] and a few round trips before the patience ends connects.
+     * sent to. One that carries again [LONGEST_GAP] and a few round trips before the patience ends connects, and for the minute after that, in which it
+     * carries, both keep a path on which what they send arrives.
      */
     @Test
-    fun aNetworkThatCarriesAgainInTimeConnects() {
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSo() {
         val late = ArrayList<String>()
+        val lost = ArrayList<String>()
         for (seed in 1..WORLDS) {
             val random = Random(seed)
-            val way = listOf(5, 25, 80, 250, 700, 1_500)[random.nextInt(6)].milliseconds
-            val back = random.nextInt(28_000 - way.inWholeMilliseconds.toInt() * 8).milliseconds
+            val way = listOf(5, 25, 80, 250, 700, 1_500, 3_000, 4_500)[random.nextInt(8)].milliseconds
+            val back = random.nextInt(maxOf(1, 28_000 - way.inWholeMilliseconds.toInt() * 8)).milliseconds
             val dead = if (random.nextBoolean()) emptySet() else setOf(PHONE[1], HOME[1])
             val lossUntilBack = random.nextInt(50, 101)
             val guarded = random.nextBoolean()
             val let = HashSet<Pair<TransportAddress, TransportAddress>>()
+
+            fun carries(
+                from: TransportAddress,
+                to: TransportAddress,
+            ) = (!guarded || from in HOME || to to from in let) && from !in dead && to !in dead
             val two =
                 agents(way, aliceIs = if (random.nextBoolean()) IceRole.Controlling else IceRole.Controlled) { two, from, to ->
                     let += from to to
-                    val isIn = !guarded || from in HOME || to to from in let
-                    isIn && from !in dead && to !in dead && (two.elapsed >= back || random.nextInt(100) >= lossUntilBack)
+                    carries(from, to) && (two.elapsed >= back || random.nextInt(100) >= lossUntilBack)
                 }
             two.signal(PHONE.map(IceCandidate::host), HOME.map(IceCandidate::host))
             val isThere = two.run(back + LONGEST_GAP + way * 8 + 1.seconds) { two.areConnected }
-            if (!isThere) late += "$seed: way $way, back at $back, dead $dead, guarded $guarded: ${two.alice.state}, ${two.bob.state}"
+            val world = "$seed: way $way, back at $back, dead $dead, guarded $guarded"
+            if (!isThere) late += "$world: ${two.alice.state}, ${two.bob.state}"
+            two.run((back - two.elapsed).coerceAtLeast(Duration.ZERO)) { false }
+            repeat(if (isThere) 60 else 0) {
+                two.run(1.seconds) { false }
+                for (side in listOf(two.alice, two.bob)) {
+                    val pair = (side.carrier() as? DataCarrier.Riding)?.pair
+                    val arrives = side.isConnected && pair != null && carries(pair.local.base, pair.remote.address)
+                    if (!arrives && lost.lastOrNull()?.startsWith("$seed:") != true) lost += "$world: ${side.state} after ${two.elapsed}"
+                }
+            }
         }
         assertEquals(emptyList(), late)
+        assertEquals(emptyList(), lost, "${lost.size} of $WORLDS")
     }
 
     private companion object {

@@ -1757,11 +1757,14 @@ public class IceAgent internal constructor(
         )
     }
 
-    /** Has the pair in use checked now, and gives it the time to answer that an answer of its takes. */
+    /**
+     * Has the pair in use checked now, and gives it the time that its answers take. Not [PairEntry.roundTrip]: an answer that took longer than the first
+     * repetition says only that it took no longer than that, and that is the case this is for. After an outage that may be far too much, so it is half
+     * of a consent at most.
+     */
     private fun Selection.Nominated.ask(now: Instant) {
         consent.questions.doubt(now)
-        val known = (entry.roundTrip as? RoundTrip.Measured)?.time ?: Duration.ZERO
-        consent.doubt = Doubt.Until(now + maxOf(nominationPatience, known * 1.5))
+        consent.doubt = Doubt.Until(now + maxOf(nominationPatience, minOf(entry.answerDue, config.consentTimeout / 2)))
     }
 
     /**

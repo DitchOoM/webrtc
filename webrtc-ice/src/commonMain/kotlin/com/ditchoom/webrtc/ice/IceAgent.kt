@@ -1439,7 +1439,7 @@ public class IceAgent internal constructor(
         // disjoint — but asking the cheap, specific question first keeps the pair path free of consent.
         if (onConsentResponse(message, source, now)) return
         val entry = generation.byTransaction[message.transactionId] ?: return
-        val txn = entry.transaction ?: return
+        val sentAt = (entry.state as? CheckState.InProgress)?.check?.sent?.get(message.transactionId) ?: return
         // What does not authenticate counts "as if it had never been received" (RFC 8489 section 9.1.4), and the check goes on: the answer may
         // still come, or already be behind a damaged one. An answer from another address than was asked is the same: RFC 8445 section
         // 7.2.5.2.1 has the pair fail, and it does when the check runs out without a better one.
@@ -1449,15 +1449,11 @@ public class IceAgent internal constructor(
         generation.verify(source)
         shown(entry.pair.local.base, source, ShownBy.Answer)
         val covered = message.attributesCoveredByMessageIntegrity() ?: return
-        (entry.state as? CheckState.InProgress)?.check?.let { check ->
-            val wasSentOnce = check.sentAgainAt == check.startedAt && now - check.startedAt < config.checkPolicy.rto
-            if (wasSentOnce) entry.answeredAfter(now - check.startedAt) else entry.answeredWithin(now - check.startedAt)
-        }
-        val purpose = entry.inFlightPurpose // capture before driveTransaction clears it on Completed
-        driveTransaction(entry, txn.handle(StunTransactionEvent.ResponseReceived(message), now), now, out)
-        if (entry.state is CheckState.InProgress) return // response ignored (id mismatch) — nothing completed
+        entry.answeredAfter(now - sentAt)
+        val purpose = entry.inFlightPurpose // capture before it is cleared
+        clearTransaction(entry, becomes = CheckState.Waiting)
 
-        // The nomination "latch" is derived from the checklist, and driveTransaction already cleared this
+        // The nomination "latch" is derived from the checklist, and clearTransaction already cleared this
         // pair's in-flight check — so on any nominating-check outcome it is not in flight any more.
         val wasNominating = purpose == CheckPurpose.Nomination
 
@@ -1554,7 +1550,6 @@ public class IceAgent internal constructor(
             StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), policyOfAll(generation.checklist.size))
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
         generation.turns.take(entry)
-        generation.byTransaction[txid] = entry
         driveTransaction(entry, transaction.handle(StunTransactionEvent.Start, now), now, out)
     }
 
@@ -1575,10 +1570,26 @@ public class IceAgent internal constructor(
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        val remote = current.signaledCredentials ?: return
         check.sentAgainAt = now
+        repetition(entry, check, now, out)
+    }
+
+    /**
+     * Under an id of its own, so that the answer says which one it is to and with that how long an answer takes: a pair is given up by that time ([ask]),
+     * and a check whose answers take longer than the first repetition would never tell it. To the peer it is one more check of the same pair.
+     */
+    private fun repetition(
+        entry: PairEntry,
+        check: InFlightCheck,
+        now: Instant,
+        out: MutableList<IceOutput>,
+    ) {
+        val remote = current.signaledCredentials ?: return
         val nominate = check.purpose == CheckPurpose.Nomination && current.role == IceRole.Controlling
-        val request = bindingRequest(current, entry, check.transaction.transactionId, nominate, remote)
+        val id = transactionId(random)
+        check.sent[id] = now
+        current.byTransaction[id] = entry
+        val request = bindingRequest(current, entry, id, nominate, remote)
         out += transmit(entry.pair.local.base, entry.pair.remote.address, request)
     }
 
@@ -1622,8 +1633,16 @@ public class IceAgent internal constructor(
     ) {
         for (output in outputs) {
             when (output) {
-                is StunTransactionOutput.SendRequest ->
-                    out += transmit(entry.pair.local.base, entry.pair.remote.address, output.datagram)
+                is StunTransactionOutput.SendRequest -> {
+                    val check = (entry.state as? CheckState.InProgress)?.check ?: continue
+                    if (check.sent.isEmpty()) {
+                        check.sent[check.transaction.transactionId] = now
+                        current.byTransaction[check.transaction.transactionId] = entry
+                        out += transmit(entry.pair.local.base, entry.pair.remote.address, output.datagram)
+                    } else {
+                        repetition(entry, check, now, out)
+                    }
+                }
                 // The transaction is over, but the *outcome* is [onInboundResponse]'s to set. Waiting is the honest
                 // interim, and deliberately the state the machine makes progress from: an edit that ever
                 // forgot to set the outcome would leave a pair that gets re-checked, not one parked
@@ -1655,7 +1674,7 @@ public class IceAgent internal constructor(
         // semantics exactly, and a future caller that sweeps a *live* checklist would otherwise silently
         // rewrite states it never checked.
         val inFlight = (entry.state as? CheckState.InProgress)?.check ?: return
-        current.byTransaction.remove(inFlight.transaction.transactionId)
+        current.byTransaction -= inFlight.sent.keys
         // Dropping a transaction is not the same as finishing one: nothing will deliver it a response or
         // a timeout now, so `goTerminal` — the only place its request buffer is released — would never
         // run. Consent revocation sweeps the whole checklist through here, which made a revoked session
@@ -1757,14 +1776,10 @@ public class IceAgent internal constructor(
         )
     }
 
-    /**
-     * Has the pair in use checked now, and gives it the time that its answers take. Not [PairEntry.roundTrip]: an answer that took longer than the first
-     * repetition says only that it took no longer than that, and that is the case this is for. After an outage that may be far too much, so it is half
-     * of a consent at most.
-     */
+    /** Has the pair in use checked now, and gives it the time that its answers take. */
     private fun Selection.Nominated.ask(now: Instant) {
         consent.questions.doubt(now)
-        consent.doubt = Doubt.Until(now + maxOf(nominationPatience, minOf(entry.answerDue, config.consentTimeout / 2)))
+        consent.doubt = Doubt.Until(now + maxOf(nominationPatience, entry.answerDue))
     }
 
     /**
@@ -2159,7 +2174,10 @@ public class IceAgent internal constructor(
         /** When the peer last made us repeat it out of turn; its start before that. */
         var sentAgainAt: Instant,
         var refusal: SendRefusal = SendRefusal.None,
-    )
+    ) {
+        /** The id of each time it was sent, and when. */
+        val sent = LinkedHashMap<TransactionId, Instant>()
+    }
 
     /** What became of a check the system did not let out. */
     private sealed interface SendRefusal {
@@ -2265,11 +2283,6 @@ public class IceAgent internal constructor(
 
         fun answeredAfter(time: Duration) {
             roundTrip = RoundTrip.Measured(time)
-            answeredWithin(time)
-        }
-
-        /** Which of several is answered is not known, so it took no longer than [time]. */
-        fun answeredWithin(time: Duration) {
             answerDue = maxOf(budget.space, minOf(time * 3, maxOf(1.seconds, time * 1.5)))
         }
 

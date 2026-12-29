@@ -410,12 +410,17 @@ internal class SessionRoutes(
         }
     }
 
-    private val names = HashMap<NetworkId, SystemNetworkId>()
+    private val names = HashMap<NetworkId, SystemNetworkId.Link>()
 
+    /** Only the default network's kind is told. One that was seen beside it before is called by its kind from then on: one that is not known may be a VPN. */
     private fun named(
         id: NetworkId,
         kind: NetworkKind,
-    ): SystemNetworkId = names.getOrPut(id) { SystemNetworkId.Link(kind, names.size + 1L) }
+    ): SystemNetworkId {
+        val known = names[id]
+        if (known != null && (kind == UNNAMED || kind == known.kind)) return known
+        return SystemNetworkId.Link(kind, known?.handle ?: (names.size + 1L)).also { names[id] = it }
+    }
 
     companion object {
         /** An offer costs the application an exchange over its signalling, so for a system that goes to and fro the next one waits. */

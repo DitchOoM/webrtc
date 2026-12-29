@@ -73,6 +73,30 @@ class SecondRouteTest {
             }
         }
 
+    /** A phone comes home: the Wi-Fi is seen beside mobile first, and then it is the default network. Mobile is the second way while it lasts. */
+    @Test
+    fun besideANetworkThatBecameTheDefaultThereIsASecondWay() =
+        sessionTest {
+            for (phoneOffers in listOf(true, false)) {
+                val world = RoamWorld(this, phoneOffers = phoneOffers)
+                world.connected()
+                world.phone.addresses.value = listOf(MOBILE, WIFI)
+                delay(10_000)
+                world.phone.defaultIs(WIFI, WIFI)
+                delay(20_000)
+                assertEquals(WIFI, world.phone.local())
+                world.signalsPass.value = false
+                val at = currentTime
+                world.dies(WIFI)
+                world.phone.addresses.value = listOf(MOBILE)
+                delay(20_000)
+                val (toPhone, toPeer) = world.silences(at)
+                assertTrue(toPeer <= 400, "$phoneOffers: to the peer $toPeer")
+                assertTrue(toPhone <= 2_500, "$phoneOffers: to the phone $toPhone")
+                world.nothingLostOrTwice()
+            }
+        }
+
     /** Nobody says that the network is dead. Four questions without an answer do, and by then the second one has answered. */
     @Test
     fun aNetworkThatDiesInSilenceIsLeftWithoutAnOffer() =

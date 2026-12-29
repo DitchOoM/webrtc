@@ -22,11 +22,12 @@ import com.ditchoom.http.h3.client.connectHttp3
 import com.ditchoom.io.ExperimentalIoApi
 import com.ditchoom.io.retainAll
 import com.ditchoom.outcome.getOrElse
-import com.ditchoom.quic.PeerVerification
 import com.ditchoom.quic.QuicOptions
+import com.ditchoom.quic.QuicTlsConfig
 import com.ditchoom.quic.quiche.Quiche
 import com.ditchoom.quic.trust.PeerCertificateSupport
 import com.ditchoom.transport.ExperimentalDatagramApi
+import com.ditchoom.transport.tls.CertificateCheck
 import com.ditchoom.udp.bindUdp
 import com.ditchoom.udp.share
 import com.ditchoom.webrtc.Description
@@ -62,15 +63,19 @@ class OnePortTest {
                 val server =
                     launch {
                         certificate
-                            .withPemFiles { tls -> serveOnePort(BindTo.loopback(LocalPort.Ephemeral), tls) { serving.complete(it) } }
-                            .getOrElse { throw AssertionError("not serving: $it") }
+                            .withIdentity {
+                                serveOnePort(
+                                    BindTo.loopback(LocalPort.Ephemeral),
+                                    QuicTlsConfig.of(it),
+                                ) { serving.complete(it) }
+                            }.getOrElse { throw AssertionError("not serving: $it") }
                     }
                 val port = serving.await()
                 val http =
                     connectHttp3(
                         Quiche,
                         Origin.Https("localhost", port),
-                        QuicOptions.Default.withPeerVerification(PeerVerification.Skipped),
+                        QuicOptions.Default.withCertificateCheck(CertificateCheck.Skipped),
                     ) {
                         echoed(port, this@withTimeout) { offer ->
                             BufferFactory.Default.allocate(offer.length.bytes).use { body ->

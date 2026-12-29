@@ -2,12 +2,15 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
 import com.ditchoom.network.LinkAddresses
-import com.ditchoom.network.NetworkKind
 import com.ditchoom.network.NetworkMonitor
-import com.ditchoom.network.NetworkState
+import com.ditchoom.transport.BesideDefault
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
+import com.ditchoom.transport.network.Bindable
+import com.ditchoom.transport.network.beside
+import com.ditchoom.transport.network.defaultRouteOf
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.network.NetworkId as SystemNetworkId
 
@@ -40,18 +43,22 @@ internal interface AddressNetworks {
 /** Those of this platform. It may register with the system, so it is not for a main thread. */
 internal expect fun systemAddressNetworks(): AddressNetworks
 
-/** As [monitor] tells them, bound by [bind]. [closing] gives the monitor back. */
+/** WebRTC goes around no VPN by itself. */
+internal val WEBRTC_AROUND_VPN: AroundVpn = AroundVpn.Never
+
+/** As [monitor] tells them, bound by [pinOf]. [closing] gives the monitor back. */
 internal class MonitoredNetworks(
     private val monitor: NetworkMonitor,
-    private val bind: (SystemNetworkId) -> NetworkBinding,
+    private val pinOf: (SystemNetworkId) -> Bindable,
     private val closing: () -> Unit,
 ) : AddressNetworks {
     /** Beside a VPN nothing is bound: a socket of the network below it would go round the tunnel where the VPN allows that, and tell the peer who we are. */
     override fun bindingOf(address: IpAddress): NetworkBinding {
-        if (monitor.state.value.isTunnel) return NetworkBinding.DefaultRoute
-        return when (val owner = monitor.linkAddresses.value.networkOf(address)) {
-            NetworkOfAddress.Unknown -> NetworkBinding.DefaultRoute
-            is NetworkOfAddress.Is -> bind(owner.id)
+        val owner = monitor.linkAddresses.value.networkOf(address) as? NetworkOfAddress.Is ?: return NetworkBinding.DefaultRoute
+        val pin = (pinOf(owner.id) as? Bindable.To)?.pin ?: return NetworkBinding.DefaultRoute
+        return when (val beside = WEBRTC_AROUND_VPN.beside(defaultRouteOf(monitor.state.value))) {
+            is BesideDefault.May -> beside.on(pin)
+            is BesideDefault.No -> NetworkBinding.DefaultRoute
         }
     }
 
@@ -63,14 +70,6 @@ internal class MonitoredNetworks(
         val id = (monitor.linkAddresses.value.networkOf(address) as? NetworkOfAddress.Is)?.id as? SystemNetworkId.Link
         return if (id == null) AddressNetwork.NotKnown else AddressNetwork.Is(id.asOurs())
     }
-
-    private val NetworkState.isTunnel: Boolean
-        get() =
-            when (val id = (this as? NetworkState.Up)?.id) {
-                is SystemNetworkId.Link -> id.kind is NetworkKind.Vpn
-                is SystemNetworkId.KindOnly -> id.kind is NetworkKind.Vpn
-                SystemNetworkId.Unidentified, null -> false
-            }
 
     override fun close() = closing()
 }

@@ -61,7 +61,7 @@ class NetworksOfAPhoneTest {
                     .first()
                     .address
                     .fold(0u) { all, byte -> (all shl 8) or byte.toUByte().toUInt() }
-            val wanted: NetworkBinding = NetworkBinding.Handle(mobile.networkHandle)
+            val wanted: NetworkBinding = handle(mobile.networkHandle)
             repeat(20) {
                 val networks = systemAddressNetworks()
                 val begins = System.nanoTime()

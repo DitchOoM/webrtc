@@ -269,7 +269,7 @@ buffer = "7.0.0-alpha14"
 # file drives `buffer-crypto` off the same `buffer` version ref, so dropping that ref to 6.28.0 takes
 # buffer-crypto down with it and reverts the Android X25519 fix. Never let this repo's buffer pin fall
 # to or below 6.28.0, whatever any upstream POM says.
-socket = "5.0.0-alpha16"
+socket = "5.0.0-a19shared"
 ksp = "2.3.13"
 androidxCore = "1.18.0"
 androidxTestRunner = "1.7.0"
@@ -297,6 +297,7 @@ buffer-pool = { module = "com.ditchoom:buffer-pool", version.ref = "buffer" }
 buffer-codec = { module = "com.ditchoom:buffer-codec", version.ref = "buffer" }
 buffer-codec-processor = { module = "com.ditchoom:buffer-codec-processor", version.ref = "buffer" }
 buffer-crypto = { module = "com.ditchoom:buffer-crypto", version.ref = "buffer" }
+socket-transport-network = { module = "com.ditchoom:transport-network", version.ref = "socket" }
 socket-transport = { module = "com.ditchoom:transport", version.ref = "socket" }
 socket-io = { module = "com.ditchoom:io", version.ref = "socket" }
 socket-sans-io = { module = "com.ditchoom:sans-io", version.ref = "socket" }

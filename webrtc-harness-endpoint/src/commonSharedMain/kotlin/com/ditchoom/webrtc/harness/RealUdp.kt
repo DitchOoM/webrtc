@@ -15,6 +15,7 @@ import com.ditchoom.io.ExperimentalIoApi
 import com.ditchoom.io.datagram.DatagramReceipt
 import com.ditchoom.io.datagram.DatagramSend
 import com.ditchoom.io.datagram.receive
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.udp.AnyPeerDatagramChannel
@@ -26,7 +27,12 @@ import com.ditchoom.webrtc.stun.TransportAddress
 internal suspend fun resolveAddress(
     host: String,
     port: Int,
-): TransportAddress = UdpSocket.resolve(Host(host), Port(port)).let { addressOf(it.ip.toString(), it.port.number) }
+): TransportAddress = resolved(host, port).let { addressOf(it.ip.toString(), it.port.number) }
+
+private suspend fun resolved(
+    host: String,
+    port: Int,
+): SocketAddress = UdpSocket.resolve(Host(host), Port(port)).getOrElse { error("$host: $it") }
 
 internal fun addressOf(
     ip: String,
@@ -101,7 +107,7 @@ internal class UdpMailboxSocket private constructor(
             host: String,
             port: Int,
         ): UdpMailboxSocket {
-            val rendezvous = UdpSocket.resolve(Host(host), Port(port))
+            val rendezvous = resolved(host, port)
             val stack = if (rendezvous.ip.family == IpFamily.V6) Stack.V6Only else Stack.V4Only
             return UdpMailboxSocket(UdpSocket.bind(BindTo.anyAddress(LocalPort.Ephemeral, stack)), rendezvous)
         }

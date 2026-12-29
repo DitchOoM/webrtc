@@ -168,11 +168,12 @@ private class UdpEnds(
                 EndFragmentation.Allowed -> Fragmentation.Allowed
                 EndFragmentation.Forbidden -> Fragmentation.Forbidden
             }
-        val anywhere = LinkSpec.of(LinkBind.At(at.toPeerKey())).withFragmentation(cut)
+
+        fun spec(binding: NetworkBinding) = LinkSpec.of(LinkBind.At(at.toPeerKey()), binding).withFragmentation(cut)
         val binding = networks.bindingOf(at.ip)
-        val atHome = bound(anywhere.withBinding(binding))
+        val atHome = bound(spec(binding))
         val leftToRoutes = atHome is Opened.Refused && atHome.refusal.leavesItToRoutes
-        return when (val opened = if (leftToRoutes) bound(anywhere) else atHome) {
+        return when (val opened = if (leftToRoutes) bound(spec(NetworkBinding.DefaultRoute)) else atHome) {
             is Opened.Refused -> EndOpened.Refused(opened.refusal)
             is Opened.Link ->
                 EndOpened.Opened(
@@ -208,7 +209,7 @@ private class UdpEnds(
                 .of(stack)
                 .withPort(port.toInt())
                 .withSharing(GroupPort.Shared)
-        return when (val opened = bound(LinkSpec.of(bind).withHopLimit(HopLimit.of(FARTHEST)))) {
+        return when (val opened = bound(LinkSpec.of(bind, NetworkBinding.DefaultRoute).withHopLimit(HopLimit.of(FARTHEST)))) {
             is Opened.Refused -> GroupOpened.Refused(opened.refusal)
             is Opened.Link -> {
                 val reach = JoinedInterfaces(group, opened.groups, enumerator)

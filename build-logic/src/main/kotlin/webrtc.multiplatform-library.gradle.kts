@@ -145,7 +145,10 @@ kotlin {
     // Nothing becomes public by leaving a word out.
     explicitApi()
 
-    compilerOptions { optIn.addAll(internalMarkers.getValue(project.name)) }
+    compilerOptions {
+        optIn.addAll(internalMarkers.getValue(project.name))
+        optIn.add("com.ditchoom.sansio.EngineApi") // every layer here is a protocol on socket's machines
+    }
 
     // Android as a first-class KMP target (new AGP KMP-library DSL). namespace / compileSdk / minSdk
     // are the only Android facts a library needs; the plugin publishes the release variant itself, so

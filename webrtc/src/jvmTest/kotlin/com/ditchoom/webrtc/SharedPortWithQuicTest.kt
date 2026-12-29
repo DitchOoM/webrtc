@@ -27,10 +27,10 @@ import com.ditchoom.io.retainAll
 import com.ditchoom.io.write
 import com.ditchoom.outcome.getOrElse
 import com.ditchoom.quic.Alpn
-import com.ditchoom.quic.PeerVerification
 import com.ditchoom.quic.QuicConnection
 import com.ditchoom.quic.QuicOptions
 import com.ditchoom.quic.QuicStream
+import com.ditchoom.quic.QuicTlsConfig
 import com.ditchoom.quic.SendEnd
 import com.ditchoom.quic.getOrElse
 import com.ditchoom.quic.handleStreams
@@ -44,6 +44,7 @@ import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.connectionScope
+import com.ditchoom.transport.tls.CertificateCheck
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapabilities
 import com.ditchoom.udp.DatagramSendOptions
@@ -156,12 +157,12 @@ class SharedPortWithQuicTest {
             val server = shared(net, at)
             val client = shared(nat, inside)
             val certificate = assertIs<PeerCertificateSupport.Available>(Quiche.peerCertificates).mint()
-            val options = QuicOptions.Default.withPeerVerification(PeerVerification.Skipped)
+            val options = QuicOptions.Default.withCertificateCheck(CertificateCheck.Skipped)
 
             connectionScope {
                 val listener =
                     withContext(Dispatchers.Default) {
-                        certificate.withPemFiles { tls -> bindQuic(Quiche, server.handles.first, Alpn("echo"), tls, options) }
+                        certificate.withIdentity { bindQuic(Quiche, server.handles.first, Alpn("echo"), QuicTlsConfig.of(it), options) }
                     }.getOrElse { throw AssertionError("not serving: $it") }
                 val serving =
                     launch(Dispatchers.Default) { listener.serve { handleStreams { if (this is QuicStream) readEach { write(this) } } } }

@@ -12,7 +12,6 @@ import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.GrantedSocketBuffers
 import com.ditchoom.io.datagram.HostOptions
 import com.ditchoom.io.datagram.InternalLinkLoopApi
-import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
@@ -26,9 +25,10 @@ import com.ditchoom.network.ReachResolution
 import com.ditchoom.outcome.End
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
+import com.ditchoom.transport.NetworkPin
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
-import com.ditchoom.udp.Beside
+import com.ditchoom.transport.network.Bindable
 import com.ditchoom.udp.DatagramEngine
 import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.InternalDatagramLoopApi
@@ -86,7 +86,7 @@ internal class PhoneSystem(
 
     private val monitor =
         object : SocketNetworkMonitor {
-            override val state = MutableStateFlow<NetworkState>(NetworkState.Unknown)
+            override val state = MutableStateFlow<NetworkState>(NetworkState.Offline)
             override val linkAddresses = MutableStateFlow<LinkAddresses>(LinkAddresses.Reported(emptyMap()))
             override val capability = MonitorCapability(MonitorMechanism.PlatformSignalled, ReachResolution.RouteAndInternet)
 
@@ -109,7 +109,7 @@ internal class PhoneSystem(
             if (yes) {
                 NetworkState.Routable(SystemNetworkId.Link(NetworkKind.Vpn(), 900), InternetAccess.Observed.Confirmed)
             } else {
-                NetworkState.Unknown
+                NetworkState.Offline
             }
     }
 
@@ -127,15 +127,15 @@ internal class PhoneSystem(
     private fun parsed(ip: String): SocketIpAddress = (SocketIpAddress.parse(ip) as IpParse.Parsed).address
 
     fun addressNetworks(): AddressNetworks =
-        MonitoredNetworks(monitor, { NetworkBinding.Handle((it as SystemNetworkId.Link).handle) }, closing = {})
+        MonitoredNetworks(monitor, { Bindable.To(NetworkPin.Handle((it as SystemNetworkId.Link).handle)) }, closing = {})
 
     /** Whether something for [end] gets in. */
     fun reaches(end: TransportAddress): Boolean = networks.any { end.ip.toString() in it.ips && !it.dark }
 
     private fun networkFor(binding: NetworkBinding): Network? =
         when (binding) {
-            is NetworkBinding.Handle -> networks.firstOrNull { it.handle == binding.value }
-            else -> default
+            is NetworkBinding.To -> networks.firstOrNull { NetworkPin.Handle(it.handle) == binding.pin }
+            is NetworkBinding.DefaultRoute -> default
         }
 
     private val engine =
@@ -167,18 +167,7 @@ internal class PhoneSystem(
         }
 
     private object OneSocket : LinkPaths {
-        override fun openBeside(
-            local: PeerKey,
-            binding: NetworkBinding,
-        ): Beside = Beside.Unsupported
-
-        override fun settleBeside(): Beside = Beside.Unsupported
-
-        override fun promote() = Unit
-
         override fun reopen(): Reopened = Reopened.LinkClosed
-
-        override fun closeSecond() = Unit
     }
 
     private inner class Socket(

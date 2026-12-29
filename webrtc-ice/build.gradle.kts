@@ -16,6 +16,8 @@ kotlin {
             api(libs.socket.io)
             api(libs.socket.sans.io)
             api(libs.socket.transport) // Shutdown and ShutdownReport, which WebRtc.close(how) takes and answers
+            // When a route is silent, which is taken instead, and which networks a connection may use: the same classes as QUIC's.
+            api(libs.socket.transport.network)
             api(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

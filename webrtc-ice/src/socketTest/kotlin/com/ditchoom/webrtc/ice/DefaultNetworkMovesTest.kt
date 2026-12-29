@@ -11,8 +11,12 @@ import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Clock
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.BesideDefault
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
+import com.ditchoom.transport.NetworkPin
+import com.ditchoom.transport.network.DefaultRoute
+import com.ditchoom.transport.network.beside
 import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -159,7 +163,7 @@ class DefaultNetworkMovesTest {
                     delay(10_000)
                     w.stillConnected()
                 }
-                assertEquals(listOf<NetworkBinding>(NetworkBinding.Handle(w.mobile.handle)), w.system.opened.map { it.second })
+                assertEquals(listOf<NetworkBinding>(handle(w.mobile.handle)), w.system.opened.map { it.second })
             }
         }
 
@@ -176,7 +180,7 @@ class DefaultNetworkMovesTest {
             delay(8_000)
             w.stillConnected()
             assertEquals(
-                listOf<NetworkBinding>(NetworkBinding.Handle(w.mobile.handle), NetworkBinding.Handle(again.handle)),
+                listOf<NetworkBinding>(handle(w.mobile.handle), handle(again.handle)),
                 w.system.opened.map { it.second },
             )
             assertEquals(
@@ -224,7 +228,7 @@ class DefaultNetworkMovesTest {
             delay(1_000)
             w.stillConnected()
             assertEquals(
-                NetworkBinding.Handle(w.mobile.handle),
+                handle(w.mobile.handle),
                 w.system.opened
                     .last()
                     .second,
@@ -244,7 +248,7 @@ class DefaultNetworkMovesTest {
             assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4001), EndFragmentation.Allowed))
             w.system.tunnels(false)
             assertIs<EndOpened.Opened>(ends.open(at(MOBILE, 4002), EndFragmentation.Allowed))
-            val mobile = NetworkBinding.Handle(w.mobile.handle)
+            val mobile = handle(w.mobile.handle)
             assertEquals(listOf(mobile, NetworkBinding.DefaultRoute, mobile), w.system.opened.map { it.second })
         }
 
@@ -307,3 +311,7 @@ class DefaultNetworkMovesTest {
             assertEquals(IcePorts.Range(7000, 7002), assertIs<EndOpened.NoPortFree>(open(0)).among)
         }
 }
+
+/** The binding to the network of [value], as the socket has it when there is no VPN. */
+internal fun handle(value: Long): NetworkBinding =
+    (WEBRTC_AROUND_VPN.beside(DefaultRoute.Offline) as BesideDefault.May).on(NetworkPin.Handle(value))

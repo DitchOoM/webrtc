@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.InternalAddressApi
 import com.ditchoom.address.IpAddress
 import com.ditchoom.address.Port
 import com.ditchoom.address.SocketAddress
@@ -177,10 +178,11 @@ class SharedPortBoundsTest {
         }
 
     /** An address as a socket hands it out, with what the system wants of it already made. */
+    @OptIn(InternalAddressApi::class)
     private class OfTheSocket(
         override val ip: IpAddress,
         override val port: Port,
-    ) : SocketAddress
+    ) : SocketAddress()
 
     /** One that is written down is made into the system's anew for each send: 288 bytes and 2 microseconds of a JVM. */
     @Test

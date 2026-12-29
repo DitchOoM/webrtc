@@ -32,11 +32,16 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   peer refused the checks. The application sees `Connecting` for as long (`Restarting` during a restart) and `Lost` after it. `IceConfig.establishmentTimeout` still sets it.
 - **A path that comes back is found within four seconds.** Checks and questions to STUN and TURN servers without an answer were repeated after ever longer pauses, the last of them 16
   seconds; now after four at most.
+- **No more than a hundred pairs of addresses are checked** (RFC 8445 section 6.1.2.5), however many each side names. Each address keeps its turn, and a pair that has answered or that the
+  peer has come over always stays. An application whose hosts have a dozen networks each can set more: `IceConfig(mostPairs = 400)`.
 - **When a restart did not help, the next one is asked for by the plan with which the socket library dials again** (`Reconnect.Exponential`): after a quarter of a second, a half and so on up to 30
   seconds, counted from the end of the restart. The first is asked for at once, as before.
 
 ### Fixed
 
+- **An answer that is slow to arrive no longer costs the connection.** The time of the DTLS handshake was counted from the offer, and it was over before ICE had stopped looking for a path. It
+  begins now when both sides have agreed on a path, so an answer that takes half a minute still connects.
+- **A connection over a slow network is not given up while it answers.** What a network with round trips of several seconds answered came after the time its check was allowed.
 - **An address that cannot be used yet is tried again.** Linux checks a new IPv6 address for duplicates for a second or two, and no socket opens on it until then. It is tried every
   half second for up to five seconds, and is told to the peer in the same exchange, or by one more restart when that is over. Until then an address that never opens keeps
   end-of-candidates waiting as well.

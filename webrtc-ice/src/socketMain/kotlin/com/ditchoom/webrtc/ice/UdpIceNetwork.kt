@@ -178,7 +178,7 @@ private class UdpEnds(
 
         fun spec(binding: NetworkBinding) = LinkSpec.of(LinkBind.At(at.toPeerKey()), binding).withFragmentation(cut)
         val binding =
-            when (val use = addresses.at(at.ip)) {
+            when (val use = addresses.toOpen(at.ip)) {
                 is AddressUse.With -> use.binding
                 is AddressUse.Not -> return EndOpened.NotAllowed(use.refusal())
             }

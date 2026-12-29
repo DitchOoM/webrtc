@@ -7,6 +7,7 @@ import com.ditchoom.address.AroundVpn
 import com.ditchoom.address.Dial
 import com.ditchoom.address.Dialed
 import com.ditchoom.network.AddressOwner
+import com.ditchoom.network.LinkAddresses
 import com.ditchoom.network.NetworkState
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.network.AddressUse
@@ -39,7 +40,7 @@ public class HostAddresses internal constructor(
     allowed: AllowedNetworks = AllowedNetworks.All,
     around: AroundVpn = WEBRTC_AROUND_VPN,
     private val platform: BindingPlatform = bindingPlatform,
-    /** Asked where it may wait: it makes sockets. */
+    /** It makes two sockets and closes them, and sends nothing. */
     private val sourcesNow: () -> SystemSources = ::systemSources,
 ) {
     private val device: SocketNetworkMonitor = host.monitor
@@ -53,13 +54,29 @@ public class HostAddresses internal constructor(
 
     private val sources = AtomicReference(Sources(SystemSources.Untold, NetworkState.Unknown))
 
-    private fun sourcesIn(state: NetworkState): SystemSources {
-        val asked = sources.load()
-        return if (asked.under.isOn(state)) asked.are else SystemSources.Untold
+    /** A monitor that names the networks' addresses has said it all (Android, Apple). One that does not leaves the question what the system sends from. */
+    private val isSaid: Boolean get() = device.linkAddresses.value != LinkAddresses.NotReported
+
+    /**
+     * Whether a socket may stand on [address] and the peer be told of it, and what it is bound to. It does not wait. What the system sends from is asked again
+     * once after each change of network, here, because not every connection has somebody who reads the interfaces after one.
+     */
+    internal fun at(address: IpAddress): AddressUse {
+        if (!isSaid && sourcesNowKnown() is SystemSources.Untold) askSources()
+        return routes.at(address.asSystems(), sourcesNowKnown())
     }
 
-    /** Whether a socket may stand on [address] and the peer be told of it, and what it is bound to. It does not wait. */
-    internal fun at(address: IpAddress): AddressUse = routes.at(address.asSystems(), sourcesIn(device.state.value))
+    /** An answer is about the network it was asked on. */
+    private fun sourcesNowKnown(): SystemSources {
+        val asked = sources.load()
+        return if (asked.under.isOn(device.state.value)) asked.are else SystemSources.Untold
+    }
+
+    /** [at] for a socket that is about to be opened there. The system's own route may have come after its word about the network. */
+    internal fun toOpen(address: IpAddress): AddressUse {
+        if (!isSaid) askSources()
+        return at(address)
+    }
 
     /**
      * Which network has [address], for whoever compares two of them. It does not wait. Android says it, because a network has a second interface there for the

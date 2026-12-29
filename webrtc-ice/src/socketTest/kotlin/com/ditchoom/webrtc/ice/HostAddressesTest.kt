@@ -13,6 +13,7 @@ import com.ditchoom.network.NetworkKind
 import com.ditchoom.network.NetworkState
 import com.ditchoom.network.ReachResolution
 import com.ditchoom.transport.InternalSocketApi
+import com.ditchoom.transport.network.AddressUse
 import com.ditchoom.transport.network.BindingPlatform
 import com.ditchoom.transport.network.SystemSources
 import com.ditchoom.webrtc.stun.IpAddress
@@ -107,6 +108,42 @@ class HostAddressesTest {
             assertEquals(listOf(loopback, wifi), left.allowed)
             assertEquals(mapOf<IpAddress, NetworkRefusal>(cable.address.ip to NetworkRefusal.BesideVpn), left.refused)
             assertEquals(computer.has, computer.addresses(around = AroundVpn.Allowed).read(computer).allowed)
+        }
+
+    /**
+     * An application that gathers by a policy of its own, or whose connections do not watch the host (a server's), never reads the interfaces here. The first
+     * word of the monitor, and each later change, must not leave it with an answer about the network before.
+     */
+    @Test
+    fun aChangeOfNetworkIsAskedAboutAlsoWhereNobodyReadsTheInterfaces() =
+        runTest {
+            val computer = Computer(this, NetworkKind.Other("en0"))
+            val named = computer.state.value
+            computer.state.value = NetworkState.Unknown
+            val addresses = computer.addresses()
+
+            fun used() = listOf(wifi, cable, tunnel).filter { addresses.at(it.address.ip) is AddressUse.With }
+            assertEquals(listOf(wifi), used())
+            computer.state.value = named
+            assertEquals(listOf(wifi), used())
+            computer.sends = from(cable)
+            computer.state.value = up(NetworkKind.Other("en7"))
+            assertEquals(listOf(cable), used())
+            computer.sends = from(tunnel)
+            computer.state.value = up(NetworkKind.Vpn())
+            assertEquals(listOf(tunnel), used())
+        }
+
+    /** Its own route came after the word about the network: whoever opens a socket now goes by what is so now. */
+    @Test
+    fun aSocketIsOpenedByWhatTheSystemSendsFromAtThatMoment() =
+        runTest {
+            val computer = Computer(this, NetworkKind.Other("en0"))
+            val addresses = computer.addresses()
+            assertIs<AddressUse.With>(addresses.toOpen(wifi.address.ip))
+            computer.sends = from(cable)
+            assertIs<AddressUse.With>(addresses.toOpen(cable.address.ip))
+            assertIs<AddressUse.Not>(addresses.toOpen(wifi.address.ip))
         }
 
     /** Its monitor names Wi-Fi and cable, so without a VPN there is no question. With one, the tunnel's own address is left. */

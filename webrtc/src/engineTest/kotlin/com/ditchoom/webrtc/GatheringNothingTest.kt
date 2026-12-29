@@ -108,7 +108,7 @@ class GatheringNothingTest {
     }
 
     @Test
-    fun aRestartThatGathersNothingKeepsTheOldPairWorkingForAWhileThenFailsAndAnotherRestartMendsIt() =
+    fun aRestartThatGathersNothingLeavesTheConnectionOnThePairItHadAndAnotherRestartMovesIt() =
         sessionTest {
             val net = testNet()
             val (alice, bob) = pair(net, NothingTheSecondTime())
@@ -123,10 +123,11 @@ class GatheringNothingTest {
 
             alice.restartIce()
             negotiate(alice, bob)
-            alice.connectionState.first { it is PeerConnectionState.Restarting }
+            val before = (alice.connectionState.first { it is PeerConnectionState.Restarting } as PeerConnectionState.Restarting).path
             channel.send("during")
             assertEquals("during", channel.nextText(), "the old pair still carries data")
-            assertEquals(noEnds, withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Lost } })
+            val found = withTimeout(120_000) { alice.connectionState.first { it !is PeerConnectionState.Restarting } }
+            assertEquals(before, assertIs<PeerConnectionState.Connected>(found).path)
             assertEquals(
                 com.ditchoom.webrtc.ice
                     .IceConfig()
@@ -134,9 +135,13 @@ class GatheringNothingTest {
                 currentTime,
             )
 
+            channel.send("later")
+            assertEquals("later", channel.nextText())
+
             alice.restartIce()
             negotiate(alice, bob)
-            alice.connectionState.first { it is PeerConnectionState.Connected }
+            val moved = alice.connectionState.first { it is PeerConnectionState.Connected && it.path != before }
+            assertIs<PeerConnectionState.Connected>(moved)
             channel.send("after")
             assertEquals("after", channel.nextText())
         }

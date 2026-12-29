@@ -58,6 +58,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 - **An address that cannot be used yet is tried again.** Linux checks a new IPv6 address for duplicates for a second or two, and no socket opens on it until then. It is tried every
   half second for up to five seconds, and is told to the peer in the same exchange, or by one more restart when that is over. Until then an address that never opens keeps
   end-of-candidates waiting as well.
+- **A restart that finds nothing no longer takes a connection down that still works.** With the pair it had still answering, the state was `Lost`, sends threw, and after `lostPathPatience` the
+  connection was over. It is `Connected` with that pair, and the next restart is asked for by the plan.
 - **A restart beside a pair that works leaves the data on its network** also when the change of network that led to it had the pair asked whether it still works.
 - **A restart that overtakes the end of the one before loses no data.** What the peer sent over the pair it had just nominated was dropped.
 - **After an outage the data flows as soon as there is a path again.** What had timed out on the old path was sent on the new one only when a timer of a second or more had run out there.

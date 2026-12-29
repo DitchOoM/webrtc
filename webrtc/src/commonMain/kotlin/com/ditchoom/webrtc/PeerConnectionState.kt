@@ -60,7 +60,8 @@ public sealed interface PeerConnectionState {
      * is **still usable**: DTLS and SCTP are untouched, every open data channel stays open, and data keeps
      * riding [path] — the pair the outgoing generation nominated. It is a distinct state rather than a
      * flag on [Connected] because "connected, and also mid-restart" is precisely the combination a caller
-     * needs to tell apart: the pair underneath is about to change.
+     * needs to tell apart: the pair underneath is about to change. A restart that finds nothing while [path] still answers ends as
+     * [Connected] with that path.
      */
     public class Restarting(
         public val path: SelectedPath,

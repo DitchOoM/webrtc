@@ -36,6 +36,8 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
   peer has come over always stays. An application whose hosts have a dozen networks each can set more: `IceConfig(mostPairs = 400)`.
 - **When a restart did not help, the next one is asked for by the plan with which the socket library dials again** (`Reconnect.Exponential`): after a quarter of a second, a half and so on up to 30
   seconds, counted from the end of the restart. The first is asked for at once, as before.
+- **When a path counts as silent, and when it is left for another network, is decided by the socket library's rules, the ones that QUIC goes by.** Where a system goes to and fro between
+  two networks the pauses between two requests for an offer grow as before (1, 2, 4 seconds and so on), and are counted from one offer to the next.
 
 ### Fixed
 

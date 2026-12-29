@@ -8,6 +8,7 @@ import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.network.NetworkKind
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.DefaultNetworks
@@ -74,7 +75,10 @@ internal class RoamHost(
 ) {
     private val test = world.test
     val addresses = MutableStateFlow(listOf(first))
-    private val default = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Is(NetworkId(first), setOf(addressOf(first, 0).ip)))
+    private val default =
+        MutableStateFlow<DefaultNetwork>(
+            DefaultNetwork.Is(NetworkId(first), setOf(addressOf(first, 0).ip), NetworkKind.Wifi),
+        )
 
     private inner class Monitor :
         NetworkMonitor,
@@ -152,8 +156,9 @@ internal class RoamHost(
     fun defaultIs(
         name: String,
         vararg ips: String,
+        kind: NetworkKind = NetworkKind.Wifi,
     ) {
-        default.value = DefaultNetwork.Is(NetworkId(name), ips.mapTo(LinkedHashSet()) { addressOf(it, 0).ip })
+        default.value = DefaultNetwork.Is(NetworkId(name), ips.mapTo(LinkedHashSet()) { addressOf(it, 0).ip }, kind)
     }
 
     fun noDefault() {

@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.address.AroundVpn
+import com.ditchoom.network.NetworkKind
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +85,10 @@ public interface DefaultNetworks {
     public val defaultNetwork: Flow<DefaultNetwork>
 }
 
+/** WebRTC goes around no VPN by itself. */
+@InternalIceApi
+public val WEBRTC_AROUND_VPN: AroundVpn = AroundVpn.Never
+
 /** The network the system sends by, as far as it says. */
 @InternalIceApi
 public sealed interface DefaultNetwork {
@@ -99,6 +105,8 @@ public sealed interface DefaultNetwork {
     public data class Is(
         public val id: NetworkId,
         public val addresses: Set<IpAddress>,
+        /** Whether it is a VPN, above all: nothing goes beside one, or beside what may be one. */
+        public val kind: NetworkKind,
     ) : DefaultNetwork {
         /** Those a candidate can stand on. */
         public val gatherable: Set<IpAddress> get() = addresses.filterTo(LinkedHashSet()) { !it.isLoopback && !it.isLinkLocalV6 }

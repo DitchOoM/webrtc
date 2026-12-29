@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.harness
 
+import com.ditchoom.network.NetworkKind
 import com.ditchoom.webrtc.ice.DefaultNetwork
 import com.ditchoom.webrtc.ice.DefaultNetworks
 import com.ditchoom.webrtc.ice.LocalInterface
@@ -23,11 +24,11 @@ internal class ToldDefaultNetwork(
 ) : NetworkMonitor,
     NetworkImprovements,
     DefaultNetworks {
-    private val network = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Is(NetworkId("first"), first))
+    private val network = MutableStateFlow<DefaultNetwork>(DefaultNetwork.Is(NetworkId("first"), first, NetworkKind.Ethernet))
 
     val hasMoved: Boolean get() = network.value == moved
 
-    private val moved = DefaultNetwork.Is(NetworkId("second"), setOf(second))
+    private val moved = DefaultNetwork.Is(NetworkId("second"), setOf(second), NetworkKind.Ethernet)
 
     fun move() {
         network.value = moved

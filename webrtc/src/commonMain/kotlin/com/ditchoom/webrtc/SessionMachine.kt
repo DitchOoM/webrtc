@@ -13,7 +13,6 @@ import com.ditchoom.webrtc.dtls.DtlsCertificate
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.dtls.DtlsRole
-import com.ditchoom.webrtc.ice.AddressNetwork
 import com.ditchoom.webrtc.ice.CandidatePrivacy
 import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.DataCarrier
@@ -43,10 +42,9 @@ import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
+import com.ditchoom.webrtc.ice.WEBRTC_AROUND_VPN
 import com.ditchoom.webrtc.ice.asNetworkRefusal
 import com.ditchoom.webrtc.ice.carrier
-import com.ditchoom.webrtc.ice.isGatherable
-import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sctp.ErrorDetectionMethodId
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
@@ -79,9 +77,6 @@ internal interface SessionEvents : ChannelArrivals {
 
     /** Nothing comes over the pair in use any more, and no other address is known. The system may have one and not have said so: a dead Wi-Fi passes for a good one for ten seconds. */
     fun onSilent()
-
-    /** The host can use an address that the peer cannot be told of any more: [SessionMachine.wantsMove] may say yes now. */
-    fun onNewWay()
 
     /** The peer is verified and [channels] can be opened. */
     fun onChannels(channels: ChannelsOnWire)
@@ -178,11 +173,10 @@ internal class SessionMachine(
             LOCAL,
             PEER,
             slot::pathMeasured,
-            { events.onRestartHelps(RestartReason.Silence(usable.ips())) },
-            events::onSilent,
         )
     private val gatherer =
         IceGatherer(network, ice, config.iceConfig.bufferFactory, this, fragmentation(), config.iceConfig.ta, config.spareEnds)
+    private val routes = SessionRoutes(ice, gatherer, WEBRTC_AROUND_VPN, events::onRestartHelps, events::onSilent)
     private val dataPath = DataPathFold()
     private var peerLimit: PeerMessageLimit = PeerMessageLimit.NotYetNegotiated
     private var verdict: Verdict = Verdict.None
@@ -318,163 +312,55 @@ internal class SessionMachine(
         derive()
     }
 
-    /** What the monitor told last of what a candidate can stand on; nothing without one. */
-    private var usable: List<LocalInterface> = emptyList()
-
-    /** All it told, as [usable] is what of that can be gathered on. */
-    private var onHost: List<LocalInterface> = emptyList()
-
-    /** Whether ICE stands on nothing the host has, or has failed: then a restart is for [wantsRestart] to ask for. */
-    private fun isCutOff() = ice.state is IceConnectionState.Failed || !ice.standsOn(onHost)
-
-    /** Whether another restart was asked for because the one under way does not know of an address: once for each. */
-    private sealed interface Lack {
-        data object NotTold : Lack
-
-        data class ToldIn(
-            val round: GatheringRound,
-        ) : Lack
-    }
-
-    private var lack: Lack = Lack.NotTold
-
-    /**
-     * Whether a restart that looks for its pair does not know of an address that came during it and cannot tell the peer of it any more. One
-     * that moves a pair which works has its time first, and [wantsMove] asks for the address after it.
-     */
-    private fun restartLacks(): Boolean {
-        if (!hasAssociation || !ice.isSearching || ice.isOnItsWay || !gatherer.lacks()) return false
-        val now = Lack.ToldIn(gatherer.round)
-        if (lack == now) return false
-        lack = now
-        return true
-    }
-
     /** What the host has when the watching begins: nothing has changed yet. */
     fun hasAtFirst(
         interfaces: List<LocalInterface>,
         host: DatagramHost,
         now: Nanos,
     ) {
-        onHost = interfaces
-        usable = interfaces.filter { it.isGatherable }
-        ice.setUsable(usable)
-        gatherer.hostHas(usable, host, now)
+        routes.hasAtFirst(interfaces)
+        gatherer.hostHas(routes.usable, host, now)
     }
 
     /**
      * The host has [interfaces] now. What came gets candidates at once where the newest generation may still tell the peer of them, and what went loses
-     * them ([IceGatherer.hostHas]).
-     *
-     * Whether a restart would help: there is an address to gather on, and ICE has failed or stands on none of them, or a restart that is under way
-     * did not know of one.
+     * them ([IceGatherer.hostHas]). Whether an offer would help is for [SessionRoutes] to say, after this turn.
      */
-    fun wantsRestart(
+    fun hostHas(
         interfaces: List<LocalInterface>,
         host: DatagramHost,
         now: Nanos,
-    ): Boolean {
-        onHost = interfaces
-        usable = interfaces.filter { it.isGatherable }
-        ice.setUsable(usable)
-        if (verdict == Verdict.None && farewell == Farewell.NotYet) gatherer.hostHas(usable, host, now)
-        val lacks = restartLacks()
-        return verdict == Verdict.None && usable.isNotEmpty() && (isCutOff() || lacks)
+    ) {
+        routes.has(interfaces)
+        if (isEnding()) return
+        gatherer.hostHas(routes.usable, host, now)
+        routes.weighCut()
     }
 
-    /** What the monitor told last of the default network. */
-    private var default: DefaultNetwork = DefaultNetwork.Untold
+    private fun isEnding() = verdict != Verdict.None || farewell != Farewell.NotYet
 
-    /** The last one there was, and the other one before it. */
-    private var latest: DefaultNetwork = DefaultNetwork.Untold
-    private var former: DefaultNetwork = DefaultNetwork.Untold
-
-    /** Its addresses that a restart has been asked for, since it is the default one. */
-    private var askedFor: Set<IpAddress> = emptySet()
-
-    /**
-     * The system sends by [network] now. It says nothing about the pair in use, which goes on; whether to move is for [wantsMove]. A restart that is under
-     * way for another reason moves it there as well, unless the pair is silent: then whatever answers first is right, as in [preferred].
-     */
+    /** The system sends by [network] now. It says nothing about the pair in use, which goes on; whether to move is for [SessionRoutes]. */
     fun defaultIs(network: DefaultNetwork) {
-        learnDefault(network)
-        if (!ice.isStranded && (ice.hasProposal || ice.isSearching)) wayOn().let { if (it.isNotEmpty()) gatherer.prefer(it) }
+        routes.defaultIs(network)
+        routes.preferTheDefault()
     }
 
-    private fun learnDefault(network: DefaultNetwork) {
-        default = network
-        if (network !is DefaultNetwork.Is) return
-        val before = latest
-        if (before is DefaultNetwork.Is && before.id == network.id) {
-            // All it ever had: the system may take its addresses back before it names the next network, and the pair in use is on one of them.
-            latest = network.copy(addresses = before.addresses + network.addresses)
-            return
+    /** The system has a network again or a better one, perhaps with the [interfaces] there were. The pair in use is asked at once if it owes an answer. */
+    fun networkIsBetter(
+        interfaces: List<LocalInterface>,
+        host: DatagramHost,
+        now: Nanos,
+    ) {
+        hostHas(interfaces, host, now)
+        if (!isEnding()) routes.gotBetter(lost = loss is Loss.Of, now)
+    }
+
+    private fun lookAtRoutes(now: Nanos): DatagramWake =
+        when {
+            isEnding() -> DatagramWake.Idle
+            hasAssociation -> routes.look(now, SessionRoutes.Association.ThereIsOne)
+            else -> routes.look(now, SessionRoutes.Association.None)
         }
-        latest = network
-        if (before is DefaultNetwork.Is) {
-            former = before
-            askedFor = emptySet()
-        }
-    }
-
-    /**
-     * The addresses to move to: those of the default network, when the pair in use still stands on the one before it. A phone that is back on its Wi-Fi
-     * keeps mobile for some seconds only, and tells nobody when it ends. A pair on any other network stays where it is.
-     */
-    private fun wayOn(): Set<IpAddress> {
-        val now = default as? DefaultNetwork.Is ?: return emptySet()
-        val before = former as? DefaultNetwork.Is ?: return emptySet()
-        val at =
-            (ice.path.carrier as? DataCarrier.Riding)
-                ?.pair
-                ?.local
-                ?.localSocket
-                ?.ip ?: return emptySet()
-        return if (before.carries(at) && !now.carries(at)) now.gatherable else emptySet()
-    }
-
-    /**
-     * Whether to ask for a restart while the pair in use still works. For one of two reasons.
-     *
-     * To move the data to the default network: once for each address that has, however often this is asked, and not while a restart is under way that may
-     * take it there.
-     *
-     * Or because the host has an address the peer cannot be told of any more: a pair is nominated, or the end of the candidates was told (RFC 8838 section
-     * 13: "adding new candidates to the negotiation is possible only through an ICE restart"). The data goes on over the pair there is (RFC 8445 section
-     * 9), and [preferred] keeps it on its network.
-     */
-    fun wantsMove(): Boolean {
-        if (verdict != Verdict.None || !hasAssociation) return false
-        val to = wayOn()
-        val moves = to.any { it !in askedFor } && !ice.isOnItsWay && (!(ice.hasProposal || ice.isSearching) || gatherer.missed(to))
-        val lacks = !ice.hasProposal && !ice.isSearching && !isCutOff() && gatherer.lacks()
-        if (!moves && !lacks) return false
-        askedFor = askedFor + to
-        return true
-    }
-
-    /**
-     * The addresses that come first in a restart of a pair that works: those of the network it is to move to, and if it is to stay those of the network it
-     * is on. None when the pair is silent: then whatever answers first is right.
-     */
-    private fun preferred(): Set<IpAddress> {
-        if (ice.isStranded) return emptySet()
-        val way = wayOn()
-        if (way.isNotEmpty()) return way
-        if (ice.isSilent) return emptySet()
-        val at =
-            (ice.path.carrier as? DataCarrier.Riding)
-                ?.pair
-                ?.local
-                ?.localSocket
-                ?.ip ?: return emptySet()
-        val stays =
-            when (val network = gatherer.networkOf(at)) {
-                AddressNetwork.NotKnown -> setOf(at)
-                is AddressNetwork.Is -> usable.ips().filterTo(LinkedHashSet()) { gatherer.networkOf(it) == network }
-            }
-        return if (usable.any { it.address.ip !in stays }) stays else emptySet()
-    }
 
     /** Whether it is known where a restart is to leave the data. */
     private sealed interface Stay {
@@ -489,7 +375,7 @@ internal class SessionMachine(
     private var stay: Stay = Stay.Known
 
     /**
-     * Carries out [plan]. When it replaces a pair that still works, [preferred] come first. The pair was just asked whether it does, as a rule, and
+     * Carries out [plan]. When it replaces a pair that still works, what [SessionRoutes.preferred] says comes first. The pair was just asked whether it does, as a rule, and
      * its answer comes before that of the peer to our offer.
      */
     fun gather(
@@ -497,8 +383,8 @@ internal class SessionMachine(
         round: GatheringRound,
         host: DatagramHost,
     ) {
-        if (round == gatherer.round) stay = if (ice.isSilent && !ice.isStranded) Stay.WhenItAnswers(round) else Stay.Known
-        gatherer.gather(plan, round, host, preferred())
+        if (round == gatherer.round) stay = if (ice.isSilent && !routes.isStranded) Stay.WhenItAnswers(round) else Stay.Known
+        gatherer.gather(plan, round, host, routes.preferred())
     }
 
     private fun stayIfAnswered() {
@@ -506,21 +392,7 @@ internal class SessionMachine(
         val isOver = waits.round != gatherer.round || !(ice.hasProposal || ice.isSearching)
         if (!isOver && ice.isSilent) return
         stay = Stay.Known
-        if (!isOver) preferred().let { if (it.isNotEmpty()) gatherer.prefer(it) }
-    }
-
-    /**
-     * The system has a network again or a better one, perhaps with the [interfaces] there were. The pair in use is asked at once if it owes an answer.
-     * Answers whether a restart would help: also when the path is lost, because one that began while nothing arrived waits longer and longer.
-     */
-    fun networkIsBetter(
-        interfaces: List<LocalInterface>,
-        host: DatagramHost,
-        now: Nanos,
-    ): Boolean {
-        ice.hintNetworkBetter()
-        val wanted = wantsRestart(interfaces, host, now)
-        return wanted || (verdict == Verdict.None && usable.isNotEmpty() && loss is Loss.Of)
+        if (!isOver) routes.preferred().let { if (it.isNotEmpty()) gatherer.prefer(it) }
     }
 
     /**
@@ -613,11 +485,10 @@ internal class SessionMachine(
 
     override fun onNotice(notice: IceGatheringNotice) = events.onDiagnostic(SessionDiagnostic.CandidateUnavailable(notice))
 
-    /** The restart that its coming led to was too early for it. One that is cut off waits for nothing; the others are for [wantsMove]. */
+    /** The restart that its coming led to was too early for it. */
     override fun onOpensTooLate(address: IpAddress) {
         if (verdict != Verdict.None || farewell != Farewell.NotYet) return
-        if (isCutOff()) events.onRestartHelps(RestartReason.Opens(address))
-        events.onNewWay()
+        routes.opensTooLate(address)
     }
 
     override fun onRelayRefusal(refusal: TurnPermissionRefusal) =
@@ -674,10 +545,13 @@ internal class SessionMachine(
         derive() // first: a peer that is up and gone in one flush was there
         if (refusal == Refusal.None) watchAssociation()
         val refused = endRefused(now)
-        if (verdict == Verdict.None && restartLacks()) events.onRestartHelps(RestartReason.Addresses(usable.ips()))
         derive()
         val over = endLost(now)
-        return sayGoodbye(now).earlier(wake).earlier(refused).earlier(over)
+        return sayGoodbye(now)
+            .earlier(wake)
+            .earlier(refused)
+            .earlier(over)
+            .earlier(lookAtRoutes(now))
     }
 
     /** How long a lost path may still come back. */
@@ -811,6 +685,8 @@ internal class SessionMachine(
             val before = published
             published = state
             events.onState(state)
+            // A restart that was under way may have ended elsewhere.
+            if (state is PeerConnectionState.Connected) routes.somethingChanged()
             // Whoever sends is told, because only the application can bring the connection back.
             if (state is PeerConnectionState.Lost) {
                 slot.channels?.stall(WebRtcException(state.why.kind()))

@@ -98,7 +98,7 @@ open class IceWorlds {
         val upper = PayloadPeer(local, remote)
         val agent = IceAgent(role, Random(seed), config)
         var stranded = 0
-        val machine = IceMachine(agent, upper, local, remote, onStranded = { stranded++ })
+        val machine = IceMachine(agent, upper, local, remote, onSilence = { stranded++ })
         val host = DatagramHost(machine, factory).also { opened += it to net }
         val links = addresses.map { net.link(it.toPeerKey()) }
         for (link in links) host.add(link.local, link)

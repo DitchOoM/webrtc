@@ -14,8 +14,6 @@ import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IcePath
 import com.ditchoom.webrtc.ice.IceRole
-import com.ditchoom.webrtc.ice.LocalInterface
-import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.RoundTrip
 import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.test.Test
@@ -268,8 +266,6 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
                 for (goodAfterwards in listOf(true, false)) {
                     val s = scene(latencyMillis = 20)
                     s.connect()
-                    s.w.alice.machine
-                        .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
                     s.runForSeconds(7)
                     // Up to the next check, and no further.
                     val before = s.aliceSent.size
@@ -311,8 +307,6 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
     fun afterAHintAPairIsSilentHalfASecondAfterTheFourthQuestion() {
         val s = scene()
         s.connect()
-        s.w.alice.machine
-            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
         s.runForSeconds(20)
         s.bobHears = false
         val from = s.w.net.now.raw / MS
@@ -328,8 +322,6 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
     fun afterSomethingWasHeardFourMoreQuestionsDecide() {
         val s = scene()
         s.connect()
-        s.w.alice.machine
-            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
         s.runForSeconds(20)
         s.bobHears = false
         s.w.alice.machine
@@ -352,8 +344,6 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
     fun withAnotherAddressAnUnansweredCheckIsLookedInto() {
         val s = scene()
         s.connect()
-        s.w.alice.machine
-            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
         s.runForSeconds(20)
         val from = s.aliceSent.size
         s.bobHears = false
@@ -367,8 +357,6 @@ class IceConsentOverVirtualNetTest : IceWorlds() {
     fun withAnotherAddressASlowPathIsNotAskedMoreOften() {
         val s = scene(latencyMillis = 400)
         s.connect()
-        s.w.alice.machine
-            .setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
         s.runForSeconds(10)
         val from = s.aliceSent.size
         s.runForSeconds(60)

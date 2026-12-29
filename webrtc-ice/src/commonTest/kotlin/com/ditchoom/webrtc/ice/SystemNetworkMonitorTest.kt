@@ -2,6 +2,7 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.network.NetworkKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -163,7 +164,7 @@ class SystemNetworkMonitorTest {
             backgroundScope.launch { monitor.defaultNetwork.collect { told += it } }
             runCurrent()
             val readsBefore = enumerator.reads
-            val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(checkNotNull(transportAddressOrNull("10.0.0.7", 0)).ip))
+            val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(checkNotNull(transportAddressOrNull("10.0.0.7", 0)).ip), NetworkKind.Wifi)
             for (network in listOf(DefaultNetwork.None, wifi, wifi)) {
                 signals.emit(NetworkSignal.Default(network))
                 runCurrent()
@@ -176,8 +177,8 @@ class SystemNetworkMonitorTest {
     @Test
     fun an_ipv4_address_that_is_lent_stands_on_a_network_without_ipv4() {
         fun ip(text: String) = checkNotNull(transportAddressOrNull(text, 0)).ip
-        val mobile = DefaultNetwork.Is(NetworkId("mobile"), setOf(ip("2001:db8::1"), ip("fe80::1")))
-        val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(ip("10.0.0.7")))
+        val mobile = DefaultNetwork.Is(NetworkId("mobile"), setOf(ip("2001:db8::1"), ip("fe80::1")), NetworkKind.Cellular)
+        val wifi = DefaultNetwork.Is(NetworkId("wifi"), setOf(ip("10.0.0.7")), NetworkKind.Wifi)
         assertTrue(mobile.carries(ip("192.0.0.4")))
         assertTrue(!mobile.carries(ip("192.0.0.8")))
         assertTrue(!wifi.carries(ip("192.0.0.4")))

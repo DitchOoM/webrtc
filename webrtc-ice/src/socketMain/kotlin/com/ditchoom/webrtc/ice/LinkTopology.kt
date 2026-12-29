@@ -2,6 +2,7 @@ package com.ditchoom.webrtc.ice
 
 import com.ditchoom.network.InternetAccess
 import com.ditchoom.network.LinkAddresses
+import com.ditchoom.network.NetworkKind
 import com.ditchoom.network.NetworkState
 import com.ditchoom.network.canRouteOffLink
 import com.ditchoom.webrtc.stun.IpAddress
@@ -88,11 +89,19 @@ internal fun defaultNetworkOf(
                         DefaultNetwork.Is(
                             state.id.asOurs(),
                             addresses.byLink[state.id].orEmpty().mapTo(LinkedHashSet()) { it.asOurs() },
+                            state.id.kindOrNone(),
                         )
                     } else {
                         DefaultNetwork.None
                     }
             }
+    }
+
+private fun SystemNetworkId.kindOrNone(): NetworkKind =
+    when (this) {
+        is SystemNetworkId.Link -> kind
+        is SystemNetworkId.KindOnly -> kind
+        SystemNetworkId.Unidentified -> NetworkKind.Other("")
     }
 
 /** The name a network of the system has with us, wherever it is named. */

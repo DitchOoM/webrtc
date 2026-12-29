@@ -1177,11 +1177,13 @@ public class IceAgent internal constructor(
     /** Whether the pair in use owes an answer that is overdue. Read for every datagram, and costs nothing. */
     internal val isSilent: Boolean get() = inUse?.consent?.questions?.isSilent == true
 
-    /** From when on the pair in use counts as silent, unless something is heard before; [heard] is when that was last ([Questions.silentFrom]). */
-    internal fun silentFrom(heard: Instant): Unanswered {
-        val consent = inUse?.consent ?: return Unanswered.None
-        return consent.questions.silentFrom(heard)?.let(Unanswered::Since) ?: Unanswered.None
+    /** Something came over the pair in use. Told of every datagram. */
+    internal fun onHeard() {
+        inUse?.consent?.questions?.heard()
     }
+
+    /** What the pair in use was asked, and since when it counts as silent ([Questions.silentAt]); null when there is none. */
+    internal val questions: Questions? get() = inUse?.consent?.questions
 
     private fun maxOutstandingConsentChecks(): Int {
         val closestSpacing = config.consentInterval * MIN_CONSENT_JITTER
@@ -2642,15 +2644,6 @@ public class IceAgent internal constructor(
         /** The peer has answered on this pair when any other nomination would long have come. */
         var settled: Boolean = false,
     )
-
-    /** From when on the pair in use counts as silent. */
-    internal sealed interface Unanswered {
-        data object None : Unanswered
-
-        class Since(
-            val time: Instant,
-        ) : Unanswered
-    }
 
     private sealed interface Doubt {
         data object None : Doubt

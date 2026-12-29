@@ -1,7 +1,6 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.webrtc.ice.LocalInterface
-import com.ditchoom.webrtc.ice.isGatherable
 import com.ditchoom.webrtc.stun.IpAddress
 
 /**
@@ -29,11 +28,8 @@ internal sealed interface RestartReason {
         val address: IpAddress,
     ) : RestartReason
 
-    /** The system sends by another network than the pair in use stands on. Each is a fact of its own: [MovePolicy] has its own pauses. */
+    /** The system sends by another network than the pair in use stands on. Each is a fact of its own: [SessionRoutes] has the pauses. */
     class Move : RestartReason
 }
 
 internal fun List<LocalInterface>.ips(): Set<IpAddress> = mapTo(LinkedHashSet()) { it.address.ip }
-
-/** Those a candidate can stand on. */
-internal fun List<LocalInterface>.usable(): Set<IpAddress> = filter { it.isGatherable }.ips()

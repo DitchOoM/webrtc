@@ -77,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.completeWith
@@ -338,9 +339,8 @@ public class NativePeerConnection(
 
         val ended = CompletableDeferred<Remaining>()
         val gathered = Channel<Gathered>(Channel.UNLIMITED)
-        val restartHelps = Channel<RestartReason>(Channel.CONFLATED)
+        val restartHelps = Channel<RestartReason>(REASONS, BufferOverflow.DROP_OLDEST)
         val silent = Channel<Unit>(Channel.CONFLATED)
-        val newWays = Channel<Unit>(Channel.CONFLATED)
 
         /** On the loop: the description that began this session is rolled back, and nothing it still does is news. */
         fun silence() {
@@ -369,10 +369,6 @@ public class NativePeerConnection(
 
         override fun onSilent() {
             silent.trySend(Unit)
-        }
-
-        override fun onNewWay() {
-            newWays.trySend(Unit)
         }
 
         override fun onChannels(channels: ChannelsOnWire) {
@@ -554,26 +550,14 @@ public class NativePeerConnection(
                 wire.helper(::report) {
                     for (silent in listener.silent) {
                         val interfaces = policy.monitor.interfaces()
-                        if (wire.onLoop { host, now -> wantsRestart(interfaces, host, now) }) {
-                            restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
-                        }
+                        wire.onLoop { host, now -> hostHas(interfaces, host, now) }
                     }
                 }
-                val moves =
-                    MovePolicy(
-                        now = { wire.onLoop { _, now -> now } },
-                        wanted = { wire.onLoop { _, _ -> wantsMove() } },
-                        ask = { restarts.restartWouldHelp(RestartReason.Move()) },
-                    )
-                wire.helper(::report) { moves.run() }
-                wire.helper(::report) { for (way in listener.newWays) moves.look() }
-                // A restart that was under way may have ended elsewhere.
-                wire.helper(::report) { connectionState.collect { if (it is PeerConnectionState.Connected) moves.look() } }
                 wire.onLoop { _, _ -> gathering.watchBegins() }
                 wire.helper({ stopped ->
                     report(SessionDiagnostic.NetworkWatcherStopped(stopped))
                     wire.post { gathering.watchEnds() }
-                }) { watchNetwork(wire, policy.monitor, restarts, moves) }
+                }) { watchNetwork(wire, policy.monitor) }
             }
         }
         gather(wire, wire.onLoop { _, _ -> gathering.round })
@@ -1502,15 +1486,13 @@ public class NativePeerConnection(
      * Asks for a restart when there is an address to go on from and what carries data, or is to, stands on none that is left. Any other change
      * only has the pair in use checked once more: a signal from the system is a hint and ends nothing. A network that is better with the same
      * addresses does the same for a pair that owes an answer, and for a path that is lost. When the system begins to send by another network than the
-     * one the pair stands on, a restart is asked for while the pair still works ([MovePolicy]).
+     * one the pair stands on, a restart is asked for while the pair still works ([SessionRoutes]).
      *
      * The monitor is the application's. When it throws, watching stops and the session goes on as under [IceRestartPolicy.Manual].
      */
     private suspend fun watchNetwork(
         wire: Wire,
         monitor: NetworkMonitor,
-        restarts: RestartPolicy,
-        moves: MovePolicy,
     ) {
         if (monitor !is NetworkImprovements || monitor !is DefaultNetworks) report(SessionDiagnostic.NetworkMonitorTellsAddressesOnly)
         coroutineScope {
@@ -1526,26 +1508,18 @@ public class NativePeerConnection(
             launch {
                 (monitor as? NetworkImprovements)?.improvements?.collect {
                     val interfaces = monitor.interfaces()
-                    if (wire.onLoop { host, now -> networkIsBetter(interfaces, host, now) }) {
-                        restarts.restartWouldHelp(RestartReason.BetterNetwork(interfaces.usable()))
-                    }
+                    wire.onLoop { host, now -> networkIsBetter(interfaces, host, now) }
                 }
             }
             launch {
-                (monitor as? DefaultNetworks)?.defaultNetwork?.collect {
-                    wire.onLoop { _, _ -> defaultIs(it) }
-                    moves.look()
-                }
+                (monitor as? DefaultNetworks)?.defaultNetwork?.collect { wire.onLoop { _, _ -> defaultIs(it) } }
             }
             for (interfaces in changes) {
                 network.networkChanged()
-                val wanted =
-                    wire.onLoop { host, now ->
-                        agent.hintNetworkChanged()
-                        wantsRestart(interfaces, host, now)
-                    }
-                if (wanted) restarts.restartWouldHelp(RestartReason.Addresses(interfaces.usable()))
-                moves.look()
+                wire.onLoop { host, now ->
+                    agent.hintNetworkChanged()
+                    hostHas(interfaces, host, now)
+                }
             }
             coroutineContext.cancelChildren()
         }
@@ -1627,6 +1601,9 @@ public class NativePeerConnection(
         /** 16 lowercase hex digits, well inside RFC 8839 section 5.1's 1 to 32 characters. */
         const val FOUNDATION_RADIX = 16
         const val FOUNDATION_DIGITS = 16
+
+        /** Kept for whoever asks for restarts. There is a handful of kinds, and the newest say the most. */
+        const val REASONS = 16
 
         /** The offer/answer rules ignore the time they are called with. */
         val JSEP_TIME: Instant = Instant.fromEpochSeconds(0)

@@ -7,12 +7,11 @@ import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.sansio.Nanos
+import com.ditchoom.transport.network.PathAnswers
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceRole
-import com.ditchoom.webrtc.ice.LocalInterface
-import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.transactionId
 import com.ditchoom.webrtc.stun.StunClass
 import com.ditchoom.webrtc.stun.StunMessageBuilder
@@ -21,7 +20,6 @@ import com.ditchoom.webrtc.stun.toPeerKey
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -356,7 +354,6 @@ class SilentPairTest : IceWorlds() {
     fun aRestartIsAskedForWhenItAlwaysWas() {
         for (signsEvery in listOf(Long.MAX_VALUE, 700L, 100L)) {
             val s = Scene().justAnswered().dark()
-            s.alice.machine.setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
             s.alice.machine.hintNetworkChanged()
             val start = s.now
             while (s.alice.stranded() == 0) {
@@ -372,16 +369,15 @@ class SilentPairTest : IceWorlds() {
     @Test
     fun aSecondSilenceIsToldLikeTheFirst() {
         val s = Scene().justAnswered().dark()
-        s.alice.machine.setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
         for (times in 1..3) {
             s.alice.machine.hintNetworkChanged()
             s.runFor(4_010)
             assertEquals(times, s.alice.stranded())
-            assertTrue(s.alice.machine.isStranded)
+            assertIs<PathAnswers.Silent>(s.alice.machine.answers)
             s.aliceArrives = true
             s.bobArrives = true
             s.runFor(3_000)
-            assertFalse(s.alice.machine.isStranded, "it answers again")
+            assertIs<PathAnswers.InTime>(s.alice.machine.answers, "it answers again")
             s.dark()
         }
     }
@@ -418,20 +414,10 @@ class SilentPairTest : IceWorlds() {
     fun withoutAHintARestartIsAskedForNoLaterThanItWas() {
         for (latency in listOf(0L, 20L, 150L, 300L)) {
             val s = Scene(latency).justAnswered().dark()
-            s.alice.machine.setUsable(listOf(LocalInterface(NetworkId("other"), v4(0, 9, 0))))
             val from = s.sent.size
             while (s.alice.stranded() == 0) s.runFor(10)
             assertTrue(s.now - s.sent[from] <= 5_010, "${s.now - s.sent[from]} ms at $latency")
         }
-    }
-
-    /** With one network there is nowhere to go, and it asks all the same. */
-    @Test
-    fun withOneNetworkItAsksAndGoesNowhere() {
-        val s = Scene().justAnswered().dark()
-        s.alice.machine.setUsable(listOf(LocalInterface(NetworkId("only"), v4(0, 1, 0))))
-        assertTrue(s.others(20_000).size >= 8)
-        assertEquals(0, s.alice.stranded())
     }
 
     /** What the battery pays for: datagrams, and how often the machine is called. */

@@ -216,6 +216,24 @@ class MoveEarlyTest {
             world.nothingLostOrTwice()
         }
 
+    /** With one network a silence is no reason for an offer, however long it lasts. As soon as there is another address there is one. */
+    @Test
+    fun aSilenceWithoutAnotherAddressAsksForNothing() =
+        sessionTest {
+            val world = RoamWorld(this, hearing = Hearing.Nothing)
+            world.connected()
+            world.dies(MOBILE)
+            delay(15_000)
+            assertEquals(emptyList(), world.phone.asked)
+            world.phone.addresses.value += WIFI
+            val at = currentTime
+            delay(3_000)
+            assertEquals(1, world.phone.asked.size, "${world.phone.asked}")
+            assertTrue(world.phone.asked.single() - at <= 1_000, "after ${world.phone.asked.single() - at} ms")
+            assertEquals(WIFI, world.phone.local())
+            world.nothingLostOrTwice()
+        }
+
     /** Back and forth a second each: the pauses grow, and once it is quiet the data is where the system sends. */
     @Test
     fun aFlappingNetworkIsNotFollowedEachTime() =
@@ -313,6 +331,8 @@ class MoveEarlyTest {
         const val WIFI_2 = "10.0.1.10"
         const val REFUSED = "10.0.1.7"
         const val OTHER_BOB = "10.0.0.8"
-        val FLAPPING = listOf(0L, 1_000L, 3_000L, 7_000L, 15_000L)
+
+        /** Pauses of 1, 2, 4 and 8 seconds, and then the next time the system names a network the data is not on: half a second later, as it goes to and fro. */
+        val FLAPPING = listOf(0L, 1_500L, 4_000L, 8_500L, 17_000L)
     }
 }

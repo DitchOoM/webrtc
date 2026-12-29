@@ -2,7 +2,6 @@
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.address.AroundVpn
 import com.ditchoom.network.LinkAddresses
 import com.ditchoom.network.NetworkMonitor
 import com.ditchoom.transport.BesideDefault
@@ -42,9 +41,6 @@ internal interface AddressNetworks {
 
 /** Those of this platform. It may register with the system, so it is not for a main thread. */
 internal expect fun systemAddressNetworks(): AddressNetworks
-
-/** WebRTC goes around no VPN by itself. */
-internal val WEBRTC_AROUND_VPN: AroundVpn = AroundVpn.Never
 
 /** As [monitor] tells them, bound by [pinOf]. [closing] gives the monitor back. */
 internal class MonitoredNetworks(

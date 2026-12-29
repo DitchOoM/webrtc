@@ -2,7 +2,12 @@
 
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.transport.network.Patience
+import com.ditchoom.transport.network.RouteSilence
+import com.ditchoom.transport.network.SilenceLimit
+import com.ditchoom.transport.network.SilentAt
 import com.ditchoom.webrtc.stun.TransactionId
+import com.ditchoom.webrtc.stun.toNanos
 import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -92,8 +97,8 @@ internal class Questions(
     private var plan: Plan = Plan.Rest
     private val open = LinkedHashMap<TransactionId, Instant>()
 
-    /** When the last questions went out that nothing kept from going out in time. */
-    private val run = ArrayDeque<Instant>()
+    /** The questions that went out in time and have no answer. */
+    private val route = RouteSilence(SilenceLimit(ENOUGH, budget.space, Patience.None))
     private var peer: Seen = Seen.Never
     private var app: Seen = Seen.Never
 
@@ -123,7 +128,7 @@ internal class Questions(
     }
 
     fun sign(now: Instant) {
-        if (wasMissed(now)) run.clear()
+        if (wasMissed(now)) route.forget()
         plan = Plan.Ask(budget.next(now), pauses = 0)
     }
 
@@ -168,12 +173,11 @@ internal class Questions(
     /** A question goes out now, or a check for consent that is as good. */
     fun asked(now: Instant) {
         val before = plan
-        if (wasMissed(now)) run.clear()
+        if (wasMissed(now)) route.forget()
         val pauses = if (before is Plan.Ask && !wasMissed(now)) before.pauses else 0
         val stretch = if (pauses > LONGEST) LEAST_JITTER + jitter.next() * JITTER else 1.0
         plan = Plan.Ask(now + pause(pauses) * stretch, minOf(pauses + 1, LONGEST + 1))
-        if (run.size == MOST_IN_RUN) run.removeFirst()
-        run.addLast(now)
+        route.asked(now.toNanos())
     }
 
     fun sentAt(id: TransactionId): Instant? = open[id]
@@ -182,36 +186,32 @@ internal class Questions(
     fun answered() {
         plan = Plan.Rest
         open.clear()
-        run.clear()
+        route.forget()
         peer = Seen.Never
         app = Seen.Never
     }
 
+    /** Something came over the pair, whoever sent it. */
+    fun heard() = route.forget()
+
     /**
-     * From when on the pair counts as silent, if nothing was heard since [heard]: when [ENOUGH] questions had their time for an answer, and not before
+     * From when on the pair counts as silent, if nothing is heard before: when [ENOUGH] questions had their time for an answer, and not before
      * that is so without any sign, however close signs have brought them. Only questions that went out in time count, and not a length of time: a
      * process that was stopped finds that much time has passed, in which it asked nothing and listened to nothing.
      */
-    fun silentFrom(heard: Instant): Instant? {
-        val first = run.indexOfFirst { it >= heard }
-        if (first < 0 || run.size - first < ENOUGH) return null
-        return maxOf(run[first + ENOUGH - 1] + budget.space, run[first] + budget.space * SPACES_UNTIL_SILENT)
-    }
+    fun silentAt(): SilentAt = route.silentAt(budget.space * SPACES_UNTIL_SILENT)
 
     private companion object {
         /** The pause of this number is the longest: 2 seconds. */
         const val LONGEST = 2
 
-        const val ENOUGH = 4
+        const val ENOUGH = 4L
 
         /** The fourth question goes out 0.5 + 1 + 2 seconds after the first and has half a second for its answer. */
         const val SPACES_UNTIL_SILENT = 8
 
         const val LEAST_JITTER = 0.8
         const val JITTER = 0.4
-
-        /** More than [silentFrom] has to look at when they are as close as they can be. */
-        const val MOST_IN_RUN = 16
 
         /** What fits in the 30 seconds of a consent. */
         const val MOST_OPEN = 64

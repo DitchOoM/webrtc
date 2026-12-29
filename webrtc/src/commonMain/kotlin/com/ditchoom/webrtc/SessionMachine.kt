@@ -676,7 +676,8 @@ internal class SessionMachine(
         val state =
             when {
                 ended is Verdict.Final -> ended.end.state()
-                iceState is IceConnectionState.Failed && path !is IcePath.Restarting -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
+                iceState is IceConnectionState.Failed && path !is IcePath.Restarting ->
+                    PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
                 slot.channels == null -> PeerConnectionState.Connecting
                 path is IcePath.Restarting -> {
                     val before = SelectedPath.Known(path.previous)

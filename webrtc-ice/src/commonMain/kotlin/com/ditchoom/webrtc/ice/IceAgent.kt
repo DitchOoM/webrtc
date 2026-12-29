@@ -591,8 +591,9 @@ public class IceAgent internal constructor(
     }
 
     /**
-     * The pair in use has not answered for [LATE]: those that are kept ready are asked whether they answer, each once. One lost answer is no reason yet, for the
-     * peer would see in it one to doubt its own pair. When the pair in use counts as silent the data goes over to the best that has answered.
+     * The pair in use has not answered for [LATE]: those that are kept ready are asked whether they answer, each once and with the pace of all other checks,
+     * because the peer may keep many. One lost answer is no reason yet, for the peer would see in it one to doubt its own pair. When the pair in use counts as
+     * silent the data goes over to the best that has answered.
      */
     private fun leaveForSecond(
         now: Instant,
@@ -604,7 +605,9 @@ public class IceAgent internal constructor(
         if (now < since + LATE) return
         for (entry in generation.checklist.toList()) {
             if (entry === used.entry || entry.state != CheckState.Succeeded || !generation.isKept(entry, now)) continue
-            if ((entry.answered as Answered.Yes).at < since) startCheck(entry, CheckPurpose.Connectivity, now, out)
+            if ((entry.answered as Answered.Yes).at >= since) continue
+            entry.state = CheckState.Waiting
+            armPacing(now)
         }
         if (!used.consent.questions
                 .silentAt(used.entry.answerDue)

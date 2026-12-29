@@ -10,6 +10,7 @@ import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.SecondStanding
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey
+import com.ditchoom.webrtc.stun.toTransportAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -73,6 +74,35 @@ class SecondPairTest : IceWorlds() {
         assertEquals(s.other, s.alice.selected?.local?.base)
         val at = s.w.net.now.raw / MS
         assertTrue(s.w.run(at + 2_000) { s.bob.selected?.remote?.address == s.other }, "bob is on ${s.bob.selected}")
+    }
+
+    /** Bob has twelve addresses and asks on all of them, as a browser does. When the pair in use falls silent alice asks the others with the interval of all checks. */
+    @Test
+    fun theWaysThatThePeerKeepsAreAskedOneAfterTheOther() {
+        val many = (1..12).map { v4(2, it, 5000) }
+        val w = world(listOf(one), many, 20)
+        assertTrue(w.run { w.bothConnected() })
+        w.runFor(10_000)
+        val used = checkNotNull(w.alice.selected).remote.address
+        for (at in many - used) {
+            val now = w.net.now
+            val pair = w.bob.machine.mayBeSecond(now).single { it.pair.local.base == at }.pair
+            w.bob.machine.keepSecond(pair, now)
+            w.goesOn(100)
+        }
+        val asked = LinkedHashMap<TransportAddress, Long>()
+        val began = w.net.now.raw
+        w.net.dropRule =
+            VirtualDatagramNet.DropRule { from, to, _ ->
+                val address = to.toTransportAddress()
+                if (from == one.toPeerKey() && address != used) asked.getOrPut(address) { (w.net.now.raw - began) / MS }
+                from == used.toPeerKey() || to == used.toPeerKey()
+            }
+        w.runFor(20_000)
+        val times = asked.values.sorted()
+        assertEquals(11, times.size, "$asked")
+        assertTrue(times.zipWithNext { a, b -> b - a }.all { it >= 50 }, "$times")
+        assertTrue(w.alice.selected?.remote?.address != used && w.bothConnected(), "${w.alice.selected}")
     }
 
     private companion object {

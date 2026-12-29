@@ -141,8 +141,12 @@ internal class SecuredSlot(
     private val peer: PeerKey,
     private val certificate: DtlsCertificate,
     private val config: DtlsConfig,
+    /** Whether both sides have agreed on the path below, so that the peer can answer the handshake. */
+    private val agreed: () -> Agreed,
     private val open: (VerifiedPeer, DtlsRole) -> DataChannelMachine,
 ) : DatagramMachine {
+    enum class Agreed { NotYet, Yes }
+
     sealed interface Stage {
         data object Waiting : Stage
 
@@ -187,7 +191,10 @@ internal class SecuredSlot(
         return dtls
     }
 
-    /** When the handshake must be over; counted from the first flush, which is when a pair can carry it. */
+    /**
+     * When the handshake must be over; counted from the first flush over a path both sides have [agreed] on. Before that a pair may carry it already, but
+     * the peer may not have our description, without which it can answer nothing. How long that is waited for is ICE's to say, which ends by itself.
+     */
     sealed interface Limit {
         data object NotCounting : Limit
 
@@ -301,11 +308,12 @@ internal class SecuredSlot(
         return RoleChange.Taken
     }
 
-    private fun Stage.Running.limitFrom(now: Nanos): Nanos =
-        when (val l = limit) {
-            Limit.NotCounting -> Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds).also { limit = Limit.At(it) }
-            is Limit.At -> l.time
+    private fun Stage.Running.limitFrom(now: Nanos): Limit {
+        if (limit == Limit.NotCounting && agreed() == Agreed.Yes) {
+            limit = Limit.At(Nanos(now.raw + config.handshakeTimeout.inWholeNanoseconds))
         }
+        return limit
+    }
 
     /** Ends the secured half for [reason], the first one given: nothing is read or written any more, and the channels lose their link. */
     fun fail(
@@ -399,7 +407,11 @@ internal class SecuredSlot(
         val wake = s.toldOfPath(now).onFlush(out, now)
         when (val state = s.dtls.state) {
             DtlsState.Handshaking ->
-                if (now.raw >= until.raw) fail(s.dtls.whyUnfinished, now) else return wake.earlier(DatagramWake.at(until))
+                when {
+                    until !is Limit.At -> return wake
+                    now.raw >= until.time.raw -> fail(s.dtls.whyUnfinished, now)
+                    else -> return wake.earlier(DatagramWake.at(until.time))
+                }
             is DtlsState.Established ->
                 if (s.gate.stage ==
                     VerifiedPeerGate.Stage.Refused

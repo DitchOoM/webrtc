@@ -41,7 +41,7 @@ class SecondHandshakeTest {
         private val certificate = dtls.newCertificate()
         val fingerprint = certificate.fingerprint
         val slot =
-            SecuredSlot(local, peer, certificate, dtls.config) { _, role ->
+            SecuredSlot(local, peer, certificate, dtls.config, { SecuredSlot.Agreed.Yes }) { _, role ->
                 DataChannelMachine(
                     local,
                     peer,

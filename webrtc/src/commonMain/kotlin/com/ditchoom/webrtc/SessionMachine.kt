@@ -170,7 +170,7 @@ internal class SessionMachine(
         data object Over : Refusal
     }
 
-    private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig) { _, dtlsRole -> openChannels(dtlsRole) }
+    private val slot = SecuredSlot(LOCAL, PEER, certificate, dtlsConfig, ::isPathAgreed) { _, dtlsRole -> openChannels(dtlsRole) }
     private val ice =
         IceMachine(
             IceAgent(role, config.iceConfig, generation, limit, jitter),
@@ -191,6 +191,12 @@ internal class SessionMachine(
     private var published: PeerConnectionState = PeerConnectionState.New
 
     val agent: IceMachine get() = ice
+
+    private fun isPathAgreed(): SecuredSlot.Agreed =
+        when (ice.path) {
+            IcePath.Unnominated -> SecuredSlot.Agreed.NotYet
+            is IcePath.Nominated, is IcePath.Restarting -> SecuredSlot.Agreed.Yes
+        }
 
     val gathering: IceGatherer get() = gatherer
 

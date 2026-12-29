@@ -237,19 +237,16 @@ class DefaultNetworkMovesTest {
             )
         }
 
-    /** What the user has put into a VPN does not go beside it: no socket is opened there, and one that is open is not sent from until the VPN has gone. */
+    /** A VPN that comes up ends and silences nothing that runs, and no new socket is opened beside it. */
     @Test
-    fun besideAVpnNothingIsSentAndNothingIsOpened() =
+    fun besideAVpnWhatRunsGoesOnAndNothingIsOpened() =
         runTest {
             val w = World(this)
             w.connected()
             val ends = w.phonesNetwork.enter()
             w.system.tunnels(true)
-            delay(1_000)
-            val before = w.system.sent
-            w.phone.loop.post(LoopCommand { _, _ -> w.phone.upper.send(byteArrayOf(0x16, 1)) })
-            delay(5_000)
-            assertEquals(before, w.system.sent, "neither data nor a question")
+            delay(60_000) // longer than a consent lasts
+            w.stillConnected()
             assertEquals(
                 NetworkRefusal.BesideVpn,
                 assertIs<EndOpened.NotAllowed>(ends.open(at(MOBILE, 4001), EndFragmentation.Allowed)).refusal,

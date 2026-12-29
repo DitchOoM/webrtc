@@ -90,6 +90,19 @@ internal class RestartPolicy(
 
     private var loss: Loss = Loss.None
 
+    /** A restart that finds nothing beside a pair that works ends without a loss, and the wait begins then as well. */
+    private sealed interface Attempt {
+        data object None : Attempt
+
+        data object UnderWay : Attempt
+
+        class Ended(
+            val at: Nanos,
+        ) : Attempt
+    }
+
+    private var attempt: Attempt = Attempt.None
+
     /** The connection and what was told, at one moment. */
     private data class Seen(
         val state: PeerConnectionState,
@@ -182,6 +195,11 @@ internal class RestartPolicy(
         state: PeerConnectionState,
         at: Nanos,
     ) {
+        if (state is PeerConnectionState.Restarting) {
+            attempt = Attempt.UnderWay
+        } else if (attempt == Attempt.UnderWay) {
+            attempt = Attempt.Ended(at)
+        }
         val before = loss
         loss =
             when (before) {
@@ -198,7 +216,7 @@ internal class RestartPolicy(
     private fun planned(at: Nanos): Due {
         if (tries == 0) return Due.At(notBefore(at))
         val asked = (last as? Last.Asked)?.at?.raw ?: 0
-        val ended = maxOf(asked, (loss as? Loss.Of)?.ended?.raw ?: 0)
+        val ended = maxOf(asked, (loss as? Loss.Of)?.ended?.raw ?: 0, (attempt as? Attempt.Ended)?.at?.raw ?: 0)
         val floor = notBefore(at)
         return decide.decide(NoWay, tries, Nanos(ended)).fold({ Due.Never }) { Due.At(Nanos(maxOf(it.raw, floor.raw))) }
     }

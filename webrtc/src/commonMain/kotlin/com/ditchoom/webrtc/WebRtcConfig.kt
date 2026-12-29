@@ -82,8 +82,8 @@ public class OwnStackConfig private constructor(
     public val iceRestart: IceRestartPolicy,
     /**
      * Whether a connection may use a network beside a VPN. By default it may not, and then no address of such a network has a socket or is told to the peer or
-     * to a server. A VPN that comes up during a call takes the connection along: nothing is sent beside it from then on, and the next offer brings the way
-     * through it. An address that was left out for this is a [SessionDiagnostic.CandidateUnavailable].
+     * to a server. A VPN that comes up during a call interrupts nothing: an offer is asked for at once, the data goes into the VPN as soon as a pair there
+     * works, and until then, or if none does, it goes on where it is. An address that was left out for this is a [SessionDiagnostic.CandidateUnavailable].
      *
      * Android and Apple's systems say which addresses are the VPN's. Another system may not say so much, or not that its default network is no VPN (every JVM on a desktop):
      * there only the address is used that the system sends from by itself. A server with several addresses on a JVM, and an application that wants the others for

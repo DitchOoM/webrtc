@@ -27,8 +27,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNotSame
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import com.ditchoom.network.NetworkId as SystemNetworkId
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
@@ -230,20 +228,6 @@ class HostAddressesTest {
             }
             val plan = systemIceGathering(lazyOf(computer.addresses()), enumerator = computer.table).plan()
             assertEquals(listOf(wifi.address, cable.address), plan.hosts)
-        }
-
-    /** The loop reads it at every flush, and weighs its ends only when it is another one. */
-    @Test
-    fun whatWasHeardIsTheSameObjectUntilThereIsNews() =
-        runTest {
-            val computer = Computer(this, NetworkKind.Wifi)
-            val addresses = computer.addresses()
-            addresses.read(computer)
-            val before = addresses.heard
-            addresses.read(computer)
-            assertSame(before, addresses.heard)
-            computer.state.value = up(NetworkKind.Vpn())
-            assertNotSame(before, addresses.heard)
         }
 
     /** This system itself. */

@@ -36,7 +36,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 ### Changed
 
 - **Nothing goes beside a VPN any more, unless the application says so** (`ownStack { aroundVpn = AroundVpn.Allowed }`). An address beside one has no socket and is not told to the peer
-  or to a server, and an end that is open there is not sent from while the VPN is up. `diagnostics` names it with `NetworkRefusal.BesideVpn`. Where the system cannot tell that its default
+  or to a server. A call that runs when a VPN comes up is not interrupted: its data goes on where it is until a pair through the VPN works, and then goes there. `diagnostics` names it with `NetworkRefusal.BesideVpn`. Where the system cannot tell that its default
   network is no VPN, on every JVM of a desktop or a server, a connection has only the address the system sends from. **A server on a JVM that offers several addresses sets `Allowed`.**
 - **A lost path may come back for two minutes and not for 30 seconds** (`lostPathPatience`), in a browser too. A server whose clients come and go may set less.
 - **A connection looks for its path for 39.5 seconds, as RFC 8863 recommends, and never ends before that because its checks have failed.** It was 30 seconds, and less where a router or a

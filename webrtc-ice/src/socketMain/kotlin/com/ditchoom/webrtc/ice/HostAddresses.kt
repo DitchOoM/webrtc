@@ -93,26 +93,6 @@ public class HostAddresses internal constructor(
         return AddressNetwork.Is(id.asOurs())
     }
 
-    /** What [at] depends on, as one object that is another one after each change. */
-    private class Heard(
-        val state: Any,
-        val links: Any,
-        val sources: Any,
-    )
-
-    private val lastHeard = AtomicReference(Heard(Unit, Unit, Unit))
-
-    /** See [LoopNetwork.heard]. */
-    internal val heard: Any
-        get() {
-            val before = lastHeard.load()
-            val state = device.state.value
-            val links = device.linkAddresses.value
-            val from = sources.load()
-            if (before.state === state && before.links === links && before.sources === from) return before
-            return Heard(state, links, from).also { lastHeard.store(it) }
-        }
-
     /** What a reading of the host's interfaces leaves, and what it does not. */
     internal sealed interface Reading {
         class Read(

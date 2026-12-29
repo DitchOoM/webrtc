@@ -224,9 +224,9 @@ same network can look up, by multicast. In a browser the browser decides, and it
 well: by default its addresses, and the public one a `stun:` server sees there, are told in the restart that follows, also for mobile beside Wi-Fi.
 `iceRestart = IceRestartPolicy.OnLostPath` tells them only when the path is lost, and `candidates = CandidateOffer.RelayedOnly` tells none.
 
-**VPNs, and which networks to use.** While a VPN is up, no address beside it has a socket or is told to the peer or a server, and a call that was on
-Wi-Fi sends nothing there any more: it goes on through the VPN after the next restart. `ownStack { aroundVpn = AroundVpn.Allowed }` lets a connection go
-around it. `ownStack { networks = AllowedNetworks.allBut(InterfaceKind.Cellular) }` keeps a connection off mobile data. `diagnostics` names each address that is
+**VPNs, and which networks to use.** While a VPN is up, no address beside it gets a socket or is told to the peer or a server. A call that was on Wi-Fi
+when the VPN came up is not interrupted: it goes on there until a restart has found a way through the VPN, and then moves into it. If there is none it stays.
+`ownStack { aroundVpn = AroundVpn.Allowed }` lets a connection go around it. `ownStack { networks = AllowedNetworks.allBut(InterfaceKind.Cellular) }` keeps a connection off mobile data. `diagnostics` names each address that is
 left out, as `NetworkRefusal.BesideVpn` or `NetworkRefusal.NetworkNotAllowed`. A JVM on a desktop or a server cannot tell a VPN from another network, and
 uses only the address the system sends from; one that has several addresses to offer takes `AroundVpn.Allowed`.
 

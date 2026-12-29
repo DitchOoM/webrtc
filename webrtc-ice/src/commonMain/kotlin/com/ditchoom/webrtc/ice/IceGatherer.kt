@@ -1,22 +1,15 @@
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
-import com.ditchoom.buffer.ReadBuffer
-import com.ditchoom.buffer.WriteBuffer
 import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.EndCarried
-import com.ditchoom.io.datagram.PathEpoch
-import com.ditchoom.io.datagram.PayloadLimit
 import com.ditchoom.io.datagram.PeerKey
-import com.ditchoom.io.datagram.SendOptions
 import com.ditchoom.sansio.LinkInfo
 import com.ditchoom.sansio.Nanos
-import com.ditchoom.sansio.Put
 import com.ditchoom.sansio.after
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
@@ -260,53 +253,6 @@ public class IceGatherer(
 
     /** The network each open end sends by. */
     private val homes = HashMap<PeerKey, EndHome>()
-
-    /** What was heard of the host's networks when [held] was made ([LoopNetwork.heard]). */
-    private var heard: Any = network.heard
-
-    /** Ends that may not be sent from now ([EndHome.mayStand]). They stay open: a VPN that goes again leaves them as they were. */
-    private val held = HashSet<PeerKey>()
-    private val holding = HoldingOutlet()
-
-    private fun weighEnds() {
-        val now = network.heard
-        if (now === heard) return
-        heard = now
-        held.clear()
-        for ((end, home) in homes) if (!home.mayStand()) held += end
-    }
-
-    /** What is written for an end that is [held] is as good as lost on the way: every layer above has its own answer to that. */
-    private inner class HoldingOutlet : DatagramOutlet {
-        lateinit var below: DatagramOutlet
-        private var on: PeerKey = PeerKey.Unknown
-
-        override fun buffer(on: PeerKey): WriteBuffer {
-            this.on = on
-            return below.buffer(on)
-        }
-
-        override fun cut(
-            to: PeerKey,
-            with: SendOptions,
-        ): Put = if (on in held) Put.Taken else below.cut(to, with)
-
-        override fun put(
-            to: PeerKey,
-            on: PeerKey,
-            payload: ReadBuffer,
-            with: SendOptions,
-        ): Put = if (on in held) Put.Taken else below.put(to, on, payload, with)
-
-        override fun carries(end: PeerKey): EndCarried = below.carries(end)
-
-        override fun maxPayload(
-            to: PeerKey,
-            on: PeerKey,
-        ): PayloadLimit = below.maxPayload(to, on)
-
-        override fun pathEpoch(on: PeerKey): PathEpoch = below.pathEpoch(on)
-    }
 
     /** Ends that are about to be opened again on the network that has their address now: ICE keeps them meanwhile. */
     private val rehoming = HashSet<PeerKey>()
@@ -861,7 +807,6 @@ public class IceGatherer(
         now: Nanos,
     ) {
         homes.remove(local.toPeerKey())
-        held.remove(local.toPeerKey())
         preferences.remove(local.toPeerKey())
         host.remove(local.toPeerKey(), now)
     }
@@ -1050,9 +995,7 @@ public class IceGatherer(
         out: DatagramOutlet,
         now: Nanos,
     ): DatagramWake {
-        weighEnds()
-        val outlet = if (held.isEmpty()) out else holding.also { it.below = out }
-        val wake = bottom.onFlush(outlet, now)
+        val wake = bottom.onFlush(out, now)
         val settled = settle(now)
         val retried = retryWhenDue(now)
         val asked = askPermissions()

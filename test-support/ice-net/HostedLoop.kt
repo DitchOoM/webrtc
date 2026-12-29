@@ -32,8 +32,6 @@ internal class HostedLoop(
 ) : HostingLoop {
     override fun now(): Nanos = parked.now()
 
-    override val heard: Any get() = parked.heard
-
     override fun open(
         at: TransportAddress,
         fragmentation: EndFragmentation,

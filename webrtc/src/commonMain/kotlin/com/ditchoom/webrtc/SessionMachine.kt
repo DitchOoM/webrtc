@@ -595,7 +595,8 @@ internal class SessionMachine(
     /** What the path is lost for. While a restart is proposed the state of the connection does not say it. */
     private fun lossNow(): Loss =
         when (val current = ice.currentState) {
-            is IceConnectionState.Failed -> Loss.Of(tellings.reasonOf(current.reason))
+            is IceConnectionState.Failed ->
+                if (ice.path is IcePath.Restarting) Loss.None else Loss.Of(tellings.reasonOf(current.reason))
             else -> Loss.None
         }
 
@@ -675,9 +676,20 @@ internal class SessionMachine(
         val state =
             when {
                 ended is Verdict.Final -> ended.end.state()
-                iceState is IceConnectionState.Failed -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
+                iceState is IceConnectionState.Failed && path !is IcePath.Restarting -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
                 slot.channels == null -> PeerConnectionState.Connecting
-                path is IcePath.Restarting -> SelectedPath.Known(path.previous).let { answering(it, PeerConnectionState.Restarting(it)) }
+                path is IcePath.Restarting -> {
+                    val before = SelectedPath.Known(path.previous)
+                    // A restart that found nothing leaves the connection on the pair it had, which still answers.
+                    answering(
+                        before,
+                        if (iceState is IceConnectionState.Failed) {
+                            PeerConnectionState.Connected(before)
+                        } else {
+                            PeerConnectionState.Restarting(before)
+                        },
+                    )
+                }
                 // Nominated or not: what is nominated later is another path, and no other state.
                 carrier is DataCarrier.Riding -> SelectedPath.Known(carrier.pair).let { answering(it, PeerConnectionState.Connected(it)) }
                 else -> PeerConnectionState.Connecting
@@ -685,6 +697,8 @@ internal class SessionMachine(
         if (state != published) {
             val before = published
             published = state
+            // Told before the state, which says by itself only that all is well.
+            if (iceState is IceConnectionState.Failed && path is IcePath.Restarting) routes.restartFoundNothing()
             events.onState(state)
             // A restart that was under way may have ended elsewhere.
             if (state is PeerConnectionState.Connected

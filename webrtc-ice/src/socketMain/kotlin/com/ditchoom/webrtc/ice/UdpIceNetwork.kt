@@ -141,8 +141,6 @@ private class UdpEnds(
         interfaces: List<LocalInterface>,
     ): AddressNetwork = addresses.networkOf(address, interfaces)
 
-    override val heard: Any get() = addresses.heard
-
     override fun open(
         at: TransportAddress,
         fragmentation: EndFragmentation,
@@ -204,8 +202,6 @@ private class UdpEnds(
             val now = addresses.at(address)
             return now is AddressUse.With && now.binding != NetworkBinding.DefaultRoute && now.binding != binding
         }
-
-        override fun mayStand(): Boolean = addresses.at(address) is AddressUse.With
     }
 
     /** An engine that binds to no network, or a system that does not let an application choose one (under a VPN), sends as it sees fit. */

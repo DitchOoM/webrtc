@@ -114,6 +114,11 @@ internal class SessionRoutes(
         news = News.Some
     }
 
+    /** A restart ended without a pair, and the data goes on over the one there was. What the restart was for is still wanted, at the pace of the plan. */
+    fun restartFoundNothing() {
+        if (usable.isNotEmpty()) ask(RestartReason.Addresses(usable.ips()))
+    }
+
     private fun isCutOff() = ice.state is IceConnectionState.Failed || !ice.standsOn(onHost)
 
     /** Whether an offer was asked for because the search under way does not know of an address: once for each. */
@@ -158,7 +163,7 @@ internal class SessionRoutes(
     fun defaultIs(network: DefaultNetwork) {
         default = network
         somethingChanged()
-        // Beside a VPN nothing of ours may go on being sent, however little: what the user has put into it stays there.
+        // The data may stay beside a VPN that came up, but nothing goes there anew: a way beside it is not kept ready to go to.
         val isBesideRefused = around.beside(defaultRouteOf(system())) is BesideDefault.No
         gatherer.keepSecondOn(if (network is DefaultNetwork.Is && isBesideRefused) SecondOn.Only(network.addresses) else SecondOn.Any)
         if (network !is DefaultNetwork.Is) return

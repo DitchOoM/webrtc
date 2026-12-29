@@ -162,25 +162,57 @@ class SecondRouteTest {
             )
         }
 
-    /**
-     * A VPN comes up during a call, as the system's own monitor tells it: the addresses beside it are gone. From that moment nothing leaves by them, data and
-     * questions alike, though their sockets still work; and the call goes on through the VPN as soon as an offer was answered.
-     */
+    /** A VPN comes up, as the system's own monitor tells it: the addresses beside it are gone from what may be used, and their sockets still work. */
+    private fun RoamWorld.vpnComesUp() {
+        phone.addresses.value = listOf(VPN)
+        phone.defaultIs("vpn", VPN, kind = NetworkKind.Vpn())
+    }
+
+    /** The call goes on where it is, without a pause, until an offer was answered, and then through the VPN. */
     @Test
     fun aVpnThatComesUpTakesTheCallAlong() =
         sessionTest {
-            val world = onBoth(phoneOffers = true)
-            world.signalsPass.value = true
-            world.checks.clear()
-            val began = currentTime
-            world.net.mayStand = { "${it.ip}" !in listOf(MOBILE, WIFI) }
-            world.phone.addresses.value = listOf(VPN)
-            world.phone.defaultIs("vpn", VPN, kind = NetworkKind.Vpn())
-            delay(30_000)
-            assertEquals(setOf(VPN, BOB), world.checks.keys)
-            assertEquals(listOf(VPN), world.phone.ends.map { "${it.ip}" })
-            val silence = maxOf(world.phone.longestSilence(began), world.peer.longestSilence(began))
-            assertTrue(silence < 2_000, "$silence ms")
+            for (phoneOffers in listOf(true, false)) {
+                val world = onBoth(phoneOffers)
+                world.signalsPass.value = true
+                val began = currentTime
+                world.vpnComesUp()
+                delay(30_000)
+                assertEquals(listOf(VPN), world.phone.ends.map { "${it.ip}" })
+                assertEquals(listOf(VPN), world.rodeSince(currentTime - 5_000))
+                for (silence in world.silences(began)) assertTrue(silence <= 400, "$phoneOffers: ${world.silences(began)}")
+                world.nothingLostOrTwice()
+            }
+        }
+
+    /** Nobody answers the offer, or no pair in the VPN works: what runs is not ended and not silent, and no other socket opens beside the VPN. */
+    @Test
+    fun aCallGoesOnBesideAVpnThatItCannotUse() =
+        sessionTest {
+            for (signals in listOf(true, false)) {
+                val world = onBoth(phoneOffers = true)
+                world.signalsPass.value = signals
+                world.dies(VPN)
+                val opened = world.net.everOpened.size
+                val began = currentTime
+                world.vpnComesUp()
+                delay(600_000)
+                assertEquals(listOf(MOBILE), world.rodeSince(began), "signals $signals")
+                for (silence in world.silences(began)) assertTrue(silence <= 400, "signals $signals: ${world.silences(began)}")
+                assertEquals(
+                    emptyList(),
+                    world.net.everOpened
+                        .drop(opened)
+                        .map { "${it.ip}" }
+                        .filter { it == MOBILE || it == WIFI },
+                )
+                world.nothingLostOrTwice()
+                // And as soon as one works the call goes there.
+                world.signalsPass.value = true
+                world.lives(VPN)
+                delay(60_000)
+                assertEquals(VPN, world.phone.local(), "signals $signals")
+            }
         }
 
     /** What it costs: a question every 20 to 25 seconds, from the side that has two networks. */

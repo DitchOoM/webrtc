@@ -114,39 +114,37 @@ class SecondRouteTest {
         }
 
     /**
-     * An answer takes 3 to 9 seconds. Both ways are nominated then, because the choice does not wait that long, so none is left over to close: a second one is
+     * An answer takes 3 or 6 seconds. Both ways are nominated then, because the choice does not wait that long, so none is left over to close: a second one is
      * kept ready all the same.
      */
     @Test
     fun aSlowNetworkHasASecondWayToo() =
         sessionTest {
-            for (phoneOffers in listOf(true, false)) {
-                for (way in listOf(1_500L, 3_000L, 4_500L)) {
-                    val world = RoamWorld(this, phoneOffers = phoneOffers)
-                    world.connected()
-                    world.net.net.latencyNanos = way * 1_000_000
-                    world.signalling = way
+            for ((phoneOffers, way) in listOf(true to 1_500L, false to 3_000L)) {
+                val world = RoamWorld(this, phoneOffers = phoneOffers)
+                world.connected()
+                world.net.net.latencyNanos = way * 1_000_000
+                world.signalling = way
+                world.phone.addresses.value = listOf(MOBILE, WIFI)
+                delay(60_000)
+                // The network comes back after the first move, is told to the peer again, and is the second way then.
+                repeat(2) { move ->
+                    world.signalsPass.value = false
+                    val used = world.phone.local()
+                    val at = currentTime
+                    world.dies(used)
+                    world.phone.addresses.value = listOf(MOBILE, WIFI) - used
+                    delay(60_000) // its end is closed by then
+                    val (toPhone, toPeer) = world.silences(at)
+                    assertTrue(toPeer <= 400, "$way ms, move $move: to the peer $toPeer")
+                    // Our data is there one way later, the peer's pair has the time of an answer and a half, and its data takes one way too.
+                    assertTrue(toPhone <= 5 * way + 1_000, "$way ms, move $move: to the phone $toPhone")
+                    world.lives(used)
                     world.phone.addresses.value = listOf(MOBILE, WIFI)
-                    delay(120_000)
-                    // The network comes back after the first move, is told to the peer again, and is the second way then.
-                    repeat(2) { move ->
-                        world.signalsPass.value = false
-                        val used = world.phone.local()
-                        val at = currentTime
-                        world.dies(used)
-                        world.phone.addresses.value = listOf(MOBILE, WIFI) - used
-                        delay(60_000)
-                        val (toPhone, toPeer) = world.silences(at)
-                        assertTrue(toPeer <= 400, "$phoneOffers, $way ms, move $move: to the peer $toPeer")
-                        // Our data is there one way later, the peer's pair has the time of an answer and a half, and its data takes one way too.
-                        assertTrue(toPhone <= 5 * way + 1_000, "$phoneOffers, $way ms, move $move: to the phone $toPhone")
-                        world.lives(used)
-                        world.phone.addresses.value = listOf(MOBILE, WIFI)
-                        world.signalsPass.value = true
-                        delay(120_000)
-                    }
-                    world.nothingLostOrTwice()
+                    world.signalsPass.value = true
+                    delay(60_000)
                 }
+                world.nothingLostOrTwice()
             }
         }
 

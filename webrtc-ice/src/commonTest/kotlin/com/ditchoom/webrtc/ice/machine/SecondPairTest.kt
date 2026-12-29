@@ -74,7 +74,13 @@ class SecondPairTest : IceWorlds() {
         }
         // Two checks for each of ten seconds, at most three for consent, and one of the pair that is kept ready.
         assertTrue(s.sent in 10..24, "${s.sent} checks in ten seconds")
-        assertEquals(s.used, s.alice.selected?.local?.base, "it answers, so it stays")
+        assertEquals(
+            s.used,
+            s.alice.selected
+                ?.local
+                ?.base,
+            "it answers, so it stays",
+        )
     }
 
     /** Nobody sends any data, so only alice's nomination says that she has gone. Without it bob finds out when his own pair counts as silent, up to ten seconds later. */
@@ -84,9 +90,21 @@ class SecondPairTest : IceWorlds() {
         val dead = s.used.toPeerKey()
         s.w.net.dropRule = VirtualDatagramNet.DropRule { from, to, _ -> from == dead || to == dead }
         s.alice.machine.leaveGoneAddress(listOf(LocalInterface(NetworkId("other"), s.other)), s.w.net.now)
-        assertEquals(s.other, s.alice.selected?.local?.base)
+        assertEquals(
+            s.other,
+            s.alice.selected
+                ?.local
+                ?.base,
+        )
         val at = s.w.net.now.raw / MS
-        assertTrue(s.w.run(at + 2_000) { s.bob.selected?.remote?.address == s.other }, "bob is on ${s.bob.selected}")
+        assertTrue(
+            s.w.run(at + 2_000) {
+                s.bob.selected
+                    ?.remote
+                    ?.address == s.other
+            },
+            "bob is on ${s.bob.selected}",
+        )
     }
 
     /** Bob has twelve addresses and asks on all of them, as a browser does. When the pair in use falls silent alice asks the others with the interval of all checks. */
@@ -99,7 +117,11 @@ class SecondPairTest : IceWorlds() {
         val used = checkNotNull(w.alice.selected).remote.address
         for (at in many - used) {
             val now = w.net.now
-            val pair = w.bob.machine.mayBeSecond(now).single { it.pair.local.base == at }.pair
+            val pair =
+                w.bob.machine
+                    .mayBeSecond(now)
+                    .single { it.pair.local.base == at }
+                    .pair
             w.bob.machine.keepSecond(pair, now)
             w.goesOn(100)
         }
@@ -115,7 +137,13 @@ class SecondPairTest : IceWorlds() {
         val times = asked.values.sorted()
         assertEquals(11, times.size, "$asked")
         assertTrue(times.zipWithNext { a, b -> b - a }.all { it >= 50 }, "$times")
-        assertTrue(w.alice.selected?.remote?.address != used && w.bothConnected(), "${w.alice.selected}")
+        assertTrue(
+            w.alice.selected
+                ?.remote
+                ?.address != used &&
+                w.bothConnected(),
+            "${w.alice.selected}",
+        )
     }
 
     private companion object {

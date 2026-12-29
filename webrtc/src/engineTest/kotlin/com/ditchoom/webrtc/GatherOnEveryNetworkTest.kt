@@ -156,7 +156,12 @@ class GatherOnEveryNetworkTest {
             val at = currentTime
             world.phone.addresses.value = listOf(WIFI, WIFI_2, "10.0.1.70")
             delay(40_000)
-            assertEquals(listOf(0L), world.phone.asked.drop(2).map { it - at })
+            assertEquals(
+                listOf(0L),
+                world.phone.asked
+                    .drop(2)
+                    .map { it - at },
+            )
         }
 
     /** The restart begins on no network at all, and the first one that comes is told in it. */

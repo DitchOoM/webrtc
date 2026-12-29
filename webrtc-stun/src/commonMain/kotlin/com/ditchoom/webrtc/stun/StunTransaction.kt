@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc.stun
 
 import com.ditchoom.buffer.ReadBuffer
+import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.ExperimentalTime
@@ -13,16 +14,56 @@ import kotlin.time.Instant
  * (RFC 8489 §6.2.1). Defaults are the RFC's: an initial [rto] of 500 ms, [maxTransmissions] `Rc` = 7
  * requests total, the RTO doubling after each, and a final wait of `Rm` × RTO ([finalWaitRtoMultiple]
  * = 16) after the last request before the transaction is declared timed out.
+ *
+ * The doubling ends at [longestInterval], which the RFC does not have: it says "SHOULD" of the doubling, and a request that has no answer for a long time
+ * is mostly one on a network that is not there. See [withGapsUpTo].
  */
 @InternalStunApi
 public data class StunRetransmitPolicy(
     public val rto: Duration = DEFAULT_RTO,
     public val maxTransmissions: Int = DEFAULT_RC,
     public val finalWaitRtoMultiple: Int = DEFAULT_RM,
+    public val longestInterval: Duration = Duration.INFINITE,
 ) {
+    /** How long a transaction without an answer lasts: 39.5 seconds with the defaults, as RFC 8489 section 6.2.1 counts it. */
+    public val timeout: Duration
+        get() {
+            var at = Duration.ZERO
+            repeat(maxTransmissions - 1) { at += interval(it) }
+            return at + rto * finalWaitRtoMultiple
+        }
+
+    /** The time between request [number], the first being 0, and the next one. */
+    internal fun interval(number: Int): Duration {
+        var interval = rto
+        repeat(number) { if (interval < longestInterval) interval *= 2 }
+        return minOf(interval, longestInterval)
+    }
+
+    /**
+     * This policy with the same [timeout], and after the doubling has come to [gap] a request each [gap] until the end. With the defaults a network that is
+     * back after 16 seconds is asked nothing for another 15.5; with a [gap] of 4 seconds it is asked 12 times in place of 7, and has at most 4 to wait.
+     */
+    public fun withGapsUpTo(gap: Duration): StunRetransmitPolicy {
+        require(gap >= rto) { "a gap of $gap is shorter than the first interval, $rto" }
+        val end = timeout
+        val capped = copy(longestInterval = gap)
+        var requests = 1
+        var at = Duration.ZERO
+        while (true) {
+            val next = at + capped.interval(requests - 1)
+            val isOfThis = requests < maxTransmissions && next == at + interval(requests - 1)
+            if (!isOfThis && end - next < gap) break
+            at = next
+            requests++
+        }
+        return capped.copy(maxTransmissions = requests, finalWaitRtoMultiple = ((end - at) / rto).roundToInt())
+    }
+
     init {
         require(maxTransmissions >= 1) { "Rc must be >= 1" }
         require(finalWaitRtoMultiple >= 1) { "Rm must be >= 1" }
+        require(longestInterval >= rto) { "the longest interval must not be below the RTO" }
     }
 
     @InternalStunApi
@@ -116,7 +157,6 @@ public class StunTransaction(
 ) {
     private var transmissions = 0
     private var armedDeadline: Instant? = null
-    private var currentInterval: Duration = policy.rto
     private var awaitingFinalWait = false
     private var terminal = false
 
@@ -141,7 +181,6 @@ public class StunTransaction(
     private fun onStart(now: Instant): List<StunTransactionOutput> {
         if (transmissions != 0) return emptyList() // idempotent: Start only fires once
         transmissions = 1
-        currentInterval = policy.rto
         armAfterSend(now)
         return listOf(StunTransactionOutput.SendRequest(request.slice()))
     }
@@ -152,7 +191,6 @@ public class StunTransaction(
             return listOf(StunTransactionOutput.Failed(StunTransactionFailure.TimedOut))
         }
         transmissions++
-        currentInterval *= 2 // RTO, 2·RTO, 4·RTO, … (RFC 8489 §6.2.1)
         armAfterSend(now)
         return listOf(StunTransactionOutput.SendRequest(request.slice()))
     }
@@ -165,7 +203,7 @@ public class StunTransaction(
                 awaitingFinalWait = true
                 now + policy.rto * policy.finalWaitRtoMultiple
             } else {
-                now + currentInterval
+                now + policy.interval(transmissions - 1) // RTO, 2·RTO, 4·RTO, … (RFC 8489 §6.2.1)
             }
     }
 

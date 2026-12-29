@@ -72,9 +72,12 @@ internal class ReflexiveMachine internal constructor(
     upper: DatagramMachine,
     private val factory: BufferFactory,
     private val random: Random,
-    private val policy: StunRetransmitPolicy,
+    policy: StunRetransmitPolicy,
     private val space: Duration,
 ) : PassingLayer(upper) {
+    /** As a check is repeated: an address that is learned late may be the only one the peer can reach. */
+    private val policy = policy.withGapsUpTo(maxOf(IceConfig.LONGEST_GAP, policy.rto))
+
     public constructor(
         upper: DatagramMachine,
         factory: BufferFactory,

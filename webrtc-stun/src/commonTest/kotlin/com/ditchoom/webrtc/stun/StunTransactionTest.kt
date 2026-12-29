@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -138,4 +139,33 @@ class StunTransactionTest {
     }
 
     private fun List<StunTransactionOutput>.sends(): Int = count { it is StunTransactionOutput.SendRequest }
+
+    /** When each request goes out and when it has failed, in milliseconds. */
+    private fun times(policy: StunRetransmitPolicy): List<Long> {
+        val start = Instant.fromEpochSeconds(0)
+        val id = TransactionId.random(Random(1))
+        val request = StunMessageBuilder.of(StunClass.Request, StunMethod.Binding, id).encode()
+        val tx = StunTransaction(id, request, policy)
+        tx.handle(StunTransactionEvent.Start, start)
+        val times = arrayListOf(0L)
+        while (true) {
+            val at = tx.nextDeadline() ?: return times
+            tx.handle(StunTransactionEvent.TimerExpired, at)
+            times += (at - start).inWholeMilliseconds
+        }
+    }
+
+    @Test
+    fun theGapsAreCappedAndTheEndStays() {
+        val rfc = StunRetransmitPolicy()
+        assertEquals(listOf(0L, 500, 1_500, 3_500, 7_500, 15_500, 31_500, 39_500), times(rfc))
+        assertEquals(39_500.milliseconds, rfc.timeout)
+        val capped = rfc.withGapsUpTo(4.seconds)
+        assertEquals(listOf(0L, 500, 1_500, 3_500, 7_500, 11_500, 15_500, 19_500, 23_500, 27_500, 31_500, 35_500, 39_500), times(capped))
+        assertEquals(rfc.timeout, capped.timeout)
+        // Longer than any interval of its own: it is what it was.
+        assertEquals(times(rfc), times(rfc.withGapsUpTo(20.seconds)))
+        val short = StunRetransmitPolicy(rto = 100.milliseconds, maxTransmissions = 3, finalWaitRtoMultiple = 4)
+        assertEquals(times(short), times(short.withGapsUpTo(4.seconds)))
+    }
 }

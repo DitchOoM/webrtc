@@ -103,7 +103,11 @@ class PatienceTest {
         var refused = 0
         while (two.elapsed < 39.seconds) {
             two.run(1.milliseconds) { false }
-            while (refused < asked.size) two.handle(two.alice, IceEvent.DatagramReceived(MOBILE, ROUTER, two.refusalOf(asked[refused++].second)))
+            while (refused <
+                asked.size
+            ) {
+                two.handle(two.alice, IceEvent.DatagramReceived(MOBILE, ROUTER, two.refusalOf(asked[refused++].second)))
+            }
             assertEquals(IceConnectionState.Checking, two.alice.state, "after ${two.elapsed}")
         }
         assertTrue(asked.size in 9..11, "every four seconds: ${asked.map { it.first }}")
@@ -135,7 +139,12 @@ class PatienceTest {
     fun aPairThatAnsweredAtTheEndHasTheTimeForItsNomination() {
         val two = agents(4_500.milliseconds) { two, _, _ -> two.elapsed >= 24.seconds }
         two.signal(listOf(IceCandidate.host(MOBILE)), listOf(IceCandidate.host(ROUTER)))
-        assertTrue(two.run(80.seconds) { two.areConnected }, "${two.alice.state}, ${two.bob.state}")
+        val met =
+            two.run(80.seconds) {
+                assertTrue(two.alice.state !is IceConnectionState.Failed, "failed after ${two.elapsed}, with an answer: ${two.alice.state}")
+                two.areConnected
+            }
+        assertTrue(met, "${two.alice.state}, ${two.bob.state}")
         assertTrue(two.elapsed > 39_500.milliseconds, "it was nominated after ${two.elapsed}, and this test is about later")
     }
 

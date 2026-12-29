@@ -68,12 +68,19 @@ public class IceConfig
         /** How long without a consent response before the pair is declared dead (RFC 7675 §4.1). */
         public val consentTimeout: Duration = 30.seconds,
         /**
-         * The global establishment failsafe: once checking has begun, if no pair is nominated within this
-         * budget the agent gives up with a typed failure rather than hanging. This is the liveness backstop
-         * (ARCHITECTURE §5.3 #5) that guarantees a terminal state even when the peer wedges nomination, never
-         * nominates, or offers no compatible candidate.
+         * How long an agent looks for its path once both sides have the other's credentials, whatever became of its checks meanwhile: the "PAC timer" of
+         * RFC 8863. Section 4 there: "While the timer is still running, the ICE agent MUST NOT update a checklist state from Running to Failed, even if
+         * there are no pairs left in the checklist to check." The connection is `Connecting` for as long, or `Restarting` where a restart is under way, and
+         * is lost after it.
+         *
+         * It is 39.5 seconds: "The RECOMMENDED duration for the PAC timer is equal to the agent's connectivity check transaction timeout, including all
+         * retransmissions. When using default values for retransmission timeout (RTO) and Rc, this amounts to 39.5 seconds". "As usual, the application is
+         * in the best position to determine what is reasonable for its scenario", and one on a phone does well not to take less.
+         *
+         * A pair that has answered may carry data for [consentTimeout], and has that long for its nomination, or this time again where that is shorter. So
+         * there is always an end, also with a peer that never nominates. Close ends it at once, and so does a host without any address.
          */
-        public val establishmentTimeout: Duration = 30.seconds,
+        public val establishmentTimeout: Duration = PATIENCE,
         public val bufferFactory: BufferFactory = networkBuffer(),
     ) {
         /** What an application may set. Each option is explained at its property. */
@@ -102,6 +109,12 @@ public class IceConfig
 
             /** What we propose. */
             public val PROPOSED_TA: Duration = 20.milliseconds
+
+            /** What RFC 8863 section 4 recommends: as long as a check with the RFC's retransmissions lasts. */
+            public val PATIENCE: Duration = StunRetransmitPolicy().timeout
+
+            /** The longest time without a check or a question to a STUN server while nothing answers: a network that is back is found in that time. */
+            internal val LONGEST_GAP: Duration = 4.seconds
         }
     }
 
@@ -339,6 +352,7 @@ public class IceAgent internal constructor(
             consider(current.nextPacingAt)
         }
         for (entry in current.checklist) {
+            consider((entry.state as? CheckState.Resting)?.until)
             val check = (entry.state as? CheckState.InProgress)?.check ?: continue
             consider(check.transaction.nextDeadline())
             consider((check.refusal as? SendRefusal.AgainAt)?.time)
@@ -698,6 +712,7 @@ public class IceAgent internal constructor(
         generation.roleConflictResolved = false
         generation.nextPacingAt = null
         generation.establishmentDeadline = null
+        generation.nominationHas = NominationHas.TheTimeOfTheSearch
         if (generation.checklist.isNotEmpty()) transition(IceConnectionState.Checking, out)
         publishPath(out)
     }
@@ -924,6 +939,11 @@ public class IceAgent internal constructor(
             check.refusal = SendRefusal.SentAgain
             sendAgain(entry, check, now, out)
         }
+        for (entry in generation.checklist) {
+            if ((entry.state as? CheckState.Resting)?.let { it.until <= now } != true) continue
+            entry.state = CheckState.Waiting
+            armPacing(now)
+        }
         // 2. Pace one new ordinary check per Ta (RFC 8445 §6.1.4.2).
         val pacingAt = generation.nextPacingAt
         val peer = generation.remote
@@ -936,7 +956,7 @@ public class IceAgent internal constructor(
         // 5. Liveness backstop: never hang — fail with a typed reason if unselected by the deadline.
         val backstop = generation.establishmentDeadline
         if (generation.selected == null && backstop != null && now >= backstop && generation.state !is IceConnectionState.Failed) {
-            generation.establishmentDeadline = null
+            generation.endsItsSearch()
             val reason =
                 when {
                     generation.localCandidates.isEmpty() -> IceFailureReason.NoLocalCandidates
@@ -1285,7 +1305,7 @@ public class IceAgent internal constructor(
             // The peer just reached us, so the path works now, while a check of ours that got no answer may be seconds away from its next
             // try. The same request goes out once more; its transaction, and an answer still on its way, stay.
             is CheckState.InProgress -> repeatCheck(entry, state.check, now, out)
-            CheckState.Waiting, CheckState.Frozen, CheckState.Failed ->
+            CheckState.Waiting, CheckState.Frozen, CheckState.Failed, is CheckState.Resting ->
                 if (atOnce.take(now)) {
                     startCheck(entry, CheckPurpose.Connectivity, now, out)
                 } else {
@@ -1462,13 +1482,14 @@ public class IceAgent internal constructor(
                 generation.turns.giveBack(entry) // the check was refused for our role and says nothing about the path
                 armPacing(now) // re-arm pacing so the retry is actually scheduled (it may have gone idle)
             } else {
-                failCheck(entry, now, out)
+                failCheck(entry, now)
             }
             return
         }
         entry.state = CheckState.Succeeded
         entry.answered = Answered.Yes(now)
         if (generation.first == FirstPair.None) generation.first = FirstPair.On(entry)
+        allowForNomination(now)
 
         if (wasNominating && generation.role == IceRole.Controlling) {
             selectPair(entry, now, out)
@@ -1529,7 +1550,8 @@ public class IceAgent internal constructor(
         val txid = transactionId(random)
         val nominate = purpose == CheckPurpose.Nomination && generation.role == IceRole.Controlling
         if (nominate) entry.nominatedByUs = true
-        val transaction = StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), config.checkPolicy)
+        val transaction =
+            StunTransaction(txid, bindingRequest(generation, entry, txid, nominate, remote), policyOfAll(generation.checklist.size))
         entry.state = CheckState.InProgress(InFlightCheck(transaction, purpose, startedAt = now, sentAgainAt = now))
         generation.turns.take(entry)
         generation.byTransaction[txid] = entry
@@ -1609,7 +1631,7 @@ public class IceAgent internal constructor(
                 is StunTransactionOutput.Completed -> clearTransaction(entry, becomes = CheckState.Waiting)
                 is StunTransactionOutput.Failed -> {
                     clearTransaction(entry, becomes = CheckState.Failed)
-                    failCheck(entry, now, out)
+                    failCheck(entry, now)
                 }
             }
         }
@@ -1652,32 +1674,35 @@ public class IceAgent internal constructor(
         generation.first = if (other == null) FirstPair.None else FirstPair.On(other)
     }
 
+    /**
+     * How a check is repeated while there are [pairs]: at least each [IceConfig.LONGEST_GAP], and all together no more than one each [SPACE_OF_REPETITIONS], as
+     * RFC 8445 section 14.3 has the time between two of them grow with the number of checks. Nothing says when a network that was dead is back.
+     */
+    private fun policyOfAll(pairs: Int): StunRetransmitPolicy =
+        config.checkPolicy.withGapsUpTo(maxOf(IceConfig.LONGEST_GAP, config.checkPolicy.rto, SPACE_OF_REPETITIONS * pairs))
+
+    /** The first answer says that the network carries: the nomination has the time for which the pair may carry data ([IceConfig.establishmentTimeout]). */
+    private fun allowForNomination(now: Instant) {
+        val generation = current
+        val deadline = generation.establishmentDeadline ?: return
+        if (generation.nominationHas == NominationHas.ItsTime) return
+        generation.nominationHas = NominationHas.ItsTime
+        generation.establishmentDeadline = maxOf(deadline, now + minOf(config.consentTimeout, config.establishmentTimeout))
+    }
+
+    /**
+     * That a check failed says something about its pair and nothing about the agent: the peer may still reach us, more candidates may come, and what refused
+     * the check may let the next one through (RFC 8863 section 3). So as long as the agent looks for its path the pair is checked again, which section
+     * 6.1.4.2 of RFC 8445 leaves to it, and only [IceConfig.establishmentTimeout] ends the search.
+     */
     private fun failCheck(
         entry: PairEntry,
         now: Instant,
-        out: MutableList<IceOutput>,
     ) {
         val generation = current
-        entry.state = CheckState.Failed
+        entry.state = if (generation.isSearching) CheckState.Resting(now + IceConfig.LONGEST_GAP) else CheckState.Failed
         entry.answered = Answered.NotYet
         findFirstPairAgain(now)
-        val allDone =
-            generation.checklist.none {
-                it.state == CheckState.Waiting ||
-                    it.state is CheckState.InProgress ||
-                    it.state == CheckState.Frozen
-            }
-        // `is None`: this terminal means "we could have nominated and now cannot". A revoked generation
-        // already has its own typed terminal (ConsentExpired) and must not have it overwritten by
-        // AllPairsFailed as its leftover checks time out — that would relabel the cause of death.
-        if (generation.selection is Selection.None &&
-            allDone &&
-            generation.checklist.isNotEmpty() &&
-            generation.checklist.none { it.state == CheckState.Succeeded }
-        ) {
-            generation.establishmentDeadline = null
-            transition(IceConnectionState.Failed(IceFailureReason.AllPairsFailed(generation.checklist.size)), out)
-        }
     }
 
     private fun selectPair(
@@ -1715,7 +1740,7 @@ public class IceAgent internal constructor(
     ) {
         val used = current.selection as? Selection.Nominated ?: return
         if (other === used.entry || !current.isAgreed(other) || !used.weigh(other, reason)) return
-        if (used.consent.doubt == Doubt.None) used.consent.ask(now)
+        if (used.consent.doubt == Doubt.None) used.ask(now)
         if (!other.hasConsent(now)) startCheck(other, CheckPurpose.Connectivity, now, out)
     }
 
@@ -1732,19 +1757,24 @@ public class IceAgent internal constructor(
         )
     }
 
-    /** Has the pair in use checked now, and gives it [nominationPatience] to answer. */
-    private fun Consent.ask(now: Instant) {
-        questions.doubt(now)
-        doubt = Doubt.Until(now + nominationPatience)
+    /** Has the pair in use checked now, and gives it the time to answer that an answer of its takes. */
+    private fun Selection.Nominated.ask(now: Instant) {
+        consent.questions.doubt(now)
+        val known = (entry.roundTrip as? RoundTrip.Measured)?.time ?: Duration.ZERO
+        consent.doubt = Doubt.Until(now + maxOf(nominationPatience, known * 1.5))
     }
 
-    /** The last answer on a nominated pair may be longer ago than a consent lasts (RFC 7675 section 5.1). Then it is used when it answers again. */
+    /**
+     * The last answer on a nominated pair may be longer ago than a consent lasts (RFC 7675 section 5.1), or so long that it would end before the next answer.
+     * Then it is used when it answers again.
+     */
     private fun useOrAsk(
         entry: PairEntry,
         now: Instant,
         out: MutableList<IceOutput>,
     ) {
-        if (entry.hasConsent(now)) use(entry, now, out) else startCheck(entry, CheckPurpose.Connectivity, now, out)
+        val afterAnAnswer = now + config.consentTimeout / 2
+        if (entry.hasConsent(afterAnAnswer)) use(entry, now, out) else startCheck(entry, CheckPurpose.Connectivity, now, out)
     }
 
     /** [entry] carries the data from now on. */
@@ -1756,18 +1786,20 @@ public class IceAgent internal constructor(
         val generation = current
         // The pair has answered, so the consent clock starts with a real round trip behind it (RFC 7675 §4.1) — which is why
         // [Consent.lastResponseAt] need not be nullable.
+        val answeredAt = (entry.answered as? Answered.Yes)?.at ?: now
+        val isFresh = now - answeredAt < config.consentInterval
         generation.selection =
             Selection.Nominated(
                 entry,
                 Consent(
                     since = now,
-                    lastResponseAt = (entry.answered as? Answered.Yes)?.at ?: now,
-                    nextCheckAt = now + nextConsentDelay(),
+                    lastResponseAt = answeredAt,
+                    nextCheckAt = if (isFresh) now + nextConsentDelay() else now,
                     questions = Questions(entry.budget, jitter),
                 ),
                 of = generation,
             )
-        generation.establishmentDeadline = null
+        generation.endsItsSearch()
         settleHeadStart(entry)
         (retained as? RetainedGeneration.Retained)?.pair?.let { left += Left(it.of, it.consent.lastResponseAt + config.consentTimeout) }
         retained = RetainedGeneration.None
@@ -2164,7 +2196,12 @@ public class IceAgent internal constructor(
         /** The last completed check succeeded — the pair is valid and may be nominated. */
         data object Succeeded : CheckState
 
-        /** The last completed check failed (timed out, or an unrecoverable error response). */
+        /** The last completed check failed (timed out, or an unrecoverable error response), and the pair is checked again at [until]. */
+        class Resting(
+            val until: Instant,
+        ) : CheckState
+
+        /** The last completed check failed, and nobody looks for a path any more. */
         data object Failed : CheckState
     }
 
@@ -2377,11 +2414,25 @@ public class IceAgent internal constructor(
         var nextPacingAt: Instant? = null
         var turn: CheckTurn = CheckTurn.None
         var establishmentDeadline: Instant? = null
+        var nominationHas: NominationHas = NominationHas.TheTimeOfTheSearch
+
+        /** Whether it looks for its path. */
+        val isSearching: Boolean
+            get() = selection == Selection.None && establishmentDeadline != null && state !is IceConnectionState.Failed
+
+        /** A path was found or the time is up: what rests is not checked again. */
+        fun endsItsSearch() {
+            establishmentDeadline = null
+            for (entry in checklist) if (entry.state is CheckState.Resting) entry.state = CheckState.Failed
+        }
 
         /** How many pairs answered their last check, or answered one and are being asked again for the nomination. */
         val workingPairs: Int
             get() = checklist.count { it.state == CheckState.Succeeded || it.inFlightPurpose == CheckPurpose.Nomination }
     }
+
+    /** How long the search may still go on once a pair has answered. */
+    private enum class NominationHas { TheTimeOfTheSearch, ItsTime }
 
     /**
      * What a check of a pair would tell. Every address has its first turn before any has another one, the relays after those that need none: a check
@@ -2631,6 +2682,9 @@ public class IceAgent internal constructor(
 
         /** How long after its selection a pair must still answer before the others are given up (RFC 8445 section 8.3.1). */
         val SETTLING: Duration = 3.seconds
+
+        /** With 80 pairs one that has no answer is asked each four seconds, and with more of them less often. */
+        val SPACE_OF_REPETITIONS: Duration = 50.milliseconds
 
         const val BAD_REQUEST = 400
         const val ROLE_CONFLICT = 487

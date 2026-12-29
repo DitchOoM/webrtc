@@ -369,7 +369,13 @@ internal class TurnMachine internal constructor(
                         .addXorAddress(StunAttributeType.XorPeerAddress, kind.peer.toTransportAddress(), id)
             }
         (credential as? Credential.Challenged)?.let { b.addMessageIntegrity(it.key) }
-        requests[id] = Request(kind, attempt, StunTransaction(id, b.encode(), policy))
+        val repetitions =
+            when (kind) {
+                // Without them there is no path yet, so they are repeated as a check is.
+                Kind.Allocate, is Kind.Permit -> policy.withGapsUpTo(maxOf(IceConfig.LONGEST_GAP, policy.rto))
+                is Kind.Refresh, is Kind.Bind -> policy
+            }
+        requests[id] = Request(kind, attempt, StunTransaction(id, b.encode(), repetitions))
     }
 
     private fun challengeFrom(m: StunMessage): Credential.Challenged? {

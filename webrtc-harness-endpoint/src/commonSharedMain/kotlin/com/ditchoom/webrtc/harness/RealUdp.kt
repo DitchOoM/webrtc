@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalDatagramApi::class, InternalSocketApi::class, ExperimentalIoApi::class)
+@file:OptIn(ExperimentalDatagramApi::class, InternalSocketApi::class, ExperimentalIoApi::class, EngineApi::class)
 
 package com.ditchoom.webrtc.harness
 
@@ -16,6 +16,7 @@ import com.ditchoom.io.datagram.DatagramReceipt
 import com.ditchoom.io.datagram.DatagramSend
 import com.ditchoom.io.datagram.receive
 import com.ditchoom.outcome.getOrElse
+import com.ditchoom.sansio.EngineApi
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.udp.AnyPeerDatagramChannel

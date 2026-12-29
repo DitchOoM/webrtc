@@ -228,7 +228,7 @@ class PatienceTest {
         two.signal(OURS.map(IceCandidate::host), (1..100).map { IceCandidate.host(literal("203.0.113.$it", 9)) })
         two.run(5.seconds * 60) { false }
         assertTrue(asked.size <= OURS.size * 100 * 7, "${asked.size} checks")
-        val inASecond = asked.groupingBy { it.inWholeSeconds }.eachCount().values.max()
+        val inASecond = asked.groupBy { it.inWholeSeconds }.maxOf { it.value.size }
         assertTrue(inASecond <= 200, "$inASecond in one second")
     }
 

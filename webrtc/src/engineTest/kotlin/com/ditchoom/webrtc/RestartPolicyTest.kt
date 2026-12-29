@@ -220,6 +220,25 @@ class RestartPolicyTest {
         }
     }
 
+    /** The patience counts from the loss and over every attempt since, or a path that never comes back would be asked for without end. */
+    @Test
+    fun aPathThatStaysLostIsAskedForNoLongerThanThePatience() =
+        sessionTest {
+            val lost = PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.ConsentExpired))
+            val phone = Policy(this, first = lost)
+            var seen = 0
+            repeat(20 * 60) {
+                delay(1.seconds)
+                if (phone.asked.size == seen) return@repeat
+                seen = phone.asked.size
+                phone.state.value = PeerConnectionState.Connecting
+                delay(39.seconds)
+                phone.state.value = lost
+            }
+            assertTrue(phone.asked.size >= 8, "${phone.asked}")
+            assertTrue(phone.asked.last() in 9.minutes.inWholeMilliseconds..10.minutes.inWholeMilliseconds, "${phone.asked}")
+        }
+
     /** A silent pair has the addresses read once a second, and none of them is one the restart stands on: the same reason each time. */
     @Test
     fun theSameReasonIsAskedForLessAndLess() =

@@ -583,6 +583,15 @@ public final class com/ditchoom/webrtc/PeerConnectionState$New : com/ditchoom/we
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/PeerConnectionState$NotAnswering : com/ditchoom/webrtc/PeerConnectionState {
+	public fun <init> (Lcom/ditchoom/webrtc/SelectedPath;Lkotlin/time/TimeMark;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPath ()Lcom/ditchoom/webrtc/SelectedPath;
+	public final fun getSince ()Lkotlin/time/TimeMark;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/PeerConnectionState$Restarting : com/ditchoom/webrtc/PeerConnectionState {
 	public fun <init> (Lcom/ditchoom/webrtc/SelectedPath;)V
 	public fun equals (Ljava/lang/Object;)Z

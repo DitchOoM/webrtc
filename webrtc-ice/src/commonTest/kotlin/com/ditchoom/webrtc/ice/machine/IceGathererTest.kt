@@ -36,6 +36,7 @@ import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.NetworkId
 import com.ditchoom.webrtc.ice.NewAddresses
 import com.ditchoom.webrtc.ice.ReflexiveFailure
+import com.ditchoom.webrtc.ice.SecondOn
 import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.ice.TurnFailure
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
@@ -421,6 +422,27 @@ class IceGathererTest {
                 b.loop.stop()
                 delay(5_000)
             }
+        }
+
+    /** A VPN has come, and only its own addresses may be kept ready. The end on the other network is closed at once, and nothing is chosen in its place. */
+    @Test
+    fun aSecondPairThatMayNotBeKeptIsGivenUpAtOnce() =
+        runTest {
+            val network = network()
+            val a = Side(this, network, IceRole.Controlling, 1, upperA, upperB, second = SecondRoute.Ready)
+            val b = Side(this, network, IceRole.Controlled, 2, upperB, upperA)
+            a.gather(GatherPlan(listOf(v4(1, 4000), v4(3, 4001), v4(4, 4002))), preferred = setOf(v4(1, 0).ip))
+            a.has(v4(1, 0), v4(3, 0), v4(4, 0))
+            b.gather(GatherPlan(listOf(v4(2, 5000))))
+            delay(1)
+            signal(a, b)
+            delay(60_000)
+            assertEquals(2, network.openEnds.count { it.ip != v4(2, 0).ip })
+            a.loop.post(LoopCommand { _, _ -> a.gatherer.keepSecondOn(SecondOn.Only(setOf(v4(9, 0).ip))) })
+            delay(100)
+            assertEquals(listOf(v4(1, 4000)), network.openEnds.filter { it.ip != v4(2, 0).ip })
+            delay(60_000)
+            assertEquals(v4(1, 4000), assertIs<IcePath.Nominated>(a.ice.path).pair.local.base)
         }
 
     /** With a second network one end on it stays, though the first had the head start, and not the relays: what answers directly is kept. The rest is closed. */

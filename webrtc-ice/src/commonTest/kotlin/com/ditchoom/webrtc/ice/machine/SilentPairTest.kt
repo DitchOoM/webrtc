@@ -12,6 +12,7 @@ import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.IceConnectionState
 import com.ditchoom.webrtc.ice.IceRole
+import com.ditchoom.webrtc.ice.Silence
 import com.ditchoom.webrtc.ice.transactionId
 import com.ditchoom.webrtc.stun.StunClass
 import com.ditchoom.webrtc.stun.StunMessageBuilder
@@ -130,6 +131,26 @@ class SilentPairTest : IceWorlds() {
     }
 
     private fun List<Long>.gaps() = zipWithNext { a, b -> b - a }
+
+    /** A word of the system has the pair asked at once and again soon. Where an answer takes nine seconds that is no silence before the first can be there. */
+    @Test
+    fun onASlowPathAHintMakesNoSilence() {
+        val s = Scene(latencyMillis = 4_500).justAnswered()
+        s.alice.machine.hintNetworkChanged()
+        repeat(200) {
+            s.runFor(100)
+            assertIs<Silence.None>(s.alice.machine.silence, "after ${it * 100} ms")
+        }
+        s.dark()
+        s.runFor(9_100) // what was on its way has arrived
+        s.alice.machine.hintNetworkChanged()
+        val isNoticed =
+            (1..200).any {
+                s.runFor(100)
+                s.alice.machine.silence is Silence.Since
+            }
+        assertTrue(isNoticed, "and when nothing comes any more it is one, before the consent is over")
+    }
 
     /** Without the jitter it were seventeen, and with this random source it is one less. */
     @Test

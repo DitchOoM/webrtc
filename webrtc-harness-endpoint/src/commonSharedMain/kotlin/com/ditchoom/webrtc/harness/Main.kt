@@ -951,7 +951,7 @@ private suspend fun awaitEstablished(pc: NativePeerConnection): Boolean {
         pc.connectionState.first {
             when (it) {
                 is PeerConnectionState.Connected, is PeerConnectionState.Lost, is PeerConnectionState.Failed, is PeerConnectionState.Closed -> true
-                PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Restarting -> false
+                PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Restarting, is PeerConnectionState.NotAnswering -> false
             }
         }
     if (terminal !is PeerConnectionState.Connected) {

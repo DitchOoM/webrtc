@@ -604,6 +604,22 @@ class RestartPolicyTest {
             assertEquals(emptyList(), phone.asked)
         }
 
+    /** The way is silent for six seconds again and again and nobody answers the offers: that it was well in between, on the same path, is no reason to begin anew. */
+    @Test
+    fun silencesOfTheSamePathAreAskedForLessAndLess() =
+        sessionTest {
+            val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) }, second = SecondRoute.None)
+            phone.connect()
+            phone.knowsBoth()
+            repeat(12) {
+                phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
+                passes(6.seconds)
+                phone.hasButOnly(works = WIFI, WIFI, MOBILE)
+                passes(3.seconds)
+            }
+            assertTrue(phone.asked.size <= 6, "${phone.asked}")
+        }
+
     /** A lift or a tunnel, also when it comes with a signal of the network, as here each time. */
     @Test
     fun aShortSilenceIsNoReasonToMove() =

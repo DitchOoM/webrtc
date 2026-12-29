@@ -1093,6 +1093,21 @@ public class IceGatherer(
         relink()
     }
 
+    private var secondOn: SecondOn = SecondOn.Any
+
+    private fun mayKeepAt(address: IpAddress): Boolean =
+        when (val on = secondOn) {
+            SecondOn.Any -> true
+            is SecondOn.Only -> address in on.addresses
+        }
+
+    /** A second way that stands elsewhere is given up, and closed after this turn. */
+    public fun keepSecondOn(on: SecondOn) {
+        secondOn = on
+        val end = ice.secondEnd
+        if (end is SecondEnd.At && !mayKeepAt(end.address)) ice.dropSecond()
+    }
+
     /** How far a pair is from the one in use: what makes one network die leaves another one alone. */
     private enum class Apart { SameNetwork, NotKnown, OtherNetwork }
 
@@ -1115,7 +1130,7 @@ public class IceGatherer(
         val open = current.hosts + current.relays.mapNotNull { (it.stage as? RelayStage.Given)?.relayed }
         ice
             .mayBeSecond(now)
-            .filter { it.pair.local.base in open }
+            .filter { it.pair.local.base in open && mayKeepAt(it.pair.local.localSocket.ip) }
             .maxWithOrNull(
                 compareBy<SecondChoice>(
                     { apart(used.local.localSocket.ip, it.pair.local.localSocket.ip) },

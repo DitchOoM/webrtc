@@ -94,7 +94,7 @@ internal fun browserSession(
 ): BrowserPeerConnection {
     val held = scope.coroutineContext.held
     val life = held.life(scope)
-    val pc = BrowserPeerConnection(scope + life, peer, 30.seconds)
+    val pc = BrowserPeerConnection(scope + life, peer, WebRtcConfig.LOST_PATH_PATIENCE)
     life.complete() // when the session has: it leaves its scope free
     held.toClose += pc::close
     return pc

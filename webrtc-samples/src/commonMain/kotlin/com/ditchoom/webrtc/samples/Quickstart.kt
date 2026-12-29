@@ -24,7 +24,6 @@ import com.ditchoom.webrtc.sctp.association.Reliability
 import com.ditchoom.webrtc.webRtc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 // The blocks of the README, each in a function that compiles.
@@ -131,6 +130,7 @@ suspend fun lostPath(
 ) {
     pc.connectionState.collect { state ->
         when (state) {
+            is PeerConnectionState.NotAnswering -> show("no answer for ${state.since.elapsedNow()}") // it often comes back by itself
             is PeerConnectionState.Lost -> pc.restartIce() // it may come back; negotiationNeeded asks for the offer
             is PeerConnectionState.Failed -> show("over: ${state.why}")
             else -> Unit
@@ -145,7 +145,7 @@ fun settings(scope: CoroutineScope): WebRtcSupport =
                 IceServer("stun:stun.example.org"),
                 IceServer("turn:turn.example.org", IceServerCredentials.LongTerm("user", "secret")),
             )
-        lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
+        lostPathPatience = 30.seconds // a server whose clients come and go; two minutes unless you say so
         ownStack {
             hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
             gracefulShutdownTimeout = 1.seconds

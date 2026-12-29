@@ -1,6 +1,10 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.ice.CandidatePair
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.TimeMark
 
 /**
  * The ICE pair a live session's traffic rides, or an honest statement that this backend does not expose
@@ -69,6 +73,31 @@ public sealed interface PeerConnectionState {
     }
 
     /**
+     * The peer does not answer over [path], [since] when it was asked and has not: it was asked at least four times in at least four seconds, longer where its
+     * answers usually take longer than that, and nothing at all has come from it. An application can show that now; [Lost] comes only when the 30 seconds of
+     * RFC 7675 are over.
+     *
+     * Nothing is lost yet, and nothing has to be done. The channels stay, what is sent waits and goes out again, and another way is looked for as
+     * [WebRtcConfig] says. The first answer or message of the peer's ends it: [Connected] or [Restarting] again, or [Connected] with another path. When the data
+     * goes over to a second way that is ready ([SecondRoute][com.ditchoom.webrtc.ice.SecondRoute]) this does not come at all.
+     *
+     * An application that sends nothing does not bring it about. A connection on which nobody sends asks every four to six seconds, so there it comes
+     * 4 to 11 seconds after the way has died. With messages under way it is 4 to 6.
+     *
+     * In a browser this is its `disconnected`, at the time the browser chooses.
+     */
+    public class NotAnswering(
+        public val path: SelectedPath,
+        public val since: TimeMark,
+    ) : PeerConnectionState {
+        override fun equals(other: Any?): Boolean = other is NotAnswering && other.path == path && other.since == since
+
+        override fun hashCode(): Int = 31 * path.hashCode() + since.hashCode()
+
+        override fun toString(): String = "NotAnswering(path=$path, for ${since.elapsedNow()})"
+    }
+
+    /**
      * There is no way to the peer at the moment, for [why]: none was found, or the one there was stopped answering (RFC 7675). The session is
      * not over: its data channels are still there, a send says that it cannot be sent, and [DataChannel.receiveEach] waits.
      *
@@ -113,4 +142,16 @@ public sealed interface PeerConnectionState {
 
         override fun toString(): String = "Closed(by=$by)"
     }
+}
+
+/** A moment on the clock of a session. */
+internal class SessionMark(
+    private val at: Nanos,
+    private val now: () -> Nanos,
+) : TimeMark {
+    override fun elapsedNow(): Duration = (now().raw - at.raw).nanoseconds
+
+    override fun equals(other: Any?): Boolean = other is SessionMark && other.at == at
+
+    override fun hashCode(): Int = at.hashCode()
 }

@@ -162,12 +162,13 @@ try {
 ```
 
 A connection whose peer stops answering, or whose socket the system has closed, is `Lost`, not over: its channels stay, and an ICE restart
-brings them back on another path. After `lostPathPatience` (30 seconds) it is `Failed`, everything it held is given back, and `receiveEach` ends
+brings them back on another path. After `lostPathPatience` (two minutes) it is `Failed`, everything it held is given back, and `receiveEach` ends
 with `ChannelEnd.Failed`. So a server needs no code for clients that disappear.
 
 ```kotlin
 pc.connectionState.collect { state ->
     when (state) {
+        is PeerConnectionState.NotAnswering -> show("no answer for ${state.since.elapsedNow()}") // it often comes back by itself
         is PeerConnectionState.Lost -> pc.restartIce() // it may come back; negotiationNeeded asks for the offer
         is PeerConnectionState.Failed -> show("over: ${state.why}")
         else -> Unit
@@ -179,10 +180,10 @@ A change of the network calls `restartIce()` for you (`IceRestartPolicy.Automati
 all an application has to do is to make the offer and send it, as for the first one. One that does not look, or has no way to its peer any more, keeps the
 connection it has for as long as that works. Set `ownStack { iceRestart = IceRestartPolicy.Manual }` to be asked for nothing.
 
-A phone needs more patience than the 30 seconds: `lostPathPatience = 2.minutes`. After a minute without any network, in a lift or a tunnel, the
-loss is noticed after 24 to 30 seconds, and 30 seconds later the connection is `Failed`, at about the moment when the network returns. Its
-signalling has to be reached again as well before a restart can bring it back. Waiting costs a phone one connection; a server that waits as long
-holds those of all the clients that are gone.
+The two minutes are for a phone in a lift or a tunnel: after a minute without any network its signalling has to be reached again as well before a restart
+can bring the connection back. Waiting costs a phone one connection; a server that waits as long holds those of all the clients that are gone, and may set
+less. Nobody has to wait that long to tell the user: `NotAnswering` comes 4 to 6 seconds after the last message where messages are under way, and after 11 at
+most where nobody sends anything.
 
 On Android an application that is not in the foreground has no network to speak of: a few seconds after the screen went off or another application came
 to the front, the system refuses its datagrams, and the connection is `Lost` half a minute later. With a foreground service nothing changed in our
@@ -203,7 +204,7 @@ webRtc(scope) {
             IceServer("stun:stun.example.org"),
             IceServer("turn:turn.example.org", IceServerCredentials.LongTerm("user", "secret")),
         )
-    lostPathPatience = 2.minutes // a phone in a tunnel; 30 seconds unless you say so
+    lostPathPatience = 30.seconds // a server whose clients come and go; two minutes unless you say so
     ownStack {
         hostNames = HostNames.Published // names in place of this host's addresses, as a browser tells them
         gracefulShutdownTimeout = 1.seconds

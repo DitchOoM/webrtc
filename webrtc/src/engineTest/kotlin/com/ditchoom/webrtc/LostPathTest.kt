@@ -55,7 +55,7 @@ class LostPathTest {
             assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { chat.send("into nothing") }.kind)
 
             val end = receiving.await()
-            assertEquals(30_000, currentTime - lostAt)
+            assertEquals(120_000, currentTime - lostAt)
             assertEquals<ChannelEnd>(ChannelEnd.Failed(expired), end)
             assertEquals<PeerConnectionState>(PeerConnectionState.Failed(expired), p.alice.connectionState.value)
             assertTrue(
@@ -131,7 +131,7 @@ class LostPathTest {
             p.alice.setLocalDescription() // and its answer never comes
             val askedAt = currentTime
             p.alice.connectionState.first { it is PeerConnectionState.Failed }
-            assertEquals(30_000, currentTime - askedAt)
+            assertEquals(120_000, currentTime - askedAt)
         }
 
     /** An application whose signalling is slow or gone offers again and again, by itself or as a policy asks it. */
@@ -154,7 +154,7 @@ class LostPathTest {
                     }
                 }
                 p.alice.connectionState.first { it is PeerConnectionState.Failed }
-                assertEquals(30_000, currentTime - askedAt, "takes back: $takesBack")
+                assertEquals(120_000, currentTime - askedAt, "takes back: $takesBack")
             }
         }
 
@@ -174,7 +174,7 @@ class LostPathTest {
             p.alice.setLocalDescription()
             val askedAt = currentTime
             p.alice.connectionState.first { it is PeerConnectionState.Failed }
-            assertEquals(30_000, currentTime - askedAt)
+            assertEquals(120_000, currentTime - askedAt)
         }
 
     private fun TestScope.askingPeers(): TwoPeers = peers(PeerConnectionConfig.Default.withIceRestartPolicy(IceRestartPolicy.OnLostPath))

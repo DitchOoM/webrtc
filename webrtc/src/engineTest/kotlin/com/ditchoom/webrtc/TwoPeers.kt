@@ -95,7 +95,7 @@ internal class TwoPeers(
             withTimeout(LONG) { pc.connectionState.first { it is PeerConnectionState.Connected } as PeerConnectionState.Connected }
 
         suspend fun failed(pc: NativePeerConnection): PeerConnectionFailureReason =
-            withTimeout(LONG) { (pc.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed).why }
+            withTimeout(LONG * 2) { (pc.connectionState.first { it is PeerConnectionState.Failed } as PeerConnectionState.Failed).why }
 
         suspend fun lost(pc: NativePeerConnection): PeerConnectionFailureReason.NoPath =
             withTimeout(LONG) { (pc.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost).why }

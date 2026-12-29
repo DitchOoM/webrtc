@@ -5,6 +5,7 @@ package com.ditchoom.webrtc.ice
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.freeIfNeeded
+import com.ditchoom.sansio.Nanos
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlin.time.Duration
@@ -352,6 +353,28 @@ internal fun ReadBuffer.releaseReceived() {
     freeIfNeeded()
 }
 
+/** Where the pair stands that is kept ready. */
+internal sealed interface SecondEnd {
+    data object None : SecondEnd
+
+    class At(
+        val address: IpAddress,
+    ) : SecondEnd
+}
+
+/** On which addresses of this host a second way may be kept ready ([IceGatherer.keepSecondOn]). */
+@InternalIceApi
+public sealed interface SecondOn {
+    @InternalIceApi
+    public data object Any : SecondOn
+
+    /** The default network is a VPN, or may be one: only its own [addresses]. */
+    @InternalIceApi
+    public class Only(
+        public val addresses: Set<IpAddress>,
+    ) : SecondOn
+}
+
 /** A pair that could be kept ready beside the one in use. */
 internal sealed interface SecondChoice {
     val pair: CandidatePair
@@ -377,4 +400,17 @@ public sealed interface NeededEnds {
     public class Only(
         public val bases: Set<TransportAddress>,
     ) : NeededEnds
+}
+
+/** Whether the pair in use is silent: it was asked again and again, and nothing has come over it ([IceMachine.silence]). */
+@InternalIceApi
+public sealed interface Silence {
+    @InternalIceApi
+    public data object None : Silence
+
+    /** The first question without an answer went out at [time]. */
+    @InternalIceApi
+    public class Since(
+        public val time: Nanos,
+    ) : Silence
 }

@@ -187,6 +187,19 @@ class BrowserPeerConnectionTest {
             assertEquals(sdp + "a=candidate:2\r\na=end-of-candidates\r\n", offer.sdp)
         }
 
+    /** The browser's word for a path that has stopped working, which is not lost yet. */
+    @Test
+    fun aBrowserThatHearsNothingSaysThatThePeerDoesNotAnswer() =
+        sessionTest {
+            val w = world()
+            w.peer.events.onConnectionState("connected")
+            w.peer.events.onConnectionState("disconnected")
+            val state = assertIs<PeerConnectionState.NotAnswering>(w.pc.connectionState.value)
+            assertEquals<SelectedPath>(SelectedPath.Opaque, state.path)
+            w.peer.events.onConnectionState("connected")
+            assertEquals<PeerConnectionState>(PeerConnectionState.Connected(SelectedPath.Opaque), w.pc.connectionState.value)
+        }
+
     /** A browser leaves it at "failed" for ever. */
     @Test
     fun aPathThatStaysLostEndsTheConnectionAndOneThatComesBackDoesNot() =
@@ -197,13 +210,13 @@ class BrowserPeerConnectionTest {
             w.peer.events.onConnectionState("connected")
             w.peer.events.onConnectionState("failed")
             assertEquals<PeerConnectionState>(PeerConnectionState.Lost(why), w.pc.connectionState.value)
-            testScheduler.advanceTimeBy(29.seconds)
+            testScheduler.advanceTimeBy(119.seconds)
             w.peer.events.onConnectionState("connecting")
             w.peer.events.onConnectionState("connected")
             testScheduler.advanceTimeBy(60.seconds)
             channel.send("still there")
             w.peer.events.onConnectionState("failed")
-            testScheduler.advanceTimeBy(31.seconds)
+            testScheduler.advanceTimeBy(121.seconds)
             assertEquals<PeerConnectionState>(PeerConnectionState.Failed(why), w.pc.connectionState.value)
             assertTrue(
                 w.pc.incomingDataChannels

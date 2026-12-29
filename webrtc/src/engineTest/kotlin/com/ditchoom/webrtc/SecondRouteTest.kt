@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.network.NetworkKind
 import com.ditchoom.webrtc.ice.SecondRoute
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -130,6 +131,37 @@ class SecondRouteTest {
         }
     }
 
+    /** What the user has put into a VPN stays there: while one is the default network no way beside it is kept ready. When it goes there is a second way again. */
+    @Test
+    fun besideAVpnNoSecondWayIsKept() =
+        sessionTest {
+            val world = onBoth(phoneOffers = true)
+            assertEquals(
+                listOf(MOBILE, WIFI),
+                world.phone.ends
+                    .map { "${it.ip}" }
+                    .sorted(),
+            )
+            world.signalsPass.value = true
+            world.phone.addresses.value = listOf(MOBILE, WIFI, VPN)
+            world.phone.defaultIs("vpn", VPN, kind = NetworkKind.Vpn())
+            delay(30_000)
+            assertEquals(VPN, world.phone.local())
+            assertEquals(listOf(VPN), world.phone.ends.map { "${it.ip}" })
+            world.checks.clear()
+            delay(120_000)
+            assertEquals(setOf(VPN, BOB), world.checks.keys)
+            world.phone.addresses.value = listOf(MOBILE, WIFI)
+            world.phone.defaultIs(MOBILE, MOBILE)
+            delay(30_000)
+            assertEquals(
+                listOf(MOBILE, WIFI),
+                world.phone.ends
+                    .map { "${it.ip}" }
+                    .sorted(),
+            )
+        }
+
     /** What it costs: a question every 20 to 25 seconds, from the side that has two networks. */
     @Test
     fun anHourOfASecondRouteIsLessThanTwoHundredQuestions() =
@@ -147,4 +179,8 @@ class SecondRouteTest {
             )
             assertEquals(1, world.peer.ends.size)
         }
+
+    private companion object {
+        const val VPN = "10.0.1.50"
+    }
 }

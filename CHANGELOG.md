@@ -14,6 +14,9 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Added
 
+- **The application hears within seconds that its peer does not answer**: `PeerConnectionState.NotAnswering(path, since)`, once four questions over at least four seconds had no answer
+  and nothing else came. That is about five seconds after a network has died while messages are under way, and at most eleven where nobody sends. The first message or answer takes it back.
+  `Lost` comes after 30 seconds as before. A `when` over the states needs a case more. In a browser it is what the browser calls `disconnected`, which was `Connecting` here.
 - **A second way to the peer is kept ready, and the data goes there at once when the one in use dies**, without waiting for an offer (`ownStack { secondRoute = SecondRoute.Ready }`, the
   default). It is on another network than the one in use where the host has one, and costs about 160 questions an hour, some 40 kB with their answers. The application is asked for an
   offer after that as before. `SecondRoute.None` closes every other socket after three seconds, as until now.
@@ -31,6 +34,7 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ### Changed
 
+- **A lost path may come back for two minutes and not for 30 seconds** (`lostPathPatience`), in a browser too. A server whose clients come and go may set less.
 - **A connection looks for its path for 39.5 seconds, as RFC 8863 recommends, and never ends before that because its checks have failed.** It was 30 seconds, and less where a router or a
   peer refused the checks. The application sees `Connecting` for as long (`Restarting` during a restart) and `Lost` after it. `IceConfig.establishmentTimeout` still sets it.
 - **A path that comes back is found within four seconds.** Checks and questions to STUN and TURN servers without an answer were repeated after ever longer pauses, the last of them 16

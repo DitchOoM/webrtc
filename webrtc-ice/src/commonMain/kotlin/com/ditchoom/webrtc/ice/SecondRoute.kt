@@ -13,7 +13,7 @@ public sealed interface SecondRoute {
      *
      * The second way is asked every 20 to 25 seconds whether it still answers, because routers forget one that is quiet for 30. That is about 160
      * questions and as many answers an hour, some 40 kB together with their headers. On a phone it takes a network that the system has up anyway: none is
-     * switched on for it. A host with one address has no second way, and sends nothing more than before.
+     * switched on for it, and while the default network is a VPN none beside it is used. A host with one address has no second way, and sends nothing more than before.
      *
      * The data goes there when the way in use counts as silent and the second one has answered since, or at once when the address under the way in use is
      * gone. The application is asked for an offer after that as before, for the peers that do not follow by themselves and for a new second way.

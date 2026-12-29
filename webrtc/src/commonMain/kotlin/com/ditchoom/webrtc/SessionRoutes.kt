@@ -9,6 +9,7 @@ import com.ditchoom.network.NetworkKind
 import com.ditchoom.network.NetworkState
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.after
+import com.ditchoom.transport.BesideDefault
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.network.CarryingEnd
 import com.ditchoom.transport.network.PathAnswers
@@ -21,6 +22,8 @@ import com.ditchoom.transport.network.RouteWake
 import com.ditchoom.transport.network.Seat
 import com.ditchoom.transport.network.ToTell
 import com.ditchoom.transport.network.Turn
+import com.ditchoom.transport.network.beside
+import com.ditchoom.transport.network.defaultRouteOf
 import com.ditchoom.webrtc.ice.AddressNetwork
 import com.ditchoom.webrtc.ice.DataCarrier
 import com.ditchoom.webrtc.ice.DefaultNetwork
@@ -30,6 +33,7 @@ import com.ditchoom.webrtc.ice.IceGatherer
 import com.ditchoom.webrtc.ice.IceMachine
 import com.ditchoom.webrtc.ice.LocalInterface
 import com.ditchoom.webrtc.ice.NetworkId
+import com.ditchoom.webrtc.ice.SecondOn
 import com.ditchoom.webrtc.ice.carrier
 import com.ditchoom.webrtc.ice.isGatherable
 import com.ditchoom.webrtc.ice.localSocket
@@ -49,7 +53,7 @@ import com.ditchoom.network.NetworkId as SystemNetworkId
 internal class SessionRoutes(
     private val ice: IceMachine,
     private val gatherer: IceGatherer,
-    around: AroundVpn,
+    private val around: AroundVpn,
     /** A restart may help, for this reason. */
     private val ask: (RestartReason) -> Unit,
     /** Nothing comes over what carries, and no other address is known. The system may have one and not have said so. */
@@ -154,6 +158,9 @@ internal class SessionRoutes(
     fun defaultIs(network: DefaultNetwork) {
         default = network
         somethingChanged()
+        // Beside a VPN nothing of ours may go on being sent, however little: what the user has put into it stays there.
+        val isBesideRefused = around.beside(defaultRouteOf(system())) is BesideDefault.No
+        gatherer.keepSecondOn(if (network is DefaultNetwork.Is && isBesideRefused) SecondOn.Only(network.addresses) else SecondOn.Any)
         if (network !is DefaultNetwork.Is) return
         val before = latest
         if (before is DefaultNetwork.Is && before.id == network.id) {

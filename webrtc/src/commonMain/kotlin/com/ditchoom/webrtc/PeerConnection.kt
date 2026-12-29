@@ -328,8 +328,8 @@ public annotation class ExternalPeerConnectionImplementation
  * Descriptions and candidates are texts that the application carries to the peer and back, by whatever it has for that. What happens to the
  * connection is in [connectionState], and whether it wants an exchange of descriptions in [negotiationNeeded].
  *
- * **In a browser** some of this is the browser's to decide: [diagnostics] is empty, [SelectedPath] is [SelectedPath.Opaque], a session that has no
- * path for a moment is [PeerConnectionState.Connecting] until the browser gives it up, and every failure to find one is
+ * **In a browser** some of this is the browser's to decide: [diagnostics] is empty, [SelectedPath] is [SelectedPath.Opaque], a session whose
+ * path has stopped working is [PeerConnectionState.NotAnswering] when the browser says so and until it gives it up, and every failure to find one is
  * [PeerConnectionFailureReason.BrowserFailed]. A browser has no event for the peer's close: [PeerConnectionState.Closed] by [Side.Peer] is told
  * when a data channel ends of it, and not at all without one.
  *

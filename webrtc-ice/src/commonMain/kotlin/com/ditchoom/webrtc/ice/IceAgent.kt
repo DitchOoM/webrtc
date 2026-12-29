@@ -520,6 +520,15 @@ public class IceAgent internal constructor(
         current.second = Second.Kept(entry, now)
     }
 
+    /** The pair that was kept ready is not any more: its end can be closed. */
+    internal fun dropSecond() {
+        current.second = Second.None
+    }
+
+    /** Our end of the pair that is kept ready. */
+    internal val secondEnd: SecondEnd
+        get() = (current.second as? Second.Kept)?.let { SecondEnd.At(it.entry.pair.local.localSocket.ip) } ?: SecondEnd.None
+
     private fun askSecond(
         now: Instant,
         out: MutableList<IceOutput>,

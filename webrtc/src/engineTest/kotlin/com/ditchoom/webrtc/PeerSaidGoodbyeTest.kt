@@ -33,7 +33,11 @@ class PeerSaidGoodbyeTest {
             test.backgroundScope.launch { peers.bob.close() }
         }
 
-        suspend fun end() = peers.alice.connectionState.first { it !is PeerConnectionState.Connected }
+        suspend fun end() =
+            peers.alice.connectionState.first {
+                it !is PeerConnectionState.Connected &&
+                    it !is PeerConnectionState.NotAnswering
+            }
     }
 
     private fun quiet(then: suspend Quiet.() -> Unit) =

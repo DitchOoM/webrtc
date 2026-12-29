@@ -935,7 +935,7 @@ private suspend fun phaseConsentIdle(
     // Watch for the session leaving Connected. Returning null here IS the measurement: the full hold really
     // elapsed on the real clock with the session live throughout.
     val startedAt = clock()
-    val lost = withTimeoutOrNull(idle.duration) { pc.connectionState.first { it !is PeerConnectionState.Connected } }
+    val lost = withTimeoutOrNull(idle.duration) { pc.connectionState.first { it !is PeerConnectionState.Connected && it !is PeerConnectionState.NotAnswering } }
     val held = clock() - startedAt
     if (lost != null) {
         return Verdict(
@@ -1268,6 +1268,7 @@ private fun livePair(state: PeerConnectionState): CandidatePair? =
     when (state) {
         is PeerConnectionState.Connected -> knownPair(state.path)
         is PeerConnectionState.Restarting -> knownPair(state.path)
+        is PeerConnectionState.NotAnswering -> knownPair(state.path)
         PeerConnectionState.New, PeerConnectionState.Connecting, is PeerConnectionState.Closed -> null
         is PeerConnectionState.Lost, is PeerConnectionState.Failed -> null
     }

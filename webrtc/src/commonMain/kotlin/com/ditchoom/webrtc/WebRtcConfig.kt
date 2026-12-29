@@ -8,6 +8,7 @@ import com.ditchoom.webrtc.ice.SecondRoute
 import com.ditchoom.webrtc.ice.networkBuffer
 import com.ditchoom.webrtc.sctp.association.SctpConfig
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -25,12 +26,12 @@ public class WebRtcConfig private constructor(
     /**
      * How long a connection whose path is [lost][PeerConnectionState.Lost] may come back before it is over, as [PeerConnectionState.Failed], and
      * gives back what it holds. Each restart that is to bring it back has the whole time, and one that the peer does not answer is one restart
-     * however many offers are made for it. 30 seconds.
+     * however many offers are made for it. Two minutes.
      *
-     * That is as long again as it takes to notice (RFC 7675), so a peer that says nothing for a minute has gone. An application on a phone should set
-     * about two minutes: a lift or a tunnel can take that minute, and then the connection would be over just when the network is back, before the
-     * application has reached its signalling again. A server whose clients open a new connection anyway may take [Duration.ZERO]. With
-     * [Duration.INFINITE] a peer that disappears holds its connection until the application closes it.
+     * A lift or a tunnel can take a minute, and the application has to reach its signalling again after it before a restart can bring the connection back. A
+     * path is lost up to 30 seconds after it has died (RFC 7675), so a peer that is gone holds its connection for two and a half minutes. A server with many
+     * clients that come and go may take less, and [Duration.ZERO] where they open a new connection anyway. What to show meanwhile is for the application:
+     * [PeerConnectionState.NotAnswering] tells it within seconds. With [Duration.INFINITE] a peer that disappears holds its connection until the application closes it.
      */
     public val lostPathPatience: Duration,
     public val ownStack: OwnStackConfig,
@@ -57,7 +58,7 @@ public class WebRtcConfig private constructor(
     }
 
     internal companion object {
-        val LOST_PATH_PATIENCE: Duration = 30.seconds
+        val LOST_PATH_PATIENCE: Duration = 2.minutes
     }
 }
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * The [PeerConnection] of a browser: its own does the work, and this gives it the shapes of this library. Like all of a page it runs on one
@@ -146,7 +147,10 @@ internal class BrowserPeerConnection(
             // A restart of ICE can bring it back, as with ours.
             "failed" -> lost()
             "closed" -> over(ConnectionEnd.Closed(Side.Here))
-            // "disconnected" routinely recovers to "connected", so it is no end.
+            "disconnected" -> {
+                val path = SelectedPath.Opaque
+                _connectionState.value = PeerConnectionState.NotAnswering(path, TimeSource.Monotonic.markNow())
+            }
             else -> _connectionState.value = PeerConnectionState.Connecting
         }
     }

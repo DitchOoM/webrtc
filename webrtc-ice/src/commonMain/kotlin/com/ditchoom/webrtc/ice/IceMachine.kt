@@ -188,6 +188,12 @@ public class IceMachine(
     /** See [IceAgent.hasSecond]. */
     internal val hasSecond: Boolean get() = agent.hasSecond
 
+    /** See [IceAgent.secondEnd]. */
+    internal val secondEnd: SecondEnd get() = agent.secondEnd
+
+    /** See [IceAgent.dropSecond]. */
+    internal fun dropSecond() = agent.dropSecond()
+
     /** See [IceAgent.mayBeSecond]. */
     internal fun mayBeSecond(now: Nanos): List<SecondChoice> = agent.mayBeSecond(now.toInstant())
 
@@ -255,6 +261,17 @@ public class IceMachine(
 
     /** How the pair in use answers: late when one is overdue, and silent when [RouteSilence][com.ditchoom.transport.network.RouteSilence] says so. */
     public val answers: PathAnswers get() = if (agent.isSilent) answered else PathAnswers.InTime
+
+    /** Since when the pair in use has not answered, once that counts as silent. */
+    public val silence: Silence
+        get() =
+            if (answers is PathAnswers.Silent) {
+                agent.questions?.silentSince()?.let {
+                    Silence.Since(it.toNanos())
+                } ?: Silence.None
+            } else {
+                Silence.None
+            }
 
     /** What came since the last flush. Each kind counts once, however often it came. */
     private val signs = LinkedHashSet<PathSign>()

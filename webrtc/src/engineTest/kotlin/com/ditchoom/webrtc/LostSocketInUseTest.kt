@@ -154,7 +154,7 @@ class LostSocketInUseTest {
             val at = currentTime
             val reading = async { chat.receiveEach { } }
             assertEquals<PeerConnectionFailureReason>(gone(aliceEnd), TwoPeers.failed(p.alice), "$states")
-            assertEquals(30_000, currentTime - at)
+            assertEquals(120_000, currentTime - at)
             assertEquals<ChannelEnd>(ChannelEnd.Failed(gone(aliceEnd)), reading.await())
         }
 

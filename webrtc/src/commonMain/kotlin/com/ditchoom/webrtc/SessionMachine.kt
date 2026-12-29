@@ -40,6 +40,7 @@ import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.ice.LoopEnding
 import com.ditchoom.webrtc.ice.LoopNetwork
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
+import com.ditchoom.webrtc.ice.Silence
 import com.ditchoom.webrtc.ice.TurnPermissionRefusal
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.ice.WEBRTC_AROUND_VPN
@@ -606,7 +607,7 @@ internal class SessionMachine(
     private fun endLost(now: Nanos): DatagramWake {
         when (val state = published) {
             is PeerConnectionState.Lost -> loss = Loss.Of(state.why)
-            is PeerConnectionState.Connected, is PeerConnectionState.Restarting -> loss = Loss.None
+            is PeerConnectionState.Connected, is PeerConnectionState.Restarting, is PeerConnectionState.NotAnswering -> loss = Loss.None
             else -> if (loss == Loss.None) loss = lossNow()
         }
         val lost = loss
@@ -677,9 +678,9 @@ internal class SessionMachine(
                 ended is Verdict.Final -> ended.end.state()
                 iceState is IceConnectionState.Failed -> PeerConnectionState.Lost(tellings.reasonOf(iceState.reason))
                 slot.channels == null -> PeerConnectionState.Connecting
-                path is IcePath.Restarting -> PeerConnectionState.Restarting(SelectedPath.Known(path.previous))
+                path is IcePath.Restarting -> SelectedPath.Known(path.previous).let { answering(it, PeerConnectionState.Restarting(it)) }
                 // Nominated or not: what is nominated later is another path, and no other state.
-                carrier is DataCarrier.Riding -> PeerConnectionState.Connected(SelectedPath.Known(carrier.pair))
+                carrier is DataCarrier.Riding -> SelectedPath.Known(carrier.pair).let { answering(it, PeerConnectionState.Connected(it)) }
                 else -> PeerConnectionState.Connecting
             }
         if (state != published) {
@@ -687,7 +688,10 @@ internal class SessionMachine(
             published = state
             events.onState(state)
             // A restart that was under way may have ended elsewhere.
-            if (state is PeerConnectionState.Connected) routes.somethingChanged()
+            if (state is PeerConnectionState.Connected
+            ) {
+                routes.somethingChanged()
+            }
             // Whoever sends is told, because only the application can bring the connection back.
             if (state is PeerConnectionState.Lost) {
                 slot.channels?.stall(WebRtcException(state.why.kind()))
@@ -696,6 +700,16 @@ internal class SessionMachine(
             }
         }
     }
+
+    /** [state], or that the peer does not answer over [path], which is when its silence counts for the choice of a route as well. */
+    private fun answering(
+        path: SelectedPath,
+        state: PeerConnectionState,
+    ): PeerConnectionState =
+        when (val silence = ice.silence) {
+            Silence.None -> state
+            is Silence.Since -> PeerConnectionState.NotAnswering(path, SessionMark(silence.time, network::now))
+        }
 
     // ------------------------------------------------------------------------------------------------ ending
 

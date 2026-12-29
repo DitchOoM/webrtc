@@ -1,0 +1,189 @@
+package com.ditchoom.webrtc.ice
+
+import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.webrtc.stun.RawAttribute
+import com.ditchoom.webrtc.stun.StunClass
+import com.ditchoom.webrtc.stun.StunErrorCode
+import com.ditchoom.webrtc.stun.StunMessage
+import com.ditchoom.webrtc.stun.StunMessageBuilder
+import com.ditchoom.webrtc.stun.StunMethod
+import com.ditchoom.webrtc.stun.TransportAddress
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * How long a connection looks for its path on a network that is slow, dead for a while, or full of refusals (RFC 8863). Two agents, a wire and a clock that
+ * is held: nothing here waits.
+ */
+class PatienceTest {
+    private val opened = ArrayList<TwoAgents>()
+
+    @AfterTest
+    fun close() = opened.forEach { it.close() }
+
+    private fun agents(
+        way: Duration,
+        config: IceConfig = IceConfig(),
+        aliceIs: IceRole = IceRole.Controlling,
+        arrives: (TwoAgents, TransportAddress, TransportAddress) -> Boolean = { _, _, _ -> true },
+    ): TwoAgents {
+        lateinit var two: TwoAgents
+        two = TwoAgents(way, config, aliceIs) { from, to -> arrives(two, from, to) }
+        opened += two
+        return two
+    }
+
+    private val TwoAgents.areConnected get() = alice.isConnected && bob.isConnected
+
+    private fun TwoAgents.failedAt(agent: IceAgent): Duration? {
+        val end = elapsed + 5.seconds * 60
+        return if (run(end - elapsed) { agent.state is IceConnectionState.Failed }) elapsed else null
+    }
+
+    @Test
+    fun everyAnswerTakesNineSeconds() {
+        for (roundTrip in listOf(3.seconds, 9.seconds)) {
+            val two = agents(roundTrip / 2)
+            two.signal(PHONE.map(IceCandidate::host), HOME.map(IceCandidate::host))
+            assertTrue(two.run(60.seconds) { two.areConnected }, "$roundTrip: ${two.alice.state}, ${two.bob.state}")
+        }
+    }
+
+    /**
+     * What the phone met: its own address outside is learned by a question that takes nine seconds, and is another four and a half on its way to the peer.
+     * Before the peer has sent there, its router lets nothing in.
+     */
+    @Test
+    fun thePeerIsToldWhereWeAreAfterTheAnswerThatTookNineSeconds() {
+        for (roundTrip in listOf(3.seconds, 9.seconds)) {
+            for (phoneIs in IceRole.entries) {
+                var isOpen = false
+                val two =
+                    agents(roundTrip / 2, aliceIs = phoneIs) { _, from, _ ->
+                        if (from == ROUTER) isOpen = true
+                        from == ROUTER || isOpen
+                    }
+                two.handle(two.alice, IceEvent.AddLocalCandidate(IceCandidate.host(MOBILE)))
+                two.handle(two.bob, IceEvent.AddLocalCandidate(IceCandidate.host(ROUTER)))
+                two.handle(two.alice, IceEvent.SetRemoteCredentials(two.bob.localCredentials))
+                two.handle(two.alice, IceEvent.AddRemoteCandidate(IceCandidate.host(ROUTER)))
+                two.handle(two.bob, IceEvent.SetRemoteCredentials(two.alice.localCredentials))
+                two.run(roundTrip * 1.5) { false }
+                two.handle(two.bob, IceEvent.AddRemoteCandidate(IceCandidate.host(MOBILE)))
+                assertTrue(two.run(60.seconds) { two.areConnected }, "$roundTrip, $phoneIs: ${two.alice.state}, ${two.bob.state}")
+            }
+        }
+    }
+
+    /** It is asked again at most [LONGEST_GAP] after the network is back, and has its answer a round trip later. */
+    @Test
+    fun aNetworkThatIsDeadForTwentySecondsAndComesBack() {
+        for (dead in listOf(5.seconds, 8.seconds, 16.seconds, 20.seconds, 30.seconds)) {
+            val two = agents(50.milliseconds) { two, _, _ -> two.elapsed >= dead }
+            two.signal(PHONE.map(IceCandidate::host), HOME.map(IceCandidate::host))
+            assertTrue(two.run(60.seconds) { two.areConnected }, "$dead: ${two.alice.state}, ${two.bob.state}")
+            assertTrue(two.elapsed <= dead + LONGEST_GAP + 1.seconds, "$dead: connected after ${two.elapsed}")
+        }
+    }
+
+    /** RFC 8863 section 4: "the ICE agent MUST NOT update a checklist state from Running to Failed, even if there are no pairs left in the checklist". */
+    @Test
+    fun aPairThatIsRefusedIsAskedAgainAndTheAgentHasNotFailed() {
+        val two = agents(10.milliseconds) { _, _, _ -> false }
+        val asked = ArrayList<Pair<Duration, StunMessage>>()
+        two.watches = { from, message, _ -> if (from == MOBILE && message.isRequest) asked += two.elapsed to message }
+        two.signal(listOf(IceCandidate.host(MOBILE)), listOf(IceCandidate.host(ROUTER)))
+        var refused = 0
+        while (two.elapsed < 39.seconds) {
+            two.run(1.milliseconds) { false }
+            while (refused < asked.size) two.handle(two.alice, IceEvent.DatagramReceived(MOBILE, ROUTER, two.refusalOf(asked[refused++].second)))
+            assertEquals(IceConnectionState.Checking, two.alice.state, "after ${two.elapsed}")
+        }
+        assertTrue(asked.size in 9..11, "every four seconds: ${asked.map { it.first }}")
+        assertEquals(asked.size, asked.map { it.second.transactionId }.distinct().size, "each is a check of its own")
+        assertEquals(39_500.milliseconds, two.failedAt(two.alice))
+    }
+
+    private val StunMessage.isRequest get() = messageType.stunClass == StunClass.Request
+
+    private fun TwoAgents.refusalOf(check: StunMessage): ReadBuffer =
+        StunMessageBuilder
+            .of(StunClass.ErrorResponse, StunMethod.Binding, check.transactionId)
+            .add(RawAttribute.ofErrorCode(StunErrorCode(400, "no")))
+            .addMessageIntegrity(utf8Buffer(bob.localCredentials.password.value))
+            .addFingerprint()
+            .encode()
+
+    /** Where nothing ever answers it ends, and not before the time of RFC 8863. */
+    @Test
+    fun aPathThatIsNeverThereEndsAfterThirtyNineAndAHalfSeconds() {
+        val two = agents(10.milliseconds) { _, _, _ -> false }
+        two.signal(PHONE.map(IceCandidate::host), HOME.map(IceCandidate::host))
+        assertEquals(39_500.milliseconds, two.failedAt(two.alice))
+        assertIs<IceFailureReason.AllPairsFailed>(assertIs<IceConnectionState.Failed>(two.alice.state).reason)
+    }
+
+    /** The first answer comes in the last seconds, and the nomination needs one more round trip, which is known by then. */
+    @Test
+    fun aPairThatAnsweredAtTheEndHasTheTimeForItsNomination() {
+        val two = agents(4_500.milliseconds) { two, _, _ -> two.elapsed >= 24.seconds }
+        two.signal(listOf(IceCandidate.host(MOBILE)), listOf(IceCandidate.host(ROUTER)))
+        assertTrue(two.run(80.seconds) { two.areConnected }, "${two.alice.state}, ${two.bob.state}")
+        assertTrue(two.elapsed > 39_500.milliseconds, "it was nominated after ${two.elapsed}, and this test is about later")
+    }
+
+    /** Where the host has no address there is nothing to be patient for. */
+    @Test
+    fun withoutAnAddressItEndsAtOnce() {
+        val two = agents(10.milliseconds)
+        two.handle(two.alice, IceEvent.SetRemoteCredentials(two.bob.localCredentials))
+        two.handle(two.alice, IceEvent.NoLocalEnds(CandidateGeneration.Untagged))
+        assertEquals(IceConnectionState.Failed(IceFailureReason.NoLocalCandidates), two.alice.state)
+        assertEquals(Duration.ZERO, two.elapsed)
+    }
+
+    /**
+     * Networks of every kind: how long a way takes, how much is lost, when nothing arrives, which addresses are dead, which router lets in only whom it was
+     * sent to. One that carries again [LONGEST_GAP] and a few round trips before the patience ends connects.
+     */
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnects() {
+        val late = ArrayList<String>()
+        for (seed in 1..WORLDS) {
+            val random = Random(seed)
+            val way = listOf(5, 25, 80, 250, 700, 1_500)[random.nextInt(6)].milliseconds
+            val back = random.nextInt(28_000 - way.inWholeMilliseconds.toInt() * 8).milliseconds
+            val dead = if (random.nextBoolean()) emptySet() else setOf(PHONE[1], HOME[1])
+            val lossUntilBack = random.nextInt(50, 101)
+            val guarded = random.nextBoolean()
+            val let = HashSet<Pair<TransportAddress, TransportAddress>>()
+            val two =
+                agents(way, aliceIs = if (random.nextBoolean()) IceRole.Controlling else IceRole.Controlled) { two, from, to ->
+                    let += from to to
+                    val isIn = !guarded || from in HOME || to to from in let
+                    isIn && from !in dead && to !in dead && (two.elapsed >= back || random.nextInt(100) >= lossUntilBack)
+                }
+            two.signal(PHONE.map(IceCandidate::host), HOME.map(IceCandidate::host))
+            val isThere = two.run(back + LONGEST_GAP + way * 8 + 1.seconds) { two.areConnected }
+            if (!isThere) late += "$seed: way $way, back at $back, dead $dead, guarded $guarded: ${two.alice.state}, ${two.bob.state}"
+        }
+        assertEquals(emptyList(), late)
+    }
+
+    private companion object {
+        val MOBILE = literal("100.64.0.1", 4000)
+        val ROUTER = literal("192.0.2.9", 5000)
+        val PHONE = listOf(MOBILE, literal("198.51.100.7", 4001))
+        val HOME = listOf(ROUTER, literal("10.0.0.2", 5001))
+
+        val LONGEST_GAP = 4.seconds
+        const val WORLDS = 3_000
+    }
+}

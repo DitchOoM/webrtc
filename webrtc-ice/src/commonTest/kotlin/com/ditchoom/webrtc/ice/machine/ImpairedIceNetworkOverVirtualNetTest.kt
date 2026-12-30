@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
@@ -9,7 +9,6 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.PlacedImpairment
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.serveOn
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.LoopCommand
 import com.ditchoom.webrtc.stun.IpAddress

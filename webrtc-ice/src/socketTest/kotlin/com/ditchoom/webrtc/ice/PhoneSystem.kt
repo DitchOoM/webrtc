@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class, InternalLinkLoopApi::class)
+@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -12,7 +12,6 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.GrantedSocketBuffers
 import com.ditchoom.io.datagram.HostOptions
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult

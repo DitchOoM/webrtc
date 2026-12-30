@@ -1,5 +1,3 @@
-@file:OptIn(InternalLinkLoopApi::class)
-
 package com.ditchoom.datagramsim
 
 import com.ditchoom.buffer.BufferFactory
@@ -8,7 +6,6 @@ import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutbox
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramWake
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkFacts
 import com.ditchoom.io.datagram.LinkGroupReach

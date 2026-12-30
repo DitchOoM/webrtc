@@ -1,10 +1,7 @@
-@file:OptIn(InternalDatagramLoopApi::class)
-
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
-import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.webrtc.stun.IpAddress
 import com.sun.management.UnixOperatingSystemMXBean
 import kotlinx.coroutines.Dispatchers

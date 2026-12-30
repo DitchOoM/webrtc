@@ -1,10 +1,8 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalLinkLoopApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.datagramsim
 
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramLink
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.RecordOutcome
 import com.ditchoom.io.datagram.SendRecords

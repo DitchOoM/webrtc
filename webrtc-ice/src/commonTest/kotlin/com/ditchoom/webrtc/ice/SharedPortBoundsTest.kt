@@ -1,3 +1,5 @@
+@file:OptIn(InternalIoApi::class)
+
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.InternalAddressApi
@@ -10,6 +12,7 @@ import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.LeakTrackingFactory
+import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHandler
 import com.ditchoom.io.datagram.DatagramInbox
 import com.ditchoom.io.datagram.DatagramLender

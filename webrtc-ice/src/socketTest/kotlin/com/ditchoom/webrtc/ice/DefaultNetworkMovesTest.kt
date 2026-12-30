@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class)
+@file:OptIn(InternalSocketApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -18,7 +18,6 @@ import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.transport.NetworkPin
 import com.ditchoom.transport.network.DefaultRoute
 import com.ditchoom.transport.network.beside
-import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toPeerKey

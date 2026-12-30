@@ -1,8 +1,5 @@
-@file:OptIn(InternalLinkLoopApi::class)
-
 package com.ditchoom.webrtc
 
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.webrtc.ice.localSocket
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.delay

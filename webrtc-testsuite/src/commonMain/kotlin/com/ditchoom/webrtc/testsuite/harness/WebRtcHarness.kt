@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class, InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.testsuite.harness
 
@@ -8,7 +8,6 @@ import com.ditchoom.datagramsim.ImpairedIceNetwork
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel

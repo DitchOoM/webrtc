@@ -1,3 +1,5 @@
+@file:OptIn(InternalIoApi::class)
+
 package com.ditchoom.datagramsim
 
 import com.ditchoom.address.IpAddress
@@ -6,6 +8,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHandler
 import com.ditchoom.io.datagram.DatagramInbox
 import com.ditchoom.io.datagram.DatagramLender

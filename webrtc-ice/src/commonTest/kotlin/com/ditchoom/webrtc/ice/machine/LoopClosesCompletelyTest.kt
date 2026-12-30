@@ -1,4 +1,4 @@
-@file:OptIn(InternalIceApi::class, InternalLinkLoopApi::class)
+@file:OptIn(InternalIceApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
@@ -8,7 +8,6 @@ import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramLink
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.Nanos

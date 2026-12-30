@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalSansIoApi::class, ExperimentalCoroutinesApi::class)
 
 package com.ditchoom.webrtc.sctp.datachannel
 
@@ -9,7 +9,6 @@ import com.ditchoom.datagramsim.ImpairedLink
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.run
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramMachine

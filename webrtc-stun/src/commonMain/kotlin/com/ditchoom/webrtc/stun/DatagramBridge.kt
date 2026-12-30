@@ -1,12 +1,10 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, ExperimentalTime::class, InternalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class, ExperimentalTime::class)
 
 package com.ditchoom.webrtc.stun
 
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.PeerFamily
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
-import com.ditchoom.sansio.InternalSansIoApi
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.SystemEntropy
 import kotlin.random.Random

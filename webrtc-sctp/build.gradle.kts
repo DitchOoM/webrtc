@@ -171,7 +171,7 @@ tasks
 // on socket's virtual network with the shared driver in test-support/datagram-sim.
 kotlin {
     compilerOptions {
-        optIn.addAll("com.ditchoom.io.InternalIoApi", "com.ditchoom.sansio.ExperimentalSansIoApi", "com.ditchoom.sansio.InternalSansIoApi")
+        optIn.addAll("com.ditchoom.sansio.ExperimentalSansIoApi")
     }
     sourceSets {
         commonTest {

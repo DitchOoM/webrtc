@@ -242,7 +242,7 @@ class SdpMaxMessageSizeTest {
                 ":",
                 "::",
                 "9".repeat(400),
-                " ",
+                "",
                 "-",
                 "0 0",
                 "NaN",

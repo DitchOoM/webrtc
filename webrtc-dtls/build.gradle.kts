@@ -280,9 +280,7 @@ if (org.jetbrains.kotlin.konan.target.HostManager.hostIsLinux) {
 kotlin {
     compilerOptions {
         optIn.addAll(
-            "com.ditchoom.io.InternalIoApi",
             "com.ditchoom.sansio.ExperimentalSansIoApi",
-            "com.ditchoom.sansio.InternalSansIoApi",
             "com.ditchoom.webrtc.dtls.InternalDtlsApi",
         )
     }

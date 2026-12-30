@@ -27,9 +27,7 @@ kotlin {
 kotlin {
     compilerOptions {
         optIn.addAll(
-            "com.ditchoom.io.InternalIoApi",
             "com.ditchoom.sansio.ExperimentalSansIoApi",
-            "com.ditchoom.sansio.InternalSansIoApi",
             "com.ditchoom.webrtc.ice.InternalIceApi",
         )
     }

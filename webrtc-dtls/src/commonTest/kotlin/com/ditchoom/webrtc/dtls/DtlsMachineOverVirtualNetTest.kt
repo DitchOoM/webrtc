@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.dtls
 
@@ -13,7 +13,6 @@ import com.ditchoom.datagramsim.Oversizer
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.arrived
 import com.ditchoom.datagramsim.run
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramHost
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.PeerKey

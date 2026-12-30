@@ -1,12 +1,9 @@
-@file:OptIn(InternalLinkLoopApi::class)
-
 package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.wrapping
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.SendRecords
 import com.ditchoom.io.datagram.SendResult
 import com.ditchoom.webrtc.ice.EndFragmentation

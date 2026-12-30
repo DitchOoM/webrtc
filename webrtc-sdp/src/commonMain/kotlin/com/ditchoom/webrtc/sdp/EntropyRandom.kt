@@ -1,9 +1,8 @@
-@file:OptIn(ExperimentalSansIoApi::class, InternalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.sdp
 
 import com.ditchoom.sansio.ExperimentalSansIoApi
-import com.ditchoom.sansio.InternalSansIoApi
 import com.ditchoom.sansio.SystemEntropy
 import kotlin.random.Random
 

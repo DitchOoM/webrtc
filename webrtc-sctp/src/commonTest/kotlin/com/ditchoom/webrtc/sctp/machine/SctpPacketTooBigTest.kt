@@ -1,11 +1,10 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.sctp.machine
 
 import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,11 +1,8 @@
-@file:OptIn(InternalDatagramLoopApi::class)
-
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.Via
 import com.ditchoom.udp.GroupChange
-import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.LinkGroups
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress

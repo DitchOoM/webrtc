@@ -1,8 +1,5 @@
-@file:OptIn(InternalLinkLoopApi::class)
-
 package com.ditchoom.webrtc
 
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.currentTime

@@ -1,7 +1,6 @@
 @file:OptIn(
     ExperimentalTime::class,
     ExperimentalCoroutinesApi::class,
-    InternalIoApi::class,
     ExperimentalSansIoApi::class,
     ExperimentalAtomicApi::class,
 )
@@ -14,7 +13,6 @@ import com.ditchoom.buffer.Utf8
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.freeIfNeeded
 import com.ditchoom.buffer.readText
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.Arrived
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.DatagramOutlet

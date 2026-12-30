@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalDatagramApi::class, InternalSocketApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalDatagramApi::class, InternalSocketApi::class)
 
 package com.ditchoom.webrtc
 
@@ -17,6 +17,7 @@ import com.ditchoom.buffer.writeText
 import com.ditchoom.datagramsim.NatProfile
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.VirtualPort
+import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramDelivery
 import com.ditchoom.io.datagram.DatagramHandler
 import com.ditchoom.io.datagram.DatagramReceipt

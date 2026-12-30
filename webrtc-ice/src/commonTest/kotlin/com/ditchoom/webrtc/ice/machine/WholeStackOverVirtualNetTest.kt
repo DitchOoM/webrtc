@@ -1,9 +1,8 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.datagramsim.run
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ice.IceCandidate
 import com.ditchoom.webrtc.ice.TurnState

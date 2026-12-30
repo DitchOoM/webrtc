@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class, InternalDtlsApi::class)
+@file:OptIn(ExperimentalSansIoApi::class, InternalDtlsApi::class)
 
 package com.ditchoom.webrtc.sctp.machine
 
@@ -6,7 +6,6 @@ import com.ditchoom.datagramsim.Fate
 import com.ditchoom.datagramsim.Impairment
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.Oversizer
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.dtls.DtlsState

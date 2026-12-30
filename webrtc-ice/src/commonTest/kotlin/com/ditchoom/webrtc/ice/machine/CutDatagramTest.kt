@@ -1,11 +1,10 @@
-@file:OptIn(InternalIoApi::class, ExperimentalSansIoApi::class)
+@file:OptIn(ExperimentalSansIoApi::class)
 
 package com.ditchoom.webrtc.ice.machine
 
 import com.ditchoom.datagramsim.MS
 import com.ditchoom.datagramsim.PayloadPeer
 import com.ditchoom.datagramsim.run
-import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.datagram.DatagramMachine
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet

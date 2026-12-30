@@ -1,4 +1,4 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalSocketApi::class, ExperimentalAtomicApi::class)
+@file:OptIn(InternalSocketApi::class, ExperimentalAtomicApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -22,7 +22,6 @@ import com.ditchoom.udp.DatagramLoops
 import com.ditchoom.udp.EngineFound
 import com.ditchoom.udp.GroupPort
 import com.ditchoom.udp.GroupStack
-import com.ditchoom.udp.InternalDatagramLoopApi
 import com.ditchoom.udp.LinkBind
 import com.ditchoom.udp.LinkSpec
 import com.ditchoom.udp.LoopEnd

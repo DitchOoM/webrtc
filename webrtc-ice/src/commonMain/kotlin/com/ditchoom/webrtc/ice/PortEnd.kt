@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalAtomicApi::class, InternalLinkLoopApi::class)
+@file:OptIn(ExperimentalAtomicApi::class)
 
 package com.ditchoom.webrtc.ice
 
@@ -8,7 +8,6 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
 import com.ditchoom.io.datagram.DatagramSend
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkCapability
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.LinkWaits

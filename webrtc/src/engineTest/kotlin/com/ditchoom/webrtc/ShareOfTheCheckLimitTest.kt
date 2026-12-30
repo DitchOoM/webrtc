@@ -1,3 +1,5 @@
+@file:OptIn(InternalIoApi::class)
+
 package com.ditchoom.webrtc
 
 import com.ditchoom.address.IpAddress
@@ -9,6 +11,7 @@ import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.datagramsim.VirtualPort
+import com.ditchoom.io.InternalIoApi
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
 import com.ditchoom.webrtc.ice.CheckLimit
 import com.ditchoom.webrtc.ice.IceNetwork

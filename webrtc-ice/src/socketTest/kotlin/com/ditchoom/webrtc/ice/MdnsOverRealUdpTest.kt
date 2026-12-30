@@ -1,11 +1,10 @@
-@file:OptIn(InternalDatagramLoopApi::class, InternalLinkLoopApi::class)
+@file:OptIn(InternalDatagramLoopApi::class)
 
 package com.ditchoom.webrtc.ice
 
 import com.ditchoom.address.InterfaceIndex
 import com.ditchoom.io.datagram.DatagramLink
 import com.ditchoom.io.datagram.DatagramRefusal
-import com.ditchoom.io.datagram.InternalLinkLoopApi
 import com.ditchoom.io.datagram.LinkClosed
 import com.ditchoom.io.datagram.PeerKey
 import com.ditchoom.io.datagram.Via

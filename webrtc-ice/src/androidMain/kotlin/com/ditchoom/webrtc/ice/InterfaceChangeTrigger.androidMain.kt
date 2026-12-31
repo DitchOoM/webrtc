@@ -1,8 +1,9 @@
 package com.ditchoom.webrtc.ice
 
+import com.ditchoom.network.AndroidMonitorOpen
 import com.ditchoom.network.MonitorMechanism
-import com.ditchoom.network.androidOrNull
 import com.ditchoom.network.hasAndroidApplicationContext
+import com.ditchoom.network.openAndroid
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.time.Duration
 import com.ditchoom.network.NetworkMonitor as SocketNetworkMonitor
@@ -56,7 +57,7 @@ internal actual fun platformInterfaceChangeTrigger(pollInterval: Duration): Inte
         pollInterval,
         // Built per collection, so registration ties to collection and teardown rides structured
         // cancellation — the same lifecycle as the JVM actual.
-        open = { SocketNetworkMonitor.androidOrNull() },
+        open = { (SocketNetworkMonitor.openAndroid() as? AndroidMonitorOpen.Opened)?.monitor },
         close = { it?.close() },
     )
 }

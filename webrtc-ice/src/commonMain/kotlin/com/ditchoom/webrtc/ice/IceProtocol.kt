@@ -194,7 +194,7 @@ public sealed interface IcePath {
 public sealed interface IceOutput {
     /**
      * Send [data] from the socket bound to [fromBase] to [to] — a connectivity check, its response, or a
-     * consent refresh. The driver maps [fromBase] to the [AddressedDatagramChannel][com.ditchoom.buffer.flow.AddressedDatagramChannel]
+     * consent refresh. The driver maps [fromBase] to the [AddressedDatagramChannel][com.ditchoom.udp.AddressedDatagramChannel]
      * it gathered that candidate on.
      *
      * **[data] is the driver's to release once it has been sent**, and the send is the last read of it.

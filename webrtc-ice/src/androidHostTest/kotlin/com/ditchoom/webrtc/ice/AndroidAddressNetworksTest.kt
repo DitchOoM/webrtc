@@ -10,7 +10,8 @@ import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import com.ditchoom.network.installAndroidApplicationContext
 import com.ditchoom.network.installAndroidContext
-import com.ditchoom.network.resetAndroidContextForTesting
+import com.ditchoom.testkit.forgetAndroidContext
+import com.ditchoom.testkit.forgetInstalledNetworkMonitor
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.NetworkBinding
 import com.ditchoom.transport.NetworkPin
@@ -42,8 +43,8 @@ class AndroidAddressNetworksTest {
 
     @Before
     fun nothingInstalled() {
-        SocketNetworkMonitor.resetProcessDefaultForTesting()
-        SocketNetworkMonitor.resetAndroidContextForTesting()
+        forgetInstalledNetworkMonitor()
+        forgetAndroidContext()
     }
 
     private fun tell(

@@ -61,6 +61,7 @@ internal class UdpMailboxSocket private constructor(
             when (val sent = socket.send(rendezvous, request)) {
                 DatagramSend.Sent -> true
                 is DatagramSend.Dropped -> refused(sent)
+                is DatagramSend.Failed -> refused(sent)
             }
         } catch (
             // The interface-swap lanes take the route to the rendezvous away in the middle of a run.

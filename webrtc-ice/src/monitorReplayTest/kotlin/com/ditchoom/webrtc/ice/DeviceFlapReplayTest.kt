@@ -2,9 +2,9 @@
 
 package com.ditchoom.webrtc.ice
 
-import com.ditchoom.network.ScriptedNetworkMonitor
 import com.ditchoom.network.canRouteOffLink
 import com.ditchoom.network.networkId
+import com.ditchoom.testkit.ScriptedNetworkMonitor
 import com.ditchoom.testkit.networkMonitorScriptFromTrace
 import com.ditchoom.trace.TraceEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi

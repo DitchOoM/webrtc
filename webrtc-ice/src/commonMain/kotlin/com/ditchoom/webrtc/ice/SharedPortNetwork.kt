@@ -377,8 +377,10 @@ public class SharedPortNetwork(
                 when (answer.reason) {
                     DatagramDrop.Full -> RecordOutcome.WouldBlock
                     DatagramDrop.TooBig -> TOO_LARGE
-                    DatagramDrop.PathGone, DatagramDrop.Closed -> NO_ROUTE
+                    DatagramDrop.Unreachable, DatagramDrop.Closed -> NO_ROUTE
                 }
+            // What the system says beside the four drops is about this datagram and this peer.
+            is DatagramSend.Failed -> NO_ROUTE
         }
 
     /** What reads the port. Everything in it is the reader's alone. */

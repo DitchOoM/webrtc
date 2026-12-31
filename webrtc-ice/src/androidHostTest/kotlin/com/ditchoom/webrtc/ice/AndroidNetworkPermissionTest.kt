@@ -5,7 +5,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkRequest
 import androidx.test.core.app.ApplicationProvider
 import com.ditchoom.network.installAndroidApplicationContext
-import com.ditchoom.network.resetAndroidContextForTesting
+import com.ditchoom.testkit.forgetAndroidContext
+import com.ditchoom.testkit.forgetInstalledNetworkMonitor
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -50,8 +51,8 @@ class AndroidNetworkPermissionTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        SocketNetworkMonitor.resetProcessDefaultForTesting()
-        SocketNetworkMonitor.resetAndroidContextForTesting()
+        forgetInstalledNetworkMonitor()
+        forgetAndroidContext()
     }
 
     /**

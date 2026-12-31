@@ -91,6 +91,7 @@ kotlin {
         named("androidHostTest") {
             dependencies {
                 implementation(libs.robolectric)
+                implementation(libs.socket.testkit)
                 implementation(libs.androidx.test.core.ktx)
             }
         }

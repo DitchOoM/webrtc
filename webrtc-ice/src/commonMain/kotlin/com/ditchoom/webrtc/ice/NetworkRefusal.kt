@@ -156,7 +156,10 @@ public fun DatagramRefusal.asNetworkRefusal(): NetworkRefusal =
     when (this) {
         is DatagramRefusal.PeerRefusal -> asNetworkRefusal()
         // A layer's own end is told by that layer; whoever is above it has no link any more.
-        DatagramRefusal.LinkRefusal.Closed, is DatagramRefusal.LinkRefusal.Layer -> NetworkRefusal.Closed
+        DatagramRefusal.LinkRefusal.Closed,
+        is DatagramRefusal.LinkRefusal.Layer,
+        is DatagramRefusal.LinkRefusal.NotWatched,
+        -> NetworkRefusal.Closed
         DatagramRefusal.LinkRefusal.NetworkGone -> NetworkRefusal.NoRoute
         is DatagramRefusal.LinkRefusal.Broken -> asNetworkRefusal()
         is DatagramRefusal.NotNow.ReadFailed -> why.asNetworkRefusal()

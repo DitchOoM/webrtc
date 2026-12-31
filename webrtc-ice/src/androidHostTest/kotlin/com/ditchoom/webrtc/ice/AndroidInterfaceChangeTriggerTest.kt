@@ -5,13 +5,15 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
+import com.ditchoom.network.AndroidMonitorOpen
 import com.ditchoom.network.MonitorMechanism
 import com.ditchoom.network.ReachResolution
-import com.ditchoom.network.androidOrNull
 import com.ditchoom.network.hasAndroidApplicationContext
 import com.ditchoom.network.installAndroidApplicationContext
 import com.ditchoom.network.installAndroidContext
-import com.ditchoom.network.resetAndroidContextForTesting
+import com.ditchoom.network.openAndroid
+import com.ditchoom.testkit.forgetAndroidContext
+import com.ditchoom.testkit.forgetInstalledNetworkMonitor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -68,8 +70,8 @@ class AndroidInterfaceChangeTriggerTest {
         // clear them explicitly — otherwise whichever test ran first decides what the "nothing
         // installed" cases observe. socket publishes these reset seams for exactly this; before it did,
         // this file reached the same statics by reflection, which breaks silently on a rename.
-        SocketNetworkMonitor.resetProcessDefaultForTesting()
-        SocketNetworkMonitor.resetAndroidContextForTesting()
+        forgetInstalledNetworkMonitor()
+        forgetAndroidContext()
     }
 
     @Test
@@ -230,7 +232,7 @@ class AndroidInterfaceChangeTriggerTest {
     fun the_startup_initializer_lets_socket_build_a_platform_signalled_monitor() {
         SocketNetworkMonitor.installAndroidApplicationContext(context)
 
-        val monitor = SocketNetworkMonitor.androidOrNull()
+        val monitor = (SocketNetworkMonitor.openAndroid() as? AndroidMonitorOpen.Opened)?.monitor
         assertNotNull(
             monitor,
             "socket captured no application context, so the rest of this file's premise is wrong.",

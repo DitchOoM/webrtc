@@ -15,7 +15,6 @@ import com.ditchoom.io.datagram.receiveEach
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapability
-import com.ditchoom.udp.DatagramSendException
 import com.ditchoom.udp.DatagramSendOptions
 import com.ditchoom.udp.SourceAddress
 import com.ditchoom.udp.Support
@@ -42,15 +41,7 @@ public class UdpSharedPort(
         to: SocketAddress,
         payload: ReadBuffer,
         way: SendWay,
-    ): DatagramSend =
-        try {
-            handle.send(to, payload, (way as? Way)?.options ?: DatagramSendOptions.Default)
-        } catch (
-            // What the system says beside the four drops is about this datagram and this peer.
-            @Suppress("SwallowedException") e: DatagramSendException,
-        ) {
-            DatagramSend.Dropped.PathGone
-        }
+    ): DatagramSend = handle.send(to, payload, (way as? Way)?.options ?: DatagramSendOptions.Default)
 
     override fun way(
         from: IpAddress,

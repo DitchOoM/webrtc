@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalHttpApi::class, ExperimentalIoApi::class, ExperimentalDatagramApi::class)
+@file:OptIn(ExperimentalHttpApi::class, ExperimentalIoApi::class, ExperimentalDatagramApi::class, InsecureTlsApi::class)
 
 package com.ditchoom.webrtc.samples
 
@@ -22,12 +22,13 @@ import com.ditchoom.http.h3.client.connectHttp3
 import com.ditchoom.io.ExperimentalIoApi
 import com.ditchoom.io.retainAll
 import com.ditchoom.outcome.getOrElse
-import com.ditchoom.quic.QuicOptions
+import com.ditchoom.quic.QuicClientOptions
 import com.ditchoom.quic.QuicTlsConfig
 import com.ditchoom.quic.quiche.Quiche
 import com.ditchoom.quic.trust.PeerCertificateSupport
+import com.ditchoom.quic.trust.QuicCertificateCheck
 import com.ditchoom.transport.ExperimentalDatagramApi
-import com.ditchoom.transport.tls.CertificateCheck
+import com.ditchoom.transport.InsecureTlsApi
 import com.ditchoom.udp.bindUdp
 import com.ditchoom.udp.share
 import com.ditchoom.webrtc.Description
@@ -75,7 +76,7 @@ class OnePortTest {
                     connectHttp3(
                         Quiche,
                         Origin.Https("localhost", port),
-                        QuicOptions.Default.withCertificateCheck(CertificateCheck.Skipped),
+                        QuicClientOptions.Default.withCertificateCheck(QuicCertificateCheck.Skipped),
                     ) {
                         echoed(port, this@withTimeout) { offer ->
                             BufferFactory.Default.allocate(offer.length.bytes).use { body ->

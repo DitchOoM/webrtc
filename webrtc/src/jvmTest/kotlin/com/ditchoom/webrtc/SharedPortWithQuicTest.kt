@@ -1,4 +1,4 @@
-@file:OptIn(InternalIoApi::class, ExperimentalDatagramApi::class, InternalSocketApi::class)
+@file:OptIn(InternalIoApi::class, ExperimentalDatagramApi::class, InternalSocketApi::class, InsecureTlsApi::class)
 
 package com.ditchoom.webrtc
 
@@ -18,6 +18,7 @@ import com.ditchoom.datagramsim.NatProfile
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.VirtualPort
 import com.ditchoom.io.InternalIoApi
+import com.ditchoom.io.chunk.InlineRun
 import com.ditchoom.io.datagram.DatagramDelivery
 import com.ditchoom.io.datagram.DatagramHandler
 import com.ditchoom.io.datagram.DatagramReceipt
@@ -28,24 +29,26 @@ import com.ditchoom.io.retainAll
 import com.ditchoom.io.write
 import com.ditchoom.outcome.getOrElse
 import com.ditchoom.quic.Alpn
+import com.ditchoom.quic.QuicClientOptions
 import com.ditchoom.quic.QuicConnection
-import com.ditchoom.quic.QuicOptions
+import com.ditchoom.quic.QuicServerOptions
 import com.ditchoom.quic.QuicStream
 import com.ditchoom.quic.QuicTlsConfig
 import com.ditchoom.quic.SendEnd
+import com.ditchoom.quic.acceptEachStream
 import com.ditchoom.quic.getOrElse
-import com.ditchoom.quic.handleStreams
 import com.ditchoom.quic.openStream
 import com.ditchoom.quic.quiche.Quiche
 import com.ditchoom.quic.quiche.bindQuic
 import com.ditchoom.quic.quiche.connectQuic
 import com.ditchoom.quic.quiche.link.QuicClaim
 import com.ditchoom.quic.trust.PeerCertificateSupport
+import com.ditchoom.quic.trust.QuicCertificateCheck
 import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
+import com.ditchoom.transport.InsecureTlsApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.connectionScope
-import com.ditchoom.transport.tls.CertificateCheck
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapabilities
 import com.ditchoom.udp.DatagramSendOptions
@@ -91,6 +94,7 @@ class SharedPortWithQuicTest {
             private set
         override val delivery: DatagramDelivery = DatagramDelivery.Raw
         override val maxPayload: ByteCount = port.maxPayload
+        override val inARow = InlineRun()
 
         override suspend fun receiveStep(handler: DatagramHandler): ReceiveStep =
             if (port.next(handler)) ReceiveStep.Delivered else DatagramReceipt.Closed()
@@ -158,15 +162,23 @@ class SharedPortWithQuicTest {
             val server = shared(net, at)
             val client = shared(nat, inside)
             val certificate = assertIs<PeerCertificateSupport.Available>(Quiche.peerCertificates).mint()
-            val options = QuicOptions.Default.withCertificateCheck(CertificateCheck.Skipped)
+            val options = QuicClientOptions.Default.withCertificateCheck(QuicCertificateCheck.Skipped)
 
             connectionScope {
                 val listener =
                     withContext(Dispatchers.Default) {
-                        certificate.withIdentity { bindQuic(Quiche, server.handles.first, Alpn("echo"), QuicTlsConfig.of(it), options) }
+                        certificate.withIdentity {
+                            bindQuic(
+                                Quiche,
+                                server.handles.first,
+                                Alpn("echo"),
+                                QuicTlsConfig.of(it),
+                                QuicServerOptions.Default,
+                            )
+                        }
                     }.getOrElse { throw AssertionError("not serving: $it") }
                 val serving =
-                    launch(Dispatchers.Default) { listener.serve { handleStreams { if (this is QuicStream) readEach { write(this) } } } }
+                    launch(Dispatchers.Default) { listener.serve { acceptEachStream { if (this is QuicStream) readEach { write(this) } } } }
                 val quic =
                     withContext(Dispatchers.Default) {
                         connectQuic(Quiche, client.handles.first, server.localAddress, Host("localhost"), Alpn("echo"), options)

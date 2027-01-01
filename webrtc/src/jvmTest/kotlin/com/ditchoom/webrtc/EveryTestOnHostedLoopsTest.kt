@@ -32,10 +32,10 @@ class EveryTestOnHostedLoopsTest {
             .sortedBy { it.name }
     }
 
-    @Test
-    fun wholeSessionsOnLoopsTheNetworkTurns() {
-        val tests = sessionTests()
-        assertTrue(tests.size >= 30, "found only $tests")
+    private fun wholeSessionsOnLoopsTheNetworkTurns(part: Int) {
+        val all = sessionTests()
+        assertTrue(all.size >= 30, "found only $all")
+        val tests = all.filterIndexed { i, _ -> i % PARTS == part }
         VirtualLoops.turnedBy = VirtualLoops.TurnedBy.Network
         val result =
             try {
@@ -44,7 +44,36 @@ class EveryTestOnHostedLoopsTest {
                 VirtualLoops.turnedBy = VirtualLoops.TurnedBy.Sessions
             }
         assertEquals(emptyList(), result.failures.map { "${it.description}: ${it.exception}" })
-        assertTrue(result.runCount >= 150, "ran only ${result.runCount}")
-        println("${result.runCount} tests of ${tests.size} classes on hosted loops")
+        assertTrue(result.runCount >= 150 / PARTS, "ran only ${result.runCount}")
+        println("${result.runCount} tests of ${tests.size} classes on hosted loops, part $part of $PARTS")
+    }
+
+    // The classes in eight parts, every eighth one each: together they are many minutes on a slow runner.
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns0() = wholeSessionsOnLoopsTheNetworkTurns(0)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns1() = wholeSessionsOnLoopsTheNetworkTurns(1)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns2() = wholeSessionsOnLoopsTheNetworkTurns(2)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns3() = wholeSessionsOnLoopsTheNetworkTurns(3)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns4() = wholeSessionsOnLoopsTheNetworkTurns(4)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns5() = wholeSessionsOnLoopsTheNetworkTurns(5)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns6() = wholeSessionsOnLoopsTheNetworkTurns(6)
+
+    @Test
+    fun wholeSessionsOnLoopsTheNetworkTurns7() = wholeSessionsOnLoopsTheNetworkTurns(7)
+
+    private companion object {
+        const val PARTS = 8
     }
 }

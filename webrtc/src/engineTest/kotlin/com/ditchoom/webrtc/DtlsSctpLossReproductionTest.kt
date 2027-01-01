@@ -213,10 +213,12 @@ class DtlsSctpLossReproductionTest {
      * `Established` while the offerer did — a stall the DTLS-only and SCTP-only gates cannot see because it
      * lives in the interleaving of the two layers' retransmissions.
      */
-    @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes() {
-        for (dtls13 in listOf(true, false)) {
-            for (loss in listOf(0.05, 0.10, 0.20)) {
+    private fun aLossyDtlsThenSctpEstablishmentAlwaysCompletes(
+        dtls13: Boolean,
+        loss: Double,
+    ) {
+        run {
+            run {
                 val n = 200
                 var timeouts = 0
                 var deadlocks = 0
@@ -261,6 +263,26 @@ class DtlsSctpLossReproductionTest {
             }
         }
     }
+
+    // A test for each version and each loss rate: together they are more than a slow runner is to be asked for in one.
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_5_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.05)
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_10_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.1)
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_20_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.2)
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_5_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.05)
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_10_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.1)
+
+    @Test
+    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_20_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.2)
 }
 
 private const val STORM_CAP = 100_000

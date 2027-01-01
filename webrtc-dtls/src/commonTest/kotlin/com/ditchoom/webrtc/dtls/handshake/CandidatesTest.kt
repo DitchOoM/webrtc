@@ -157,12 +157,13 @@ class CandidatesTest {
 
     @Test
     fun theWorkIsLimitedAndComesBackWithOurTimer() {
-        for (number in 0..7) for (says in 0..99) hear(number, says)
+        // 200 words are three times as many as there are trials; 800 were as many as a slow runner could do in forty seconds.
+        for (number in 0..7) for (says in 0..24) hear(number, says)
         assertEquals(Trials.TRIALS, tried.size)
         hear(0, 200)
         assertEquals(Trials.TRIALS, tried.size)
         trials.timerFired()
-        for (number in 0..7) for (says in 0..99) hear(number, says)
+        for (number in 0..7) for (says in 0..24) hear(number, says)
         assertEquals(Trials.TRIALS + Trials.TRIALS_BACK, tried.size)
     }
 

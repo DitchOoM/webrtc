@@ -111,24 +111,45 @@ class DtlsRoundTripTest {
     }
 
     /** Every fifth datagram is lost, never two in a row in one direction. */
-    @Test
-    fun with_loss_every_handshake_is_done_within_the_limit() {
+    private fun withLossEveryHandshakeIsDoneWithinTheLimit(
+        dtls13: Boolean,
+        roundTrip: Duration,
+    ) {
         if (!engineCryptoAvailable()) return
-        for (dtls13 in listOf(true, false)) {
-            for (roundTrip in ROUND_TRIPS) {
-                val slow =
-                    (0 until SEEDS).filter { seed ->
-                        val random = Random(seed)
-                        val lostBefore = booleanArrayOf(false, false)
-                        run(dtls13, roundTrip, quiet = Duration.ZERO) { toServer ->
-                            val direction = if (toServer) 0 else 1
-                            (random.nextDouble() < 0.2 && !lostBefore[direction]).also { lostBefore[direction] = it }
-                        }.establishedAfter == null
-                    }
-                assertTrue(slow.isEmpty(), "1.3=$dtls13 at $roundTrip: ${slow.size} of $SEEDS not established, seeds $slow")
+        val slow =
+            (0 until SEEDS).filter { seed ->
+                val random = Random(seed)
+                val lostBefore = booleanArrayOf(false, false)
+                run(dtls13, roundTrip, quiet = Duration.ZERO) { toServer ->
+                    val direction = if (toServer) 0 else 1
+                    (random.nextDouble() < 0.2 && !lostBefore[direction]).also { lostBefore[direction] = it }
+                }.establishedAfter == null
             }
-        }
+        assertTrue(slow.isEmpty(), "1.3=$dtls13 at $roundTrip: ${slow.size} of $SEEDS not established, seeds $slow")
     }
+
+    // A test for each version and each round trip: all six together were a minute or more on a slow runner, and longer than a browser's thread may be held.
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_20_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 20.milliseconds)
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_300_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 300.milliseconds)
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_800_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 800.milliseconds)
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_20_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 20.milliseconds)
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_300_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 300.milliseconds)
+
+    @Test
+    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_800_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 800.milliseconds)
+
+    @Test
+    fun the_tests_above_are_the_round_trips_there_are() = assertEquals(listOf(20.milliseconds, 300.milliseconds, 800.milliseconds), ROUND_TRIPS)
 
     private companion object {
         val ROUND_TRIPS = listOf(20.milliseconds, 300.milliseconds, 800.milliseconds)

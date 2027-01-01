@@ -144,13 +144,13 @@ class DtlsLossReproductionTest {
      * Deterministic + flake-free: seeded loss, virtual clock, zero wall-clock — the opposite of the
      * kernel-random real-`netem` Docker lane that surfaced (but could not pin down) this bug.
      */
-    @Test
-    fun a_lossy_handshake_always_completes_within_the_budget() {
+    private fun aLossyHandshakeAlwaysCompletesWithinTheBudget(
+        dtls13: Boolean,
+        loss: Double,
+    ) {
         if (!engineCryptoAvailable()) return
-        // Both versions: DTLS 1.3 (the impaired lane's default — client sends the last flight) AND DTLS 1.2
-        // (the Pion-lane fallback — the SERVER sends the last flight; the mirror-role deadlock).
-        for (dtls13 in listOf(true, false)) {
-            for (loss in listOf(0.05, 0.10, 0.20)) {
+        run {
+            run {
                 val n = 300
                 var timeouts = 0
                 var deadlocks = 0
@@ -180,4 +180,25 @@ class DtlsLossReproductionTest {
             }
         }
     }
+
+    // Both versions: DTLS 1.3 (the impaired lane's default: the client sends the last flight) and DTLS 1.2 (the Pion lane's fallback: the server sends the last flight;
+    // the mirror-role deadlock), at each loss rate in a test of its own, for the six together are more than a slow runner or a browser's thread is to be asked for in one.
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_5_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.05)
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_10_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.1)
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_20_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.2)
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_5_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.05)
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_10_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.1)
+
+    @Test
+    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_20_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.2)
 }

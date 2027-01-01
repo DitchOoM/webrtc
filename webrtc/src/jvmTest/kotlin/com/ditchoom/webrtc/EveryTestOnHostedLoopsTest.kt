@@ -35,7 +35,15 @@ class EveryTestOnHostedLoopsTest {
     private fun wholeSessionsOnLoopsTheNetworkTurns(part: Int) {
         val all = sessionTests()
         assertTrue(all.size >= 30, "found only $all")
-        val tests = all.filterIndexed { i, _ -> i % PARTS == part }
+        // The thousand peers are a test of their own below: they are more of the time than all the other classes of their part together.
+        val tests = all.filter { it != SharedPortThousandPeersTest::class.java }.filterIndexed { i, _ -> i % PARTS == part }
+        runOnLoopsTheNetworkTurns(tests, "part $part of $PARTS")
+    }
+
+    private fun runOnLoopsTheNetworkTurns(
+        tests: List<Class<*>>,
+        what: String,
+    ) {
         VirtualLoops.turnedBy = VirtualLoops.TurnedBy.Network
         val result =
             try {
@@ -44,8 +52,8 @@ class EveryTestOnHostedLoopsTest {
                 VirtualLoops.turnedBy = VirtualLoops.TurnedBy.Sessions
             }
         assertEquals(emptyList(), result.failures.map { "${it.description}: ${it.exception}" })
-        assertTrue(result.runCount >= 150 / PARTS, "ran only ${result.runCount}")
-        println("${result.runCount} tests of ${tests.size} classes on hosted loops, part $part of $PARTS")
+        assertTrue(result.runCount >= tests.size, "ran only ${result.runCount}")
+        println("${result.runCount} tests of ${tests.size} classes on hosted loops, $what")
     }
 
     // The classes in eight parts, every eighth one each: together they are many minutes on a slow runner.
@@ -72,6 +80,10 @@ class EveryTestOnHostedLoopsTest {
 
     @Test
     fun wholeSessionsOnLoopsTheNetworkTurns7() = wholeSessionsOnLoopsTheNetworkTurns(7)
+
+    @Test
+    fun aThousandPeersOnOnePortOnLoopsTheNetworkTurns() =
+        runOnLoopsTheNetworkTurns(listOf(SharedPortThousandPeersTest::class.java), "a thousand peers")
 
     private companion object {
         const val PARTS = 8

@@ -2,6 +2,16 @@ plugins {
     id("webrtc.multiplatform-library")
 }
 
+val appleTargets =
+    listOf("macosArm64", "iosArm64", "iosSimulatorArm64", "tvosArm64", "tvosSimulatorArm64", "watchosSimulatorArm64")
+
+// Dokka takes a file in one source set only: what the Apple targets have in common is read from macOS.
+dokka {
+    dokkaSourceSets
+        .matching { it.name.removeSuffix("Main") in appleTargets - "macosArm64" }
+        .configureEach { suppress.set(true) }
+}
+
 // Only this module's dependencies live here — targets, publishing, versioning, lint, and ABI
 // validation all come from the webrtc.multiplatform-library convention (build-logic/).
 kotlin {
@@ -66,6 +76,11 @@ kotlin {
         for (leaf in listOf("jvmMain", "androidMain")) {
             named(leaf) { dependsOn(javaMain) }
         }
+
+        // `NetworkMonitor.apple()` of socket 5.0.0-alpha21 is in each Apple target's library and not in what a shared Apple source set sees.
+        // So the one file that calls it is compiled with each target, and not with `appleMain`.
+        matching { it.name in appleTargets.map { target -> "${target}Main" } }
+            .configureEach { kotlin.srcDir("src/appleTargets/kotlin") }
 
         // A network flap recorded on a phone, replayed through our trigger. socket-testkit brings socket's core with it, so it stays in
         // tests and never reaches a published POM.

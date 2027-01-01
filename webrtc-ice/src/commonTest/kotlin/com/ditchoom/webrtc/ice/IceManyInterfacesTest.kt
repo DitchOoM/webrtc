@@ -15,19 +15,31 @@ import kotlin.time.ExperimentalTime
  * pair of addresses between which packets arrive. ICE is there to find it, wherever it stands in the order.
  */
 class IceManyInterfacesTest {
+    private fun theOnePairThatWorksIsFoundAt(place: Int) {
+        val lost = listOf(place).filter { connectsAfter(it, it) == null }
+        assertEquals(emptyList(), lost, "of $INTERFACES interfaces a side, these were never tried or came too late")
+    }
+
+    // Each place is a test of its own: one after the other they are a long time in one piece on a slow runner.
     @Test
-    fun the_one_pair_that_works_is_found_wherever_it_stands() {
-        val lost = PLACES.filter { connectsAfter(it, it) == null }
+    fun the_one_pair_that_works_is_found_wherever_it_stands_the_first_outside_the_best_hundred() = theOnePairThatWorksIsFoundAt(PLACES[0])
+
+    @Test
+    fun the_one_pair_that_works_is_found_wherever_it_stands_the_last() = theOnePairThatWorksIsFoundAt(PLACES[1])
+
+    private fun aPairOfTwoDifferentPlacesIsFoundAt(place: Int) {
+        val all = IceConfig(mostPairs = INTERFACES * INTERFACES)
+        val lost = listOf(place).filter { connectsAfter(it, INTERFACES - 1 - it, all) == null }
         assertEquals(emptyList(), lost, "of $INTERFACES interfaces a side, these were never tried or came too late")
     }
 
     /** A hundred pairs are four for each address, so an application with such hosts says how many it wants looked at. */
     @Test
-    fun a_pair_of_two_different_places_in_the_order_is_found_where_the_application_allows_so_many() {
-        val all = IceConfig(mostPairs = INTERFACES * INTERFACES)
-        val lost = PLACES.filter { connectsAfter(it, INTERFACES - 1 - it, all) == null }
-        assertEquals(emptyList(), lost, "of $INTERFACES interfaces a side, these were never tried or came too late")
-    }
+    fun a_pair_of_two_different_places_is_found_where_the_application_allows_so_many_the_first_outside_the_best_hundred() =
+        aPairOfTwoDifferentPlacesIsFoundAt(PLACES[0])
+
+    @Test
+    fun a_pair_of_two_different_places_is_found_where_the_application_allows_so_many_the_last() = aPairOfTwoDifferentPlacesIsFoundAt(PLACES[1])
 
     private fun address(
         host: Int,

@@ -14,7 +14,10 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The whole stack on the net, with the named datagram positions lost one at a time; the every-position sweep is the JVM's (WholeStackEveryPositionTest). */
 class WholeStackOverVirtualNetTest : WholeStackScenarios() {
-    private fun named(total: Int): List<Int> = listOf(0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610).filter { it < total }
+    private val named = listOf(0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610)
+
+    /** The named positions in two tests each, the even and the odd ones of the list: a run of all of them is long on a slow runner and on a browser's thread. */
+    private fun namedOf(part: Int): (Int) -> List<Int> = { total -> named.filterIndexed { i, at -> i % 2 == part && at < total } }
 
     @Test
     fun aDataChannelOverTwoUnreliableNetworksDeliversEveryMessageOnceAndInOrder() {
@@ -101,26 +104,50 @@ class WholeStackOverVirtualNetTest : WholeStackScenarios() {
     }
 
     @Test
-    fun theDirectPathCarriesTheDataChannelAtTheNamedPositions() {
+    fun theDirectPathCarriesTheDataChannelAtTheNamedPositionsPart0() {
         if (!canRunDtls()) return
-        assertEquals(emptyList(), lostAtPositions(::directPath, ::named))
+        assertEquals(emptyList(), lostAtPositions(::directPath, namedOf(0)))
     }
 
     @Test
-    fun aRelayOnlyPathCarriesTheDataChannelAtTheNamedPositions() {
+    fun theDirectPathCarriesTheDataChannelAtTheNamedPositionsPart1() {
         if (!canRunDtls()) return
-        assertEquals(emptyList(), lostAtPositions(::relayOnlyPath, ::named))
+        assertEquals(emptyList(), lostAtPositions(::directPath, namedOf(1)))
     }
 
     @Test
-    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageAtTheNamedPositions() {
+    fun aRelayOnlyPathCarriesTheDataChannelAtTheNamedPositionsPart0() {
         if (!canRunDtls()) return
-        assertEquals(emptyList(), lostAtPositions(::restartAfterTheSelectedPairDies, ::named))
+        assertEquals(emptyList(), lostAtPositions(::relayOnlyPath, namedOf(0)))
     }
 
     @Test
-    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingAtTheNamedPositions() {
+    fun aRelayOnlyPathCarriesTheDataChannelAtTheNamedPositionsPart1() {
         if (!canRunDtls()) return
-        assertEquals(emptyList(), lostAtPositions(::switchToTheRelayWhenTheDirectPairDies, ::named))
+        assertEquals(emptyList(), lostAtPositions(::relayOnlyPath, namedOf(1)))
+    }
+
+    @Test
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageAtTheNamedPositionsPart0() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtPositions(::restartAfterTheSelectedPairDies, namedOf(0)))
+    }
+
+    @Test
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageAtTheNamedPositionsPart1() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtPositions(::restartAfterTheSelectedPairDies, namedOf(1)))
+    }
+
+    @Test
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingAtTheNamedPositionsPart0() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtPositions(::switchToTheRelayWhenTheDirectPairDies, namedOf(0)))
+    }
+
+    @Test
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingAtTheNamedPositionsPart1() {
+        if (!canRunDtls()) return
+        assertEquals(emptyList(), lostAtPositions(::switchToTheRelayWhenTheDirectPairDies, namedOf(1)))
     }
 }

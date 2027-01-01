@@ -23,7 +23,13 @@ kotlin {
             implementation(libs.socket.quic.quiche)
             // A socket published on one computer has the natives of that computer only: -PditchoomSocketNatives=macos-arm64.
             val natives = providers.gradleProperty("ditchoomSocketNatives").orNull
-            if (natives == null) runtimeOnly(libs.socket.quic.natives) else runtimeOnly("com.ditchoom:quic-quiche-natives-$natives:${libs.versions.socket.get()}")
+            if (natives ==
+                null
+            ) {
+                runtimeOnly(libs.socket.quic.natives)
+            } else {
+                runtimeOnly("com.ditchoom:quic-quiche-natives-$natives:${libs.versions.socket.get()}")
+            }
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

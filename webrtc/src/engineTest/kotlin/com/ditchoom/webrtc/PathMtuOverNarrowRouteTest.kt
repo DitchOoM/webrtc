@@ -27,13 +27,13 @@ class PathMtuOverNarrowRouteTest {
         val alice = session(backgroundScope, ways[0], GenerationalGathering(ALICE, 4000), config = config)
         val bob = session(backgroundScope, ways[1], GenerationalGathering(BOB, 5000), config = config)
         val p = TwoPeers(backgroundScope, net, alice, bob)
-        val channel = alice.createDataChannel(DataChannelConfig(label = "large"))
+        val channel = alice.createDataChannel(DataChannelConfig(label = "large")).orFail()
         p.negotiate()
         TwoPeers.connected(alice)
         delay(60_000)
         ways[0].through.clear()
         val before = ways[0].cut
-        backgroundScope.launch { channel.send(MESSAGE) }
+        backgroundScope.launch { channel.send(MESSAGE).orFail() }
         assertEquals(
             MESSAGE.length,
             channel

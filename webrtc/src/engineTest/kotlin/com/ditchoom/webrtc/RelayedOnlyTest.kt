@@ -80,16 +80,16 @@ class RelayedOnlyTest {
             backgroundScope.launch {
                 alice.candidateLines.collect {
                     given += it
-                    bob.addIceCandidate(it)
+                    bob.addIceCandidate(it).orFail()
                 }
             }
-            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
             withTimeout(60_000) { alice.connectionState.first { it is PeerConnectionState.Connected } }
             withTimeout(60_000) { bob.connectionState.first { it is PeerConnectionState.Connected } }
 
@@ -118,7 +118,7 @@ class RelayedOnlyTest {
             val scene = scene()
             val net = scene.net
             val alice = session(backgroundScope, net, relayedOnly())
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().orFail().sdp).orFail()
             alice.candidateLines.first()
             val relayEnd = net.everOpened.single { it.ip == local.ip }
 
@@ -140,7 +140,7 @@ class RelayedOnlyTest {
             val alice = session(backgroundScope, scene.net, relayedOnly(withTurn = false))
             val lines = ArrayList<String>()
             backgroundScope.launch { alice.candidateLines.collect { lines += it } }
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().orFail().sdp).orFail()
             val state = withTimeout(120_000) { alice.connectionState.first { it is PeerConnectionState.Lost } }
             assertEquals(PeerConnectionState.Lost(PeerConnectionFailureReason.Ice(IceFailureReason.NoLocalCandidates)), state)
             assertTrue(lines.isEmpty(), "no candidate: $lines")

@@ -37,22 +37,22 @@ class DamagedOnTheWayTest {
                 way,
                 backgroundScope,
                 { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ip, 0))) } },
-            ).peerConnection()
+            ).peerConnection().orFail()
         }
         val alice = on(ALICE)
         val bob = on(BOB)
-        backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
-        backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-        val chat = alice.createDataChannel("chat")
-        bob.setRemoteDescription(alice.setLocalDescription())
-        alice.setRemoteDescription(bob.setLocalDescription())
-        chat.send("hello")
+        backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c).orFail() }
+        backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+        val chat = alice.createDataChannel("chat").orFail()
+        bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+        alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+        chat.send("hello").orFail()
         val there = bob.incomingDataChannels.receive()
         assertEquals("hello", there.nextText())
         assertEquals(0, currentTime, "nothing had to be sent twice")
         testScheduler.advanceTimeBy(2.minutes)
         assertIs<PeerConnectionState.Connected>(alice.connectionState.value)
-        there.send("still here")
+        there.send("still here").orFail()
         assertEquals("still here", chat.nextText())
         assertTrue(ways.all { it.handedIn >= copies }, "${ways.map { it.handedIn }}")
     }

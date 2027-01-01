@@ -57,15 +57,15 @@ class PeerConnectionRoundTripTest {
             trickle(backgroundScope, from = bob, to = alice)
 
             // The offerer creates a data channel before negotiating (the common browser pattern).
-            val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
+            val channel = alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
 
             // Scripted offer/answer over the app's signaling seam.
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
 
             assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice connected")
             assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob connected")
@@ -74,13 +74,13 @@ class PeerConnectionRoundTripTest {
             val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }
             assertNotNull(incoming, "bob received the data channel")
 
-            channel.send(textBuffer("ping"))
-            channel.send(textBuffer("from-alice"))
+            channel.send(textBuffer("ping")).orFail()
+            channel.send(textBuffer("from-alice")).orFail()
             val received =
                 withTimeoutOrNull(timeout) { List(2) { incoming.nextText() } }
             assertEquals(listOf("ping", "from-alice"), received)
 
-            incoming.send(textBuffer("pong"))
+            incoming.send(textBuffer("pong")).orFail()
             assertEquals("pong", withTimeoutOrNull(timeout) { channel.nextText() })
 
             assertTrue(alice.negotiation.value.state is com.ditchoom.webrtc.sdp.SignalingState.Stable)
@@ -107,8 +107,8 @@ class PeerConnectionRoundTripTest {
                 }
             }
 
-            val victim = alice.createDataChannel(DataChannelConfig(label = "s7/victim"))
-            val keep = alice.createDataChannel(DataChannelConfig(label = "s7/keep"))
+            val victim = alice.createDataChannel(DataChannelConfig(label = "s7/victim")).orFail()
+            val keep = alice.createDataChannel(DataChannelConfig(label = "s7/keep")).orFail()
             val victimId = victim.openId()
             assertEquals("v0", echo(victim, "v0"), "the victim channel is live before the close")
             assertEquals("k0", echo(keep, "k0"), "its neighbour is live before the close")
@@ -120,7 +120,7 @@ class PeerConnectionRoundTripTest {
 
             // (2) The peer closed its half too — the only offerer-side evidence of that is the id coming
             // back, since our stack recycles one only after BOTH directions have been reset.
-            val reopened = alice.createDataChannel(DataChannelConfig(label = "s7/reopen"))
+            val reopened = alice.createDataChannel(DataChannelConfig(label = "s7/reopen")).orFail()
             assertEquals(victimId, reopened.openId(), "the closed stream id was handed back, so the peer reset its half")
 
             // (3) …and the recycled id works on the wire: the peer accepted a fresh DCEP OPEN on it and
@@ -133,7 +133,7 @@ class PeerConnectionRoundTripTest {
         channel: DataChannel,
         text: String,
     ): String? {
-        channel.send(textBuffer(text))
+        channel.send(textBuffer(text)).orFail()
         return withTimeoutOrNull(timeout) { channel.nextText() }
     }
 
@@ -155,12 +155,12 @@ class PeerConnectionRoundTripTest {
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
 
-        val offer = alice.createOffer().sdp
-        alice.setLocalDescription(SdpType.Offer, offer)
-        bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer().sdp
-        bob.setLocalDescription(SdpType.Answer, answer)
-        alice.setRemoteDescription(SdpType.Answer, answer)
+        val offer = alice.createOffer().orFail().sdp
+        alice.setLocalDescription(SdpType.Offer, offer).orFail()
+        bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+        val answer = bob.createAnswer().orFail().sdp
+        bob.setLocalDescription(SdpType.Answer, answer).orFail()
+        alice.setRemoteDescription(SdpType.Answer, answer).orFail()
 
         assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice connected")
         assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob connected")
@@ -173,7 +173,7 @@ class PeerConnectionRoundTripTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it).orFail() }
         }
     }
 

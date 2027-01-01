@@ -36,28 +36,28 @@ class PeerChangesPortTest {
             val net = testNet()
             val alice = session(backgroundScope, net, hostAt("10.0.0.1", 4000))
             val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
-            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
-            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
-            val channel = alice.createDataChannel(DataChannelConfig(label = "rebind"))
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it).orFail() } }
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
+            val channel = alice.createDataChannel(DataChannelConfig(label = "rebind")).orFail()
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
             val incoming = bob.incomingDataChannels.receive()
-            channel.send("before") // SCTP knows the round trip from here on
+            channel.send("before").orFail() // SCTP knows the round trip from here on
             assertEquals("before", incoming.nextText())
             delay(offset)
 
             net.net.rebind(addressOf("10.0.0.1", 4000).toPeerKey(), addressOf("10.0.0.77", 7777).toPeerKey())
             val at = currentTime
             val sent = List(5) { "after-$it" }
-            for (text in sent) channel.send(text)
+            for (text in sent) channel.send(text).orFail()
             val got = List(sent.size) { incoming.nextText() }
             assertEquals(sent, got)
             assertTrue(currentTime - at <= 7_100, "after ${currentTime - at} ms")
-            incoming.send("answer")
+            incoming.send("answer").orFail()
             assertEquals("answer", channel.nextText())
         }
 }

@@ -1,9 +1,12 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.FailureKind
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.MdnsDeclineReason
+import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.association.SctpFailureReason
+import com.ditchoom.webrtc.sctp.datachannel.DataChannelOpenRefusal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -16,12 +19,13 @@ import kotlin.test.assertTrue
  */
 class WebRtcFailureTest {
     @Test
-    fun webrtc_exception_preserves_the_typed_ice_cause() {
-        val e = WebRtcException(PeerConnectionFailureReason.Ice(IceFailureReason.AllPairsFailed(3)).kind())
-        val network = assertIs<WebRtcErrorKind.Network>(e.kind)
-        val ice = assertIs<PeerConnectionFailureReason.Ice>(network.why) // rich cause preserved, not flattened
+    fun a_failure_of_a_call_preserves_the_typed_ice_cause() {
+        val failure = Ended(ConnectionEnd.Failed(PeerConnectionFailureReason.Ice(IceFailureReason.AllPairsFailed(3))))
+        val end = assertIs<ConnectionEnd.Failed>(failure.end)
+        val ice = assertIs<PeerConnectionFailureReason.Ice>(end.why) // rich cause preserved, not flattened
         assertIs<IceFailureReason.AllPairsFailed>(ice.why)
-        assertTrue(e.message!!.contains("AllPairsFailed"))
+        assertEquals(FailureKind.noConnection, failure.kind)
+        assertTrue(failure.toString().contains("AllPairsFailed"))
     }
 
     @Test
@@ -62,9 +66,11 @@ class WebRtcFailureTest {
     fun every_end_has_its_kind() {
         val abort = PeerConnectionFailureReason.Sctp(SctpFailureReason.AbortReceived)
         val silence = PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.NoAnswer)
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), ConnectionEnd.Closed(Side.Here).kind())
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Peer), ConnectionEnd.Closed(Side.Peer).kind())
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.Failed(abort), ConnectionEnd.Failed(abort).kind())
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Network(silence), ConnectionEnd.Failed(silence).kind())
+        assertEquals(FailureKind.stopped, Ended(ConnectionEnd.Closed(Side.Here)).kind)
+        assertEquals(FailureKind.noConnection, Ended(ConnectionEnd.Closed(Side.Peer)).kind)
+        assertEquals(FailureKind.peerBroken, Ended(ConnectionEnd.Failed(abort)).kind)
+        assertEquals(FailureKind.noConnection, Ended(ConnectionEnd.Failed(silence)).kind)
+        assertEquals(FailureKind.stopped, ChannelOver(ChannelEnd.Closed(Side.Here)).kind)
+        assertEquals(FailureKind.declined, ChannelOver(ChannelEnd.Refused(DataChannelOpenRefusal.StreamIdInUse(StreamId(7)))).kind)
     }
 }

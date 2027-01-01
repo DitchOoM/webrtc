@@ -18,9 +18,9 @@ class RoleChangeTest {
         to: NativePeerConnection,
     ) {
         from.offerTo(to)
-        val lost = to.createAnswer().sdp
+        val lost = to.createAnswer().orFail().sdp
         assertTrue("a=setup:active" in lost)
-        to.setLocalDescription(SdpType.Answer, lost)
+        to.setLocalDescription(SdpType.Answer, lost).orFail()
     }
 
     private suspend fun TestScope.theOtherWayRound(
@@ -28,7 +28,7 @@ class RoleChangeTest {
         loser: NativePeerConnection,
         winner: NativePeerConnection,
     ) {
-        val channel = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
+        val channel = p.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
         loseTheAnswer(from = loser, to = winner)
         testScheduler.runCurrent()
         winner.offerTo(loser)

@@ -11,6 +11,9 @@ import com.ditchoom.buffer.writeText
 import com.ditchoom.io.Lent
 import com.ditchoom.io.LentAfterScope
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.ChannelIdentity
@@ -39,8 +42,8 @@ class DataChannelTest {
         val net: com.ditchoom.datagramsim.VirtualIceNetwork,
     ) {
         suspend fun negotiate() {
-            bob.setRemoteDescription(alice.setLocalDescription())
-            alice.setRemoteDescription(bob.setLocalDescription())
+            bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+            alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
         }
     }
 
@@ -49,7 +52,7 @@ class DataChannelTest {
         val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
         val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
         for ((from, to) in listOf(alice to bob, bob to alice)) {
-            backgroundScope.launch { for (c in from.localIceCandidates) runCatching { to.addIceCandidate(c) } }
+            backgroundScope.launch { for (c in from.localIceCandidates) to.addIceCandidate(c).getOrElse { } }
         }
         return Pair(alice, bob, net)
     }
@@ -69,7 +72,7 @@ class DataChannelTest {
         sessionTest {
             val p = pair()
             val config = DataChannelConfig(label = "chat", protocol = "v1")
-            val early = p.alice.createDataChannel(config)
+            val early = p.alice.createDataChannel(config).orFail()
             assertEquals(DataChannelState.Connecting, early.state.value)
             assertSame(config, early.config)
             val sent = async { early.send("early") }
@@ -81,15 +84,15 @@ class DataChannelTest {
             assertEquals(early.state.value, theirs.state.value)
             assertIs<DataChannelState.Open>(early.state.value)
 
-            val late = p.alice.createDataChannel(DataChannelConfig(label = "late"))
-            late.send("late")
+            val late = p.alice.createDataChannel(DataChannelConfig(label = "late")).orFail()
+            late.send("late").orFail()
             assertEquals(
                 "late",
                 p.bob.incomingDataChannels
                     .receive()
                     .nextText(),
             )
-            late.awaitBufferedAmountLow()
+            late.awaitBufferedAmountLow().orFail()
             assertEquals(0, late.bufferedAmount.value.bytes)
         }
 
@@ -97,18 +100,18 @@ class DataChannelTest {
     fun theChannelClosedByThePeerCompletesWithEverything() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
-            for (i in 1..20) ours.send("$i")
+            for (i in 1..20) ours.send("$i").orFail()
             ours.close()
             val received = theirs.receiveAll()
             assertEquals((1..20).map { "$it" }, received.texts)
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Peer), received.end)
             assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Peer)), theirs.state.value)
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.awaitClosed())
-            assertEquals(WebRtcErrorKind.Closed(Side.Peer), kindOf { theirs.send("late") })
-            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { ours.send("late") })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.Closed(Side.Peer)), failureOf { theirs.send("late") })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.Closed(Side.Here)), failureOf { ours.send("late") })
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.receiveAll().end)
             assertIs<PeerConnectionState.Connected>(p.bob.connectionState.value)
         }
@@ -118,20 +121,20 @@ class DataChannelTest {
     fun aClosedChannelSaysSoOnlyWhenThePeerHasEverything() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
             val got = ArrayList<String>()
             val receiving = async { theirs.receiveEach { got += it.contentAsString() } }
-            ours.awaitBufferedAmountLow()
+            ours.awaitBufferedAmountLow().orFail()
             var heldUp = true
             p.net.net.dropRule = VirtualDatagramNet.DropRule { from, _, _ -> heldUp && from.port == 4000 }
-            for (i in 1..30) ours.send("$i ${"x".repeat(2_000)}")
+            for (i in 1..30) ours.send("$i ${"x".repeat(2_000)}").orFail()
             ours.close()
             testScheduler.runCurrent()
             assertEquals<DataChannelState>(DataChannelState.Closing, ours.state.value)
             assertTrue(ours.bufferedAmount.value.bytes > 0, "it still tells what has not left")
-            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { ours.send("late") })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.Closed(Side.Here)), failureOf { ours.send("late") })
             delay(3_000)
             assertEquals<DataChannelState>(DataChannelState.Closing, ours.state.value)
             assertTrue(got.isEmpty())
@@ -147,11 +150,11 @@ class DataChannelTest {
     fun aConnectionThatIsLostWhileAChannelClosesIsNoReceipt() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             p.bob.incomingDataChannels.receive()
             p.net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> true }
-            ours.send("into nothing")
+            ours.send("into nothing").orFail()
             ours.close()
             assertIs<ChannelEnd.Failed>(ours.awaitClosed())
         }
@@ -160,10 +163,10 @@ class DataChannelTest {
     fun aConnectionClosedRightAfterItsChannelStillGivesTheReceipt() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
-            for (i in 1..20) ours.send("$i")
+            for (i in 1..20) ours.send("$i").orFail()
             ours.close()
             p.alice.close()
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), ours.awaitClosed())
@@ -176,11 +179,11 @@ class DataChannelTest {
         sessionTest {
             for (closes in listOf<suspend (DataChannel, NativePeerConnection) -> Unit>({ c, _ -> c.close() }, { _, pc -> pc.close() })) {
                 val p = pair()
-                val ours = p.alice.createDataChannel()
+                val ours = p.alice.createDataChannel().orFail()
                 p.negotiate()
                 val theirs = p.bob.incomingDataChannels.receive()
-                for (i in 1..5) ours.send("$i")
-                ours.awaitBufferedAmountLow()
+                for (i in 1..5) ours.send("$i").orFail()
+                ours.awaitBufferedAmountLow().orFail()
                 delay(1_000)
                 var blocks = 0
                 val end =
@@ -189,7 +192,7 @@ class DataChannelTest {
                         closes(theirs, p.bob)
                     }
                 assertEquals(1, blocks)
-                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), end.kind())
+                assertTrue(end == ChannelEnd.Closed(Side.Here) || end == ChannelEnd.ConnectionEnded(Side.Here), "$end")
                 p.alice.close()
                 p.bob.close()
             }
@@ -200,11 +203,11 @@ class DataChannelTest {
     fun bytesThatWereLentAreRefusedAfterTheirBlockAndACopyIsNot() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
-            ours.send(bufferOf("first"))
-            ours.send(bufferOf("second"))
+            ours.send(bufferOf("first")).orFail()
+            ours.send(bufferOf("second")).orFail()
             val kept = ArrayList<Lent>()
             lateinit var copied: ReadBuffer
             theirs.receiveOne {
@@ -222,10 +225,10 @@ class DataChannelTest {
     fun oneMessageIsReadAndTheNextStaysAndTheEndIsAnAnswer() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
-            for (i in 1..3) ours.send("$i")
+            for (i in 1..3) ours.send("$i").orFail()
             ours.close()
             assertEquals(ReceivedOne.Message("1"), theirs.receiveOne { it.contentAsString() })
             assertFailsWith<IllegalStateException> { theirs.receiveOne { error("the block's own") } }
@@ -238,11 +241,11 @@ class DataChannelTest {
     fun aConnectionClosedUnderAnOpenChannelIsNoOrderlyEndForIt() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
             val here = async { ours.receiveAll() }
-            for (i in 1..20) ours.send("$i")
+            for (i in 1..20) ours.send("$i").orFail()
             p.alice.close()
             val received = theirs.receiveAll()
             assertEquals((1..20).map { "$it" }, received.texts)
@@ -257,7 +260,7 @@ class DataChannelTest {
     fun thePeersCloseIsTheEndHereToo() =
         sessionTest {
             val p = pair()
-            p.alice.createDataChannel()
+            p.alice.createDataChannel().orFail()
             p.negotiate()
             TwoPeers.connected(p.bob)
             p.alice.close()
@@ -265,14 +268,14 @@ class DataChannelTest {
             assertEquals(Negotiation.Closed, p.bob.negotiation.value)
             assertEquals(NegotiationNeed.NotNeeded, p.bob.negotiationNeeded.value)
             val calls =
-                listOf<suspend () -> Any?>(
+                listOf<suspend () -> Outcome<*, Failure>>(
                     { p.bob.createOffer() },
                     { p.bob.createAnswer() },
                     { p.bob.setLocalDescription() },
                     { p.bob.createDataChannel() },
                     { p.bob.rollback() },
                 )
-            for (call in calls) assertEquals(WebRtcErrorKind.Closed(Side.Peer), kindOf { call() })
+            for (call in calls) assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Peer)), failureOf { call() })
             delay(10_000)
             assertTrue(
                 p.bob.incomingDataChannels
@@ -295,7 +298,7 @@ class DataChannelTest {
     fun aPeerThatClosesEndsWhatServesItAndNothingIsHeldForIt() =
         sessionTest {
             val p = pair()
-            val chat = p.alice.createDataChannel()
+            val chat = p.alice.createDataChannel().orFail()
             val ends = ArrayList<ChannelEnd>()
             val serving =
                 async {
@@ -304,8 +307,8 @@ class DataChannelTest {
                     }
                 }
             p.negotiate()
-            chat.send("hello")
-            chat.awaitBufferedAmountLow()
+            chat.send("hello").orFail()
+            chat.awaitBufferedAmountLow().orFail()
             val closedAt = currentTime
             p.alice.close()
             serving.await()
@@ -321,17 +324,17 @@ class DataChannelTest {
     fun aSendOnAConnectionThatIsLostThrowsAndWorksAgainAfterARestart() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             val lost = VirtualDatagramNet.DropRule { _, _, _ -> true }
             p.net.net.dropRule = lost
-            val early = async { kindOf { ours.send("early") } }
+            val early = async { failureOf { ours.send("early") } }
             val received = ArrayList<String>()
             backgroundScope.launch { for (c in p.bob.incomingDataChannels) c.receiveEach { received += it.contentAsString() } }
             p.negotiate()
             val failure = TwoPeers.lost(p.alice)
             assertIs<IceFailureReason>(assertIs<PeerConnectionFailureReason.Ice>(failure).why)
-            assertEquals(WebRtcErrorKind.Network(failure), early.await())
-            assertEquals(WebRtcErrorKind.Network(failure), kindOf { ours.send("early") })
+            assertEquals<Failure>(PathLost(failure), early.await())
+            assertEquals<Failure>(PathLost(failure), failureOf { ours.send("early") })
             assertEquals(DataChannelState.Connecting, ours.state.value, "the channel is not over")
 
             suspend fun mend() {
@@ -341,21 +344,21 @@ class DataChannelTest {
                 TwoPeers.connected(p.alice)
             }
             mend()
-            ours.send("first")
+            ours.send("first").orFail()
             p.net.net.dropRule = lost
-            val waiting = List(40) { async { runCatching { ours.send("m".repeat(60_000)) } } }
-            val again = WebRtcErrorKind.Network(TwoPeers.lost(p.alice))
+            val waiting = List(40) { async { ours.send("m".repeat(60_000)) } }
+            val again = PathLost(TwoPeers.lost(p.alice))
             val outcomes = waiting.map { it.await() }
-            val notSent = outcomes.mapNotNull { it.exceptionOrNull() }.map { (it as WebRtcException).kind }
+            val notSent = outcomes.mapNotNull { it.failureOrNull() }
             assertTrue(notSent.isNotEmpty(), "there was no room for all")
             assertEquals(List(notSent.size) { again }, notSent)
-            assertEquals(again, kindOf { ours.send("while it is down") })
+            assertEquals<Failure>(again, failureOf { ours.send("while it is down") })
             mend()
-            ours.send("last")
+            ours.send("last").orFail()
             testScheduler.advanceTimeBy(60_000)
             assertEquals("first", received.first())
             assertEquals("last", received.last())
-            assertEquals(outcomes.count { it.isSuccess } + 2, received.size, "what was taken arrives, and nothing else")
+            assertEquals(outcomes.count { it.failureOrNull() == null } + 2, received.size, "what was taken arrives, and nothing else")
         }
 
     @Test
@@ -363,11 +366,11 @@ class DataChannelTest {
         sessionTest {
             val p = pair()
             val taken = DataChannelConfig(label = "mine", identity = ChannelIdentity.Negotiated(StreamId(7)))
-            p.alice.createDataChannel(taken)
-            val early = p.alice.createDataChannel(taken)
+            p.alice.createDataChannel(taken).orFail()
+            val early = p.alice.createDataChannel(taken).orFail()
             p.negotiate()
             TwoPeers.connected(p.alice)
-            val late = p.alice.createDataChannel(taken)
+            val late = p.alice.createDataChannel(taken).orFail()
             val refused = DataChannelOpenRefusal.StreamIdInUse(StreamId(7))
             for (channel in listOf(early, late)) {
                 val end = ChannelEnd.Refused(refused)
@@ -375,7 +378,7 @@ class DataChannelTest {
                     end,
                     (channel.state.first { it is DataChannelState.Closed } as DataChannelState.Closed).end,
                 )
-                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.UsedWrongly.ChannelRefused(refused), kindOf { channel.send("x") })
+                assertEquals<Failure>(ChannelOver(end), failureOf { channel.send("x") })
                 assertEquals<ChannelEnd>(end, channel.receiveAll().end)
             }
         }
@@ -384,13 +387,12 @@ class DataChannelTest {
     fun aMessageThePeerDoesNotTakeIsRefusedAndTheChannelGoesOn() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val limit = (p.alice.peerMessageLimit.value as com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit.Advertised).bytes
-            val kind = kindOf { ours.send("m".repeat(limit.toInt() + 1)) }
-            val reason = assertIs<WebRtcErrorKind.UsedWrongly.MessageTooLarge>(kind).why
+            val reason = assertIs<MessageTooLarge>(failureOf { ours.send("m".repeat(limit.toInt() + 1)) }).why
             assertEquals<MessageRefusedReason>(MessageRefusedReason.ExceedsAdvertisedLimit(limit + 1, limit), reason)
-            ours.send("small")
+            ours.send("small").orFail()
             assertEquals(
                 "small",
                 p.bob.incomingDataChannels
@@ -404,12 +406,12 @@ class DataChannelTest {
     fun oneThatIsClosedBeforeItIsOpenIsOverAtOnce() =
         sessionTest {
             val p = pair()
-            val given = p.alice.createDataChannel(DataChannelConfig(label = "given up"))
+            val given = p.alice.createDataChannel(DataChannelConfig(label = "given up")).orFail()
             val waiting = async { given.receiveAll() }
             given.close()
             assertEquals(DataChannelState.Closed(ChannelEnd.Closed(Side.Here)), given.state.value)
             assertEquals<ChannelEnd>(ChannelEnd.Closed(Side.Here), waiting.await().end)
-            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { given.send("x") })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.Closed(Side.Here)), failureOf { given.send("x") })
             p.negotiate()
             TwoPeers.connected(p.alice)
         }
@@ -419,11 +421,11 @@ class DataChannelTest {
     fun aMessageIsLentForTheBlockAndACopyIsKept() =
         sessionTest {
             val p = pair()
-            val ours = p.alice.createDataChannel()
+            val ours = p.alice.createDataChannel().orFail()
             p.negotiate()
             val theirs = p.bob.incomingDataChannels.receive()
-            for (i in 1..3) ours.send(bufferOf("bytes $i"))
-            ours.send("text")
+            for (i in 1..3) ours.send(bufferOf("bytes $i")).orFail()
+            ours.send("text").orFail()
             ours.close()
             val lent = ArrayList<ReceivedMessage>()
             val copies = ArrayList<ReadBuffer>()

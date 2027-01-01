@@ -13,9 +13,13 @@ class ProvisionalAnswerTest {
     private suspend fun TestScope.answeredProvisionally(): Pair<TwoPeers, String> {
         val p = TwoPeers(backgroundScope, testNet())
         p.alice.offerTo(p.bob)
-        val answer = p.bob.createAnswer().sdp
-        p.bob.setLocalDescription(SdpType.PrAnswer, answer)
-        p.alice.setRemoteDescription(SdpType.PrAnswer, answer)
+        val answer =
+            p.bob
+                .createAnswer()
+                .orFail()
+                .sdp
+        p.bob.setLocalDescription(SdpType.PrAnswer, answer).orFail()
+        p.alice.setRemoteDescription(SdpType.PrAnswer, answer).orFail()
         return p to answer
     }
 
@@ -23,7 +27,7 @@ class ProvisionalAnswerTest {
     fun theSessionIsConnectedBeforeTheFinalAnswerAndStaysSo() =
         sessionTest {
             val (p, _) = answeredProvisionally()
-            val channel = p.alice.createDataChannel(DataChannelConfig(label = "early"))
+            val channel = p.alice.createDataChannel(DataChannelConfig(label = "early")).orFail()
             val before = TwoPeers.connected(p.alice)
             assertEquals("early", TwoPeers.echo(channel, "early"))
             assertEquals(SignalingState.HaveRemotePrAnswer, p.alice.negotiation.value.state)
@@ -42,7 +46,7 @@ class ProvisionalAnswerTest {
             TwoPeers.connected(p.alice)
             val own = valueOf(answer, "a=fingerprint:")
             val other = "sha-256 " + List(32) { "5A" }.joinToString(":")
-            p.alice.setRemoteDescription(SdpType.Answer, answer.replace(own, other))
+            p.alice.setRemoteDescription(SdpType.Answer, answer.replace(own, other)).orFail()
             assertEquals(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity), TwoPeers.failed(p.alice))
         }
 }

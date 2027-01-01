@@ -26,15 +26,15 @@ class EndedSessionIsLetGoTest {
         webRtc: WebRtc,
         scope: CoroutineScope,
     ): WeakReference<PeerConnection> {
-        val alice = webRtc.peerConnection()
-        val bob = webRtc.peerConnection()
+        val alice = webRtc.peerConnection().orFail()
+        val bob = webRtc.peerConnection().orFail()
         val signalling = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
-        signalling.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
-        signalling.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-        val chat = alice.createDataChannel("chat")
-        bob.setRemoteDescription(alice.setLocalDescription())
-        alice.setRemoteDescription(bob.setLocalDescription())
-        chat.send("unread")
+        signalling.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c).orFail() }
+        signalling.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+        val chat = alice.createDataChannel("chat").orFail()
+        bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+        alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+        chat.send("unread").orFail()
         alice.close()
         bob.connectionState.first { it is PeerConnectionState.Closed }
         signalling.coroutineContext.job.cancelAndJoin()

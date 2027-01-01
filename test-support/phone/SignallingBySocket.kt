@@ -72,21 +72,26 @@ internal class SignallingBySocket(
                 while (true) {
                     val f = List(inbox.readInt()) { inbox.readUTF() }
                     if (f[0] == "candidate") {
-                        pc.addIceCandidate(
-                            IceCandidateInit(f[1], f[2].ifEmpty { null }, f[3].toIntOrNull(), f[4].ifEmpty { null }).toTrickle(),
-                        )
+                        IceCandidateInit(f[1], f[2].ifEmpty { null }, f[3].toIntOrNull(), f[4].ifEmpty { null })
+                            .toTrickle()
+                            .fold(
+                                { trickle ->
+                                    pc.addIceCandidate(trickle).fold({ }, { over -> println("signalling after the end: $over") })
+                                },
+                                { unusable -> println("the other side sent a candidate nothing can be made of: $unusable") },
+                            )
                     } else {
-                        val description = Description.of(f[0], f[1])
-                        pc.setRemoteDescription(description)
-                        if (description is Description.Offer) send(pc.setLocalDescription())
+                        Description.of(f[0], f[1]).fold({ description ->
+                            pc.setRemoteDescription(description).fold({
+                                if (description is Description.Offer) pc.setLocalDescription().fold({ send(it) }, { })
+                            }, { over -> println("signalling after the end: $over") })
+                        }, { over -> println("the other side sent a description nothing can be made of: $over") })
                     }
                 }
             } catch (_: EOFException) {
                 // The other side has hung up.
             } catch (_: IOException) {
                 // This one has.
-            } catch (e: WebRtcException) {
-                println("signalling after the end: ${e.kind}")
             }
         }
     }

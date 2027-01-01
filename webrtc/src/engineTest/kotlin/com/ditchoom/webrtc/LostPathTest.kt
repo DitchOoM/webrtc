@@ -14,7 +14,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -52,7 +51,7 @@ class LostPathTest {
             val lostAt = currentTime
             assertIs<DataChannelState.Open>(chat.state.value)
             assertTrue(receiving.isActive)
-            assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { chat.send("into nothing") }.kind)
+            assertIs<PathLost>(failureOf { chat.send("into nothing") })
 
             val end = receiving.await()
             assertEquals(120_000, currentTime - lostAt)
@@ -83,13 +82,13 @@ class LostPathTest {
         sessionTest {
             val p = peers(PeerConnectionConfig.Default.withLostPathPatience(5.seconds))
             p.cut()
-            val chat = p.alice.createDataChannel("never")
+            val chat = p.alice.createDataChannel("never").orFail()
             launch { p.negotiate() }
             val lost = p.alice.lost()
             val lostAt = currentTime
             assertEquals<ChannelEnd>(ChannelEnd.Failed(lost.why), chat.receiveEach { })
             assertEquals(5_000, currentTime - lostAt)
-            assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { p.alice.awaitConnected() }.kind)
+            assertTrue(assertIs<Ended>(failureOf { p.alice.awaitConnected() }).isLostPath())
         }
 
     @Test
@@ -128,7 +127,7 @@ class LostPathTest {
             p.alice.lost()
             testScheduler.advanceTimeBy(25.seconds)
             p.alice.restartIce()
-            p.alice.setLocalDescription() // and its answer never comes
+            p.alice.setLocalDescription().orFail() // and its answer never comes
             val askedAt = currentTime
             p.alice.connectionState.first { it is PeerConnectionState.Failed }
             assertEquals(120_000, currentTime - askedAt)
@@ -148,9 +147,9 @@ class LostPathTest {
                 backgroundScope.launch {
                     while (p.alice.connectionState.value !is PeerConnectionState.Failed) {
                         p.alice.restartIce()
-                        p.alice.setLocalDescription()
+                        p.alice.setLocalDescription().orFail()
                         delay(7.seconds)
-                        if (takesBack && p.alice.connectionState.value !is PeerConnectionState.Failed) p.alice.rollback()
+                        if (takesBack && p.alice.connectionState.value !is PeerConnectionState.Failed) p.alice.rollback().orFail()
                     }
                 }
                 p.alice.connectionState.first { it is PeerConnectionState.Failed }
@@ -171,7 +170,7 @@ class LostPathTest {
             p.alice.lost()
             testScheduler.advanceTimeBy(25.seconds)
             p.alice.restartIce()
-            p.alice.setLocalDescription()
+            p.alice.setLocalDescription().orFail()
             val askedAt = currentTime
             p.alice.connectionState.first { it is PeerConnectionState.Failed }
             assertEquals(120_000, currentTime - askedAt)
@@ -195,8 +194,8 @@ class LostPathTest {
 
             p.net.net.dropRule = VirtualDatagramNet.DropRule { _, _, _ -> false }
             p.negotiate()
-            p.alice.awaitConnected()
-            chat.send("back")
+            p.alice.awaitConnected().orFail()
+            chat.send("back").orFail()
             assertEquals("back", chat.nextText())
 
             p.cut()
@@ -233,16 +232,16 @@ class LostPathTest {
             val bob = session(backgroundScope, net, plan(2))
             val p = TwoPeers(backgroundScope, net, alice, bob)
             val chat = p.connect()
-            val pair = assertIs<SelectedPath.Known>(alice.awaitConnected().path).pair
+            val pair = assertIs<SelectedPath.Known>(alice.awaitConnected().orFail().path).pair
             net.net.translateOneWay(pair.local.address.toPeerKey(), addressOf("10.0.9.1", 9001).toPeerKey())
             net.net.translateOneWay(pair.remote.address.toPeerKey(), addressOf("10.0.9.2", 9002).toPeerKey())
-            chat.send("still carried")
+            chat.send("still carried").orFail()
             assertEquals("still carried", chat.nextText())
             assertEquals(expired, alice.lost().why)
             alice.restartIce()
             p.negotiate()
-            alice.awaitConnected()
-            chat.send("on another pair")
+            alice.awaitConnected().orFail()
+            chat.send("on another pair").orFail()
             assertEquals("on another pair", chat.nextText())
         }
 }

@@ -25,7 +25,7 @@ class CloseTimeTest {
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { true } }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
             backgroundScope.launch { bob.incomingDataChannels.receive().receiveEach { } }
-            val chat = alice.createDataChannel("chat")
+            val chat = alice.createDataChannel("chat").orFail()
             alice.offerTo(bob)
             bob.answerTo(alice)
             chat.state.first { it is DataChannelState.Open }
@@ -48,7 +48,7 @@ class CloseTimeTest {
             40,
             closing {
                 delay(1_000)
-                it.send("bye")
+                it.send("bye").orFail()
             },
         )
 

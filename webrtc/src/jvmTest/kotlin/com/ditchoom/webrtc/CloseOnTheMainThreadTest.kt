@@ -28,14 +28,14 @@ class CloseOnTheMainThreadTest {
                     scope,
                     { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf("127.0.0.1", 0))) } },
                 ) { ownStack { bufferFactory = memory } }
-            val a = webRtc.peerConnection()
-            val b = webRtc.peerConnection()
+            val a = webRtc.peerConnection().orFail()
+            val b = webRtc.peerConnection().orFail()
             runBlocking {
-                scope.launch { for (c in a.localIceCandidates) b.addIceCandidate(c) }
-                scope.launch { for (c in b.localIceCandidates) a.addIceCandidate(c) }
-                val chat = a.createDataChannel("chat")
-                b.setRemoteDescription(a.setLocalDescription())
-                a.setRemoteDescription(b.setLocalDescription())
+                scope.launch { for (c in a.localIceCandidates) b.addIceCandidate(c).orFail() }
+                scope.launch { for (c in b.localIceCandidates) a.addIceCandidate(c).orFail() }
+                val chat = a.createDataChannel("chat").orFail()
+                b.setRemoteDescription(a.setLocalDescription().orFail()).orFail()
+                a.setRemoteDescription(b.setLocalDescription().orFail()).orFail()
                 chat.state.first { it is DataChannelState.Open }
             }
             main.submit { runBlocking { close(webRtc, a, b) } }.get(20, TimeUnit.SECONDS)

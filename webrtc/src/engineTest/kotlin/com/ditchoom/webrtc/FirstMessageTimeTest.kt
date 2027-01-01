@@ -24,10 +24,10 @@ class FirstMessageTimeTest {
             val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { true } }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-            alice.createDataChannel("other")
+            alice.createDataChannel("other").orFail()
             val (speaker, listener) = if (first == Side.Here) alice to bob else bob to alice
-            val chat = speaker.createDataChannel("chat")
-            launch { chat.send("hello") }
+            val chat = speaker.createDataChannel("chat").orFail()
+            launch { chat.send("hello").orFail() }
             val answer = async { chat.nextText().also { back = currentTime } }
             alice.offerTo(bob)
             bob.answerTo(alice)
@@ -35,7 +35,7 @@ class FirstMessageTimeTest {
             if (heard.config.label != "chat") heard = listener.incomingDataChannels.receive()
             assertEquals("hello", heard.nextText())
             there = currentTime
-            heard.send("hello yourself")
+            heard.send("hello yourself").orFail()
             assertEquals("hello yourself", answer.await())
         }
         return there to back

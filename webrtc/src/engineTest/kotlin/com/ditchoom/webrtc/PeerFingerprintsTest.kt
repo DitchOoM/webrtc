@@ -17,9 +17,13 @@ class PeerFingerprintsTest {
     /** Bob sees alice's offer as [seen] rewrites it; the rewrite gets the text and alice's own fingerprint. */
     private suspend fun TestScope.answered(seen: (String, String) -> String): TwoPeers {
         val p = TwoPeers(backgroundScope, testNet())
-        val offer = p.alice.createOffer().sdp
-        p.alice.setLocalDescription(SdpType.Offer, offer)
-        p.bob.setRemoteDescription(SdpType.Offer, seen(offer, valueOf(offer, "a=fingerprint:")))
+        val offer =
+            p.alice
+                .createOffer()
+                .orFail()
+                .sdp
+        p.alice.setLocalDescription(SdpType.Offer, offer).orFail()
+        p.bob.setRemoteDescription(SdpType.Offer, seen(offer, valueOf(offer, "a=fingerprint:"))).orFail()
         p.bob.answerTo(p.alice)
         return p
     }
@@ -109,8 +113,12 @@ class PeerFingerprintsTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.alice.offerTo(p.bob)
-            val answer = p.bob.createAnswer().sdp
-            p.bob.setLocalDescription(SdpType.Answer, answer)
+            val answer =
+                p.bob
+                    .createAnswer()
+                    .orFail()
+                    .sdp
+            p.bob.setLocalDescription(SdpType.Answer, answer).orFail()
             val transport = answer.lines().filter { l -> listOf("a=ice-", "a=fingerprint", "a=setup", "a=tls-id").any { l.startsWith(it) } }
             val seen =
                 answer
@@ -122,7 +130,7 @@ class PeerFingerprintsTest {
                         "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:audio\r\n" + transport.joinToString("\r\n") +
                             "\r\nm=application",
                     )
-            p.alice.setRemoteDescription(SdpType.Answer, seen)
+            p.alice.setRemoteDescription(SdpType.Answer, seen).orFail()
             TwoPeers.connected(p.alice)
         }
 
@@ -131,7 +139,11 @@ class PeerFingerprintsTest {
     fun credentialsAreReadFromOnePlace() =
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
-            val offer = p.alice.createOffer().sdp
+            val offer =
+                p.alice
+                    .createOffer()
+                    .orFail()
+                    .sdp
             val password = "a=ice-pwd:" + valueOf(offer, "a=ice-pwd:")
             val split = offer.replace("$password\r\n", "").replace("m=application", "$password\r\nm=application")
             val error = unusableOf { p.bob.setRemoteDescription(SdpType.Offer, split) }
@@ -145,10 +157,21 @@ class PeerFingerprintsTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
-            val offer = p.alice.createOffer().sdp
-            p.alice.setLocalDescription(SdpType.Offer, offer)
-            p.bob.setRemoteDescription(SdpType.Offer, lines(OWN, other)(offer, valueOf(offer, "a=fingerprint:")))
-            p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp)
+            val offer =
+                p.alice
+                    .createOffer()
+                    .orFail()
+                    .sdp
+            p.alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            p.bob.setRemoteDescription(SdpType.Offer, lines(OWN, other)(offer, valueOf(offer, "a=fingerprint:"))).orFail()
+            p.bob
+                .setLocalDescription(
+                    SdpType.Answer,
+                    p.bob
+                        .createAnswer()
+                        .orFail()
+                        .sdp,
+                ).orFail()
             assertEquals(dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity), TwoPeers.failed(p.bob))
         }
 

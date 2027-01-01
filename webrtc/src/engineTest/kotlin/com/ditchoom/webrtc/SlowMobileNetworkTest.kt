@@ -6,6 +6,7 @@ import com.ditchoom.datagramsim.NatProfile
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.IceNetwork
@@ -89,38 +90,35 @@ class SlowMobileNetworkTest {
                     for (candidate in from.localIceCandidates) {
                         launch {
                             delay(way)
-                            to.addIceCandidate(candidate)
+                            to.addIceCandidate(candidate).orFail()
                         }
                     }
                 }
             }
-            val channel = phone.createDataChannel("p2p")
+            val channel = phone.createDataChannel("p2p").orFail()
             test.backgroundScope.launch {
                 home.incomingDataChannels.receive().receiveEach { got += (it as ReceivedMessage.Text).text.toInt() to test.currentTime }
             }
             test.backgroundScope.launch {
-                try {
-                    channel.openId()
-                    var number = 0
-                    while (true) {
-                        channel.send("${number++}")
-                        sentAt += test.currentTime
-                        delay(1.seconds)
-                    }
-                } catch (over: WebRtcException) {
+                channel.openId()
+                var number = 0
+                while (true) {
                     // The test is over, or the connection is, which [carriesForAMinute] sees.
+                    channel.send("${number++}").getOrElse { return@launch }
+                    sentAt += test.currentTime
+                    delay(1.seconds)
                 }
             }
             exchange()
         }
 
         suspend fun exchange() {
-            val offer = phone.setLocalDescription()
+            val offer = phone.setLocalDescription().orFail()
             delay(way)
-            home.setRemoteDescription(offer)
-            val answer = home.setLocalDescription()
+            home.setRemoteDescription(offer).orFail()
+            val answer = home.setLocalDescription().orFail()
             delay(way)
-            phone.setRemoteDescription(answer)
+            phone.setRemoteDescription(answer).orFail()
         }
 
         /** Both connected within [limit]; how long it took from now. */

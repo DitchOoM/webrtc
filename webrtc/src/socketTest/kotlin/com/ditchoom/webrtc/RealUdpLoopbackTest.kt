@@ -72,25 +72,25 @@ class RealUdpLoopbackTest {
         check { scope ->
             val offerer = session(scope)
             val answerer = session(scope)
-            scope.launch { offerer.localIceCandidates.receiveAsFlow().collect { answerer.addIceCandidate(it) } }
-            scope.launch { answerer.localIceCandidates.receiveAsFlow().collect { offerer.addIceCandidate(it) } }
+            scope.launch { offerer.localIceCandidates.receiveAsFlow().collect { answerer.addIceCandidate(it).orFail() } }
+            scope.launch { answerer.localIceCandidates.receiveAsFlow().collect { offerer.addIceCandidate(it).orFail() } }
 
-            val channel = offerer.createDataChannel(DataChannelConfig(label = "loopback"))
-            val offer = offerer.createOffer().sdp
-            offerer.setLocalDescription(SdpType.Offer, offer)
-            answerer.setRemoteDescription(SdpType.Offer, offer)
-            val answer = answerer.createAnswer().sdp
-            answerer.setLocalDescription(SdpType.Answer, answer)
-            offerer.setRemoteDescription(SdpType.Answer, answer)
+            val channel = offerer.createDataChannel(DataChannelConfig(label = "loopback")).orFail()
+            val offer = offerer.createOffer().orFail().sdp
+            offerer.setLocalDescription(SdpType.Offer, offer).orFail()
+            answerer.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = answerer.createAnswer().orFail().sdp
+            answerer.setLocalDescription(SdpType.Answer, answer).orFail()
+            offerer.setRemoteDescription(SdpType.Answer, answer).orFail()
 
             for (pc in listOf(offerer, answerer)) {
                 val settled = pc.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
                 assertIs<PeerConnectionState.Connected>(settled, "$settled")
             }
             val incoming = answerer.incomingDataChannels.receive()
-            channel.send("ping")
+            channel.send("ping").orFail()
             assertEquals("ping", incoming.nextText())
-            incoming.send("pong")
+            incoming.send("pong").orFail()
             assertEquals("pong", channel.nextText())
 
             offerer.close()
@@ -105,7 +105,7 @@ class RealUdpLoopbackTest {
             val holder = network.enter()
             val held = assertIs<com.ditchoom.webrtc.ice.EndOpened.Opened>(holder.open(addressOf("127.0.0.1", 0), EndFragmentation.Allowed))
             val pc = session(scope, held.local)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail()
 
             val missing =
                 pc.diagnostics

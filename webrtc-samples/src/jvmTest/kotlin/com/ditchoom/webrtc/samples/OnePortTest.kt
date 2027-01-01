@@ -113,14 +113,18 @@ class OnePortTest {
                     ownStack { sockets = WebRtcSockets.On(shared.handles) }
                 }
             val webRtc = assertIs<WebRtcSupport.Available>(support).webRtc
-            val pc = webRtc.peerConnection()
-            val chat = pc.createDataChannel("chat")
-            val offer = pc.setLocalDescriptionWithCandidates().description.sdp
+            val pc = webRtc.peerConnection().orFail()
+            val chat = pc.createDataChannel("chat").orFail()
+            val offer =
+                pc
+                    .setLocalDescriptionWithCandidates()
+                    .orFail()
+                    .description.sdp
             val answer = post(offer)
             val ports = answer.lines().filter { it.startsWith("a=candidate:") }.map { it.split(' ')[5] }
             assertTrue(ports.isNotEmpty() && ports.all { it == "${port.number}" }, "the server offers its one port: $ports")
-            pc.setRemoteDescription(Description.Answer(answer))
-            chat.send("over one port")
+            pc.setRemoteDescription(Description.Answer(answer)).orFail()
+            chat.send("over one port").orFail()
             val message = CompletableDeferred<String>()
             scope.launch { chat.receiveEach { if (it is ReceivedMessage.Text) message.complete(it.text) } }
             message.await().also { webRtc.close() }

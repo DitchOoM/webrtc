@@ -24,7 +24,6 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -89,7 +88,7 @@ class PeerConnectionMdnsPrivacyTest {
 
             // The name is worth nothing unless the peer can turn it back into an address. That is the
             // property this whole feature exists for, and it is asserted from BOB's side, over the wire.
-            f.bob.addIceCandidate(line)
+            f.bob.addIceCandidate(line).orFail()
             val resolved = assertNotNull(withTimeoutOrNull(timeout) { f.bobResolutions.await() }, "bob resolved alice's name")
             assertEquals(ALICE_IP, resolved.toString(), "…to alice's real address")
 
@@ -138,13 +137,13 @@ class PeerConnectionMdnsPrivacyTest {
     fun a_session_that_could_tell_no_address_fails_with_that_as_its_reason() =
         sessionTest {
             val f = peers(advertise = true, groupAvailable = false)
-            val offer = f.alice.setLocalDescription() // and nobody ever answers from an address she knows
-            f.alice.setRemoteDescription(answerTo(offer))
+            val offer = f.alice.setLocalDescription().orFail() // and nobody ever answers from an address she knows
+            f.alice.setRemoteDescription(answerTo(offer)).orFail()
             val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
             val reason = assertIs<PeerConnectionFailureReason.HostAddressesWithheld>(failed.why)
             assertEquals<WithheldReason>(WithheldReason.NoNames(MdnsDeclineReason.GroupUnavailable), reason.why)
             assertTrue("HostNames.ResolvedOnly" in reason.description, reason.description)
-            assertIs<WebRtcErrorKind.Network>(assertFailsWith<WebRtcException> { f.alice.awaitConnected() }.kind)
+            assertTrue(assertIs<Ended>(f.alice.awaitConnected().failureOrNull()).isLostPath())
             f.alice.restartIce() // a failure of the network, so there is a way back
         }
 
@@ -153,7 +152,7 @@ class PeerConnectionMdnsPrivacyTest {
     fun a_session_that_told_only_names_and_was_not_found_says_that() =
         sessionTest {
             val f = peers(advertise = true)
-            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
+            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription().orFail())).orFail()
             val lost = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
             assertEquals<WithheldReason>(
                 WithheldReason.OnlyNames,
@@ -165,7 +164,7 @@ class PeerConnectionMdnsPrivacyTest {
     fun a_session_whose_addresses_were_told_fails_with_the_reason_of_ice() =
         sessionTest {
             val f = peers(advertise = false)
-            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription()))
+            f.alice.setRemoteDescription(answerTo(f.alice.setLocalDescription().orFail())).orFail()
             val failed = f.alice.connectionState.first { it is PeerConnectionState.Lost } as PeerConnectionState.Lost
             assertIs<PeerConnectionFailureReason.Ice>(failed.why)
         }
@@ -173,8 +172,8 @@ class PeerConnectionMdnsPrivacyTest {
     /** The answer of a peer on another net, which nothing reaches. */
     private suspend fun TestScope.answerTo(offer: Description): Description {
         val far = session(backgroundScope, testNet(), hostAt(BOB_IP, BOB_PORT))
-        far.setRemoteDescription(offer)
-        return far.setLocalDescriptionWithCandidates().description
+        far.setRemoteDescription(offer).orFail()
+        return far.setLocalDescriptionWithCandidates().orFail().description
     }
 
     @Test
@@ -222,12 +221,12 @@ class PeerConnectionMdnsPrivacyTest {
     ) {
         /** Run the offer/answer round — which is what starts gathering, and so what produces a candidate line. */
         suspend fun negotiate() {
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
         }
 
         suspend fun awaitConnected(): PeerConnectionState =

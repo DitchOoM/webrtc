@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sdp.Mid
@@ -16,7 +17,7 @@ class SignallingFormsTest {
     @Test
     fun aDescriptionComesBackFromItsTwoTexts() {
         for (d in listOf(Description.Offer("o"), Description.Answer("a"), Description.ProvisionalAnswer("p"))) {
-            assertEquals(d, Description.of(d.typeName, d.sdp))
+            assertEquals(d, Description.of(d.typeName, d.sdp).orFail())
         }
         assertEquals("pranswer", Description.ProvisionalAnswer("p").typeName)
     }
@@ -24,11 +25,7 @@ class SignallingFormsTest {
     @Test
     fun aWordThatNamesNoDescriptionIsRefusedWithTheWord() {
         for (word in listOf("rollback", "", "OFFER")) {
-            val refused = assertFailsWith<WebRtcException> { Description.of(word, "") }
-            assertEquals<WebRtcErrorKind>(
-                WebRtcErrorKind.Peer.UnusableDescription(SdpRejectReason.UnknownDescriptionType(word)),
-                refused.kind,
-            )
+            assertEquals<Failure>(UnusableDescription(SdpRejectReason.UnknownDescriptionType(word)), failureOf { Description.of(word, "") })
         }
     }
 
@@ -37,38 +34,41 @@ class SignallingFormsTest {
         val all =
             listOf(
                 IceTrickle.Candidate(line, MediaSection.ByMid(Mid("0")), tagged),
-                IceTrickle.Candidate(line, MediaSection.ByIndex(2), CandidateGeneration.Untagged),
+                IceTrickle.Candidate(line, MediaSection.ByIndex.of(2).orFail(), CandidateGeneration.Untagged),
                 IceTrickle.EndOfCandidates(tagged),
                 IceTrickle.EndOfCandidates(CandidateGeneration.Untagged),
             )
-        for (trickle in all) assertEquals(trickle, trickle.toInit().toTrickle())
+        for (trickle in all) assertEquals(trickle, trickle.toInit().toTrickle().orFail())
     }
 
     /** A browser writes both; the mid is the one that stands when sections are recycled. */
     @Test
     fun ofMidAndIndexTheMidCounts() {
-        val read = IceCandidateInit(line, "data", 0, "abcd").toTrickle()
+        val read = IceCandidateInit(line, "data", 0, "abcd").toTrickle().orFail()
         assertEquals(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("data")), tagged), read)
     }
 
     /** Both numbers and both texts come out of the peer's JSON. */
     @Test
     fun aCandidateThatNamesNoSectionIsThePeersMistake() {
-        val noSection = WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.NoSection)
+        val noSection = UnusableCandidate(CandidateRejectReason.NoSection)
         for (mid in listOf(null, "", " ")) {
             for (index in listOf(null, -1, Int.MIN_VALUE)) {
-                assertEquals<WebRtcErrorKind>(noSection, kindOf("$mid $index") { IceCandidateInit(line, mid, index, "abcd").toTrickle() })
+                assertEquals<Failure>(noSection, failureOf("$mid $index") { IceCandidateInit(line, mid, index, "abcd").toTrickle() })
             }
             // Its end belongs to no section, so there it is no mistake.
-            assertEquals(IceTrickle.EndOfCandidates(tagged), IceCandidateInit("", mid, -1, "abcd").toTrickle())
-            assertEquals(IceTrickle.Candidate(line, MediaSection.ByIndex(0), tagged), IceCandidateInit(line, mid, 0, "abcd").toTrickle())
+            assertEquals(IceTrickle.EndOfCandidates(tagged), IceCandidateInit("", mid, -1, "abcd").toTrickle().orFail())
+            assertEquals(
+                IceTrickle.Candidate(line, MediaSection.ByIndex.of(0).orFail(), tagged),
+                IceCandidateInit(line, mid, 0, "abcd").toTrickle().orFail(),
+            )
         }
-        assertEquals<WebRtcErrorKind>(noSection, kindOf { MediaSection.ByIndex(-1) })
+        assertEquals<Failure>(noSection, failureOf { MediaSection.ByIndex.of(-1) })
     }
 
     @Test
     fun anEmptyUfragIsNoUfrag() {
         assertFailsWith<IllegalArgumentException> { Ufrag("") }
-        assertEquals(CandidateGeneration.Untagged, IceCandidateInit(line, "0", null, "").toTrickle().generation)
+        assertEquals(CandidateGeneration.Untagged, IceCandidateInit(line, "0", null, "").toTrickle().orFail().generation)
     }
 }

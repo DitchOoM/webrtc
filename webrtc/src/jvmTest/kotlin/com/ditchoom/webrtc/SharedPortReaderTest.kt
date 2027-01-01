@@ -58,7 +58,7 @@ class SharedPortReaderTest {
                     }
                 val server = assertIs<WebRtcSupport.Available>(support).webRtc
                 val network = UdpIceNetwork(clientMemory)
-                val far = server.peerConnection()
+                val far = server.peerConnection().orFail()
                 val near =
                     NativePeerConnection(
                         scope,
@@ -69,12 +69,12 @@ class SharedPortReaderTest {
                             .withIce(IceConfig(bufferFactory = clientMemory))
                             .withSctp(SctpConfig(bufferFactory = clientMemory)),
                     )
-                scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it) } }
-                scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it) } }
+                scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it).orFail() } }
+                scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it).orFail() } }
                 scope.launch { far.incomingDataChannels.receiveAsFlow().collect { c -> scope.launch { runCatching { c.echoAll() } } } }
-                val channel = near.createDataChannel("chat")
-                far.setRemoteDescription(near.setLocalDescription())
-                near.setRemoteDescription(far.setLocalDescription())
+                val channel = near.createDataChannel("chat").orFail()
+                far.setRemoteDescription(near.setLocalDescription().orFail()).orFail()
+                near.setRemoteDescription(far.setLocalDescription().orFail()).orFail()
                 assertEquals("before", TwoPeers.echo(channel, "before"))
 
                 val release = CountDownLatch(1)

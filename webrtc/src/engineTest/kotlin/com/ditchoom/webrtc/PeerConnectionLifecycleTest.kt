@@ -48,8 +48,8 @@ class PeerConnectionLifecycleTest {
                     network = net,
                     gathering = hostAt("10.0.0.9", 4000),
                 )
-            val channel = pc.createDataChannel(DataChannelConfig(label = "early"))
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp) // starts ICE; never connected (no peer)
+            val channel = pc.createDataChannel(DataChannelConfig(label = "early")).orFail()
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail() // starts ICE; never connected (no peer)
             pc.close()
 
             // Liveness: connectionState reaches Closed (does not hang at Connecting) — DEF-4.
@@ -58,7 +58,7 @@ class PeerConnectionLifecycleTest {
                 withTimeoutOrNull(5.seconds) { pc.connectionState.first { it is PeerConnectionState.Closed } },
             )
             // A pending channel's send fails fast with the typed close vocabulary, never suspends forever.
-            kindOf {
+            failureOf {
                 withTimeout(5.seconds) { channel.send(textBuffer("nope")) }
             }
         }
@@ -75,7 +75,7 @@ class PeerConnectionLifecycleTest {
     fun illegal_transition_is_a_typed_error() =
         sessionTest {
             val pc = peer(backgroundScope)
-            val offer = pc.createOffer().sdp // valid, parseable SDP; signaling stays Stable (pure generator)
+            val offer = pc.createOffer().orFail().sdp // valid, parseable SDP; signaling stays Stable (pure generator)
             // Applying an Answer from Stable is not a legal edge (RFC 8829 §3.5.1) → typed reject.
             assertIs<JsepError.InvalidTransition>(wrongStateOf { pc.setLocalDescription(SdpType.Answer, offer) })
             pc.close()

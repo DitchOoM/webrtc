@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.PeerKey
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.TransportErrorDetection
 import com.ditchoom.webrtc.sctp.association.PathAddressFamily
@@ -41,7 +42,7 @@ class WaitingChannelsTest {
             val binding = launch { waiting.bindTo(ChannelsOnWire(machine()) { END }) }
             testScheduler.runCurrent()
             val channel = channel("handed over").also(waiting::add)
-            val sent = async { kindOf { channel.send("waits") } }
+            val sent = async { failureOf { channel.send("waits") } }
             binding.cancel()
             waiting.end(END)
             testScheduler.runCurrent()
@@ -54,7 +55,7 @@ class WaitingChannelsTest {
             val waiting = WaitingChannels()
             val channel = channel("waits").also(waiting::add)
             waiting.end(END)
-            assertEquals(END.kind(), kindOf { channel.send("waits") })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.Failed(END.why)), failureOf { channel.send("waits") })
             val late = channel("late").also(waiting::add)
             assertEquals(DataChannelState.Closed(ChannelEnd.Failed(END.why)), late.state.value)
         }

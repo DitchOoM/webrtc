@@ -31,14 +31,14 @@ class UnreadAtTheEndTest {
     /** Alice has sent three messages, and Bob has read none. */
     private suspend fun TestScope.connected(): Two {
         val net = testNet()
-        val alice = on(net, ALICE)
-        val bob = on(net, BOB)
-        backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
-        backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-        val ours = alice.createDataChannel("file")
-        bob.setRemoteDescription(alice.setLocalDescription())
-        alice.setRemoteDescription(bob.setLocalDescription())
-        for (i in 1..SENT) ours.send("$i")
+        val alice = on(net, ALICE).orFail()
+        val bob = on(net, BOB).orFail()
+        backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c).orFail() }
+        backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+        val ours = alice.createDataChannel("file").orFail()
+        bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+        alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+        for (i in 1..SENT) ours.send("$i").orFail()
         testScheduler.runCurrent()
         return Two(alice, bob, ours, net)
     }

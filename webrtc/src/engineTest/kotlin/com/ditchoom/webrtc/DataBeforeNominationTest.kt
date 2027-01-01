@@ -92,8 +92,8 @@ class DataBeforeNominationTest {
             val bob = on("2", B1)
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) { true } }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-            val chat = alice.createDataChannel("chat")
-            launch { chat.send("hello") }
+            val chat = alice.createDataChannel("chat").orFail()
+            launch { chat.send("hello").orFail() }
             alice.offerTo(bob)
             bob.answerTo(alice)
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
@@ -187,11 +187,11 @@ class DataBeforeNominationTest {
                 }
             backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-            val chat = alice.createDataChannel("chat")
+            val chat = alice.createDataChannel("chat").orFail()
             val upAt = ArrayList<Long>()
             for (pc in listOf(alice, bob)) {
                 backgroundScope.launch {
-                    pc.awaitConnected()
+                    pc.awaitConnected().orFail()
                     upAt += currentTime
                 }
             }
@@ -200,7 +200,7 @@ class DataBeforeNominationTest {
             chat.openId()
             assertEquals(2, upAt.size)
             assertTrue(upAt.all { it < currentTime }, "connected at $upAt, open at $currentTime")
-            chat.send("hello")
+            chat.send("hello").orFail()
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
             alice.close()
             bob.connectionState.first { it is PeerConnectionState.Closed }

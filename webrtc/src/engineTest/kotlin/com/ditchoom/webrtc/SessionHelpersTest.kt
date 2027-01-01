@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.ice.IceFailureReason
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.LocalInterface
@@ -39,7 +41,7 @@ class SessionHelpersTest {
         }
     }
 
-    private suspend fun NativePeerConnection.start() = setLocalDescription(SdpType.Offer, createOffer().sdp)
+    private suspend fun NativePeerConnection.start() = setLocalDescription(SdpType.Offer, createOffer().orFail().sdp).orFail()
 
     @Test
     fun aMonitorThatIsStillWatchingEndsWithClose() =
@@ -96,7 +98,7 @@ class SessionHelpersTest {
             val net = testNet()
             val pc = session(app.scope, net, hostAt(ALICE, 4000), config = config)
             val bob = session(backgroundScope, net, hostAt(BOB, 5000))
-            pc.addIceCandidate("candidate:1 1 udp 2130706431 0f0f0f0f-0000-4000-8000-000000000000.local 5000 typ host")
+            pc.addIceCandidate("candidate:1 1 udp 2130706431 0f0f0f0f-0000-4000-8000-000000000000.local 5000 typ host").orFail()
             pc.offerTo(bob)
             bob.answerTo(pc)
             testScheduler.runCurrent()
@@ -125,10 +127,10 @@ class SessionHelpersTest {
                 val told = ArrayList<SessionDiagnostic>()
                 backgroundScope.launch { pc.diagnostics.collect { told += it } }
                 val names = List(2) { "0f0f0f0f-0000-4000-8000-00000000000$it.local" }
-                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[0]} 5000 typ host")
+                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[0]} 5000 typ host").orFail()
                 pc.offerTo(bob)
                 bob.answerTo(pc)
-                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[1]} 5000 typ host")
+                pc.addIceCandidate("candidate:1 1 udp 2130706431 ${names[1]} 5000 typ host").orFail()
                 testScheduler.runCurrent()
                 assertEquals<List<SessionDiagnostic>>(names.map { SessionDiagnostic.NameUnresolved(MdnsHostName(it), reason) }, told)
                 pc.close()
@@ -166,22 +168,22 @@ class SessionHelpersTest {
             closed.close()
             // Its scope ended it, nobody called close().
             val ended = session(CoroutineScope(coroutineContext + scope), testNet(), hostAt(ALICE, 4000))
-            val offer = ended.createOffer().sdp
-            ended.setLocalDescription(SdpType.Offer, offer)
+            val offer = ended.createOffer().orFail().sdp
+            ended.setLocalDescription(SdpType.Offer, offer).orFail()
             scope.cancel()
             testScheduler.runCurrent()
             for (pc in listOf(closed, ended)) {
                 val calls =
-                    listOf<suspend () -> Unit>(
-                        { pc.createOffer().sdp },
-                        { pc.createAnswer().sdp },
+                    listOf<suspend () -> Outcome<*, Failure>>(
+                        { pc.createOffer() },
+                        { pc.createAnswer() },
                         { pc.setLocalDescription(SdpType.Offer, offer) },
                         { pc.setRemoteDescription(SdpType.Offer, offer) },
                         { pc.rollback() },
                         { pc.addIceCandidate("candidate:1 1 udp 2130706431 10.0.0.2 5000 typ host") },
                         { pc.createDataChannel() },
                     )
-                for (call in calls) assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { call() })
+                for (call in calls) assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Here)), failureOf { call() })
                 pc.restartIce() // the W3C lets it be called, and it does nothing
                 assertEquals(SignalingState.Closed, pc.negotiation.value.state)
                 assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)

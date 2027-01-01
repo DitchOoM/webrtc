@@ -46,7 +46,7 @@ class RelayGivenBackTest {
         )
     }
 
-    private suspend fun NativePeerConnection.offer() = setLocalDescription(SdpType.Offer, createOffer().sdp)
+    private suspend fun NativePeerConnection.offer() = setLocalDescription(SdpType.Offer, createOffer().orFail().sdp).orFail()
 
     private fun VirtualIceNetwork.endsOfAlice() = openEnds.filter { it.ip == local.ip }
 
@@ -94,14 +94,14 @@ class RelayGivenBackTest {
             val server = serve(net, answerAfterMillis = 500)
             val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
             val alice = session(backgroundScope, net, 4000, 4001)
-            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
-            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it).orFail() } }
+            backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
             delay(1_000)
             assertIs<PeerConnectionState.Connected>(alice.connectionState.value)
             assertEquals(1, server.live)
@@ -109,7 +109,7 @@ class RelayGivenBackTest {
             alice.restartIce()
             alice.offer()
             delay(100)
-            alice.rollback()
+            alice.rollback().orFail()
             delay(2_000)
             assertEquals(2, server.granted)
             assertEquals(1, server.live, "the first generation's relay stays, the abandoned one's is given back")

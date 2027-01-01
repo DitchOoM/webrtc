@@ -75,14 +75,14 @@ class PeerConnectionLossRoundTripTest {
         val bob = session(backgroundScope, net, hostAt("10.0.0.2", BOB_PORT))
         trickle(backgroundScope, from = alice, to = bob)
         trickle(backgroundScope, from = bob, to = alice)
-        alice.createDataChannel(DataChannelConfig(label = "chat"))
+        alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
 
-        val offer = alice.createOffer().sdp
-        alice.setLocalDescription(SdpType.Offer, offer)
-        bob.setRemoteDescription(SdpType.Offer, offer)
-        val answer = bob.createAnswer().sdp
-        bob.setLocalDescription(SdpType.Answer, answer)
-        alice.setRemoteDescription(SdpType.Answer, answer)
+        val offer = alice.createOffer().orFail().sdp
+        alice.setLocalDescription(SdpType.Offer, offer).orFail()
+        bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+        val answer = bob.createAnswer().orFail().sdp
+        bob.setLocalDescription(SdpType.Answer, answer).orFail()
+        alice.setRemoteDescription(SdpType.Answer, answer).orFail()
 
         assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice reached Connected ($what)")
         assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob reached Connected ($what)")
@@ -95,7 +95,7 @@ class PeerConnectionLossRoundTripTest {
         to: NativePeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it).orFail() }
         }
     }
 

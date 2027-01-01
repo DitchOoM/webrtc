@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.datagramsim.VirtualIceNetwork
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.ice.transportAddressOrNull
@@ -82,8 +83,8 @@ private class Enough : Exception()
 internal suspend fun DataChannel.echoAll(): ChannelEnd =
     receiveEach {
         when (it) {
-            is ReceivedMessage.Text -> send(it.text)
-            is ReceivedMessage.Binary -> send(it.bytes)
+            is ReceivedMessage.Text -> send(it.text).getOrElse { } // a send after the end is the end already
+            is ReceivedMessage.Binary -> send(it.bytes).getOrElse { }
         }
     }
 

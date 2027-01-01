@@ -63,13 +63,13 @@ class WhatWeWriteIsInTheGrammarTest {
                 val texts = ArrayList<String>()
                 sessionTest {
                     val net = net()
-                    val alice = net.on(backgroundScope, listOf(ALICE, "fd00::1"), names, offer).peerConnection()
-                    val bob = net.on(backgroundScope, listOf(BOB, "fd00::2"), names, CandidateOffer.All).peerConnection()
+                    val alice = net.on(backgroundScope, listOf(ALICE, "fd00::1"), names, offer).peerConnection().orFail()
+                    val bob = net.on(backgroundScope, listOf(BOB, "fd00::2"), names, CandidateOffer.All).peerConnection().orFail()
                     for ((from, to) in listOf(alice to bob, bob to alice)) {
                         backgroundScope.launch {
                             for (candidate in from.localIceCandidates) {
                                 told += candidate.inTheGrammar().toInit().candidate
-                                to.addIceCandidate(candidate)
+                                to.addIceCandidate(candidate).orFail()
                             }
                         }
                     }
@@ -78,27 +78,42 @@ class WhatWeWriteIsInTheGrammarTest {
                         from: PeerConnection,
                         to: PeerConnection,
                     ) {
-                        to.setRemoteDescription(from.setLocalDescription().inTheGrammar().also { texts += it.sdp })
-                        from.setRemoteDescription(to.setLocalDescription().inTheGrammar().also { texts += it.sdp })
+                        to
+                            .setRemoteDescription(
+                                from
+                                    .setLocalDescription()
+                                    .orFail()
+                                    .inTheGrammar()
+                                    .also { texts += it.sdp },
+                            ).orFail()
+                        from
+                            .setRemoteDescription(
+                                to
+                                    .setLocalDescription()
+                                    .orFail()
+                                    .inTheGrammar()
+                                    .also { texts += it.sdp },
+                            ).orFail()
                     }
-                    alice.createDataChannel("chat")
+                    alice.createDataChannel("chat").orFail()
                     exchange(alice, bob)
-                    alice.awaitConnected()
-                    bob.awaitConnected()
+                    alice.awaitConnected().orFail()
+                    bob.awaitConnected().orFail()
                     exchange(bob, alice)
                     alice.restartIce()
                     exchange(alice, bob)
-                    alice.awaitConnected()
+                    alice.awaitConnected().orFail()
                     bob.restartIce()
                     exchange(bob, alice)
                     // All of it in one text, and an offer that is taken back.
                     texts +=
                         alice
                             .setLocalDescriptionWithCandidates(5.seconds)
+                            .orFail()
                             .description
                             .inTheGrammar()
                             .sdp
-                    alice.rollback()
+                    alice.rollback().orFail()
                 }
                 val kinds = told.filter { it.isNotEmpty() }.map { it.substringAfter(" typ ").substringBefore(' ') }.toSet()
                 assertTrue(kinds.containsAll(setOf("host", "relay")), "$names, $offer: $kinds")

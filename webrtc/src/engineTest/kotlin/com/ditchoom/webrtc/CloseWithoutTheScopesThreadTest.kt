@@ -68,14 +68,14 @@ class CloseWithoutTheScopesThreadTest {
                     ownStack { hostNames = names }
                 }
                 val ours = on(ALICE, scope)
-                val alice = ours.peerConnection()
-                val bob = on(BOB, backgroundScope).peerConnection()
-                backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
-                backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-                alice.createDataChannel("chat")
-                bob.setRemoteDescription(alice.setLocalDescription())
-                alice.setRemoteDescription(bob.setLocalDescription())
-                alice.awaitConnected()
+                val alice = ours.peerConnection().orFail()
+                val bob = on(BOB, backgroundScope).peerConnection().orFail()
+                backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c).orFail() }
+                backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+                alice.createDataChannel("chat").orFail()
+                bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+                alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+                alice.awaitConnected().orFail()
                 testScheduler.runCurrent()
                 main.hold()
                 val closed = async { ours.close() }

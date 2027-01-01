@@ -45,7 +45,7 @@ class ShareOfTheCheckLimitTest {
         val far = session(backgroundScope, server, hostAt(SERVER, port), limit = limit)
         val near = session(backgroundScope, net, hostAt(ip, 5000))
         backgroundScope.launch { far.hearAll(near.localIceCandidates) }
-        near.createDataChannel("chat")
+        near.createDataChannel("chat").orFail()
         near.offerTo(far)
         val answer = far.answerTo(near)
         TwoPeers.connected(near)

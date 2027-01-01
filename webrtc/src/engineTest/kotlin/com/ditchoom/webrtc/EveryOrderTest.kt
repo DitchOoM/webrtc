@@ -2,6 +2,8 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.EveryOrderTest.Who.Alice
 import com.ditchoom.webrtc.EveryOrderTest.Who.Bob
 import com.ditchoom.webrtc.dtls.DtlsConfig
@@ -147,14 +149,18 @@ class EveryOrderTest {
             when (step.act) {
                 Act.WantRestart -> me.pc.restartIce()
                 Act.Offer -> {
-                    val offer = me.pc.createOffer().sdp
-                    me.pc.setLocalDescription(SdpType.Offer, offer)
+                    val offer =
+                        me.pc
+                            .createOffer()
+                            .orFail()
+                            .sdp
+                    me.pc.setLocalDescription(SdpType.Offer, offer).orFail()
                     me.offer = offer
                     me.now(SignallingCall.SetLocalOffer)
                 }
                 Act.TakeOffer -> {
                     val offer = checkNotNull(you.offer)
-                    me.pc.setRemoteDescription(SdpType.Offer, offer)
+                    me.pc.setRemoteDescription(SdpType.Offer, offer).orFail()
                     me.offer = null // gone with the implicit rollback, if there was one
                     me.taken = offer
                     me.now(SignallingCall.SetRemoteOffer)
@@ -163,7 +169,7 @@ class EveryOrderTest {
                 Act.Answer -> me.answer(SdpType.Answer, SignallingCall.SetLocalAnswer)
                 Act.TakeAnswer -> {
                     val answer = checkNotNull(you.answer)
-                    me.pc.setRemoteDescription(answer.type, answer.sdp)
+                    me.pc.setRemoteDescription(answer.type, answer.sdp).orFail()
                     me.settled = true
                     val final = answer.type == SdpType.Answer
                     me.now(if (final) SignallingCall.SetRemoteAnswer else SignallingCall.SetRemotePrAnswer)
@@ -171,18 +177,17 @@ class EveryOrderTest {
                 }
                 Act.TakeOldAnswer -> {
                     val old = you.answers.last { it.to != me.offer }
-                    try {
-                        me.pc.setRemoteDescription(SdpType.Answer, old.sdp)
+                    me.pc.setRemoteDescription(SdpType.Answer, old.sdp).fold({
                         me.settled = true
                         me.offer = null
                         me.now(SignallingCall.SetRemoteAnswer)
-                    } catch (e: WebRtcException) {
-                        assertIs<WebRtcErrorKind.Peer.UnusableDescription>(e.kind)
+                    }, { refused ->
+                        assertIs<UnusableDescription>(refused)
                         // It does not fit, and the offer still waits.
-                    }
+                    })
                 }
                 Act.Rollback -> {
-                    me.pc.rollback()
+                    me.pc.rollback().orFail()
                     me.offer = null
                     me.now(SignallingCall.SetLocalRollback)
                 }
@@ -203,8 +208,8 @@ class EveryOrderTest {
             type: SdpType,
             call: SignallingCall,
         ) {
-            val sdp = pc.createAnswer().sdp
-            pc.setLocalDescription(type, sdp)
+            val sdp = pc.createAnswer().orFail().sdp
+            pc.setLocalDescription(type, sdp).orFail()
             answer = Answer(checkNotNull(taken), type, sdp).also { answers += it }
             settled = true
             now(call)
@@ -224,13 +229,13 @@ class EveryOrderTest {
                     is SignallingOutcome.Accepted -> {
                         // The ones that write text, and the ones that a closed connection takes, change nothing.
                         val harmless = call in TEXT || call == SignallingCall.AddIceCandidate || peer.state == SignalingState.Closed
-                        if (harmless) peer.pc.make(call)
+                        if (harmless) peer.pc.make(call).orFail()
                     }
                     SignallingOutcome.InvalidState -> {
                         if (peer.state == SignalingState.Closed) {
                             val byPeer = peer.pc.connectionState.value == PeerConnectionState.Closed(Side.Peer)
-                            val end = if (byPeer) WebRtcErrorKind.Closed(Side.Peer) else WebRtcErrorKind.Closed(Side.Here)
-                            assertEquals(end, kindOf("$call") { peer.pc.make(call) })
+                            val end = Ended(ConnectionEnd.Closed(if (byPeer) Side.Peer else Side.Here))
+                            assertEquals(end, failureOf("$call") { peer.pc.make(call) })
                         } else {
                             assertEquals(peer.state, refusingStateOf("$call in ${peer.state}") { peer.pc.make(call) })
                         }
@@ -270,15 +275,15 @@ class EveryOrderTest {
             for (sdp in wrong) unusableOf { me.pc.setRemoteDescription(right.type, sdp) }
         }
 
-        private suspend fun NativePeerConnection.make(call: SignallingCall) {
+        private suspend fun NativePeerConnection.make(call: SignallingCall): Outcome<*, Failure> =
             when (call) {
                 SignallingCall.CreateOffer -> createOffer()
                 SignallingCall.CreateAnswer -> createAnswer()
                 SignallingCall.SetLocalByState -> setLocalDescription()
                 SignallingCall.AddIceCandidate -> addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged))
-                SignallingCall.RestartIce -> restartIce()
+                SignallingCall.RestartIce -> restartIce().let { Outcome.Ok }
                 SignallingCall.CreateDataChannel -> createDataChannel()
-                SignallingCall.Close -> close()
+                SignallingCall.Close -> close().let { Outcome.Ok }
                 SignallingCall.SetLocalOffer -> setLocalDescription(SdpType.Offer, SOME_TEXT)
                 SignallingCall.SetLocalPrAnswer -> setLocalDescription(SdpType.PrAnswer, SOME_TEXT)
                 SignallingCall.SetLocalAnswer -> setLocalDescription(SdpType.Answer, SOME_TEXT)
@@ -288,7 +293,6 @@ class EveryOrderTest {
                 SignallingCall.SetRemoteAnswer -> setRemoteDescription(SdpType.Answer, SOME_TEXT)
                 SignallingCall.SetRemoteRollback -> rollback()
             }
-        }
 
         /** Ends whatever exchange is open, as an application does whose signalling broke off. */
         suspend fun settleOpenExchanges() {

@@ -75,7 +75,7 @@ class PeerForAPhone {
                             memory
                     }
                 }
-            val pc = webRtc.peerConnection()
+            val pc = webRtc.peerConnection().orFail()
             signalling.serve(scope, pc)
             scope.launch { pc.connectionState.collect { println("peer: $it") } }
             coroutineScope {

@@ -47,7 +47,6 @@ import kotlinx.coroutines.test.currentTime
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -207,9 +206,10 @@ internal class RoamHost(
                 delay(world.offerTakes)
                 makingOffer = true
                 try {
-                    send(other, RoamSignal.Describe(pc.setLocalDescription()))
-                } catch (e: WebRtcException) {
-                    if (e.kind !is WebRtcErrorKind.UsedWrongly.WrongState) throw e
+                    pc.setLocalDescription().fold(
+                        { description -> send(other, RoamSignal.Describe(description)) },
+                        { refused -> check(refused is WrongState) { "$refused" } },
+                    )
                 } finally {
                     makingOffer = false
                 }
@@ -218,20 +218,19 @@ internal class RoamHost(
         scope.launch {
             for (signal in inbox) {
                 when (signal) {
-                    is RoamSignal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate)
+                    is RoamSignal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate).orFail()
                     is RoamSignal.Describe -> {
                         val isOffer = signal.description is Description.Offer
                         val clash = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
                         ignoring = !polite && clash
                         if (ignoring) continue
-                        try {
-                            pc.setRemoteDescription(signal.description)
-                        } catch (e: WebRtcException) {
-                            if (!world.answersMayComeLate || isOffer) throw e
+                        val notTaken = pc.setRemoteDescription(signal.description).failureOrNull()
+                        if (notTaken != null) {
+                            check(world.answersMayComeLate && !isOffer) { "$notTaken" }
                             refused++
                             continue
                         }
-                        if (isOffer) send(other, RoamSignal.Describe(pc.setLocalDescription()))
+                        if (isOffer) send(other, RoamSignal.Describe(pc.setLocalDescription().orFail()))
                     }
                 }
             }
@@ -240,17 +239,17 @@ internal class RoamHost(
 
     fun talk(other: RoamHost) {
         test.backgroundScope.launch {
-            val channel = pc.createDataChannel(DataChannelConfig(label = "numbers"))
+            val channel = pc.createDataChannel(DataChannelConfig(label = "numbers")).orFail()
             channel.openId()
             var n = 0
             while (true) {
-                try {
-                    channel.send("${n++}")
+                val lost = channel.send("${n++}").failureOrNull()
+                if (lost == null) {
                     lastSaid = test.currentTime
-                } catch (lost: WebRtcException) {
-                    if (lost.kind is WebRtcErrorKind.Closed) return@launch // the test is over
-                    assertIs<WebRtcErrorKind.Network>(lost.kind)
-                    n-- // what throws was not sent
+                } else {
+                    if (lost.isClosing()) return@launch // the test is over
+                    assertTrue(lost.isLostPath(), "$lost")
+                    n-- // what is not sent is not said
                 }
                 delay(100)
             }
@@ -363,7 +362,7 @@ internal class RoamWorld(
         phone.negotiate(peer)
         peer.negotiate(phone)
         phone.talk(peer)
-        return first.pc.createDataChannel(DataChannelConfig(label = "first"))
+        return first.pc.createDataChannel(DataChannelConfig(label = "first")).orFail()
     }
 
     suspend fun connected() {

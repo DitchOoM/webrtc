@@ -17,6 +17,7 @@ class EverySessionIsCountedTest {
         mapOf(
             "RealUdpTransferTest" to "it is about the default memory, which the collector gives back",
             "PeerConnectionDelegationTest" to "its sessions are the browser's",
+            "BadSettingsTest" to "it makes none: the settings are refused before a session can be made",
         )
 
     private fun String.count(what: String) = windowed(what.length).count { it == what }

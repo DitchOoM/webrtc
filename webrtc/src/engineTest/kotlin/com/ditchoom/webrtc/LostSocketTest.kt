@@ -55,7 +55,7 @@ class LostSocketTest {
                 val plans = TwoAddresses()
                 val p = TwoPeers(backgroundScope, testNet(latency = 25.milliseconds), plans)
                 val states = listOf(statesOf(p.alice), statesOf(p.bob))
-                val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
+                val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
                 p.negotiate()
                 delay(after.milliseconds)
                 val dead = plans.ends.single().first()

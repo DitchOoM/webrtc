@@ -100,9 +100,10 @@ class BothSidesRestartTest {
                     asked += test.currentTime
                     makingOffer = true
                     try {
-                        send(Signal.Describe(pc.setLocalDescription()))
-                    } catch (e: WebRtcException) {
-                        if (e.kind !is WebRtcErrorKind.UsedWrongly.WrongState) throw e
+                        pc.setLocalDescription().fold(
+                            { description -> send(Signal.Describe(description)) },
+                            { refused -> check(refused is WrongState) { "$refused" } },
+                        )
                     } finally {
                         makingOffer = false
                     }
@@ -111,14 +112,14 @@ class BothSidesRestartTest {
             scope.launch {
                 for (signal in inbox) {
                     when (signal) {
-                        is Signal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate)
+                        is Signal.Trickle -> if (!ignoring) pc.addIceCandidate(signal.candidate).orFail()
                         is Signal.Describe -> {
                             val isOffer = signal.description is Description.Offer
                             val clash = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
                             ignoring = !polite && clash
                             if (ignoring) continue
-                            pc.setRemoteDescription(signal.description)
-                            if (isOffer) send(Signal.Describe(pc.setLocalDescription()))
+                            pc.setRemoteDescription(signal.description).orFail()
+                            if (isOffer) send(Signal.Describe(pc.setLocalDescription().orFail()))
                         }
                     }
                 }
@@ -137,7 +138,7 @@ class BothSidesRestartTest {
                 val bob = Phone(this, net, polite = false, BOB, "10.0.0.8", 5000)
                 alice.negotiate(this, bob, signalling)
                 bob.negotiate(this, alice, signalling)
-                val chat = alice.pc.createDataChannel(DataChannelConfig(label = "chat"))
+                val chat = alice.pc.createDataChannel(DataChannelConfig(label = "chat")).orFail()
                 backgroundScope.launch {
                     bob.pc.incomingDataChannels.receiveAsFlow().collect { c ->
                         backgroundScope.launch { c.echoAll() }

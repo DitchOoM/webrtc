@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.NegotiationNeed.Reason
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import kotlinx.coroutines.flow.collect
@@ -21,21 +22,21 @@ class NegotiationNeededTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             assertEquals(emptySet(), p.alice.needs())
-            p.alice.createDataChannel(DataChannelConfig(label = "one"))
+            p.alice.createDataChannel(DataChannelConfig(label = "one")).orFail()
             assertEquals(setOf(Reason.DataChannel), p.alice.needs())
-            val offer = p.alice.setLocalDescription()
+            val offer = p.alice.setLocalDescription().orFail()
             assertEquals(emptySet(), p.alice.needs(), "it is made")
-            p.alice.rollback()
+            p.alice.rollback().orFail()
             assertEquals(setOf(Reason.DataChannel), p.alice.needs(), "and taken back")
-            p.alice.setLocalDescription()
-            p.bob.createDataChannel(DataChannelConfig(label = "his"))
-            p.bob.setRemoteDescription(offer)
+            p.alice.setLocalDescription().orFail()
+            p.bob.createDataChannel(DataChannelConfig(label = "his")).orFail()
+            p.bob.setRemoteDescription(offer).orFail()
             assertEquals(emptySet(), p.bob.needs(), "an answer will do")
-            p.bob.rollback()
+            p.bob.rollback().orFail()
             p.negotiate()
             TwoPeers.connected(p.alice)
             assertEquals(emptySet(), p.alice.needs() + p.bob.needs())
-            p.alice.createDataChannel(DataChannelConfig(label = "two"))
+            p.alice.createDataChannel(DataChannelConfig(label = "two")).orFail()
             assertEquals(emptySet(), p.alice.needs())
         }
 
@@ -50,8 +51,8 @@ class NegotiationNeededTest {
             assertEquals(setOf(Reason.IceRestart), p.alice.needs())
             p.alice.offerTo(p.bob)
             assertEquals(emptySet(), p.alice.needs())
-            p.alice.rollback()
-            p.bob.rollback()
+            p.alice.rollback().orFail()
+            p.bob.rollback().orFail()
             assertEquals(setOf(Reason.IceRestart), p.alice.needs())
             p.negotiate()
             assertEquals(emptySet(), p.alice.needs())
@@ -70,12 +71,12 @@ class NegotiationNeededTest {
                 p.alice.negotiationNeeded.collect {
                     if (it !is NegotiationNeed.Needed) return@collect
                     answered++
-                    p.alice.setLocalDescription()
-                    if (answered == 1) p.alice.rollback()
+                    p.alice.setLocalDescription().orFail()
+                    if (answered == 1) p.alice.rollback().orFail()
                 }
             }
             testScheduler.runCurrent()
-            p.alice.createDataChannel(DataChannelConfig(label = "chat"))
+            p.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
             testScheduler.runCurrent()
             assertEquals(2, answered)
             assertIs<Negotiation.HaveLocalOffer>(p.alice.negotiation.value)
@@ -88,7 +89,7 @@ class NegotiationNeededTest {
             val p = TwoPeers(backgroundScope, testNet())
             val channel = p.connect()
             p.alice.close()
-            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { p.alice.createOffer() })
-            assertEquals(WebRtcErrorKind.Closed(Side.Here), kindOf { channel.send("late") })
+            assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Here)), failureOf { p.alice.createOffer() })
+            assertEquals<Failure>(ChannelOver(ChannelEnd.ConnectionEnded(Side.Here)), failureOf { channel.send("late") })
         }
 }

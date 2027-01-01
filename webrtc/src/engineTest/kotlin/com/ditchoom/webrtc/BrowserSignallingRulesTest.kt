@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -31,15 +34,15 @@ class BrowserSignallingRulesTest {
         val peer = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
         when (state) {
             SignalingState.Stable -> Unit
-            SignalingState.HaveLocalOffer -> pc.setLocalDescription()
-            SignalingState.HaveRemoteOffer -> pc.setRemoteDescription(peer.setLocalDescription())
+            SignalingState.HaveLocalOffer -> pc.setLocalDescription().orFail()
+            SignalingState.HaveRemoteOffer -> pc.setRemoteDescription(peer.setLocalDescription().orFail()).orFail()
             SignalingState.HaveLocalPrAnswer -> {
-                pc.setRemoteDescription(peer.setLocalDescription())
-                pc.setLocalDescription(pc.createAnswer().provisional())
+                pc.setRemoteDescription(peer.setLocalDescription().orFail()).orFail()
+                pc.setLocalDescription(pc.createAnswer().orFail().provisional()).orFail()
             }
             SignalingState.HaveRemotePrAnswer -> {
-                peer.setRemoteDescription(pc.setLocalDescription())
-                pc.setRemoteDescription(peer.createAnswer().provisional())
+                peer.setRemoteDescription(pc.setLocalDescription().orFail()).orFail()
+                pc.setRemoteDescription(peer.createAnswer().orFail().provisional()).orFail()
             }
             SignalingState.Closed -> pc.close()
         }
@@ -55,45 +58,43 @@ class BrowserSignallingRulesTest {
                 is Negotiation.HaveRemotePrAnswer -> n.offer
                 else -> return Description.Answer("")
             }
-        if (peer.negotiation.value.state != SignalingState.HaveRemoteOffer) peer.setRemoteDescription(offer)
-        return peer.createAnswer()
+        if (peer.negotiation.value.state != SignalingState.HaveRemoteOffer) peer.setRemoteDescription(offer).orFail()
+        return peer.createAnswer().orFail()
     }
 
     private suspend fun At.theirOffer(): Description.Offer {
-        if (peer.negotiation.value.state in listOf(SignalingState.HaveRemoteOffer, SignalingState.HaveLocalOffer)) peer.rollback()
-        return peer.createOffer()
+        if (peer.negotiation.value.state in listOf(SignalingState.HaveRemoteOffer, SignalingState.HaveLocalOffer)) peer.rollback().orFail()
+        return peer.createOffer().orFail()
     }
 
-    private suspend fun At.make(call: SignallingCall) {
+    private suspend fun At.make(call: SignallingCall): Outcome<*, Failure> =
         when (call) {
             SignallingCall.CreateOffer -> pc.createOffer()
             SignallingCall.CreateAnswer -> pc.createAnswer()
             SignallingCall.SetLocalByState -> pc.setLocalDescription()
             SignallingCall.SetLocalOffer -> pc.setLocalDescription(written(Description.Offer("")) { createOffer() })
             SignallingCall.SetLocalPrAnswer ->
-                pc.setLocalDescription(written(Description.ProvisionalAnswer("")) { createAnswer().provisional() })
+                pc.setLocalDescription(
+                    written(Description.ProvisionalAnswer("")) {
+                        createAnswer().fold<Outcome<Description, Failure>>({ Outcome.ok(it.provisional()) }, { Outcome.failed(it) })
+                    },
+                )
             SignallingCall.SetLocalAnswer -> pc.setLocalDescription(written(Description.Answer("")) { createAnswer() })
             SignallingCall.SetLocalRollback, SignallingCall.SetRemoteRollback -> pc.rollback()
             SignallingCall.SetRemoteOffer -> pc.setRemoteDescription(theirOffer())
             SignallingCall.SetRemotePrAnswer -> pc.setRemoteDescription(theirAnswer().provisional())
             SignallingCall.SetRemoteAnswer -> pc.setRemoteDescription(theirAnswer())
             SignallingCall.AddIceCandidate -> pc.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged))
-            SignallingCall.RestartIce -> pc.restartIce()
+            SignallingCall.RestartIce -> pc.restartIce().let { Outcome.Ok }
             SignallingCall.CreateDataChannel -> pc.createDataChannel()
-            SignallingCall.Close -> pc.close()
+            SignallingCall.Close -> pc.close().let { Outcome.Ok }
         }
-    }
 
     /** A text of its own where it can write one; elsewhere it is the state that has to refuse [other]. */
     private suspend fun At.written(
         other: Description,
-        write: suspend NativePeerConnection.() -> Description,
-    ): Description =
-        try {
-            pc.write()
-        } catch (_: IllegalStateException) {
-            other
-        }
+        write: suspend NativePeerConnection.() -> Outcome<Description, Failure>,
+    ): Description = pc.write().getOrElse { other }
 
     @Test
     fun everyCellOfTheTable() =
@@ -104,13 +105,13 @@ class BrowserSignallingRulesTest {
                     val at = at(state)
                     when (val outcome = call.outcomeIn(state)) {
                         is SignallingOutcome.Accepted -> {
-                            at.make(call)
+                            at.make(call).orFail()
                             assertEquals(outcome.state, at.pc.negotiation.value.state, what)
                         }
                         SignallingOutcome.InvalidState -> {
                             val before = at.pc.negotiation.value
                             if (state == SignalingState.Closed) {
-                                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), kindOf(what) { at.make(call) }, what)
+                                assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Here)), failureOf(what) { at.make(call) }, what)
                             } else {
                                 assertEquals(state, refusingStateOf(what) { at.make(call) }, what)
                             }
@@ -136,47 +137,65 @@ class BrowserSignallingRulesTest {
                 val p = TwoPeers(backgroundScope, net)
                 p.connect()
                 val settled = (p.alice.negotiation.value as Negotiation.Stable).settled as Negotiation.Settled.Exchange
-                val call: suspend () -> Unit =
+                val call: suspend () -> Outcome<*, Failure> =
                     when (rule) {
                         ContentRule.LocalOfferChanged -> {
-                            val offer = Description.Offer(p.alice.createOffer().sdp + "a=x-more:1\r\n")
+                            val offer =
+                                Description.Offer(
+                                    p.alice
+                                        .createOffer()
+                                        .orFail()
+                                        .sdp + "a=x-more:1\r\n",
+                                )
                             suspend { p.alice.setLocalDescription(offer) }
                         }
                         ContentRule.LocalOfferNotTheLastOne -> {
-                            val offer = p.alice.createOffer()
-                            p.alice.createOffer()
+                            val offer = p.alice.createOffer().orFail()
+                            p.alice.createOffer().orFail()
                             suspend { p.alice.setLocalDescription(offer) }
                         }
                         ContentRule.LocalAnswerChanged -> {
-                            p.alice.setRemoteDescription(p.bob.setLocalDescription())
-                            val answer = Description.Answer(p.alice.createAnswer().sdp + "a=x-more:1\r\n")
+                            p.alice.setRemoteDescription(p.bob.setLocalDescription().orFail()).orFail()
+                            val answer =
+                                Description.Answer(
+                                    p.alice
+                                        .createAnswer()
+                                        .orFail()
+                                        .sdp + "a=x-more:1\r\n",
+                                )
                             suspend { p.alice.setLocalDescription(answer) }
                         }
                         ContentRule.RemoteTextIsNoSdp -> suspend { p.alice.setRemoteDescription(Description.Offer("no sdp")) }
                         ContentRule.RemoteWithoutCredentials -> {
-                            val offer = p.bob.createOffer().sdp
+                            val offer =
+                                p.bob
+                                    .createOffer()
+                                    .orFail()
+                                    .sdp
                             val without = offer.lines().filterNot { it.startsWith("a=ice-ufrag:") }.joinToString("\r\n")
                             suspend { p.alice.setRemoteDescription(Description.Offer(without)) }
                         }
                         ContentRule.AnswerLeavesTheRoleOpen -> {
-                            p.bob.setRemoteDescription(p.alice.setLocalDescription())
+                            p.bob.setRemoteDescription(p.alice.setLocalDescription().orFail()).orFail()
                             val answer =
                                 p.bob
                                     .createAnswer()
+                                    .orFail()
                                     .sdp
                                     .with("setup", "actpass")
                             suspend { p.alice.setRemoteDescription(Description.Answer(answer)) }
                         }
                         ContentRule.AnswerDoesNotRestart -> {
                             p.alice.restartIce()
-                            p.alice.setLocalDescription()
+                            p.alice.setLocalDescription().orFail()
                             suspend { p.alice.setRemoteDescription(settled.remote) }
                         }
                         ContentRule.AnswerRestartsByItself -> {
-                            p.bob.setRemoteDescription(p.alice.setLocalDescription())
+                            p.bob.setRemoteDescription(p.alice.setLocalDescription().orFail()).orFail()
                             val answer =
                                 p.bob
                                     .createAnswer()
+                                    .orFail()
                                     .sdp
                                     .with("ice-ufrag", "wxyz")
                             suspend { p.alice.setRemoteDescription(Description.Answer(answer)) }

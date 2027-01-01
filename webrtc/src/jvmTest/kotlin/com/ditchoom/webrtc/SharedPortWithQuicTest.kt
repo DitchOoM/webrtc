@@ -192,7 +192,7 @@ class SharedPortWithQuicTest {
                 backgroundScope.launch {
                     far.incomingDataChannels.receiveAsFlow().collect { c -> backgroundScope.launch { runCatching { c.echoAll() } } }
                 }
-                val channel = near.createDataChannel("chat")
+                val channel = near.createDataChannel("chat").orFail()
                 near.offerTo(far)
                 far.answerTo(near)
                 assertEquals("data", TwoPeers.echo(channel, "data"))

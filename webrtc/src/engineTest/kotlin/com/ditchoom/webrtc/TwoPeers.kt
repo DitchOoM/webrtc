@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -56,11 +57,7 @@ internal class TwoPeers(
 
     /** Until the channel is over, which may be between a message and its echo. */
     private suspend fun echoOn(channel: DataChannel) {
-        try {
-            channel.echoAll()
-        } catch (over: WebRtcException) {
-            check(over.kind !is WebRtcErrorKind.UsedWrongly) { "${over.kind}" }
-        }
+        channel.echoAll()
     }
 
     suspend fun negotiate(
@@ -73,7 +70,7 @@ internal class TwoPeers(
 
     /** Until data channels are up as well. */
     suspend fun connect(): DataChannel {
-        val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
+        val channel = alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
         negotiate()
         connected(alice)
         connected(bob)
@@ -105,7 +102,7 @@ internal class TwoPeers(
             text: String,
         ): String =
             withTimeout(LONG) {
-                channel.send(text)
+                channel.send(text).orFail()
                 channel.nextText()
             }
     }
@@ -128,11 +125,7 @@ internal suspend fun PeerConnection.hearAll(
     for (candidate in candidates) {
         candidate.inTheGrammar()
         if (!arrives(candidate)) continue
-        try {
-            addIceCandidate(candidate)
-        } catch (over: WebRtcException) {
-            check(over.kind !is WebRtcErrorKind.UsedWrongly) { "${over.kind}" }
-        }
+        addIceCandidate(candidate).getOrElse { } // one that comes after the end is over, and that is all it can say
     }
 }
 
@@ -141,17 +134,17 @@ internal suspend fun DataChannel.openId(): StreamId = (state.first { it is DataC
 
 /** Makes an offer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.offerTo(to: NativePeerConnection): String {
-    val offer = createOffer().inTheGrammar().sdp
-    setLocalDescription(SdpType.Offer, offer)
-    to.setRemoteDescription(SdpType.Offer, offer)
+    val offer = createOffer().orFail().inTheGrammar().sdp
+    setLocalDescription(SdpType.Offer, offer).orFail()
+    to.setRemoteDescription(SdpType.Offer, offer).orFail()
     return offer
 }
 
 /** Makes an answer, applies it here and at [to]. */
 internal suspend fun NativePeerConnection.answerTo(to: NativePeerConnection): String {
-    val answer = createAnswer().inTheGrammar().sdp
-    setLocalDescription(SdpType.Answer, answer)
-    to.setRemoteDescription(SdpType.Answer, answer)
+    val answer = createAnswer().orFail().inTheGrammar().sdp
+    setLocalDescription(SdpType.Answer, answer).orFail()
+    to.setRemoteDescription(SdpType.Answer, answer).orFail()
     return answer
 }
 

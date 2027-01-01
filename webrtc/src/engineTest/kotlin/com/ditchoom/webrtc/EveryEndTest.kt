@@ -5,6 +5,7 @@ import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.bytes
 import com.ditchoom.buffer.managed
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.SdpType
 import com.ditchoom.webrtc.sdp.SignalingState
@@ -19,7 +20,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -38,23 +39,24 @@ class EveryEndTest {
         suspend fun talk() {
             test.backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
             test.backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-            val ours = alice.createDataChannel(DataChannelConfig(label = "numbers"))
+            val ours = alice.createDataChannel(DataChannelConfig(label = "numbers")).orFail()
             alice.offerTo(bob)
             bob.answerTo(alice)
-            ours.send("first")
+            ours.send("first").orFail()
             val theirs = bob.incomingDataChannels.receive()
             theirs.nextText()
             for (channel in listOf(ours, theirs)) {
                 test.backgroundScope.launch {
-                    try {
-                        repeat(MESSAGES) { channel.send(message()) }
-                    } catch (_: WebRtcException) {
-                        // Its end is what this is about.
-                    }
+                    // Its end is what this is about: the send that meets it answers so, and the rest follow.
+                    repeat(MESSAGES) { channel.send(message()).getOrElse { return@launch } }
                 }
             }
             // One that nobody ever takes.
-            alice.createDataChannel(DataChannelConfig(label = "not taken")).send(message())
+            alice
+                .createDataChannel(DataChannelConfig(label = "not taken"))
+                .orFail()
+                .send(message())
+                .orFail()
             test.testScheduler.advanceTimeBy(500.milliseconds)
             test.testScheduler.runCurrent()
         }
@@ -134,7 +136,7 @@ class EveryEndTest {
     @Test
     fun theScopeIsCancelledDuringARestart() =
         ends {
-            val waiting = alice.createDataChannel(DataChannelConfig(label = "waits"))
+            val waiting = alice.createDataChannel(DataChannelConfig(label = "waits")).orFail()
             alice.restartIce()
             alice.offerTo(bob)
             assertEquals(SignalingState.HaveLocalOffer, alice.negotiation.value.state)
@@ -156,13 +158,13 @@ class EveryEndTest {
                 val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
                 // As an application has it: a session that has not begun ends with its scope as well.
                 val webRtc = webRtcIn(net, scope, { _, _, _ -> GenerationalGathering(ALICE, 4000) })
-                val alice = webRtc.peerConnection() as NativePeerConnection
+                val alice = webRtc.peerConnection().orFail() as NativePeerConnection
                 val hers = coroutineContext.held.sessions
                 val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
                 backgroundScope.launch { bob.hearAll(alice.localIceCandidates) }
                 backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-                val channel = alice.createDataChannel(DataChannelConfig(label = "waits"))
-                val sent = async { runCatching { channel.send("waits") } }
+                val channel = alice.createDataChannel(DataChannelConfig(label = "waits")).orFail()
+                val sent = async { channel.send("waits") }
                 val read = async { channel.receiveEach { } }
                 testScheduler.runCurrent()
                 if (moment > 0) alice.offerTo(bob)
@@ -173,7 +175,7 @@ class EveryEndTest {
                 scope.coroutineContext.job.cancelAndJoin()
                 assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), read.await(), "moment $moment")
                 val send = sent.await() // a text that waited is the sender's until then
-                if (!isUp) assertIs<WebRtcException>(send.exceptionOrNull(), "moment $moment")
+                if (!isUp) assertNotNull(send.failureOrNull(), "moment $moment")
                 val held = coroutineContext.held
                 assertEquals(emptyList(), held.left().filter { "session $hers" in it || "the end" in it && ALICE in it }, "moment $moment")
                 bob.close()
@@ -198,8 +200,8 @@ class EveryEndTest {
     fun aRestartIsGivenUp() =
         ends {
             alice.restartIce()
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
-            alice.rollback()
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().orFail().sdp).orFail()
+            alice.rollback().orFail()
         }
 
     @Test
@@ -215,7 +217,7 @@ class EveryEndTest {
         ends {
             alice.restartIce()
             alice.offerTo(bob)
-            bob.setLocalDescription(SdpType.Answer, bob.createAnswer().sdp)
+            bob.setLocalDescription(SdpType.Answer, bob.createAnswer().orFail().sdp).orFail()
         }
 
     /** What had arrived and was not read is the application's until it closes the connection, also when the peer has ended it. */
@@ -238,8 +240,8 @@ class EveryEndTest {
     fun onlySignallingOnOurSide() =
         sessionTest {
             val alice = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            alice.createDataChannel(DataChannelConfig(label = "waits"))
-            alice.setLocalDescription(SdpType.Offer, alice.createOffer().sdp)
+            alice.createDataChannel(DataChannelConfig(label = "waits")).orFail()
+            alice.setLocalDescription(SdpType.Offer, alice.createOffer().orFail().sdp).orFail()
         }
 
     @Test
@@ -248,7 +250,7 @@ class EveryEndTest {
             val net = testNet()
             val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
             val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
-            alice.createDataChannel(DataChannelConfig(label = "waits"))
+            alice.createDataChannel(DataChannelConfig(label = "waits")).orFail()
             alice.offerTo(bob)
             bob.answerTo(alice)
             bob.connectionState.first { it is PeerConnectionState.Failed }

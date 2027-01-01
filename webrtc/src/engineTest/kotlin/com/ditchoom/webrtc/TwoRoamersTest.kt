@@ -164,7 +164,9 @@ class TwoRoamersTest {
                 assertEquals(it + 1, world.phone.asked.size)
                 assertTrue(world.phone.ends.size <= 3, "${world.phone.ends}")
                 world.signalling = if (it == 29) 40 else NEVER
-                world.phone.pc.rollback()
+                world.phone.pc
+                    .rollback()
+                    .orFail()
             }
             delay(30_000)
             world.assertAgreed(at)
@@ -184,7 +186,11 @@ class TwoRoamersTest {
                 world.phone.addresses.value = listOf(MOBILE, WIFI)
                 repeat(4) {
                     delay(2_000)
-                    if (world.phone.pc.negotiation.value.state == SignalingState.HaveLocalOffer) world.phone.pc.rollback()
+                    if (world.phone.pc.negotiation.value.state == SignalingState.HaveLocalOffer) {
+                        world.phone.pc
+                            .rollback()
+                            .orFail()
+                    }
                 }
                 delay(120_000)
                 assertTrue(world.phone.refused > 0, "no answer came late")

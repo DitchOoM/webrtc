@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.ByteCount
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.PlatformBuffer
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.dtls.DtlsConfig
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
@@ -26,13 +27,15 @@ class DtlsBreaksLaterTest {
             val end = async { channel.receiveEach { } }
             testScheduler.runCurrent()
             memory.empty = true
-            bob.createDataChannel("brings a record")
+            bob.createDataChannel("brings a record").orFail()
 
             val ended = assertIs<ChannelEnd.Failed>(withTimeout(TwoPeers.LONG) { end.await() }, "the reader")
             val why = assertIs<PeerConnectionFailureReason.Dtls>(ended.why, "the reader")
             assertEquals<PeerConnectionFailureReason>(why, TwoPeers.failed(alice), "the state")
-            val later = assertIs<WebRtcException>(runCatching { channel.send("after") }.exceptionOrNull(), "a later send")
-            assertEquals(WebRtcErrorKind.Internal(why), later.kind, "a later send: it was our memory")
+            assertEquals<Failure>(
+                ChannelOver(ChannelEnd.Failed(why)),
+                failureOf("a later send: it was our memory") { channel.send("after") },
+            )
             alice.close()
             counted.assertPoolDrained("what DTLS had")
             counted.free()

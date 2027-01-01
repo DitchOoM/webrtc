@@ -33,18 +33,18 @@ class SessionEndAndIdentityTest {
     ): Pair {
         val alice = session(aliceScope, net, hostAt("10.0.0.1", 4000))
         val bob = session(backgroundScope, net, hostAt("10.0.0.2", 5000))
-        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
-        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
+        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it).orFail() } }
+        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
         return Pair(alice, bob)
     }
 
     private suspend fun Pair.negotiate(offerAsBobSeesIt: (String) -> String = { it }) {
-        val offer = alice.createOffer().sdp
-        alice.setLocalDescription(SdpType.Offer, offer)
-        bob.setRemoteDescription(SdpType.Offer, offerAsBobSeesIt(offer))
-        val answer = bob.createAnswer().sdp
-        bob.setLocalDescription(SdpType.Answer, answer)
-        alice.setRemoteDescription(SdpType.Answer, answer)
+        val offer = alice.createOffer().orFail().sdp
+        alice.setLocalDescription(SdpType.Offer, offer).orFail()
+        bob.setRemoteDescription(SdpType.Offer, offerAsBobSeesIt(offer)).orFail()
+        val answer = bob.createAnswer().orFail().sdp
+        bob.setLocalDescription(SdpType.Answer, answer).orFail()
+        alice.setRemoteDescription(SdpType.Answer, answer).orFail()
     }
 
     private suspend fun connected(pc: NativePeerConnection) = pc.connectionState.first { it is PeerConnectionState.Connected }
@@ -88,8 +88,8 @@ class SessionEndAndIdentityTest {
     fun aPeerWithAnotherCertificateGetsNoDataChannelAndTheSessionSaysWhy() =
         sessionTest {
             val p = pair(testNet())
-            val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
-            val sent = async { kindOf { chat.send("secret") } }
+            val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
+            val sent = async { failureOf { chat.send("secret") } }
             val offered = async { p.bob.incomingDataChannels.toList() }
             val other = List(32) { "5A" }.joinToString(":")
             p.negotiate { offer ->

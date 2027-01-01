@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.fail
 
 class HarnessSampleTest {
     @Test
@@ -39,19 +40,20 @@ class HarnessSampleTest {
                 val (here, there) = Signaling.pair()
                 backgroundScope.launch { EchoServer(webRtcOfAnswerer()).serve(there) }
 
-                val pc = webRtcOfOfferer().peerConnection()
+                val pc = webRtcOfOfferer().peerConnection().orFail()
                 backgroundScope.launch { for (candidate in pc.localIceCandidates) here.send(candidate) }
                 backgroundScope.launch {
                     here.receiveEach { signal ->
                         when (signal) {
-                            is Signal.Describe -> pc.setRemoteDescription(signal.description)
-                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+                            is Signal.Describe -> pc.setRemoteDescription(signal.description).orFail()
+                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate).orFail()
+                            is Signal.Unreadable -> fail("the peer sent something unreadable: ${signal.why}")
                         }
                     }
                 }
-                val question = pc.createDataChannel("question")
-                here.send(pc.setLocalDescription())
-                question.send("hi")
+                val question = pc.createDataChannel("question").orFail()
+                here.send(pc.setLocalDescription().orFail())
+                question.send("hi").orFail()
                 val answer = question.receiveOne { (it as? ReceivedMessage.Text)?.text }
                 assertEquals<ReceivedOne<String?>>(ReceivedOne.Message("echo: hi"), answer)
                 pc.close()

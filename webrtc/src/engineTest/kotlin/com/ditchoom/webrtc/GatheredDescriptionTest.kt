@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
 import kotlinx.coroutines.async
@@ -8,7 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -26,14 +26,14 @@ class GatheredDescriptionTest {
             val net = testNet()
             val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
             val bob = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
-            val chat = alice.createDataChannel("chat")
-            val offer = assertIs<GatheredDescription.Complete>(alice.setLocalDescriptionWithCandidates()).description
+            val chat = alice.createDataChannel("chat").orFail()
+            val offer = assertIs<GatheredDescription.Complete>(alice.setLocalDescriptionWithCandidates().orFail()).description
             assertIs<Description.Offer>(offer)
             assertEquals(1, candidatesOf(offer).size, offer.sdp)
             assertTrue("a=end-of-candidates" in offer.sdp.lines().map { it.trim() })
-            bob.setRemoteDescription(offer)
-            alice.setRemoteDescription(bob.setLocalDescriptionWithCandidates().description)
-            chat.send("hello")
+            bob.setRemoteDescription(offer).orFail()
+            alice.setRemoteDescription(bob.setLocalDescriptionWithCandidates().orFail().description).orFail()
+            chat.send("hello").orFail()
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
         }
 
@@ -42,8 +42,8 @@ class GatheredDescriptionTest {
         sessionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
             val alice = session(backgroundScope, testNet(), plan)
-            alice.createDataChannel("chat")
-            val offer = assertIs<GatheredDescription.Partial>(alice.setLocalDescriptionWithCandidates(3.seconds)).description
+            alice.createDataChannel("chat").orFail()
+            val offer = assertIs<GatheredDescription.Partial>(alice.setLocalDescriptionWithCandidates(3.seconds).orFail()).description
             assertEquals(3_000, currentTime)
             assertEquals(1, candidatesOf(offer).size)
             assertTrue("a=end-of-candidates" !in offer.sdp, "it does not say that there are no more")
@@ -56,7 +56,7 @@ class GatheredDescriptionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
             val at = currentTime
-            val again = assertIs<GatheredDescription.Complete>(p.alice.setLocalDescriptionWithCandidates())
+            val again = assertIs<GatheredDescription.Complete>(p.alice.setLocalDescriptionWithCandidates().orFail())
             assertEquals(at, currentTime)
             assertEquals(1, candidatesOf(again.description).size)
         }
@@ -69,7 +69,7 @@ class GatheredDescriptionTest {
             val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(hosts) })
             val read = ArrayList<IceTrickle>()
             backgroundScope.launch { for (c in pc.localIceCandidates) read += c }
-            val offer = assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates())
+            val offer = assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates().orFail())
             testScheduler.runCurrent()
             assertEquals(6, candidatesOf(offer.description).size)
             assertEquals(7, read.size, "six, and the end")
@@ -79,9 +79,9 @@ class GatheredDescriptionTest {
     fun noPatienceAtAllSaysThatItIsNotComplete() =
         sessionTest {
             val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            assertIs<GatheredDescription.Partial>(pc.setLocalDescriptionWithCandidates(Duration.ZERO))
+            assertIs<GatheredDescription.Partial>(pc.setLocalDescriptionWithCandidates(Duration.ZERO).orFail())
             testScheduler.runCurrent()
-            assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates(Duration.ZERO))
+            assertIs<GatheredDescription.Complete>(pc.setLocalDescriptionWithCandidates(Duration.ZERO).orFail())
         }
 
     @Test
@@ -90,7 +90,7 @@ class GatheredDescriptionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
             val pc = session(backgroundScope, testNet(), plan)
             var got: GatheredDescription? = null
-            val asking = launch { got = pc.setLocalDescriptionWithCandidates() }
+            val asking = launch { got = pc.setLocalDescriptionWithCandidates().orFail() }
             testScheduler.advanceTimeBy(1.seconds)
             asking.cancelAndJoin()
             val partial = assertIs<GatheredDescription.Partial>(got)
@@ -103,11 +103,11 @@ class GatheredDescriptionTest {
         sessionTest {
             val net = testNet()
             val alice = session(backgroundScope, net, GenerationalGathering(ALICE, 4000))
-            alice.createDataChannel("chat")
-            alice.setLocalDescription() // its candidates are never read
+            alice.createDataChannel("chat").orFail()
+            alice.setLocalDescription().orFail() // its candidates are never read
             testScheduler.runCurrent()
             alice.restartIce()
-            val offer = alice.setLocalDescriptionWithCandidates().description
+            val offer = alice.setLocalDescriptionWithCandidates().orFail().description
             assertEquals(1, candidatesOf(offer).size, offer.sdp)
             assertTrue(ufragOf(offer.sdp) in candidatesOf(offer).single(), offer.sdp)
         }
@@ -117,9 +117,9 @@ class GatheredDescriptionTest {
         sessionTest {
             val plan = IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 4000)), stunServers = listOf(silent)) }
             val alice = session(backgroundScope, testNet(), plan)
-            alice.createDataChannel("chat")
-            val waiting = async { assertFailsWith<WebRtcException> { alice.setLocalDescriptionWithCandidates() } }
+            alice.createDataChannel("chat").orFail()
+            val waiting = async { failureOf { alice.setLocalDescriptionWithCandidates() } }
             launch { alice.close() }
-            assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), waiting.await().kind)
+            assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Here)), waiting.await())
         }
 }

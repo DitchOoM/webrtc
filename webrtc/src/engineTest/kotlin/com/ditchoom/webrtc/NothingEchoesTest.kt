@@ -57,7 +57,7 @@ class NothingEchoesTest {
                 backgroundScope.launch { channel.receiveEach { echoed++ } }
                 repeat(MESSAGES) {
                     silent = it in 50..130
-                    channel.send("message $it")
+                    channel.send("message $it").orFail()
                     delay(50)
                 }
                 delay(60_000)

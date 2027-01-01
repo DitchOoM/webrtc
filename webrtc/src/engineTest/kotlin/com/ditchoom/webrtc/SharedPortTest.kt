@@ -82,7 +82,7 @@ class SharedPortTest {
         }
 
         suspend fun connect(): DataChannel {
-            val channel = pc.createDataChannel("chat")
+            val channel = pc.createDataChannel("chat").orFail()
             negotiate()
             TwoPeers.connected(pc)
             TwoPeers.connected(far)
@@ -117,7 +117,7 @@ class SharedPortTest {
         sessionTest {
             val server = Server(this, testNet())
             val channels = List(PEERS) { i -> server.client("10.1.0.${i + 1}").connect() }
-            for ((i, channel) in channels.withIndex()) channel.send("to $i")
+            for ((i, channel) in channels.withIndex()) channel.send("to $i").orFail()
             for ((i, channel) in channels.withIndex()) assertEquals("to $i", channel.nextText())
             assertEquals(
                 setOf(at),
@@ -160,7 +160,7 @@ class SharedPortTest {
         sessionTest {
             val server = Server(this, testNet(latency = 20.milliseconds))
             val client = Client(server, server.net, IceGatheringPolicy { GatherPlan(List(40) { addressOf("10.0.0.${it + 1}", 5000) }) })
-            val channel = client.pc.createDataChannel("chat")
+            val channel = client.pc.createDataChannel("chat").orFail()
             client.negotiate()
             assertEchoes(channel, "first")
             repeat(100) {
@@ -373,7 +373,7 @@ class SharedPortTest {
                 }
             val far = session(backgroundScope, server.network, relayed)
             val near = Client(server, server.net, hostAt(ALICE, 5000), far)
-            near.pc.createDataChannel("chat")
+            near.pc.createDataChannel("chat").orFail()
             near.negotiate()
             TwoPeers.connected(near.pc)
             TwoPeers.connected(far)

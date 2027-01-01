@@ -43,8 +43,8 @@ class CloseAlwaysEndsTest {
                         pc.close()
                     }
                 }
-            val offer = pc.createOffer().sdp
-            val busy = launch(start = CoroutineStart.UNDISPATCHED) { pc.setLocalDescription(SdpType.Offer, offer) }
+            val offer = pc.createOffer().orFail().sdp
+            val busy = launch(start = CoroutineStart.UNDISPATCHED) { pc.setLocalDescription(SdpType.Offer, offer).orFail() }
             assertTrue(busy.isActive, "it waits for its loop, and holds the negotiation meanwhile")
             user.cancel()
             user.join()
@@ -64,7 +64,7 @@ class CloseAlwaysEndsTest {
                     override val setup: CoroutineContext = StandardTestDispatcher(testScheduler)
                 }
             val pc = session(backgroundScope, elsewhere, hostAt(ALICE, 4000))
-            pc.createOffer()
+            pc.createOffer().orFail()
             var closedTheNext = false
             val user =
                 launch(start = CoroutineStart.UNDISPATCHED) {
@@ -136,9 +136,9 @@ class CloseAlwaysEndsTest {
                     hostAt(ALICE, 4000),
                     PureKotlinDtls(DtlsConfig(bufferFactory = memory)),
                 )
-            pc.createOffer().sdp
-            val channel = pc.createDataChannel(DataChannelConfig(label = "waits"))
-            val sent = async { kindOf { channel.send("waits") } }
+            pc.createOffer().orFail().sdp
+            val channel = pc.createDataChannel(DataChannelConfig(label = "waits")).orFail()
+            val sent = async { failureOf { channel.send("waits") } }
             val offered = async { pc.incomingDataChannels.toList() }
             testScheduler.runCurrent()
             memory.refuses = true

@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -132,11 +131,9 @@ class ElevatorTest {
         private fun talk(channel: DataChannel) =
             test.backgroundScope.launch {
                 while (true) {
-                    try {
-                        channel.send("x".padEnd(100))
-                    } catch (lost: WebRtcException) {
-                        if (lost.kind is WebRtcErrorKind.Closed) return@launch // the test is over
-                        assertIs<WebRtcErrorKind.Network>(lost.kind)
+                    channel.send("x".padEnd(100)).failureOrNull()?.let { lost ->
+                        if (lost.isClosing()) return@launch // the test is over
+                        assertTrue(lost.isLostPath(), "$lost")
                     }
                     delay(100)
                 }
@@ -154,8 +151,8 @@ class ElevatorTest {
             val atPeer = ArrayList<Long>()
             hear(phone, atPhone)
             hear(peer, atPeer)
-            val up = phone.createDataChannel("up")
-            val down = peer.createDataChannel("down")
+            val up = phone.createDataChannel("up").orFail()
+            val down = peer.createDataChannel("down").orFail()
             negotiate()
             up.openId()
             down.openId()

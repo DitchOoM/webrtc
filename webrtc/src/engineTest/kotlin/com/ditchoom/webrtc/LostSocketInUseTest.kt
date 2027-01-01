@@ -118,7 +118,7 @@ class LostSocketInUseTest {
                 sessionTest {
                     val what = "$dead after $after ms"
                     val p = TwoPeers(backgroundScope, testNet(latency = latency))
-                    val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat"))
+                    val chat = p.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
                     p.negotiate()
                     delay(after.milliseconds)
                     val hit = if (dead == aliceEnd) p.alice else p.bob
@@ -144,7 +144,7 @@ class LostSocketInUseTest {
             val chat = p.connect()
             val states = statesOf(p.alice)
             p.alice.restartIce()
-            p.alice.setLocalDescription()
+            p.alice.setLocalDescription().orFail()
             delay(1.seconds)
             assertIs<PeerConnectionState.Restarting>(p.alice.connectionState.value)
             p.net.takeDown(aliceEnd)
@@ -247,7 +247,7 @@ class LostSocketInUseTest {
             val chat = p.connect()
             delay(20.seconds)
             dying.dead = true
-            chat.send("into nothing")
+            chat.send("into nothing").orFail()
             lost(alice, aliceEnd, "sent")
         }
 }

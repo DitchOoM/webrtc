@@ -2,6 +2,7 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.address.AllowedNetworks
 import com.ditchoom.address.InterfaceKind
+import com.ditchoom.outcome.Failure
 import com.ditchoom.webrtc.ice.IceGatheringNotice
 import com.ditchoom.webrtc.ice.NetworkRefusal
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -53,19 +53,16 @@ class WebRtcOwnerTest {
     fun closing_ends_every_connection_started_or_not_and_leaves_the_scope_alone() =
         check { scope ->
             val webRtc = make(scope)
-            val untouched = webRtc.peerConnection()
-            val offering = webRtc.peerConnection()
-            offering.createDataChannel("chat")
-            offering.setLocalDescription()
+            val untouched = webRtc.peerConnection().orFail()
+            val offering = webRtc.peerConnection().orFail()
+            offering.createDataChannel("chat").orFail()
+            offering.setLocalDescription().orFail()
             webRtc.close()
             assertEquals(PeerConnectionState.Closed(Side.Here), untouched.connectionState.value)
             assertEquals(PeerConnectionState.Closed(Side.Here), offering.connectionState.value)
             assertTrue(scope.isActive)
             webRtc.close()
-            assertEquals<WebRtcErrorKind>(
-                WebRtcErrorKind.Closed(Side.Here),
-                assertFailsWith<WebRtcException> { webRtc.peerConnection() }.kind,
-            )
+            assertEquals<Failure>(WebRtcClosed(Side.Here), failureOf { webRtc.peerConnection() })
         }
 
     /** Automatic restarts are nothing without news of the network, and an application is not told that it has none. */
@@ -81,9 +78,9 @@ class WebRtcOwnerTest {
     fun the_networks_an_application_allows_are_the_ones_that_are_used() =
         check { scope ->
             val webRtc = make(scope) { networks = AllowedNetworks.only(InterfaceKind.Cellular) }
-            val pc = webRtc.peerConnection()
-            pc.createDataChannel("chat")
-            pc.setLocalDescription()
+            val pc = webRtc.peerConnection().orFail()
+            pc.createDataChannel("chat").orFail()
+            pc.setLocalDescription().orFail()
             val left = pc.diagnostics.filterIsInstance<SessionDiagnostic.CandidateUnavailable>().first()
             assertEquals(NetworkRefusal.NetworkNotAllowed, assertIs<IceGatheringNotice.AddressUnusable>(left.notice).why)
             webRtc.close()
@@ -94,7 +91,7 @@ class WebRtcOwnerTest {
         check { scope ->
             val own = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
             val webRtc = make(own)
-            val pc = webRtc.peerConnection()
+            val pc = webRtc.peerConnection().orFail()
             own.coroutineContext.job.cancelAndJoin()
             assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value)
             webRtc.close() // the scope is no owner of the memory: this waits until it is back
@@ -105,15 +102,15 @@ class WebRtcOwnerTest {
     fun one_connection_ends_without_the_others() =
         check { scope ->
             val webRtc = make(scope)
-            val alice = webRtc.peerConnection()
-            val bob = webRtc.peerConnection()
-            webRtc.peerConnection().close()
-            scope.launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate) }
-            scope.launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate) }
-            val chat = alice.createDataChannel("chat")
-            bob.setRemoteDescription(alice.setLocalDescription())
-            alice.setRemoteDescription(bob.setLocalDescription())
-            chat.send("hello")
+            val alice = webRtc.peerConnection().orFail()
+            val bob = webRtc.peerConnection().orFail()
+            webRtc.peerConnection().orFail().close()
+            scope.launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate).orFail() }
+            scope.launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate).orFail() }
+            val chat = alice.createDataChannel("chat").orFail()
+            bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+            alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+            chat.send("hello").orFail()
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
             alice.close()
             assertEquals(PeerConnectionState.Closed(Side.Peer), bob.connectionState.first { it is PeerConnectionState.Closed })

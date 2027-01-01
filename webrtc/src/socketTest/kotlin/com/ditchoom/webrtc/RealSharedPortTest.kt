@@ -117,7 +117,7 @@ class RealSharedPortTest {
                 val network = UdpIceNetwork(clientMemory)
                 val clients =
                     List(3) {
-                        val far = server.peerConnection()
+                        val far = server.peerConnection().orFail()
                         val near =
                             NativePeerConnection(
                                 scope,
@@ -128,16 +128,16 @@ class RealSharedPortTest {
                                     .withIce(IceConfig(bufferFactory = clientMemory))
                                     .withSctp(SctpConfig(bufferFactory = clientMemory)),
                             )
-                        scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it) } }
-                        scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it) } }
+                        scope.launch { near.localIceCandidates.receiveAsFlow().collect { far.addIceCandidate(it).orFail() } }
+                        scope.launch { far.localIceCandidates.receiveAsFlow().collect { near.addIceCandidate(it).orFail() } }
                         scope.launch {
                             far.incomingDataChannels.receiveAsFlow().collect { c ->
                                 scope.launch { runCatching { c.echoAll() } }
                             }
                         }
-                        val channel = near.createDataChannel("chat")
-                        far.setRemoteDescription(near.setLocalDescription())
-                        near.setRemoteDescription(far.setLocalDescription())
+                        val channel = near.createDataChannel("chat").orFail()
+                        far.setRemoteDescription(near.setLocalDescription().orFail()).orFail()
+                        near.setRemoteDescription(far.setLocalDescription().orFail()).orFail()
                         near to channel
                     }
                 for ((i, client) in clients.withIndex()) assertEquals("client $i", TwoPeers.echo(client.second, "client $i"))

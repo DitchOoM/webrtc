@@ -41,10 +41,10 @@ class CallersThreadTest {
             val peer = session(backgroundScope, net, GenerationalGathering(BOB, 5000))
             val calls =
                 listOf<Pair<String, suspend () -> Any?>>(
-                    "createDataChannel" to { pc.createDataChannel(DataChannelConfig(label = "chat")) },
-                    "createOffer" to { pc.createOffer() },
-                    "setLocalDescription" to { peer.setRemoteDescription(pc.setLocalDescription()) },
-                    "setRemoteDescription" to { pc.setRemoteDescription(peer.setLocalDescription()) },
+                    "createDataChannel" to { pc.createDataChannel(DataChannelConfig(label = "chat")).orFail() },
+                    "createOffer" to { pc.createOffer().orFail() },
+                    "setLocalDescription" to { peer.setRemoteDescription(pc.setLocalDescription().orFail()).orFail() },
+                    "setRemoteDescription" to { pc.setRemoteDescription(peer.setLocalDescription().orFail()).orFail() },
                     "restartIce" to { pc.restartIce() },
                     "close" to { pc.close() },
                 )

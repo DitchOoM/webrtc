@@ -2,6 +2,8 @@ package com.ditchoom.webrtc
 
 import com.ditchoom.datagramsim.TappedIceNetwork
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.dtls.DtlsEnd
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sdp.JsepError
@@ -73,14 +75,14 @@ class RefusedRenegotiationTest {
         val heardByAlice = ArrayList<String>()
         val hers = p.connect()
         assertEquals("before", TwoPeers.echo(hers, "before"))
-        val his = p.bob.createDataChannel(DataChannelConfig(label = "his"))
+        val his = p.bob.createDataChannel(DataChannelConfig(label = "his")).orFail()
         val alicesAccepting =
             backgroundScope.launch {
                 p.alice.incomingDataChannels.receiveAsFlow().collect { c ->
                     c.receiveEach { heardByAlice += it.contentAsString() }
                 }
             }
-        his.send("before")
+        his.send("before").orFail()
         testScheduler.advanceTimeBy(1_000)
         assertEquals(listOf("before"), heardByAlice)
         heardByAlice.clear()
@@ -94,12 +96,20 @@ class RefusedRenegotiationTest {
         val accepting = if (refuser == Refuser.Answerer) p.accepting else alicesAccepting
         testScheduler.runCurrent()
 
-        val offer = p.alice.createOffer().sdp
-        p.alice.setLocalDescription(SdpType.Offer, offer)
-        p.bob.setRemoteDescription(SdpType.Offer, if (refuser == Refuser.Answerer) demand.of(offer) else offer)
-        val answer = p.bob.createAnswer().sdp
-        p.bob.setLocalDescription(SdpType.Answer, answer)
-        if (refuser == Refuser.Offerer) p.alice.setRemoteDescription(SdpType.Answer, demand.of(answer))
+        val offer =
+            p.alice
+                .createOffer()
+                .orFail()
+                .sdp
+        p.alice.setLocalDescription(SdpType.Offer, offer).orFail()
+        p.bob.setRemoteDescription(SdpType.Offer, if (refuser == Refuser.Answerer) demand.of(offer) else offer).orFail()
+        val answer =
+            p.bob
+                .createAnswer()
+                .orFail()
+                .sdp
+        p.bob.setLocalDescription(SdpType.Answer, answer).orFail()
+        if (refuser == Refuser.Offerer) p.alice.setRemoteDescription(SdpType.Answer, demand.of(answer)).orFail()
 
         val failed = PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(demand.reason))
         assertEquals(failed, refusing.connectionState.value, "$demand at $refuser")
@@ -107,12 +117,12 @@ class RefusedRenegotiationTest {
         val theirs = if (refuser == Refuser.Answerer) hers else his
         val answered = ArrayList<String>()
         backgroundScope.launch { theirs.receiveEach { answered += it.contentAsString() } }
-        backgroundScope.launch { runCatching { theirs.send("after") } }
+        backgroundScope.launch { theirs.send("after").getOrElse { } }
         val why = PeerConnectionFailureReason.Dtls(demand.reason)
-        assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Peer.Failed(why), kindOf("$demand at $refuser") { channel.send("after") })
-        assertEquals<WebRtcErrorKind>(
-            WebRtcErrorKind.Peer.Failed(why),
-            kindOf { refusing.createDataChannel(DataChannelConfig(label = "another")) },
+        assertEquals<Failure>(ChannelOver(ChannelEnd.Failed(why)), failureOf("$demand at $refuser") { channel.send("after") })
+        assertEquals<Failure>(
+            Ended(ConnectionEnd.Failed(why)),
+            failureOf { refusing.createDataChannel(DataChannelConfig(label = "another")) },
         )
         assertEquals<ChannelEnd>(ChannelEnd.Failed(why), ended.await(), "$demand at $refuser: receiving says why, too")
         testScheduler.runCurrent()
@@ -143,22 +153,33 @@ class RefusedRenegotiationTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val hers = p.connect()
-            val offer = p.alice.createOffer().sdp
-            p.alice.setLocalDescription(SdpType.Offer, offer)
+            val offer =
+                p.alice
+                    .createOffer()
+                    .orFail()
+                    .sdp
+            p.alice.setLocalDescription(SdpType.Offer, offer).orFail()
             p.net.net.dropRule = VirtualDatagramNet.DropRule { _, to, _ -> to == addressOf(ALICE, 4000).toPeerKey() }
             val talking =
                 backgroundScope.launch {
                     while (true) {
-                        hers.send("still here")
+                        hers.send("still here").getOrElse { return@launch }
                         delay(100)
                     }
                 }
-            p.bob.setRemoteDescription(SdpType.Offer, Demand.OtherFingerprint.of(offer))
+            p.bob.setRemoteDescription(SdpType.Offer, Demand.OtherFingerprint.of(offer)).orFail()
             val before = p.bob.connectionState.value
             val began = currentTime
             val applied =
                 async {
-                    p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp)
+                    p.bob
+                        .setLocalDescription(
+                            SdpType.Answer,
+                            p.bob
+                                .createAnswer()
+                                .orFail()
+                                .sdp,
+                        ).orFail()
                     currentTime - began
                 }
             delay(1_000)
@@ -168,7 +189,7 @@ class RefusedRenegotiationTest {
                 val error = wrongStateOf { p.bob.setRemoteDescription(SdpType.Offer, again) }
                 assertEquals(JsepError.AssociationEnding, error)
             }
-            wrongStateOf { p.bob.createOffer().sdp }
+            wrongStateOf { p.bob.createOffer() }
             assertEquals(before, p.bob.connectionState.value)
             assertEquals(SignalingState.Stable, p.bob.negotiation.value.state)
             assertEquals(ends, p.net.everOpened.size)
@@ -188,12 +209,26 @@ class RefusedRenegotiationTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             p.connect()
-            val offer = p.alice.createOffer().sdp
-            p.alice.setLocalDescription(SdpType.Offer, offer)
+            val offer =
+                p.alice
+                    .createOffer()
+                    .orFail()
+                    .sdp
+            p.alice.setLocalDescription(SdpType.Offer, offer).orFail()
             p.net.net.dropRule = VirtualDatagramNet.DropRule { _, to, _ -> to == addressOf(ALICE, 4000).toPeerKey() }
-            p.bob.setRemoteDescription(SdpType.Offer, Demand.OtherFingerprint.of(offer))
+            p.bob.setRemoteDescription(SdpType.Offer, Demand.OtherFingerprint.of(offer)).orFail()
             val began = currentTime
-            val applied = async { p.bob.setLocalDescription(SdpType.Answer, p.bob.createAnswer().sdp) }
+            val applied =
+                async {
+                    p.bob
+                        .setLocalDescription(
+                            SdpType.Answer,
+                            p.bob
+                                .createAnswer()
+                                .orFail()
+                                .sdp,
+                        ).orFail()
+                }
             delay(500)
             p.bob.close()
             applied.await()
@@ -211,13 +246,13 @@ class RefusedRenegotiationTest {
             val net = testNet()
             val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
             val bob = session(backgroundScope, net, hostAt(BOB, 5000))
-            val pending = alice.createDataChannel(DataChannelConfig(label = "early"))
-            val sent = async { kindOf { pending.send("early") } }
+            val pending = alice.createDataChannel(DataChannelConfig(label = "early")).orFail()
+            val sent = async { failureOf { pending.send("early") } }
             val none = async { alice.incomingDataChannels.toList() }
             alice.offerTo(bob)
-            val answer = bob.createAnswer().sdp
-            alice.setRemoteDescription(SdpType.PrAnswer, answer)
-            alice.setRemoteDescription(SdpType.Answer, Demand.OtherFingerprint.of(answer))
+            val answer = bob.createAnswer().orFail().sdp
+            alice.setRemoteDescription(SdpType.PrAnswer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, Demand.OtherFingerprint.of(answer)).orFail()
             testScheduler.runCurrent()
             assertEquals(
                 PeerConnectionState.Failed(PeerConnectionFailureReason.Dtls(DtlsEnd.Failed.Peer.AnotherAssociation.OtherIdentity)),

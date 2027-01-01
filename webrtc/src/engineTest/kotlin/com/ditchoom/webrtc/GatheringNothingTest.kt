@@ -32,7 +32,7 @@ class GatheringNothingTest {
         sessionTest {
             val app = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val pc = session(app, testNet(), IceGatheringPolicy { error("no such interface") })
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail()
             assertEquals(noEnds, outcome(pc))
             assertEquals(0, currentTime)
             assertIs<SessionDiagnostic.GatheringFailed>(pc.diagnostics.first())
@@ -46,7 +46,7 @@ class GatheringNothingTest {
             val net = testNet()
             net.refuses = { true }
             val pc = session(backgroundScope, net, hostAt("10.0.0.1", 4000))
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail()
             assertEquals(noEnds, outcome(pc))
             assertEquals(5_000, currentTime, "an address the system has may be one that it lets nobody use yet")
         }
@@ -55,7 +55,7 @@ class GatheringNothingTest {
     fun anEmptyPlanFailsTheSession() =
         sessionTest {
             val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail()
             assertEquals(noEnds, outcome(pc))
         }
 
@@ -65,7 +65,7 @@ class GatheringNothingTest {
             val net = testNet()
             val two = IceGatheringPolicy { GatherPlan(listOf(addressOf("10.0.0.1", 4000), addressOf("10.0.0.1", 4001))) }
             val pc = session(backgroundScope, net, two)
-            pc.setLocalDescription(SdpType.Offer, pc.createOffer().sdp)
+            pc.setLocalDescription(SdpType.Offer, pc.createOffer().orFail().sdp).orFail()
             pc.candidateLines.first()
             net.takeDown(addressOf("10.0.0.1", 4000))
             testScheduler.runCurrent()
@@ -80,8 +80,8 @@ class GatheringNothingTest {
     ): Pair<NativePeerConnection, NativePeerConnection> {
         val alice = session(backgroundScope, net, alicesPolicy)
         val bob = session(backgroundScope, net, GenerationalGathering("10.0.0.2", 5000))
-        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
-        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
+        backgroundScope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it).orFail() } }
+        backgroundScope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
         return alice to bob
     }
 
@@ -89,12 +89,12 @@ class GatheringNothingTest {
         offerer: NativePeerConnection,
         answerer: NativePeerConnection,
     ) {
-        val offer = offerer.createOffer().sdp
-        offerer.setLocalDescription(SdpType.Offer, offer)
-        answerer.setRemoteDescription(SdpType.Offer, offer)
-        val answer = answerer.createAnswer().sdp
-        answerer.setLocalDescription(SdpType.Answer, answer)
-        offerer.setRemoteDescription(SdpType.Answer, answer)
+        val offer = offerer.createOffer().orFail().sdp
+        offerer.setLocalDescription(SdpType.Offer, offer).orFail()
+        answerer.setRemoteDescription(SdpType.Offer, offer).orFail()
+        val answer = answerer.createAnswer().orFail().sdp
+        answerer.setLocalDescription(SdpType.Answer, answer).orFail()
+        offerer.setRemoteDescription(SdpType.Answer, answer).orFail()
     }
 
     /** Alice's plans: her port in the first generation, nothing in the second, a port again in the third. */
@@ -119,12 +119,12 @@ class GatheringNothingTest {
             }
             negotiate(alice, bob)
             assertIs<PeerConnectionState.Connected>(outcome(alice))
-            val channel = alice.createDataChannel(DataChannelConfig(label = "x"))
+            val channel = alice.createDataChannel(DataChannelConfig(label = "x")).orFail()
 
             alice.restartIce()
             negotiate(alice, bob)
             val before = (alice.connectionState.first { it is PeerConnectionState.Restarting } as PeerConnectionState.Restarting).path
-            channel.send("during")
+            channel.send("during").orFail()
             assertEquals("during", channel.nextText(), "the old pair still carries data")
             val found = withTimeout(120_000) { alice.connectionState.first { it !is PeerConnectionState.Restarting } }
             assertEquals(before, assertIs<PeerConnectionState.Connected>(found).path)
@@ -135,14 +135,14 @@ class GatheringNothingTest {
                 currentTime,
             )
 
-            channel.send("later")
+            channel.send("later").orFail()
             assertEquals("later", channel.nextText())
 
             alice.restartIce()
             negotiate(alice, bob)
             val moved = alice.connectionState.first { it is PeerConnectionState.Connected && it.path != before }
             assertIs<PeerConnectionState.Connected>(moved)
-            channel.send("after")
+            channel.send("after").orFail()
             assertEquals("after", channel.nextText())
         }
 }

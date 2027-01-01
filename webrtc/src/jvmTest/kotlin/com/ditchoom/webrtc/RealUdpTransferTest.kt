@@ -45,15 +45,15 @@ class RealUdpTransferTest {
             val scope = CoroutineScope(coroutineContext + Job(coroutineContext.job))
             val sender = session(scope)
             val receiver = session(scope)
-            scope.launch { sender.localIceCandidates.receiveAsFlow().collect { receiver.addIceCandidate(it) } }
-            scope.launch { receiver.localIceCandidates.receiveAsFlow().collect { sender.addIceCandidate(it) } }
-            val file = sender.createDataChannel(DataChannelConfig(label = "file"))
-            val offer = sender.createOffer().sdp
-            sender.setLocalDescription(SdpType.Offer, offer)
-            receiver.setRemoteDescription(SdpType.Offer, offer)
-            val answer = receiver.createAnswer().sdp
-            receiver.setLocalDescription(SdpType.Answer, answer)
-            sender.setRemoteDescription(SdpType.Answer, answer)
+            scope.launch { sender.localIceCandidates.receiveAsFlow().collect { receiver.addIceCandidate(it).orFail() } }
+            scope.launch { receiver.localIceCandidates.receiveAsFlow().collect { sender.addIceCandidate(it).orFail() } }
+            val file = sender.createDataChannel(DataChannelConfig(label = "file")).orFail()
+            val offer = sender.createOffer().orFail().sdp
+            sender.setLocalDescription(SdpType.Offer, offer).orFail()
+            receiver.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = receiver.createAnswer().orFail().sdp
+            receiver.setLocalDescription(SdpType.Answer, answer).orFail()
+            sender.setRemoteDescription(SdpType.Answer, answer).orFail()
 
             val incoming = receiver.incomingDataChannels.receive()
             val received =
@@ -70,7 +70,7 @@ class RealUdpTransferTest {
                         }
                     Triple(count, wrong, end)
                 }
-            repeat(messages) { file.send(message(messageBytes, it.toByte())) }
+            repeat(messages) { file.send(message(messageBytes, it.toByte())).orFail() }
             file.close()
             assertEquals(Triple(messages, 0, ChannelEnd.Closed(Side.Peer)), received.await())
 

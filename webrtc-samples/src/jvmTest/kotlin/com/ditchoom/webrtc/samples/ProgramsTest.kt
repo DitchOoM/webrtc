@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -62,14 +63,14 @@ class ProgramsTest {
         with { webRtc ->
             val page = this + Job(coroutineContext.job)
             val (here, there) = Signaling.pair()
-            val alice = webRtc.peerConnection()
-            val bob = webRtc.peerConnection()
+            val alice = webRtc.peerConnection().orFail()
+            val bob = webRtc.peerConnection().orFail()
             PerfectNegotiation(alice, here, polite = true, page)
             PerfectNegotiation(bob, there, polite = false, page)
-            val fromAlice = alice.createDataChannel("from alice")
-            val fromBob = bob.createDataChannel("from bob")
-            fromAlice.send("a")
-            fromBob.send("b")
+            val fromAlice = alice.createDataChannel("from alice").orFail()
+            val fromBob = bob.createDataChannel("from bob").orFail()
+            fromAlice.send("a").orFail()
+            fromBob.send("b").orFail()
             assertEquals(
                 "from bob",
                 alice.incomingDataChannels
@@ -92,9 +93,9 @@ class ProgramsTest {
             val page = this + Job(coroutineContext.job)
             val (here, there) = Signaling.pair()
             page.launch { EchoServer(webRtc).serve(there) }
-            val call = callAndStay(page, webRtc, here)
+            val call = callAndStay(page, webRtc, here).orFail()
             for (question in listOf("first", "second")) {
-                call.chat.send(question)
+                call.chat.send(question).orFail()
                 assertEquals<ReceivedOne<String?>>(
                     ReceivedOne.Message("echo: $question"),
                     call.chat.receiveOne { (it as? ReceivedMessage.Text)?.text },
@@ -111,14 +112,14 @@ class ProgramsTest {
     @Test
     fun whatThePeerSaysAfterTheCallIsOverHarmsNobody() =
         with { webRtc ->
-            val other = webRtc.peerConnection()
+            val other = webRtc.peerConnection().orFail()
             other.createDataChannel("chat")
-            val offer = other.setLocalDescription()
+            val offer = other.setLocalDescription().orFail()
             val candidate = other.localIceCandidates.receive()
             val calls =
                 listOf<suspend (CoroutineScope, Signaling) -> PeerConnection>(
-                    { page, here -> callAndStay(page, webRtc, here).pc },
-                    { page, here -> webRtc.peerConnection().also { PerfectNegotiation(it, here, polite = true, page) } },
+                    { page, here -> callAndStay(page, webRtc, here).orFail().pc },
+                    { page, here -> webRtc.peerConnection().also { PerfectNegotiation(it.orFail(), here, polite = true, page) }.orFail() },
                 )
             for (call in calls) {
                 val page = this + Job(coroutineContext.job)
@@ -145,7 +146,7 @@ class ProgramsTest {
                         async {
                             val (here, there) = Signaling.pair()
                             launch { server.serve(there) }
-                            ask(webRtc.peerConnection(), here, "client $n")
+                            ask(webRtc.peerConnection().orFail(), here, "client $n")
                         }
                     }.awaitAll()
             assertEquals((1..CLIENTS).map { "echo: client $it" }, answers)
@@ -175,19 +176,20 @@ class ProgramsTest {
                 val (here, there) = Signaling.pair()
                 val serving = launch { EchoServer(server).serve(there) }
                 val client = this + Job(coroutineContext.job)
-                val pc = make(client).peerConnection()
-                val channel = pc.createDataChannel("question")
+                val pc = make(client).peerConnection().orFail()
+                val channel = pc.createDataChannel("question").orFail()
                 client.launch { for (candidate in pc.localIceCandidates) here.send(candidate) }
                 client.launch {
                     here.receiveEach { signal ->
                         when (signal) {
-                            is Signal.Describe -> pc.setRemoteDescription(signal.description)
-                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+                            is Signal.Describe -> pc.setRemoteDescription(signal.description).orFail()
+                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate).orFail()
+                            is Signal.Unreadable -> fail("the peer sent something unreadable: ${signal.why}")
                         }
                     }
                 }
-                here.send(pc.setLocalDescription())
-                channel.send("hello")
+                here.send(pc.setLocalDescription().orFail())
+                channel.send("hello").orFail()
                 client.cancel()
                 serving.join()
                 server.close()
@@ -206,14 +208,15 @@ class ProgramsTest {
                 launch {
                     signaling.receiveEach { signal ->
                         when (signal) {
-                            is Signal.Describe -> pc.setRemoteDescription(signal.description)
-                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+                            is Signal.Describe -> pc.setRemoteDescription(signal.description).orFail()
+                            is Signal.Trickle -> pc.addIceCandidate(signal.candidate).orFail()
+                            is Signal.Unreadable -> fail("the peer sent something unreadable: ${signal.why}")
                         }
                     }
                 }
-            val channel = pc.createDataChannel("question")
-            signaling.send(pc.setLocalDescription())
-            channel.send(question)
+            val channel = pc.createDataChannel("question").orFail()
+            signaling.send(pc.setLocalDescription().orFail())
+            channel.send(question).orFail()
             var answer = ""
             val end =
                 channel.receiveEach { message ->
@@ -229,15 +232,15 @@ class ProgramsTest {
     @Test
     fun aFileArrivesWholeAndACutOneIsNotTakenForWhole() =
         with { webRtc ->
-            val alice = webRtc.peerConnection()
-            val bob = webRtc.peerConnection()
+            val alice = webRtc.peerConnection().orFail()
+            val bob = webRtc.peerConnection().orFail()
             coroutineScope {
-                launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate) }
-                launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate) }
+                launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate).orFail() }
+                launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate).orFail() }
                 val left = ArrayList<Long>()
                 val sending = async { sendFile(alice, "whole", FILE, chunks()) { left += it } }
-                bob.setRemoteDescription(alice.setLocalDescription())
-                alice.setRemoteDescription(bob.setLocalDescription())
+                bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+                alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
 
                 var written = 0L
                 assertIs<FileOutcome.Complete>(receiveFile(bob.incomingDataChannels.receive()) { written += it.remaining })
@@ -252,9 +255,9 @@ class ProgramsTest {
                 assertEquals(CHUNK.toLong(), half.bytes)
                 givenUp.await()
 
-                val cut = alice.createDataChannel("cut")
-                cut.send("$FILE")
-                cut.send(chunks().next())
+                val cut = alice.createDataChannel("cut").orFail()
+                cut.send("$FILE").orFail()
+                cut.send(chunks().next()).orFail()
                 val broken = assertIs<FileOutcome.Broken>(receiveFile(bob.incomingDataChannels.receive()) { launch { alice.close() } })
                 assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Peer), broken.end)
                 bob.close()

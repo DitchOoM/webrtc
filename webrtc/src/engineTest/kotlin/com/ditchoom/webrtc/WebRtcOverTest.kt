@@ -35,20 +35,27 @@ class WebRtcOverTest {
         groups: VirtualIceNetwork.() -> Unit,
     ) = sessionTest {
         val net = testNet().apply(groups)
-        val phone = on(net, ALICE).peerConnection()
-        val browser = on(net, BOB, HostNames.Published).peerConnection()
+        val phone = on(net, ALICE).peerConnection().orFail()
+        val browser = on(net, BOB, HostNames.Published).peerConnection().orFail()
         val told = ArrayList<String>()
         val noted = ArrayList<SessionDiagnostic>()
         backgroundScope.launch { phone.diagnostics.collect { noted += it } }
-        backgroundScope.launch { for (c in phone.localIceCandidates) browser.addIceCandidate(c) }
-        backgroundScope.launch { for (c in browser.localIceCandidates) phone.addIceCandidate(c.also { told += it.toInit().candidate }) }
+        backgroundScope.launch { for (c in phone.localIceCandidates) browser.addIceCandidate(c).orFail() }
+        backgroundScope.launch {
+            for (c in browser.localIceCandidates) {
+                phone
+                    .addIceCandidate(
+                        c.also { told += it.toInit().candidate },
+                    ).orFail()
+            }
+        }
         val (offerer, answerer) = if (first == Side.Here) phone to browser else browser to phone
-        val chat = offerer.createDataChannel("chat")
-        answerer.setRemoteDescription(offerer.setLocalDescription())
-        offerer.setRemoteDescription(answerer.setLocalDescription())
-        chat.send("hello")
+        val chat = offerer.createDataChannel("chat").orFail()
+        answerer.setRemoteDescription(offerer.setLocalDescription().orFail()).orFail()
+        offerer.setRemoteDescription(answerer.setLocalDescription().orFail()).orFail()
+        chat.send("hello").orFail()
         assertEquals("hello", answerer.incomingDataChannels.receive().nextText())
-        phone.awaitConnected()
+        phone.awaitConnected().orFail()
         assertEquals(0, currentTime, "nothing waited for a name")
         testScheduler.advanceTimeBy(10.seconds)
         assertTrue(told.any { ".local" in it } && told.none { BOB in it }, "the browser told names and nothing else: $told")
@@ -70,15 +77,22 @@ class WebRtcOverTest {
     fun noGroupIsJoinedAsLongAsNobodyTellsAName() =
         sessionTest {
             val net = testNet()
-            val alice = on(net, ALICE).peerConnection()
-            val bob = on(net, BOB).peerConnection()
+            val alice = on(net, ALICE).peerConnection().orFail()
+            val bob = on(net, BOB).peerConnection().orFail()
             val told = ArrayList<String>()
-            backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c.also { told += it.toInit().candidate }) }
-            backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-            alice.createDataChannel("chat")
-            bob.setRemoteDescription(alice.setLocalDescription())
-            alice.setRemoteDescription(bob.setLocalDescription())
-            alice.awaitConnected()
+            backgroundScope.launch {
+                for (c in alice.localIceCandidates) {
+                    bob
+                        .addIceCandidate(
+                            c.also { told += it.toInit().candidate },
+                        ).orFail()
+                }
+            }
+            backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+            alice.createDataChannel("chat").orFail()
+            bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+            alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+            alice.awaitConnected().orFail()
             testScheduler.advanceTimeBy(10.seconds)
             assertTrue(told.any { ALICE in it }, "addresses are told by default: $told")
             assertEquals(emptyList(), net.everOpened.filter { it.port.toInt() == 5353 })
@@ -89,14 +103,14 @@ class WebRtcOverTest {
     fun whatASessionOpenedIsClosedWithItOnBothSides() =
         sessionTest {
             val net = testNet()
-            val alice = on(net, ALICE, HostNames.Published).peerConnection()
-            val bob = on(net, BOB, HostNames.Published).peerConnection()
-            backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c) }
-            backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c) }
-            val chat = alice.createDataChannel("chat")
-            bob.setRemoteDescription(alice.setLocalDescription())
-            alice.setRemoteDescription(bob.setLocalDescription())
-            chat.send("hello")
+            val alice = on(net, ALICE, HostNames.Published).peerConnection().orFail()
+            val bob = on(net, BOB, HostNames.Published).peerConnection().orFail()
+            backgroundScope.launch { for (c in alice.localIceCandidates) bob.addIceCandidate(c).orFail() }
+            backgroundScope.launch { for (c in bob.localIceCandidates) alice.addIceCandidate(c).orFail() }
+            val chat = alice.createDataChannel("chat").orFail()
+            bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+            alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+            chat.send("hello").orFail()
             assertEquals("hello", bob.incomingDataChannels.receive().nextText())
             assertTrue(net.openEnds.any { it.port.toInt() == 5353 }, "names have ends of their own: ${net.openEnds}")
             alice.close()

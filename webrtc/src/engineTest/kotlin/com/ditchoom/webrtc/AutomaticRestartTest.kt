@@ -138,7 +138,7 @@ class AutomaticRestartTest {
             delay(1.seconds)
             val before = p.endsToldByAlice
             p.alice.restartIce()
-            p.alice.setLocalDescription()
+            p.alice.setLocalDescription().orFail()
             delay(5.seconds)
             assertEquals(before, p.endsToldByAlice)
             stops.complete(Unit)
@@ -203,8 +203,8 @@ class AutomaticRestartTest {
                     }
                 val connections = List(3) { stack.peerConnection(backgroundScope, emptyList()) }
                 for (one in connections) {
-                    one.createDataChannel("chat")
-                    one.setLocalDescription()
+                    one.createDataChannel("chat").orFail()
+                    one.setLocalDescription().orFail()
                 }
                 delay(1.seconds)
                 assertEquals(1, monitor.listeners, "named by the application: $named")

@@ -83,16 +83,16 @@ class MainThreadSessionTest {
     private suspend fun echo(scope: CoroutineScope) {
         val memory = SharedMemory()
         val webRtc = webRtcOn(scope, memory)
-        val alice = webRtc.peerConnection()
-        val bob = webRtc.peerConnection()
-        scope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it) } }
-        scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it) } }
-        val chat = alice.createDataChannel(DataChannelConfig(label = "main"))
-        bob.setRemoteDescription(alice.setLocalDescription())
-        alice.setRemoteDescription(bob.setLocalDescription())
+        val alice = webRtc.peerConnection().orFail()
+        val bob = webRtc.peerConnection().orFail()
+        scope.launch { alice.localIceCandidates.receiveAsFlow().collect { bob.addIceCandidate(it).orFail() } }
+        scope.launch { bob.localIceCandidates.receiveAsFlow().collect { alice.addIceCandidate(it).orFail() } }
+        val chat = alice.createDataChannel(DataChannelConfig(label = "main")).orFail()
+        bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+        alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
         val settled = alice.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
         assertIs<PeerConnectionState.Connected>(settled, "$settled")
-        chat.send("ping")
+        chat.send("ping").orFail()
         assertEquals("ping", bob.incomingDataChannels.receive().nextText())
         webRtc.close()
         memory.assertAllBack()

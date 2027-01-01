@@ -49,7 +49,7 @@ class TricklingTest {
             p.connect()
             val pc = session(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 4000))
             val told = told(pc)
-            val first = CandidateGeneration.Tagged(Ufrag(ufragOf(pc.setLocalDescription().sdp)))
+            val first = CandidateGeneration.Tagged(Ufrag(ufragOf(pc.setLocalDescription().orFail().sdp)))
             testScheduler.runCurrent()
             assertEquals(2, told.size, "$told")
             val candidate = assertIs<IceTrickle.Candidate>(told[0])
@@ -57,7 +57,7 @@ class TricklingTest {
             assertEquals(first, candidate.generation)
             assertEquals(IceTrickle.EndOfCandidates(first), told[1])
             pc.restartIce()
-            val second = CandidateGeneration.Tagged(Ufrag(ufragOf(pc.setLocalDescription().sdp)))
+            val second = CandidateGeneration.Tagged(Ufrag(ufragOf(pc.setLocalDescription().orFail().sdp)))
             testScheduler.runCurrent()
             assertEquals(listOf(first, second), ends(told))
             assertEquals(4, told.size, "$told")
@@ -81,7 +81,7 @@ class TricklingTest {
                     },
                 )
             val told = told(pc)
-            pc.setLocalDescription()
+            pc.setLocalDescription().orFail()
             testScheduler.advanceTimeBy(1_000)
             testScheduler.runCurrent()
             assertEquals(1, told.size)
@@ -124,11 +124,11 @@ class TricklingTest {
             backgroundScope.launch {
                 for (candidate in alice.localIceCandidates) {
                     told += candidate
-                    bob.addIceCandidate(candidate)
+                    bob.addIceCandidate(candidate).orFail()
                 }
             }
             backgroundScope.launch { alice.hearAll(bob.localIceCandidates) }
-            alice.createDataChannel("chat")
+            alice.createDataChannel("chat").orFail()
             alice.offerTo(bob)
             bob.answerTo(alice)
             TwoPeers.connected(alice)
@@ -156,7 +156,7 @@ class TricklingTest {
         sessionTest {
             val pc = session(backgroundScope, testNet(), IceGatheringPolicy { GatherPlan(emptyList()) })
             val told = told(pc)
-            pc.setLocalDescription()
+            pc.setLocalDescription().orFail()
             testScheduler.runCurrent()
             assertIs<IceTrickle.EndOfCandidates>(told.single())
         }
@@ -170,11 +170,11 @@ class TricklingTest {
             val dropped = ArrayList<SessionDiagnostic>()
             backgroundScope.launch { bob.diagnostics.collect { dropped += it } }
             val line = "candidate:1 1 udp 2130706431 $ALICE 4000 typ host"
-            val early = IceTrickle.Candidate(line, MediaSection.ByIndex(1), CandidateGeneration.Untagged)
-            bob.addIceCandidate(early)
-            bob.setRemoteDescription(alice.setLocalDescription())
-            alice.setRemoteDescription(bob.setLocalDescription())
-            bob.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("video")), CandidateGeneration.Untagged))
+            val early = IceTrickle.Candidate(line, MediaSection.ByIndex.of(1).orFail(), CandidateGeneration.Untagged)
+            bob.addIceCandidate(early).orFail()
+            bob.setRemoteDescription(alice.setLocalDescription().orFail()).orFail()
+            alice.setRemoteDescription(bob.setLocalDescription().orFail()).orFail()
+            bob.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("video")), CandidateGeneration.Untagged)).orFail()
             testScheduler.runCurrent()
             assertEquals<List<SessionDiagnostic>>(
                 List(2) {
@@ -183,8 +183,8 @@ class TricklingTest {
                 dropped,
             )
             assertEquals(PeerConnectionState.Connecting, bob.connectionState.value)
-            bob.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("0")), CandidateGeneration.Untagged))
-            bob.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged))
+            bob.addIceCandidate(IceTrickle.Candidate(line, MediaSection.ByMid(Mid("0")), CandidateGeneration.Untagged)).orFail()
+            bob.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged)).orFail()
             TwoPeers.connected(bob)
         }
 
@@ -197,7 +197,7 @@ class TricklingTest {
             val told = ArrayList<IceTrickle>()
             repeat(2) { app.launch { for (candidate in pc.localIceCandidates) told += candidate } }
             testScheduler.runCurrent()
-            pc.setLocalDescription()
+            pc.setLocalDescription().orFail()
             testScheduler.runCurrent()
             assertEquals(2, told.size, "each once: $told")
             assertTrue(app.isActive)
@@ -213,7 +213,7 @@ class TricklingTest {
     fun readersTakeTurns() =
         sessionTest {
             val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            pc.setLocalDescription()
+            pc.setLocalDescription().orFail()
             testScheduler.runCurrent()
             assertIs<IceTrickle.Candidate>(pc.localIceCandidates.receive())
             assertIs<IceTrickle.EndOfCandidates>(pc.localIceCandidates.receive())
@@ -230,15 +230,15 @@ class TricklingTest {
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
             val pc = session(backgroundScope, p.net, GenerationalGathering("10.0.0.3", 6000))
-            pc.createDataChannel()
-            val offer = pc.setLocalDescription()
-            p.bob.setRemoteDescription(offer)
-            pc.setRemoteDescription(p.bob.setLocalDescription())
+            pc.createDataChannel().orFail()
+            val offer = pc.setLocalDescription().orFail()
+            p.bob.setRemoteDescription(offer).orFail()
+            pc.setRemoteDescription(p.bob.setLocalDescription().orFail()).orFail()
             testScheduler.runCurrent()
             pc.restartIce()
-            pc.setLocalDescription()
+            pc.setLocalDescription().orFail()
             testScheduler.runCurrent()
-            pc.rollback()
+            pc.rollback().orFail()
             val first = CandidateGeneration.Tagged(Ufrag(ufragOf(offer.sdp)))
             assertEquals(first, assertIs<IceTrickle.Candidate>(pc.localIceCandidates.receive()).generation)
             assertEquals(IceTrickle.EndOfCandidates(first), pc.localIceCandidates.receive())

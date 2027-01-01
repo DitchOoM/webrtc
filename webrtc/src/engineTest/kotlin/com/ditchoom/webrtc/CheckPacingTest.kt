@@ -51,11 +51,11 @@ class CheckPacingTest {
         test: TestScope,
         answer: (String) -> String = { it },
     ) {
-        val a = alice.peerConnection()
-        val b = bob.peerConnection()
-        a.createDataChannel("chat")
-        test.backgroundScope.launch { for (c in b.localIceCandidates) a.addIceCandidate(c) }
-        val offer = a.setLocalDescription()
+        val a = alice.peerConnection().orFail()
+        val b = bob.peerConnection().orFail()
+        a.createDataChannel("chat").orFail()
+        test.backgroundScope.launch { for (c in b.localIceCandidates) a.addIceCandidate(c).orFail() }
+        val offer = a.setLocalDescription().orFail()
         assertEquals(
             "a=ice-pacing:20",
             offer.sdp
@@ -64,9 +64,9 @@ class CheckPacingTest {
                 .single { "pacing" in it }
                 .trim(),
         )
-        b.setRemoteDescription(offer)
-        val answered = b.setLocalDescription()
-        a.setRemoteDescription(Description.Answer(answer(answered.sdp)))
+        b.setRemoteDescription(offer).orFail()
+        val answered = b.setLocalDescription().orFail()
+        a.setRemoteDescription(Description.Answer(answer(answered.sdp))).orFail()
         test.runCurrent()
     }
 

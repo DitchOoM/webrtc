@@ -134,7 +134,7 @@ class MobilePathOnAPhoneTest {
             }
 
         suspend fun echo(text: String) {
-            chat.send(text)
+            chat.send(text).orFail()
             assertEquals(text, chat.nextText())
         }
 
@@ -151,13 +151,13 @@ class MobilePathOnAPhoneTest {
         val memory = SharedMemory()
         val signalling = SignallingBySocket(Socket(peer.address, peer.port))
         val webRtc = assertIs<WebRtcSupport.Available>(webRtc(scope) { ownStack { bufferFactory = memory } }).webRtc
-        val pc = webRtc.peerConnection()
+        val pc = webRtc.peerConnection().orFail()
         scope.launch { pc.connectionState.collect { note("$it") } }
         scope.launch { pc.diagnostics.collect { note("diagnostic: $it") } }
-        val chat = pc.createDataChannel(DataChannelConfig(label = "phone"))
+        val chat = pc.createDataChannel(DataChannelConfig(label = "phone")).orFail()
         signalling.serve(scope, pc)
-        signalling.send(pc.setLocalDescription())
-        pc.awaitConnected()
+        signalling.send(pc.setLocalDescription().orFail())
+        pc.awaitConnected().orFail()
         return Session(pc, chat, webRtc, scope, signalling, memory)
     }
 

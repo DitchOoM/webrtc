@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
@@ -11,21 +13,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Whatever text the peer's signalling brings, the calls that take it throw a [WebRtcException] of the kind [WebRtcErrorKind.Peer] or nothing: an
- * application that catches what is documented has caught it, and does not look for the mistake in itself.
+ * Whatever text the peer's signalling brings, the calls that take it answer [UnusableDescription] or [UnusableCandidate] or nothing: an
+ * application that handles what is documented has handled it, and does not look for the mistake in itself.
  */
 class WhatSignallingBringsTest {
     private suspend fun refusedAsThePeers(
         what: String,
-        call: suspend () -> Unit,
-    ): Boolean =
-        try {
-            call()
-            false
-        } catch (e: WebRtcException) {
-            assertIs<WebRtcErrorKind.Peer>(e.kind, what)
-            true
-        }
+        call: suspend () -> Outcome<*, Failure>,
+    ): Boolean = call().fold({ false }, { failure -> assertIs<UnusableDescription>(failure, what).let { true } })
 
     @Test
     fun aDescriptionOutOfTurnIsThePeersAndSaysWhen() =
@@ -34,7 +29,7 @@ class WhatSignallingBringsTest {
             val unasked = unusableOf { pc.setRemoteDescription(Description.Answer("v=0")) }
             assertEquals<SdpRejectReason>(SdpRejectReason.OutOfTurn(SignalingState.Stable, SdpType.Answer), unasked)
             // Ours in the wrong state is our own mistake.
-            assertIs<WebRtcErrorKind.UsedWrongly.WrongState>(kindOf { pc.createAnswer() })
+            assertIs<WrongState>(failureOf { pc.createAnswer() })
         }
 
     /** A real offer and answer with a piece cut out, doubled, or replaced, at places a seed chooses. */
@@ -43,7 +38,11 @@ class WhatSignallingBringsTest {
         sessionTest {
             val net = testNet()
             val alice = session(backgroundScope, net, hostAt(ALICE, 4000))
-            val offer = alice.setLocalDescriptionWithCandidates().description.sdp
+            val offer =
+                alice
+                    .setLocalDescriptionWithCandidates()
+                    .orFail()
+                    .description.sdp
             val random = Random(7)
             var refused = 0
             repeat(400) { n ->
@@ -74,11 +73,12 @@ class WhatSignallingBringsTest {
                     null to null,
                     "" to -1,
                 )) {
-                    refusedAsThePeers("$line at $section") {
-                        p.bob.addIceCandidate(IceCandidateInit(line, section.first, section.second, "other").toTrickle())
-                    }
+                    IceCandidateInit(line, section.first, section.second, "other").toTrickle().fold(
+                        { trickle -> p.bob.addIceCandidate(trickle).orFail() },
+                        { unusable -> assertIs<UnusableCandidate>(unusable, "$line at $section") },
+                    )
                 }
-                p.bob.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged))
+                p.bob.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged)).orFail()
             }
             assertIs<PeerConnectionState.Connected>(p.bob.connectionState.value, "and the session goes on")
         }

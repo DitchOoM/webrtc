@@ -144,10 +144,10 @@ class WebRtcHarnessTests {
         runTest {
             scenario {
                 val conn = establish()
-                val mine = conn.offerer.createDataChannel(DataChannelConfig(label = "mine"))
+                val mine = conn.offerer.createDataChannel(DataChannelConfig(label = "mine")).orFail()
                 assertEquals("ping", roundTrip("ping"))
                 val theirs = conn.answerer.incomingDataChannels.receive()
-                mine.send("hello")
+                mine.send("hello").orFail()
                 val got = ArrayList<String>()
                 mine.close()
                 val end = theirs.receiveEach { got += (it as ReceivedMessage.Text).text }

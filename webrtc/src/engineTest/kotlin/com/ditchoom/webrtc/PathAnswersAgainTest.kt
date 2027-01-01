@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.testkit.datagram.VirtualDatagramNet
+import com.ditchoom.outcome.getOrElse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
@@ -32,7 +33,8 @@ class PathAnswersAgainTest {
             backgroundScope.launch {
                 var n = 0
                 while (true) {
-                    chat.send("${n++}".padEnd(100)) // small ones would go beside the oldest, in what is left of the window
+                    // small ones would go beside the oldest, in what is left of the window
+                    chat.send("${n++}".padEnd(100)).getOrElse { return@launch }
                     delay(100)
                 }
             }

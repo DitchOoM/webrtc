@@ -42,7 +42,7 @@ class CloseWaitsForTheNetworkTest {
             // A scope of its own: what waits here is no session's.
             val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
             val webRtc = webRtcIn(slow, scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 0))) } })
-            val pc = webRtc.peerConnection()
+            val pc = webRtc.peerConnection().orFail()
             val closing = async { webRtc.close() }
             asked.await()
             assertEquals(PeerConnectionState.Closed(Side.Here), pc.connectionState.value, "the connections come first")

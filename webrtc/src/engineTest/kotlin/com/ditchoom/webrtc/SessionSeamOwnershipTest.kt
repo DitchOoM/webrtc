@@ -85,22 +85,22 @@ class SessionSeamOwnershipTest {
             trickle(backgroundScope, from = alice, to = bob)
             trickle(backgroundScope, from = bob, to = alice)
 
-            val channel = alice.createDataChannel(DataChannelConfig(label = "seams"))
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            val channel = alice.createDataChannel(DataChannelConfig(label = "seams")).orFail()
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
 
             assertNotNull(withTimeoutOrNull(timeout) { alice.awaitConnected() }, "alice connected")
             assertNotNull(withTimeoutOrNull(timeout) { bob.awaitConnected() }, "bob connected")
 
             val incoming = withTimeoutOrNull(timeout) { bob.incomingDataChannels.receive() }
             assertNotNull(incoming, "bob received the data channel")
-            channel.send(textBuffer("ping"))
+            channel.send(textBuffer("ping")).orFail()
             assertEquals("ping", withTimeoutOrNull(timeout) { incoming.nextText() })
-            incoming.send(textBuffer("pong"))
+            incoming.send(textBuffer("pong")).orFail()
             assertEquals("pong", withTimeoutOrNull(timeout) { channel.nextText() })
 
             alice.close()
@@ -137,7 +137,7 @@ class SessionSeamOwnershipTest {
         from: NativePeerConnection,
         to: NativePeerConnection,
     ) {
-        scope.launch { from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) } }
+        scope.launch { from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it).orFail() } }
     }
 
     private suspend fun NativePeerConnection.awaitConnected(): PeerConnectionState =

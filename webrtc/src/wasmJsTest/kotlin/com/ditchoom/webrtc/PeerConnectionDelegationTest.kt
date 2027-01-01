@@ -51,24 +51,24 @@ class PeerConnectionDelegationTest {
                 return@promise null
             }
 
-            val alice = support.webRtc.peerConnection()
-            val bob = support.webRtc.peerConnection()
+            val alice = support.webRtc.peerConnection().orFail()
+            val bob = support.webRtc.peerConnection().orFail()
 
             trickle(scope, from = alice, to = bob)
             trickle(scope, from = bob, to = alice)
 
-            val channel = alice.createDataChannel(DataChannelConfig(label = "chat"))
+            val channel = alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
 
-            val offer = alice.createOffer().sdp
-            alice.setLocalDescription(SdpType.Offer, offer)
-            bob.setRemoteDescription(SdpType.Offer, offer)
-            val answer = bob.createAnswer().sdp
-            bob.setLocalDescription(SdpType.Answer, answer)
-            alice.setRemoteDescription(SdpType.Answer, answer)
+            val offer = alice.createOffer().orFail().sdp
+            alice.setLocalDescription(SdpType.Offer, offer).orFail()
+            bob.setRemoteDescription(SdpType.Offer, offer).orFail()
+            val answer = bob.createAnswer().orFail().sdp
+            bob.setLocalDescription(SdpType.Answer, answer).orFail()
+            alice.setRemoteDescription(SdpType.Answer, answer).orFail()
 
             withTimeout(20.seconds) {
                 val incoming = bob.incomingDataChannels.receive()
-                channel.send(textBuffer("hi-over-rtcpeerconnection"))
+                channel.send(textBuffer("hi-over-rtcpeerconnection")).orFail()
                 assertEquals("hi-over-rtcpeerconnection", incoming.nextText())
             }
 
@@ -83,7 +83,7 @@ class PeerConnectionDelegationTest {
         to: PeerConnection,
     ) {
         scope.launch {
-            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it) }
+            from.localIceCandidates.receiveAsFlow().collect { to.addIceCandidate(it).orFail() }
         }
     }
 

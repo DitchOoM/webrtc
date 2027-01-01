@@ -18,9 +18,9 @@ class CancelledNegotiationTest {
             val outcomes = HashSet<Boolean>()
             for (steps in 0..40) {
                 val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-                pc.createDataChannel("chat")
+                pc.createDataChannel("chat").orFail()
                 var returned: Description? = null
-                val asking = launch(start = CoroutineStart.UNDISPATCHED) { returned = pc.setLocalDescription() }
+                val asking = launch(start = CoroutineStart.UNDISPATCHED) { returned = pc.setLocalDescription().orFail() }
                 repeat(steps) { yield() }
                 asking.cancel()
                 asking.join()
@@ -37,9 +37,9 @@ class CancelledNegotiationTest {
     fun aCallThatWaitsForItsTurnDoesNothingWhenItIsCancelled() =
         sessionTest {
             val pc = session(backgroundScope, testNet(), GenerationalGathering(ALICE, 4000))
-            val first = launch { pc.setLocalDescription() }
+            val first = launch { pc.setLocalDescription().orFail() }
             var returned: Description? = null
-            val second = launch { returned = pc.setLocalDescription() }
+            val second = launch { returned = pc.setLocalDescription().orFail() }
             second.cancel()
             second.join()
             first.join()
@@ -50,11 +50,11 @@ class CancelledNegotiationTest {
     fun aRemoteDescriptionThatWasAppliedReturnsAsWell() =
         sessionTest {
             val p = TwoPeers(backgroundScope, testNet())
-            val offer = p.alice.setLocalDescription()
+            val offer = p.alice.setLocalDescription().orFail()
             var returned = false
             val applying =
                 launch(start = CoroutineStart.UNDISPATCHED) {
-                    p.bob.setRemoteDescription(offer)
+                    p.bob.setRemoteDescription(offer).orFail()
                     returned = true
                 }
             applying.cancel()

@@ -3,6 +3,9 @@ package com.ditchoom.webrtc
 import com.ditchoom.buffer.ByteOrder
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.buffer.bytes
+import com.ditchoom.outcome.Failure
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sctp.StreamId
@@ -137,7 +140,7 @@ class BrowserPeerConnectionTest {
         val scope: CoroutineScope,
     ) {
         suspend fun openChannel(): Pair<DataChannel, FakeChannel> {
-            val channel = pc.createDataChannel(DataChannelConfig(label = "chat"))
+            val channel = pc.createDataChannel(DataChannelConfig(label = "chat")).orFail()
             return channel to peer.channels.last().also { it.open() }
         }
     }
@@ -159,14 +162,17 @@ class BrowserPeerConnectionTest {
             assertEquals<JsepError>(JsepError.NotOurDescription, wrongStateOf { w.pc.setLocalDescription(Description.Offer("x")) })
             for ((name, error) in listOf("OperationError" to BrowserError.Operation, "SomethingNew" to BrowserError.Other)) {
                 w.peer.answer = BrowserAnswer.Refused(name, "")
-                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(error), kindOf { w.pc.createOffer() })
+                assertEquals<Failure>(BrowserRefused(error), failureOf { w.pc.createOffer() })
                 assertEquals<SdpRejectReason>(
                     SdpRejectReason.RefusedByBrowser,
                     unusableOf { w.pc.setRemoteDescription(Description.Offer("x")) },
                 )
-                assertEquals<WebRtcErrorKind>(
-                    WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.RefusedByBrowser(error)),
-                    kindOf { w.pc.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged)) },
+                // A browser's refusal of a candidate is not the caller's matter: the line is unread, and the call is done.
+                w.pc.addIceCandidate(IceTrickle.EndOfCandidates(CandidateGeneration.Untagged)).orFail()
+                assertEquals(
+                    SessionDiagnostic.RemoteCandidateDiscarded("", CandidateDiscardReason.RefusedByBrowser),
+                    w.pc.diagnostics.replayCache
+                        .last(),
                 )
             }
         }
@@ -183,7 +189,7 @@ class BrowserPeerConnectionTest {
             w.peer.events.onIceCandidate("candidate:1", "0", 0, "new")
             w.peer.events.onIceCandidate("candidate:2", "0", 0, "new")
             w.peer.events.onIceCandidate("", "0", 0, "new")
-            val offer = assertIs<GatheredDescription.Complete>(w.pc.setLocalDescriptionWithCandidates()).description
+            val offer = assertIs<GatheredDescription.Complete>(w.pc.setLocalDescriptionWithCandidates().orFail()).description
             assertEquals(sdp + "a=candidate:2\r\na=end-of-candidates\r\n", offer.sdp)
         }
 
@@ -214,7 +220,7 @@ class BrowserPeerConnectionTest {
             w.peer.events.onConnectionState("connecting")
             w.peer.events.onConnectionState("connected")
             testScheduler.advanceTimeBy(60.seconds)
-            channel.send("still there")
+            channel.send("still there").orFail()
             w.peer.events.onConnectionState("failed")
             testScheduler.advanceTimeBy(121.seconds)
             assertEquals<PeerConnectionState>(PeerConnectionState.Failed(why), w.pc.connectionState.value)
@@ -245,8 +251,12 @@ class BrowserPeerConnectionTest {
                 .events
                 .onClose()
             assertEquals<ChannelEnd>(ChannelEnd.ConnectionEnded(Side.Here), receiving.await())
-            for (call in listOf<suspend () -> Any?>({ w.pc.createOffer() }, { w.pc.createDataChannel() }, { w.pc.rollback() })) {
-                assertEquals<WebRtcErrorKind>(WebRtcErrorKind.Closed(Side.Here), kindOf { call() })
+            for (call in listOf<suspend () -> Outcome<*, Failure>>(
+                { w.pc.createOffer() },
+                { w.pc.createDataChannel() },
+                { w.pc.rollback() },
+            )) {
+                assertEquals<Failure>(Ended(ConnectionEnd.Closed(Side.Here)), failureOf { call() })
             }
             w.pc.close()
             assertEquals(listOf("close"), w.peer.calls)
@@ -323,7 +333,7 @@ class BrowserPeerConnectionTest {
             assertEquals("theirs" to "v1", channel.config.label to channel.config.protocol)
             assertEquals<DataChannelState>(DataChannelState.Open(StreamId(0)), channel.state.value)
             val (_, browsers) = w.openChannel()
-            val ours = w.pc.createDataChannel()
+            val ours = w.pc.createDataChannel().orFail()
             w.peer.channels
                 .last()
                 .open()
@@ -342,8 +352,8 @@ class BrowserPeerConnectionTest {
         sessionTest {
             val w = world()
             val (channel, browsers) = w.openChannel()
-            repeat(3) { channel.send("m".repeat(500_000)) }
-            val waiting = launch { channel.send("given up") }
+            repeat(3) { channel.send("m".repeat(500_000)).orFail() }
+            val waiting = launch { channel.send("given up").orFail() }
             val patient = async { channel.send("patient") }
             testScheduler.runCurrent()
             assertEquals(3, browsers.sent.size)
@@ -355,7 +365,7 @@ class BrowserPeerConnectionTest {
             patient.await()
             assertEquals("patient", browsers.sent.last())
             assertEquals(4, browsers.sent.size)
-            val low = async { channel.awaitBufferedAmountLow() }
+            val low = async { channel.awaitBufferedAmountLow().orFail() }
             testScheduler.runCurrent()
             assertTrue(low.isActive)
             browsers.drainTo(0.0)
@@ -368,11 +378,11 @@ class BrowserPeerConnectionTest {
         sessionTest {
             val w = world()
             w.peer.maxMessageSize = 10.0
-            w.pc.setRemoteDescription(Description.Offer("x"))
+            w.pc.setRemoteDescription(Description.Offer("x")).orFail()
             val (channel, browsers) = w.openChannel()
-            val expected = WebRtcErrorKind.UsedWrongly.MessageTooLarge(MessageRefusedReason.ExceedsAdvertisedLimit(11, 10))
-            assertEquals<WebRtcErrorKind>(expected, kindOf { channel.send("12345678901") })
-            channel.send("1234567890")
+            val expected = MessageTooLarge(MessageRefusedReason.ExceedsAdvertisedLimit(11, 10))
+            assertEquals<Failure>(expected, failureOf { channel.send("12345678901") })
+            channel.send("1234567890").orFail()
             assertEquals(1, browsers.sent.size)
         }
 
@@ -380,17 +390,17 @@ class BrowserPeerConnectionTest {
     fun aSendOnAFailedConnectionThrowsAndWorksAgainWhenItIsBack() =
         sessionTest {
             val w = world()
-            val waiting = w.pc.createDataChannel()
-            val early = async { kindOf { waiting.send("early") } }
+            val waiting = w.pc.createDataChannel().orFail()
+            val early = async { failureOf { waiting.send("early") } }
             testScheduler.runCurrent()
             w.peer.events.onConnectionState("failed")
-            val failed = WebRtcErrorKind.Network(PeerConnectionFailureReason.BrowserFailed)
-            assertEquals<WebRtcErrorKind>(failed, early.await())
+            val failed = PathLost(PeerConnectionFailureReason.BrowserFailed)
+            assertEquals<Failure>(failed, early.await())
             w.peer.events.onConnectionState("connected")
             w.peer.channels
                 .single()
                 .open()
-            waiting.send("again")
+            waiting.send("again").orFail()
             assertEquals(
                 listOf("again"),
                 w.peer.channels

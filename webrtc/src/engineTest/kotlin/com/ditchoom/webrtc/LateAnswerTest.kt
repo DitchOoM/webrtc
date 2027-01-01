@@ -24,12 +24,16 @@ class LateAnswerTest {
     private fun connectsAfter(takes: Duration) =
         sessionTest {
             val peers = TwoPeers(backgroundScope, testNet())
-            val channel = peers.alice.createDataChannel(DataChannelConfig(label = "chat"))
+            val channel = peers.alice.createDataChannel(DataChannelConfig(label = "chat")).orFail()
             peers.alice.offerTo(peers.bob)
-            val answer = peers.bob.createAnswer().sdp
-            peers.bob.setLocalDescription(SdpType.Answer, answer)
+            val answer =
+                peers.bob
+                    .createAnswer()
+                    .orFail()
+                    .sdp
+            peers.bob.setLocalDescription(SdpType.Answer, answer).orFail()
             delay(takes)
-            peers.alice.setRemoteDescription(SdpType.Answer, answer)
+            peers.alice.setRemoteDescription(SdpType.Answer, answer).orFail()
             val arrived = currentTime
             peers.alice.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }
             peers.bob.connectionState.first { it is PeerConnectionState.Connected || it is PeerConnectionState.Failed }

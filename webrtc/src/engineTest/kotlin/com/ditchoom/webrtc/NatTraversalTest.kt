@@ -102,12 +102,12 @@ class NatTraversalTest {
         val b = session(scope.backgroundScope, bob, bobGathering)
         scope.backgroundScope.launch { b.hearAll(a.localIceCandidates) }
         scope.backgroundScope.launch { a.hearAll(b.localIceCandidates) }
-        val offer = a.createOffer().sdp
-        a.setLocalDescription(SdpType.Offer, offer)
-        b.setRemoteDescription(SdpType.Offer, offer)
-        val answer = b.createAnswer().sdp
-        b.setLocalDescription(SdpType.Answer, answer)
-        a.setRemoteDescription(SdpType.Answer, answer)
+        val offer = a.createOffer().orFail().sdp
+        a.setLocalDescription(SdpType.Offer, offer).orFail()
+        b.setRemoteDescription(SdpType.Offer, offer).orFail()
+        val answer = b.createAnswer().orFail().sdp
+        b.setLocalDescription(SdpType.Answer, answer).orFail()
+        a.setRemoteDescription(SdpType.Answer, answer).orFail()
         for (side in listOf(a, b)) {
             val state =
                 withTimeout(

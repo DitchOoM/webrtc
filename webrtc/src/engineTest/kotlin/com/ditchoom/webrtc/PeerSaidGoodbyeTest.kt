@@ -79,7 +79,7 @@ class PeerSaidGoodbyeTest {
     fun ourLastMessageIsNotAcknowledged() =
         quiet {
             val began = test.currentTime
-            chat.send("one more")
+            chat.send("one more").orFail()
             bobSaysOneWord()
             assertEquals(PeerConnectionState.Closed(Side.Peer), end())
             assertTrue(test.currentTime - began <= 30_000, "as soon as the path is known to be lost: ${test.currentTime - began} ms")
@@ -89,7 +89,7 @@ class PeerSaidGoodbyeTest {
     @Test
     fun noReceiptForWhatIsNotAcknowledged() =
         quiet {
-            chat.send("one more")
+            chat.send("one more").orFail()
             chat.close()
             bobSaysOneWord()
             assertEquals(PeerConnectionState.Closed(Side.Peer), end())
@@ -116,7 +116,7 @@ class PeerSaidGoodbyeTest {
     @Test
     fun weCloseBetweenHisShutdownAndOurAcknowledgement() =
         quiet {
-            chat.send("one more")
+            chat.send("one more").orFail()
             test.backgroundScope.launch { peers.bob.close() }
             delay(15)
             assertIs<PeerConnectionState.Connected>(peers.alice.connectionState.value)
@@ -141,7 +141,7 @@ class PeerSaidGoodbyeTest {
         quiet {
             peers.alice.restartIce()
             peers.alice.offerTo(peers.bob)
-            chat.send("one more")
+            chat.send("one more").orFail()
             bobSaysOneWord()
             assertEquals(
                 PeerConnectionState.Closed(Side.Peer),

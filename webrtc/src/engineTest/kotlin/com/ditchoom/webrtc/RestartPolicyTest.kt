@@ -509,7 +509,9 @@ class RestartPolicyTest {
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) })
             phone.cut()
-            phone.peers.alice.createDataChannel(DataChannelConfig(label = "chat"))
+            phone.peers.alice
+                .createDataChannel(DataChannelConfig(label = "chat"))
+                .orFail()
             phone.peers.negotiate()
             phone.offersWhenNeeded()
             passes(1.seconds)
@@ -555,7 +557,7 @@ class RestartPolicyTest {
             assertEquals(listOf(0L), phone.asked, "the peer is told of another address, and the data stays")
             phone.clear()
             phone.hasButOnly(works = MOBILE, WIFI, MOBILE, stranded = WIFI)
-            channel.send("on its way")
+            channel.send("on its way").orFail()
             passes(400.milliseconds)
             phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
             phone.peers.alice.connectionState
@@ -593,12 +595,15 @@ class RestartPolicyTest {
         sessionTest {
             val phone = Phone(this, { IceRestartPolicy.OnNetworkChange(it) }, second = SecondRoute.None)
             phone.connect()
-            val fromBob = phone.peers.bob.createDataChannel(DataChannelConfig(label = "news"))
+            val fromBob =
+                phone.peers.bob
+                    .createDataChannel(DataChannelConfig(label = "news"))
+                    .orFail()
             fromBob.openId()
             phone.knowsBoth()
             phone.isNotHeard()
             repeat(100) {
-                fromBob.send("$it")
+                fromBob.send("$it").orFail()
                 passes(100.milliseconds)
             }
             assertEquals(emptyList(), phone.asked)
@@ -704,7 +709,7 @@ class RestartPolicyTest {
             val channel = phone.connect()
             phone.knowsBoth()
             phone.hasButOnly(works = WIFI, WIFI, MOBILE, stranded = WIFI)
-            channel.send("on its way")
+            channel.send("on its way").orFail()
             passes(300.milliseconds)
             phone.hasButOnly(works = MOBILE, WIFI, MOBILE)
             passes(800.milliseconds)
@@ -722,7 +727,7 @@ class RestartPolicyTest {
             phone.knowsBoth()
             repeat(5) {
                 phone.hasButOnly(works = WIFI, WIFI, MOBILE, stranded = WIFI)
-                channel.send("$it")
+                channel.send("$it").orFail()
                 passes(900.milliseconds)
                 phone.hasButOnly(works = WIFI, WIFI, MOBILE)
                 assertEquals("$it", channel.nextText())

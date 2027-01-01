@@ -64,10 +64,10 @@ class CertificateAheadTest {
     fun onlyTheDescriptionWaitsForIt() =
         sessionTest {
             val world = World(this)
-            val pc = world.webRtc.peerConnection()
+            val pc = world.webRtc.peerConnection().orFail()
             assertEquals(1, world.setup.holds, "begun, and not on the caller's thread")
-            pc.createDataChannel("chat")
-            val offer = async { pc.setLocalDescription() }
+            pc.createDataChannel("chat").orFail()
+            val offer = async { pc.setLocalDescription().orFail() }
             runCurrent()
             assertFalse(offer.isCompleted)
             world.setup.letGo()
@@ -80,7 +80,7 @@ class CertificateAheadTest {
     fun aConnectionThatIsNeverUsedGivesItBack() =
         sessionTest {
             val world = World(this)
-            val pc = world.webRtc.peerConnection()
+            val pc = world.webRtc.peerConnection().orFail()
             val closing = async { pc.close() }
             runCurrent()
             assertFalse(closing.isCompleted, "there is a key on its way")

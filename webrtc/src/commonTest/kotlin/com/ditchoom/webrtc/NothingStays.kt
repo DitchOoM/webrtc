@@ -115,6 +115,9 @@ internal class Held : AbstractCoroutineContextElement(Held) {
     companion object : CoroutineContext.Key<Held>
 
     val toClose = ArrayList<suspend () -> Unit>()
+
+    /** The pace of the talk of the newest world of a test that has worlds one after the other ([RoamWorld]): the one before it stops talking. */
+    var worldsTalk: kotlinx.coroutines.flow.MutableStateFlow<Long>? = null
     val besides = ArrayList<Job>()
     private val networks = ArrayList<VirtualIceNetwork>()
     private val lives = ArrayList<Job>()

@@ -254,6 +254,7 @@ internal class RoamHost(
                     n-- // what is not sent is not said
                 }
                 // A wait of its own kind, so that the tests that never are quiet keep the order of their timers to the millisecond.
+                if (world.pace.value == STOPPED) return@launch
                 if (world.pace.value == TALKING) {
                     delay(TALKING)
                 } else {
@@ -379,6 +380,11 @@ internal class RoamWorld(
     private val first = if (phoneOffers) phone else peer
 
     init {
+        // A test that makes a world for each of its cases leaves the ones before it behind, and they would say a number each 100 ms for as long as it runs: the
+        // fourth world would pay for the three before it.
+        val held = test.coroutineContext.held
+        held.worldsTalk?.value = STOPPED
+        held.worldsTalk = pace
         net.net.dropRule =
             VirtualDatagramNet.DropRule { from, to, _ ->
                 isDark || from.toTransportAddress().ip.toString() in dead || to.toTransportAddress().ip.toString() in dead
@@ -486,6 +492,9 @@ private class Tap(
 }
 
 internal const val TALKING = 100L
+
+/** The world is not the newest of its test any more: nothing more is said in it. */
+internal const val STOPPED = -1L
 internal const val QUIET = 10_000L
 internal const val LEAD = 3_000L
 internal const val LATENCY = 25L

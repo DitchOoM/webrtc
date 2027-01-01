@@ -185,20 +185,20 @@ class DtlsLossReproductionTest {
     // the mirror-role deadlock), at each loss rate in a test of its own, for the six together are more than a slow runner or a browser's thread is to be asked for in one.
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_5_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.05)
+    fun lossy_handshake_completes_v13_loss5() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.05)
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_10_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.1)
+    fun lossy_handshake_completes_v13_loss10() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.1)
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls13_at_20_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.2)
+    fun lossy_handshake_completes_v13_loss20() = aLossyHandshakeAlwaysCompletesWithinTheBudget(true, 0.2)
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_5_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.05)
+    fun lossy_handshake_completes_v12_loss5() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.05)
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_10_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.1)
+    fun lossy_handshake_completes_v12_loss10() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.1)
 
     @Test
-    fun a_lossy_handshake_always_completes_within_the_budget_dtls12_at_20_percent() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.2)
+    fun lossy_handshake_completes_v12_loss20() = aLossyHandshakeAlwaysCompletesWithinTheBudget(false, 0.2)
 }

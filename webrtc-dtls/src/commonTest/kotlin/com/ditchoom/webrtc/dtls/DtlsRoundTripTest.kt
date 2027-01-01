@@ -131,25 +131,26 @@ class DtlsRoundTripTest {
     // A test for each version and each round trip: all six together were a minute or more on a slow runner, and longer than a browser's thread may be held.
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_20_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 20.milliseconds)
+    fun with_loss_done_v13_at_20ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 20.milliseconds)
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_300_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 300.milliseconds)
+    fun with_loss_done_v13_at_300ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 300.milliseconds)
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls13_at_800_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 800.milliseconds)
+    fun with_loss_done_v13_at_800ms() = withLossEveryHandshakeIsDoneWithinTheLimit(true, 800.milliseconds)
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_20_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 20.milliseconds)
+    fun with_loss_done_v12_at_20ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 20.milliseconds)
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_300_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 300.milliseconds)
+    fun with_loss_done_v12_at_300ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 300.milliseconds)
 
     @Test
-    fun with_loss_every_handshake_is_done_within_the_limit_dtls12_at_800_ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 800.milliseconds)
+    fun with_loss_done_v12_at_800ms() = withLossEveryHandshakeIsDoneWithinTheLimit(false, 800.milliseconds)
 
     @Test
-    fun the_tests_above_are_the_round_trips_there_are() = assertEquals(listOf(20.milliseconds, 300.milliseconds, 800.milliseconds), ROUND_TRIPS)
+    fun the_tests_above_are_the_round_trips_there_are() =
+        assertEquals(listOf(20.milliseconds, 300.milliseconds, 800.milliseconds), ROUND_TRIPS)
 
     private companion object {
         val ROUND_TRIPS = listOf(20.milliseconds, 300.milliseconds, 800.milliseconds)

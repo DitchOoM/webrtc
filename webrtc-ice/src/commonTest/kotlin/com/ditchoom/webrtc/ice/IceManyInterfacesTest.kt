@@ -39,7 +39,8 @@ class IceManyInterfacesTest {
         aPairOfTwoDifferentPlacesIsFoundAt(PLACES[0])
 
     @Test
-    fun a_pair_of_two_different_places_is_found_where_the_application_allows_so_many_the_last() = aPairOfTwoDifferentPlacesIsFoundAt(PLACES[1])
+    fun a_pair_of_two_different_places_is_found_where_the_application_allows_so_many_the_last() =
+        aPairOfTwoDifferentPlacesIsFoundAt(PLACES[1])
 
     private fun address(
         host: Int,

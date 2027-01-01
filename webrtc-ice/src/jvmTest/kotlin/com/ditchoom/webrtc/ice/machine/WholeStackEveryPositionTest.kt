@@ -44,28 +44,36 @@ class WholeStackEveryPositionTest : WholeStackScenarios() {
     fun aRelayOnlyPathCarriesTheDataChannelWhicheverOneDatagramIsLostPart3() = everyFourthFrom(3, ::relayOnlyPath)
 
     @Test
-    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart0() = everyFourthFrom(0, ::restartAfterTheSelectedPairDies)
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart0() =
+        everyFourthFrom(0, ::restartAfterTheSelectedPairDies)
 
     @Test
-    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart1() = everyFourthFrom(1, ::restartAfterTheSelectedPairDies)
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart1() =
+        everyFourthFrom(1, ::restartAfterTheSelectedPairDies)
 
     @Test
-    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart2() = everyFourthFrom(2, ::restartAfterTheSelectedPairDies)
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart2() =
+        everyFourthFrom(2, ::restartAfterTheSelectedPairDies)
 
     @Test
-    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart3() = everyFourthFrom(3, ::restartAfterTheSelectedPairDies)
+    fun anIceRestartAfterTheSelectedPairDiesMovesEveryMessageWhicheverOneDatagramIsLostPart3() =
+        everyFourthFrom(3, ::restartAfterTheSelectedPairDies)
 
     @Test
-    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart0() = everyFourthFrom(0, ::switchToTheRelayWhenTheDirectPairDies)
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart0() =
+        everyFourthFrom(0, ::switchToTheRelayWhenTheDirectPairDies)
 
     @Test
-    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart1() = everyFourthFrom(1, ::switchToTheRelayWhenTheDirectPairDies)
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart1() =
+        everyFourthFrom(1, ::switchToTheRelayWhenTheDirectPairDies)
 
     @Test
-    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart2() = everyFourthFrom(2, ::switchToTheRelayWhenTheDirectPairDies)
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart2() =
+        everyFourthFrom(2, ::switchToTheRelayWhenTheDirectPairDies)
 
     @Test
-    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart3() = everyFourthFrom(3, ::switchToTheRelayWhenTheDirectPairDies)
+    fun theSwitchToTheRelayWhenTheDirectPairDiesLosesNothingWhicheverOneDatagramIsLostPart3() =
+        everyFourthFrom(3, ::switchToTheRelayWhenTheDirectPairDies)
 
     private companion object {
         const val PARTS = 4

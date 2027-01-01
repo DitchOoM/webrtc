@@ -267,22 +267,22 @@ class DtlsSctpLossReproductionTest {
     // A test for each version and each loss rate: together they are more than a slow runner is to be asked for in one.
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_5_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.05)
+    fun lossy_dtls_sctp_completes_v13_loss5() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.05)
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_10_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.1)
+    fun lossy_dtls_sctp_completes_v13_loss10() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.1)
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls13_at_20_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.2)
+    fun lossy_dtls_sctp_completes_v13_loss20() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(true, 0.2)
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_5_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.05)
+    fun lossy_dtls_sctp_completes_v12_loss5() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.05)
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_10_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.1)
+    fun lossy_dtls_sctp_completes_v12_loss10() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.1)
 
     @Test
-    fun a_lossy_dtls_then_sctp_establishment_always_completes_dtls12_at_20_percent() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.2)
+    fun lossy_dtls_sctp_completes_v12_loss20() = aLossyDtlsThenSctpEstablishmentAlwaysCompletes(false, 0.2)
 }
 
 private const val STORM_CAP = 100_000

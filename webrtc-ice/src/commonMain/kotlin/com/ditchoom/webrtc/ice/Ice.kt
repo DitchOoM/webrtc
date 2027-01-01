@@ -100,6 +100,9 @@ public sealed interface CandidateDiscardReason {
     /** It names a section of the peer's description that is not carried by the data channel's transport, or that is not there. */
     public data object OtherTransport : CandidateDiscardReason
 
+    /** A browser's own stack refused the line, because it cannot read it or has no use for it. The call is done, and nothing ends. */
+    public data object RefusedByBrowser : CandidateDiscardReason
+
     /** The peer has signaled a hundred for this generation already, more than a host with many interfaces and relays has. */
     public data object TooMany : CandidateDiscardReason
 }

@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.address.AroundVpn
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.ice.IceConfig
 import com.ditchoom.webrtc.ice.MdnsAdvertiser
 import com.ditchoom.webrtc.ice.MdnsEndpoint
@@ -412,7 +413,7 @@ public interface PeerConnection {
      * Opens a data channel (RFC 8832). It is handed out at once, before the connection is up and after, and opens when it can. A channel that
      * cannot be opened, because its id is taken for example, says so in [DataChannel.state] and to whoever sends or receives on it.
      */
-    public suspend fun createDataChannel(config: DataChannelConfig): DataChannel
+    public suspend fun createDataChannel(config: DataChannelConfig): Outcome<DataChannel, ChannelNotCreated>
 
     /**
      * Writes an SDP offer (RFC 9429 §4.1.8) and changes nothing: no address is opened and nothing is gathered until it is passed to
@@ -420,13 +421,13 @@ public interface PeerConnection {
      *
      * [setLocalDescription] without an argument does both in one step. This one is for an application that has to see the text first.
      *
-     * Every call throws [WebRtcException] when the connection is over, with how it ended in its kind. Only [close] and [restartIce] do
+     * Every call that can fail answers [Ended] when the connection is over, with how it ended. Only [close] and [restartIce] do
      * nothing then, as in a browser.
      */
-    public suspend fun createOffer(): Description.Offer
+    public suspend fun createOffer(): Outcome<Description.Offer, NotWritten>
 
     /** Writes an SDP answer to the applied remote offer and changes nothing, as [createOffer]. In have-remote-offer and have-local-pranswer only. */
-    public suspend fun createAnswer(): Description.Answer
+    public suspend fun createAnswer(): Outcome<Description.Answer, NotWritten>
 
     /**
      * Writes the description this state asks for and applies it, in one step that nothing comes between: an answer when the peer's offer
@@ -437,10 +438,10 @@ public interface PeerConnection {
      * signaling.send(pc.setLocalDescription())
      * ```
      *
-     * @throws WebRtcException when there is nothing to offer or to answer: on a closed connection, and while the peer's final answer is
-     *   missing.
+     * Fails with [Ended] on a closed connection, and with [WrongState] while there is nothing to offer or to answer, as while the peer's final answer is
+     * missing.
      */
-    public suspend fun setLocalDescription(): Description
+    public suspend fun setLocalDescription(): Outcome<Description, NotApplied>
 
     /**
      * [setLocalDescription] for signalling that carries one offer and one answer and nothing else: waits until the candidates have been gathered,
@@ -455,18 +456,18 @@ public interface PeerConnection {
      *
      * @param patience how long to wait. A STUN or TURN server that does not answer would take half a minute. When it is over, or when the caller is
      *   cancelled, the description that was applied is returned with what there is, as [GatheredDescription.Partial].
-     * @throws WebRtcException as [setLocalDescription], and when the connection ends while it waits.
+     * Fails as [setLocalDescription] does, and with [Ended] when the connection ends while it waits.
      */
-    public suspend fun setLocalDescriptionWithCandidates(patience: Duration = 5.seconds): GatheredDescription
+    public suspend fun setLocalDescriptionWithCandidates(patience: Duration = 5.seconds): Outcome<GatheredDescription, NotApplied>
 
     /**
      * Applies what the last [createOffer] or [createAnswer] wrote; the session or the ICE generation in it begins here. The text must not
      * have been changed (RFC 9429 §5.4).
      *
-     * @throws WebRtcException of the kind [WebRtcErrorKind.UsedWrongly.WrongState] when this state takes no such description, and for any other
-     *   text (W3C `InvalidStateError` and `InvalidModificationError`). Then nothing has changed.
+     * Fails with [WrongState] when this state takes no such description, and for any other text (W3C `InvalidStateError` and
+     * `InvalidModificationError`). Then nothing has changed.
      */
-    public suspend fun setLocalDescription(description: Description)
+    public suspend fun setLocalDescription(description: Description): Outcome<Unit, NotApplied>
 
     /**
      * Apply a remote description. An offer is kept until the answer to it is applied; an answer, a provisional one too, starts the
@@ -474,16 +475,16 @@ public interface PeerConnection {
      * once and both apply what they hear, both have taken their own offer back and neither gets an answer. So one of the two ignores the other's
      * offer while its own is out (W3C "perfect negotiation"). The library's samples have that as a class, `PerfectNegotiation`.
      *
-     * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableDescription] for a text that is not SDP, that no session can come of, that
-     *   does not answer our offer, or that this state does not take. Then nothing has changed, and a session that is up goes on.
+     * Fails with [UnusableDescription] for a text that is not SDP, that no session can come of, that does not answer our offer, or that this state
+     * does not take. Then nothing has changed, and a session that is up goes on.
      */
-    public suspend fun setRemoteDescription(description: Description)
+    public suspend fun setRemoteDescription(description: Description): Outcome<Unit, RemoteNotApplied>
 
     /**
      * Takes back exactly what the pending offer began, whichever side made it, and returns to stable (W3C: a description of type
      * `rollback`). In have-local-offer and have-remote-offer only: after a provisional answer the session has begun.
      */
-    public suspend fun rollback()
+    public suspend fun rollback(): Outcome<Unit, NotApplied>
 
     /**
      * Gives the session what the peer trickled (RFC 8838). A line that cannot be read is ignored; so is one for a section that the data
@@ -492,9 +493,9 @@ public interface PeerConnection {
      * One that comes before its description is kept until that is applied, the newest 32 of them. A browser keeps those of a generation it
      * does not know yet as well, but refuses every candidate that comes before the first remote description.
      *
-     * @throws WebRtcException when the connection is over.
+     * Fails with [Ended] when the connection is over. A line that cannot be read does not fail the call, in a browser too.
      */
-    public suspend fun addIceCandidate(candidate: IceTrickle)
+    public suspend fun addIceCandidate(candidate: IceTrickle): Outcome<Unit, Ended>
 
     /**
      * Request an ICE restart (W3C `restartIce()`, RFC 8445 §9). Records the intent; the **next**
@@ -548,7 +549,7 @@ public interface PeerConnection {
 public suspend fun PeerConnection.createDataChannel(
     label: String = "",
     configure: DataChannelConfig.Builder.() -> Unit = {},
-): DataChannel = createDataChannel(DataChannelConfig.Builder().apply(configure).build(label))
+): Outcome<DataChannel, ChannelNotCreated> = createDataChannel(DataChannelConfig.Builder().apply(configure).build(label))
 
 /**
  * Waits until the connection is up. Waiting for the state alone would wait for ever for one that has failed.
@@ -556,9 +557,9 @@ public suspend fun PeerConnection.createDataChannel(
  * A [lost][PeerConnectionState.Lost] path can come back, so it is waited for, and no longer than [WebRtcConfig.lostPathPatience]. A peer that
  * is never found takes half a minute to be lost and then that time; `withTimeout` is the way to give up sooner.
  *
- * @throws WebRtcException when it fails or ends instead, with the reason.
+ * Fails with [Ended] when the connection fails or ends instead, and the end says how.
  */
-public suspend fun PeerConnection.awaitConnected(): PeerConnectionState.Connected =
+public suspend fun PeerConnection.awaitConnected(): Outcome<PeerConnectionState.Connected, Ended> =
     when (
         val state =
             connectionState.first {
@@ -567,8 +568,8 @@ public suspend fun PeerConnection.awaitConnected(): PeerConnectionState.Connecte
                     it is PeerConnectionState.Closed
             }
     ) {
-        is PeerConnectionState.Connected -> state
-        else -> throw WebRtcException(state.end().kind())
+        is PeerConnectionState.Connected -> Outcome.ok(state)
+        else -> Outcome.failed(Ended(state.end()))
     }
 
 /**

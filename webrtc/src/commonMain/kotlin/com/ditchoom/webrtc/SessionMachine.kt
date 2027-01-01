@@ -708,7 +708,7 @@ internal class SessionMachine(
             }
             // Whoever sends is told, because only the application can bring the connection back.
             if (state is PeerConnectionState.Lost) {
-                slot.channels?.stall(WebRtcException(state.why.kind()))
+                slot.channels?.stall(WebRtcException(WebRtcErrorKind.PathLost(state.why)))
             } else if (before is PeerConnectionState.Lost) {
                 slot.channels?.resume()
             }

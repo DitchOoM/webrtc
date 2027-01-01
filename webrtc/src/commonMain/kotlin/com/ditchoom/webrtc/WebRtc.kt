@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
 import com.ditchoom.webrtc.ice.IceServer
@@ -21,7 +22,7 @@ import kotlinx.coroutines.withContext
  *         is WebRtcSupport.Available -> support.webRtc
  *         is WebRtcSupport.Unavailable -> return tell(support.why)
  *     }
- * val pc = webRtc.peerConnection()
+ * val pc = webRtc.peerConnection().getOrElse { return tell(it) }
  * ```
  *
  * Everything it makes lives in the scope it was given: when that is cancelled, every connection is closed in order, and its peer is told. A
@@ -47,11 +48,15 @@ public class WebRtc internal constructor(
      * asked for a description or a channel. One that is not used after all is closed like any other.
      *
      * @param iceServers in place of the configured ones, for TURN credentials that are made anew for each connection.
-     * @throws WebRtcException when this has been closed, or the browser does not take the [iceServers].
+     * Fails with [WebRtcClosed] when this has been closed, and with [BrowserRefused] when the browser does not take the [iceServers].
      */
-    public fun peerConnection(iceServers: List<IceServer> = config.iceServers): PeerConnection {
-        if (!scope.isActive) throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
-        return platform.peerConnection(scope, iceServers)
+    public fun peerConnection(iceServers: List<IceServer> = config.iceServers): Outcome<PeerConnection, PeerNotCreated> {
+        if (!scope.isActive) return Outcome.failed(WebRtcClosed(Side.Here))
+        return try {
+            Outcome.ok(platform.peerConnection(scope, iceServers))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.peerNotCreated())
+        }
     }
 
     /**
@@ -109,18 +114,38 @@ public sealed interface WebRtcUnavailable {
 
     /** Another [WebRtc] is or was on the port of [WebRtcSockets.On]. One serves all connections of a port. */
     public data object PortTaken : WebRtcUnavailable
+
+    /**
+     * The settings contradict each other, as a receive limit that the receive window cannot hold ([OwnStackConfig.sctp]). [why] says which, in words
+     * for a person. It is the caller's own mistake, found when [webRtc] is asked, and nothing is thrown for it.
+     */
+    public class BadSettings internal constructor(
+        public val why: String,
+    ) : WebRtcUnavailable {
+        override fun equals(other: Any?): Boolean = other is BadSettings && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "BadSettings(why=$why)"
+    }
 }
 
 /**
  * WebRTC on this platform: this library's own stack on the JVM, Android, Linux and Apple's systems, and the browser's in a page.
  *
- * @throws IllegalArgumentException when the settings of [OwnStackConfig.sctp] do not go together.
+ * Answers [WebRtcSupport.Unavailable] with [WebRtcUnavailable.BadSettings] when the settings of [OwnStackConfig.sctp] do not go together.
  */
 public fun webRtc(
     scope: CoroutineScope,
     configure: WebRtcConfig.Builder.() -> Unit = {},
 ): WebRtcSupport {
-    val config = WebRtcConfig.Builder().apply(configure).build()
+    val builder = WebRtcConfig.Builder().apply(configure)
+    val config =
+        try {
+            builder.build()
+        } catch (e: IllegalArgumentException) {
+            return WebRtcSupport.Unavailable(WebRtcUnavailable.BadSettings(e.message ?: "the settings do not go together"))
+        }
     return when (val platform = platformWebRtc(config)) {
         is Platform.Has -> WebRtcSupport.Available(WebRtc(scope, config, platform.webRtc))
         is Platform.HasNot -> WebRtcSupport.Unavailable(platform.why)

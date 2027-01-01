@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.chunk.Leases
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.sctp.datachannel.AssociationEnd
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.ChannelEnding
@@ -93,11 +94,19 @@ internal class SessionChannel(
         if (unread.isCompleted) unread.getCompleted().dispose()
     }
 
-    override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
+    override suspend fun send(text: CharSequence): Outcome<Unit, MessageNotSent> = send(DataChannelPayload.Text(text))
 
-    override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
+    override suspend fun send(bytes: ReadBuffer): Outcome<Unit, MessageNotSent> = send(DataChannelPayload.Binary(bytes))
 
-    private suspend fun send(message: DataChannelPayload) {
+    private suspend fun send(message: DataChannelPayload): Outcome<Unit, MessageNotSent> =
+        try {
+            sendOrThrow(message)
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.messageNotSent())
+        }
+
+    private suspend fun sendOrThrow(message: DataChannelPayload) {
         if (_state.value == DataChannelState.Connecting) {
             val outcome = refusing { waiting.send(message, factory) { awaitUnlessLost { it != DataChannelState.Connecting } } }
             if (outcome == WaitingMessages.Outcome.Sent) return
@@ -105,7 +114,7 @@ internal class SessionChannel(
         }
         when (val s = _state.value) {
             is DataChannelState.Closed -> throw WebRtcException(s.end.kind())
-            DataChannelState.Closing -> throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
+            DataChannelState.Closing -> throw WebRtcException(ChannelEnd.Closed(Side.Here).kind())
             DataChannelState.Connecting, is DataChannelState.Open -> Unit
         }
         refusing { opened.getCompleted().send(message) }
@@ -125,7 +134,7 @@ internal class SessionChannel(
     private fun closedMeanwhile(e: SctpClosedException): WebRtcException =
         when (val s = _state.value) {
             is DataChannelState.Closed -> WebRtcException(s.end.kind(), e)
-            DataChannelState.Closing -> WebRtcException(WebRtcErrorKind.Closed(Side.Here), e)
+            DataChannelState.Closing -> WebRtcException(ChannelEnd.Closed(Side.Here).kind(), e)
             DataChannelState.Connecting, is DataChannelState.Open ->
                 e.cause as? WebRtcException ?: WebRtcException(WebRtcErrorKind.Closed(Side.Here), e)
         }
@@ -135,7 +144,7 @@ internal class SessionChannel(
         val waited =
             combine(_state, connection) { s, c -> if (ready(s)) Waited.Ready else (c as? PeerConnectionState.Lost)?.let(Waited::Lost) }
                 .first { it != null }
-        if (waited is Waited.Lost) throw WebRtcException(waited.state.why.kind())
+        if (waited is Waited.Lost) throw WebRtcException(WebRtcErrorKind.PathLost(waited.state.why))
     }
 
     private sealed interface Waited {
@@ -146,7 +155,15 @@ internal class SessionChannel(
         ) : Waited
     }
 
-    override suspend fun awaitBufferedAmountLow(threshold: BufferedAmount) {
+    override suspend fun awaitBufferedAmountLow(threshold: BufferedAmount): Outcome<Unit, BufferNotAwaited> =
+        try {
+            awaitLow(threshold)
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.bufferNotAwaited())
+        }
+
+    private suspend fun awaitLow(threshold: BufferedAmount) {
         val outcome =
             combine(bufferedAmount, _state, connection) { amount, s, c ->
                 when {
@@ -157,7 +174,7 @@ internal class SessionChannel(
             }.first { it != null }
         when (outcome) {
             is DataChannelState.Closed -> outcome.end.unlessClosed()
-            is Waited.Lost -> throw WebRtcException(outcome.state.why.kind())
+            is Waited.Lost -> throw WebRtcException(WebRtcErrorKind.PathLost(outcome.state.why))
         }
     }
 

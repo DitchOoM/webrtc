@@ -7,27 +7,9 @@ import com.ditchoom.webrtc.sctp.datachannel.MessageRefusedReason
 import com.ditchoom.webrtc.sdp.JsepError
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 
-/**
- * The one exception of this library, on every platform. [kind] says whose matter it is, and in it what exactly happened:
- *
- * ```
- * try {
- *     channel.send(message)
- * } catch (e: WebRtcException) {
- *     when (e.kind) {
- *         is WebRtcErrorKind.UsedWrongly -> report(e)        // a mistake in the application
- *         is WebRtcErrorKind.Network -> showThatItIsOffline()
- *         is WebRtcErrorKind.Peer -> log(e)                  // the other side, or its text
- *         is WebRtcErrorKind.Closed -> Unit
- *         is WebRtcErrorKind.Internal -> report(e)
- *     }
- * }
- * ```
- *
- * A call that throws it has done nothing: a description is not applied, a message is not sent.
- */
-public class WebRtcException internal constructor(
-    public val kind: WebRtcErrorKind,
+/** How a call of this library came to fail inside, before it is named in the words of the call that the application made (see [WebRtcFailure]). Not public. */
+internal class WebRtcException(
+    val kind: WebRtcErrorKind,
     cause: Throwable? = null,
 ) : Exception(kind.toString(), cause)
 
@@ -35,12 +17,12 @@ public class WebRtcException internal constructor(
  * Whose matter a [WebRtcException] is. This is the coarse axis, and this library's own: the socket library has one for all its protocols, and the place
  * where the two meet is a property beside [WebRtcException.kind], so that no `when` over these cases changes.
  */
-public sealed interface WebRtcErrorKind {
+internal sealed interface WebRtcErrorKind {
     /** The application asked for what cannot be had now, or gave what cannot be used. */
-    public sealed interface UsedWrongly : WebRtcErrorKind {
+    sealed interface UsedWrongly : WebRtcErrorKind {
         /** Not in this state of the negotiation (W3C `InvalidStateError`), or a local description that is not the last one written. */
-        public class WrongState internal constructor(
-            public val why: JsepError,
+        class WrongState(
+            val why: JsepError,
         ) : UsedWrongly {
             override fun equals(other: Any?): Boolean = other is WrongState && other.why == why
 
@@ -50,8 +32,8 @@ public sealed interface WebRtcErrorKind {
         }
 
         /** The peer takes no message of this size ([PeerConnection.peerMessageLimit]). */
-        public class MessageTooLarge internal constructor(
-            public val why: MessageRefusedReason,
+        class MessageTooLarge(
+            val why: MessageRefusedReason,
         ) : UsedWrongly {
             override fun equals(other: Any?): Boolean = other is MessageTooLarge && other.why == why
 
@@ -61,8 +43,8 @@ public sealed interface WebRtcErrorKind {
         }
 
         /** The data channel could not be opened: its id is taken, or there are none left. */
-        public class ChannelRefused internal constructor(
-            public val why: DataChannelOpenRefusal,
+        class ChannelRefused(
+            val why: DataChannelOpenRefusal,
         ) : UsedWrongly {
             override fun equals(other: Any?): Boolean = other is ChannelRefused && other.why == why
 
@@ -72,8 +54,8 @@ public sealed interface WebRtcErrorKind {
         }
 
         /** The browser would not do it, for a reason that has no case of its own here. */
-        public class RefusedByBrowser internal constructor(
-            public val why: BrowserError,
+        class RefusedByBrowser(
+            val why: BrowserError,
         ) : UsedWrongly {
             override fun equals(other: Any?): Boolean = other is RefusedByBrowser && other.why == why
 
@@ -87,8 +69,8 @@ public sealed interface WebRtcErrorKind {
      * There is no way to the peer, or none that carries a session. When [why] is a [PeerConnectionFailureReason.NoPath], the connection may be
      * [PeerConnectionState.Lost] and not over: [PeerConnection.restartIce] may bring it back.
      */
-    public class Network internal constructor(
-        public val why: PeerConnectionFailureReason,
+    class Network(
+        val why: PeerConnectionFailureReason,
     ) : WebRtcErrorKind {
         override fun equals(other: Any?): Boolean = other is Network && other.why == why
 
@@ -98,13 +80,13 @@ public sealed interface WebRtcErrorKind {
     }
 
     /** It comes from the other side, or from what the signalling brought of it. The application need not have made a mistake. */
-    public sealed interface Peer : WebRtcErrorKind {
+    sealed interface Peer : WebRtcErrorKind {
         /**
          * What the signalling brought is no description, none that a session can come of, or none for now. Nothing has changed: a session that is
          * up goes on.
          */
-        public class UnusableDescription internal constructor(
-            public val why: SdpRejectReason,
+        class UnusableDescription(
+            val why: SdpRejectReason,
         ) : Peer {
             override fun equals(other: Any?): Boolean = other is UnusableDescription && other.why == why
 
@@ -114,8 +96,8 @@ public sealed interface WebRtcErrorKind {
         }
 
         /** What the signalling brought is no candidate. Others may still come. */
-        public class UnusableCandidate internal constructor(
-            public val why: CandidateRejectReason,
+        class UnusableCandidate(
+            val why: CandidateRejectReason,
         ) : Peer {
             override fun equals(other: Any?): Boolean = other is UnusableCandidate && other.why == why
 
@@ -125,8 +107,8 @@ public sealed interface WebRtcErrorKind {
         }
 
         /** The peer broke off, or said or did something that no session can go on with. */
-        public class Failed internal constructor(
-            public val why: PeerConnectionFailureReason,
+        class Failed(
+            val why: PeerConnectionFailureReason,
         ) : Peer {
             override fun equals(other: Any?): Boolean = other is Failed && other.why == why
 
@@ -137,8 +119,8 @@ public sealed interface WebRtcErrorKind {
     }
 
     /** The channel or the connection was closed in order, [by] one of the two sides. */
-    public class Closed internal constructor(
-        public val by: Side,
+    class Closed(
+        val by: Side,
     ) : WebRtcErrorKind {
         override fun equals(other: Any?): Boolean = other is Closed && other.by == by
 
@@ -148,14 +130,36 @@ public sealed interface WebRtcErrorKind {
     }
 
     /** It is this platform or this library that could not go on. */
-    public class Internal internal constructor(
-        public val why: PeerConnectionFailureReason,
+    class Internal(
+        val why: PeerConnectionFailureReason,
     ) : WebRtcErrorKind {
         override fun equals(other: Any?): Boolean = other is Internal && other.why == why
 
         override fun hashCode(): Int = why.hashCode()
 
         override fun toString(): String = "Internal(why=$why)"
+    }
+
+    /** The data channel is over, and [end] says how. */
+    class ChannelEnded(
+        val end: ChannelEnd,
+    ) : WebRtcErrorKind {
+        override fun equals(other: Any?): Boolean = other is ChannelEnded && other.end == end
+
+        override fun hashCode(): Int = end.hashCode()
+
+        override fun toString(): String = "ChannelEnded(end=$end)"
+    }
+
+    /** The path is lost and may come back (PeerConnectionState.Lost): what waited for it did not get it, and the connection is not over. */
+    class PathLost(
+        val why: PeerConnectionFailureReason,
+    ) : WebRtcErrorKind {
+        override fun equals(other: Any?): Boolean = other is PathLost && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "PathLost(why=$why)"
     }
 }
 

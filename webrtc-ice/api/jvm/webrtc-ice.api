@@ -8,6 +8,13 @@ public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$OtherTransport
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$RefusedByBrowser : com/ditchoom/webrtc/ice/CandidateDiscardReason {
+	public static final field INSTANCE Lcom/ditchoom/webrtc/ice/CandidateDiscardReason$RefusedByBrowser;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/ice/CandidateDiscardReason$SupersededGeneration : com/ditchoom/webrtc/ice/CandidateDiscardReason {
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z

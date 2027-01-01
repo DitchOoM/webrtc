@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.PlatformBuffer
 import com.ditchoom.io.Lent
 import com.ditchoom.io.chunk.Leases
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelPayload
 
 /** A message of the peer's, in [DataChannel.receiveEach]. It is a text or it is bytes, as the peer sent it. */
@@ -38,7 +39,7 @@ public sealed interface ReceivedMessage {
 }
 
 /** Sends what is left to read of a message that was received, inside its block. */
-public suspend fun DataChannel.send(bytes: Lent): Unit = send(bytes.unguarded())
+public suspend fun DataChannel.send(bytes: Lent): Outcome<Unit, MessageNotSent> = send(bytes.unguarded())
 
 /** Lends this message to [handle], and gives its memory back afterwards, whatever [handle] does. */
 internal suspend fun DataChannelPayload.lendTo(

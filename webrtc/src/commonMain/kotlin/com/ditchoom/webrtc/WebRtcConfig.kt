@@ -133,7 +133,7 @@ public class OwnStackConfig private constructor(
 
         public fun ice(configure: IceConfig.Builder.() -> Unit): Unit = ice.configure()
 
-        /** @throws IllegalArgumentException from [webRtc] when the options do not go together. */
+        /** [webRtc] answers [WebRtcUnavailable.BadSettings] when the options do not go together. */
         public fun sctp(configure: SctpConfig.Builder.() -> Unit): Unit = sctp.configure()
 
         internal fun build(): OwnStackConfig =

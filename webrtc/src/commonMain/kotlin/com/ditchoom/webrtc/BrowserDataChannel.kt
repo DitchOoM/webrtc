@@ -4,6 +4,7 @@ import com.ditchoom.buffer.BufferFactory
 import com.ditchoom.buffer.Default
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.chunk.Leases
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -86,10 +87,22 @@ internal class BrowserDataChannel(
             combine(_bufferedAmount, _state, owner.connectionState) { amount, s, c -> Triple(ready(amount, s), s, c) }
                 .first { (isReady, s, c) -> isReady || s is DataChannelState.Closed || c is PeerConnectionState.Lost }
         val (isReady, now, connection) = state
-        if (!isReady && now !is DataChannelState.Closed) throw WebRtcException((connection as PeerConnectionState.Lost).why.kind())
+        if (!isReady &&
+            now !is DataChannelState.Closed
+        ) {
+            throw WebRtcException(WebRtcErrorKind.PathLost((connection as PeerConnectionState.Lost).why))
+        }
     }
 
-    override suspend fun awaitBufferedAmountLow(threshold: BufferedAmount) {
+    override suspend fun awaitBufferedAmountLow(threshold: BufferedAmount): Outcome<Unit, BufferNotAwaited> =
+        try {
+            awaitLow(threshold)
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.bufferNotAwaited())
+        }
+
+    private suspend fun awaitLow(threshold: BufferedAmount) {
         // The state flow is told at two marks only, so what lies between them is looked at here.
         readBufferedAmount()
         if (_bufferedAmount.value > threshold) channel.tellWhenBufferedAmountIs(threshold.bytes.toDouble())
@@ -97,17 +110,25 @@ internal class BrowserDataChannel(
         (_state.value as? DataChannelState.Closed)?.end?.unlessClosed()
     }
 
-    override suspend fun send(text: CharSequence) = send(DataChannelPayload.Text(text))
+    override suspend fun send(text: CharSequence): Outcome<Unit, MessageNotSent> = send(DataChannelPayload.Text(text))
 
-    override suspend fun send(bytes: ReadBuffer) = send(DataChannelPayload.Binary(bytes))
+    override suspend fun send(bytes: ReadBuffer): Outcome<Unit, MessageNotSent> = send(DataChannelPayload.Binary(bytes))
 
-    private suspend fun send(message: DataChannelPayload) {
+    private suspend fun send(message: DataChannelPayload): Outcome<Unit, MessageNotSent> =
+        try {
+            sendOrThrow(message)
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.messageNotSent())
+        }
+
+    private suspend fun sendOrThrow(message: DataChannelPayload) {
         // The browser queues without bound and then throws, so the waiting is here. It resumes at the low mark, as the native one does.
         if (_state.value == DataChannelState.Connecting) awaitUnlessLost { _, s -> s != DataChannelState.Connecting }
         if (_bufferedAmount.value.bytes > HIGH_WATER) awaitUnlessLost { amount, _ -> amount.bytes <= LOW_WATER }
         (_state.value as? DataChannelState.Closed)?.let { throw WebRtcException(it.end.kind()) }
-        if (_state.value == DataChannelState.Closing) throw WebRtcException(WebRtcErrorKind.Closed(Side.Here))
-        (owner.connectionState.value as? PeerConnectionState.Lost)?.let { throw WebRtcException(it.why.kind()) }
+        if (_state.value == DataChannelState.Closing) throw WebRtcException(ChannelEnd.Closed(Side.Here).kind())
+        (owner.connectionState.value as? PeerConnectionState.Lost)?.let { throw WebRtcException(WebRtcErrorKind.PathLost(it.why)) }
         tooLarge(message.wireByteCount)?.let { throw WebRtcException(WebRtcErrorKind.UsedWrongly.MessageTooLarge(it)) }
         val answer =
             when (message) {

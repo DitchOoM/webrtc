@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.sdp.AppliedSdpType
 import com.ditchoom.webrtc.sdp.SdpRejectReason
 import com.ditchoom.webrtc.sdp.SdpType
@@ -61,16 +62,16 @@ public sealed interface Description {
          * The description a signalling message carries, from its two texts: [type] is `offer`, `answer` or `pranswer`, as in a browser's
          * `RTCSessionDescription`. [typeName] and [sdp] are the way back.
          *
-         * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableDescription] for any other word. The text itself is read when
-         *   the description is applied.
+         * Fails with [UnusableDescription] for any other word. The text itself is read when the description is applied.
          */
         public fun of(
             type: String,
             sdp: String,
-        ): Description {
+        ): Outcome<Description, UnusableDescription> {
             val known =
-                SdpType.fromToken(type)?.let { AppliedSdpType.of(it) } ?: throw unusable(SdpRejectReason.UnknownDescriptionType(type))
-            return of(known, sdp)
+                SdpType.fromToken(type)?.let { AppliedSdpType.of(it) }
+                    ?: return Outcome.failed(UnusableDescription(SdpRejectReason.UnknownDescriptionType(type)))
+            return Outcome.ok(of(known, sdp))
         }
 
         /** The description a signalling message with a type and a text carries. */

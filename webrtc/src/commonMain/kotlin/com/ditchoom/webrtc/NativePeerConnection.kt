@@ -3,6 +3,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.io.datagram.DatagramHost
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.sansio.SystemEntropy
 import com.ditchoom.webrtc.dtls.DtlsCertificate
@@ -780,9 +781,19 @@ public class NativePeerConnection(
     private var lastOffer: Written = Written.Nothing
     private var lastAnswer: Written = Written.Nothing
 
-    override suspend fun createOffer(): Description.Offer = negotiate { writeOffer() }
+    override suspend fun createOffer(): Outcome<Description.Offer, NotWritten> =
+        try {
+            Outcome.ok(negotiate { writeOffer() })
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notWritten())
+        }
 
-    override suspend fun createAnswer(): Description.Answer = negotiate { writeAnswer() }
+    override suspend fun createAnswer(): Outcome<Description.Answer, NotWritten> =
+        try {
+            Outcome.ok(negotiate { writeAnswer() })
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notWritten())
+        }
 
     private suspend fun writeOffer(): Description.Offer {
         checkState(Side.Here, SdpType.Offer)
@@ -863,7 +874,14 @@ public class NativePeerConnection(
 
     override suspend fun restartIce(): Unit = negotiationLock.withLock { toItsEnd { requestIceRestart() } }
 
-    override suspend fun setLocalDescription(): Description {
+    override suspend fun setLocalDescription(): Outcome<Description, NotApplied> =
+        try {
+            Outcome.ok(writeAndApply())
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
+
+    private suspend fun writeAndApply(): Description {
         lateinit var written: Description
         describe {
             written =
@@ -877,12 +895,24 @@ public class NativePeerConnection(
         return written
     }
 
-    override suspend fun setLocalDescription(description: Description): Unit = describe { applyOurs(description) }
+    override suspend fun setLocalDescription(description: Description): Outcome<Unit, NotApplied> =
+        try {
+            describe { applyOurs(description) }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
 
-    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): GatheredDescription =
-        withCandidates(setLocalDescription(), patience, outgoing.gathered)
+    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): Outcome<GatheredDescription, NotApplied> =
+        setLocalDescription().fold({ withCandidates(it, patience, outgoing.gathered) }, { Outcome.failed(it) })
 
-    override suspend fun rollback(): Unit = describe { rollBack() }
+    override suspend fun rollback(): Outcome<Unit, NotApplied> =
+        try {
+            describe { rollBack() }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
 
     private suspend fun applyOurs(description: Description) {
         checkState(Side.Here, description.type.sdpType)
@@ -985,17 +1015,22 @@ public class NativePeerConnection(
         proposal = if (type == AppliedSdpType.PrAnswer) Proposal.Provisional(by) else Proposal.None
     }
 
-    override suspend fun setRemoteDescription(description: Description): Unit =
-        describe {
-            checkState(Side.Peer, description.type.sdpType)
-            val parsed = parseOrThrow(description.sdp)
-            val peer = PeerTerms.of(parsed, spokesman(description))
-            val event = JsepEvent.SetRemoteDescription.Apply(description.type, parsed)
-            when (description) {
-                is Description.Offer -> applyTheirOffer(peer, event)
-                is Description.Answer, is Description.ProvisionalAnswer -> applyTheirAnswer(peer, event)
+    override suspend fun setRemoteDescription(description: Description): Outcome<Unit, RemoteNotApplied> =
+        try {
+            describe {
+                checkState(Side.Peer, description.type.sdpType)
+                val parsed = parseOrThrow(description.sdp)
+                val peer = PeerTerms.of(parsed, spokesman(description))
+                val event = JsepEvent.SetRemoteDescription.Apply(description.type, parsed)
+                when (description) {
+                    is Description.Offer -> applyTheirOffer(peer, event)
+                    is Description.Answer, is Description.ProvisionalAnswer -> applyTheirAnswer(peer, event)
+                }
+                applied(Side.Peer, description)
             }
-            applied(Side.Peer, description)
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.remoteNotApplied())
         }
 
     /** Before the first answer every section of a bundle still speaks for itself. */
@@ -1176,15 +1211,16 @@ public class NativePeerConnection(
         }
     }
 
-    override suspend fun addIceCandidate(candidate: IceTrickle): Unit =
+    override suspend fun addIceCandidate(candidate: IceTrickle): Outcome<Unit, Ended> =
         negotiationLock.withLock {
-            if (finished.isCompleted) throw closed()
+            if (finished.isCompleted) return@withLock Outcome.failed(closed().ended())
             when (candidate) {
                 is IceTrickle.Candidate -> hear(TrickledCandidate(candidate.section, parsed(candidate.line, candidate.generation)))
                 // The agent gives up at its own time and not before, because the peer's checks can show an address that no candidate named
                 // (RFC 8863).
                 is IceTrickle.EndOfCandidates -> Unit
             }
+            Outcome.Ok
         }
 
     private fun hear(trickled: TrickledCandidate) {
@@ -1409,7 +1445,14 @@ public class NativePeerConnection(
             TrickleGenerationPolicy.Untagged -> CandidateGeneration.Untagged
         }
 
-    override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
+    override suspend fun createDataChannel(config: DataChannelConfig): Outcome<DataChannel, ChannelNotCreated> =
+        try {
+            Outcome.ok(channelOf(config))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.channelNotCreated())
+        }
+
+    private suspend fun channelOf(config: DataChannelConfig): DataChannel {
         val channel = SessionChannel(config, connectionState, leaving, memory)
         if (!channelsUp.isCompleted) {
             negotiationLock.withLock {

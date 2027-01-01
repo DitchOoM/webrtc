@@ -1,5 +1,7 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.ice.Ufrag
 import com.ditchoom.webrtc.sdp.Mid
@@ -54,16 +56,14 @@ public sealed interface MediaSection {
         override fun toString(): String = "ByMid(mid=$mid)"
     }
 
-    /**
-     * By its place, counted from 0 (W3C `sdpMLineIndex`).
-     *
-     * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableCandidate] for a place before that.
-     */
-    public class ByIndex(
+    /** By its place, counted from 0 (W3C `sdpMLineIndex`). Made by [of]. */
+    public class ByIndex private constructor(
         public val index: Int,
     ) : MediaSection {
-        init {
-            if (index < 0) throw noSection()
+        public companion object {
+            /** The section at [index], which is never before the first: that fails with [UnusableCandidate]. */
+            public fun of(index: Int): Outcome<ByIndex, UnusableCandidate> =
+                if (index < 0) Outcome.failed(noSection()) else Outcome.ok(ByIndex(index))
         }
 
         override fun equals(other: Any?): Boolean = other is ByIndex && other.index == index
@@ -83,8 +83,7 @@ public sealed interface MediaSection {
  * pc.addIceCandidate(IceCandidateInit(candidate, sdpMid, sdpMLineIndex, usernameFragment).toTrickle())
  * ```
  *
- * @throws WebRtcException of the kind [WebRtcErrorKind.Peer.UnusableCandidate] for a line that names no section, where a browser throws
- *   `TypeError`.
+ * [toTrickle] fails with [UnusableCandidate] for a line that names no section, where a browser throws `TypeError`.
  */
 public class IceCandidateInit(
     /** The `candidate:` line. Empty for the end of the candidates. */
@@ -93,12 +92,11 @@ public class IceCandidateInit(
     public val sdpMLineIndex: Int?,
     public val usernameFragment: String?,
 ) {
-    init {
-        if (candidate.isNotEmpty() && sdpMid.isNullOrBlank() && (sdpMLineIndex ?: -1) < 0) throw noSection()
+    /** What this is, or [UnusableCandidate] for a line that names no section. */
+    public fun toTrickle(): Outcome<IceTrickle, UnusableCandidate> {
+        if (candidate.isNotEmpty() && sdpMid.isNullOrBlank() && (sdpMLineIndex ?: -1) < 0) return Outcome.failed(noSection())
+        return iceTrickleOf(candidate, sdpMid.orEmpty().ifBlank { "" }, sdpMLineIndex ?: 0, usernameFragment.orEmpty())
     }
-
-    public fun toTrickle(): IceTrickle =
-        iceTrickleOf(candidate, sdpMid.orEmpty().ifBlank { "" }, sdpMLineIndex ?: 0, usernameFragment.orEmpty())
 
     override fun equals(other: Any?): Boolean =
         other is IceCandidateInit &&
@@ -136,10 +134,19 @@ internal fun iceTrickleOf(
     mid: String,
     index: Int,
     ufrag: String,
-): IceTrickle {
+): Outcome<IceTrickle, UnusableCandidate> {
     val generation = if (ufrag.isEmpty()) CandidateGeneration.Untagged else CandidateGeneration.Tagged(Ufrag(ufrag))
-    if (line.isEmpty()) return IceTrickle.EndOfCandidates(generation)
-    return IceTrickle.Candidate(line, if (mid.isEmpty()) MediaSection.ByIndex(index) else MediaSection.ByMid(Mid(mid)), generation)
+    if (line.isEmpty()) return Outcome.ok(IceTrickle.EndOfCandidates(generation))
+    val section =
+        if (mid.isEmpty()) {
+            MediaSection.ByIndex
+                .of(
+                    index,
+                ).getOrElse { return Outcome.failed(it) }
+        } else {
+            MediaSection.ByMid(Mid(mid))
+        }
+    return Outcome.ok(IceTrickle.Candidate(line, section, generation))
 }
 
-private fun noSection() = WebRtcException(WebRtcErrorKind.Peer.UnusableCandidate(CandidateRejectReason.NoSection))
+private fun noSection() = UnusableCandidate(CandidateRejectReason.NoSection)

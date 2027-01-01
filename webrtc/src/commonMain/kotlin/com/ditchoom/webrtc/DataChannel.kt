@@ -1,6 +1,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.buffer.ReadBuffer
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.sctp.StreamId
 import com.ditchoom.webrtc.sctp.datachannel.BufferedAmount
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
@@ -37,33 +38,33 @@ public interface DataChannel {
      * Returns when no more than [threshold] is buffered: W3C's `bufferedAmountLowThreshold` and its event, as a wait. [send] waits for room
      * by itself; this is for a sender that has to decide what to send at the last moment.
      *
-     * @throws WebRtcException when the connection has ended or failed with more than that still to go. A channel closed in order still sends
-     *   what it has taken.
+     * Fails with [ChannelOver] when the connection has ended or failed with more than that still to go (a channel closed in order still sends what
+     * it has taken), and with [PathLost] while the connection is [PeerConnectionState.Lost].
      */
-    public suspend fun awaitBufferedAmountLow(threshold: BufferedAmount = BufferedAmount.ZERO)
+    public suspend fun awaitBufferedAmountLow(threshold: BufferedAmount = BufferedAmount.ZERO): Outcome<Unit, BufferNotAwaited>
 
     /**
      * Sends one text message. Returns when this side has taken it, and then it is delivered unless the connection fails or [config] allows
      * less: [close] and [PeerConnection.close] still send it. Waits while the channel is not open yet and while too much is buffered, so a
      * plain loop of sends goes at the peer's pace.
      *
-     * Whatever it throws, a cancellation included, the message was not sent and can be sent again without arriving twice. So under
-     * `withTimeout` a send that ran into the limit was not sent.
+     * Whatever it answers, and when it is cancelled, the message was not sent and can be sent again without arriving twice ([MessageNotSent.delivery] says
+     * so). So under `withTimeout` a send that ran into the limit was not sent.
      *
      * A path can be [lost][PeerConnectionState.Lost] and come back, for example when a phone was asleep for more than half a minute. A send that is
-     * waiting at that moment throws, and so does each one until the path is back. The channel stays open, so wait for
-     * [PeerConnectionState.Connected] and send the same message again; a loop of sends that ends with the first exception stays ended.
+     * waiting at that moment fails with [PathLost], and so does each one until the path is back. The channel stays open, so wait for
+     * [PeerConnectionState.Connected] and send the same message again; a loop of sends that ends with the first failure stays ended.
      *
-     * @throws WebRtcException when the channel or its connection is over, when the peer takes no message of this size, and while the connection
-     *   is [PeerConnectionState.Lost].
+     * Fails with [ChannelOver] when the channel or its connection is over, [MessageTooLarge] when the peer takes no message of this size, and
+     * [PathLost] while the connection is [PeerConnectionState.Lost].
      */
-    public suspend fun send(text: CharSequence)
+    public suspend fun send(text: CharSequence): Outcome<Unit, MessageNotSent>
 
     /**
      * Sends one binary message, what is between the position of [bytes] and its limit, in the same way. The memory stays the caller's, who may
      * use it again when this has ended.
      */
-    public suspend fun send(bytes: ReadBuffer)
+    public suspend fun send(bytes: ReadBuffer): Outcome<Unit, MessageNotSent>
 
     /**
      * Hands [handle] every message, one after the other and in their order, until the channel is over, and says how it ended. It does not throw
@@ -253,15 +254,8 @@ public sealed interface ChannelEnd {
     }
 }
 
-internal fun ChannelEnd.kind(): WebRtcErrorKind =
-    when (this) {
-        is ChannelEnd.Closed -> WebRtcErrorKind.Closed(by)
-        is ChannelEnd.ConnectionEnded -> WebRtcErrorKind.Closed(by)
-        is ChannelEnd.Failed -> why.kind()
-        is ChannelEnd.Refused -> WebRtcErrorKind.UsedWrongly.ChannelRefused(why)
-    }
+internal fun ChannelEnd.kind(): WebRtcErrorKind = WebRtcErrorKind.ChannelEnded(this)
 
-/** What the end of its connection is for a channel that was open, or was to be. */
 internal fun ConnectionEnd.forItsChannels(): ChannelEnd =
     when (this) {
         is ConnectionEnd.Closed -> ChannelEnd.ConnectionEnded(by)

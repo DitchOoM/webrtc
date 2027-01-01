@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Outcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -48,7 +49,7 @@ internal suspend fun PeerConnection.withCandidates(
     applied: Description,
     patience: Duration,
     gathered: StateFlow<List<GatheredTrickle>>,
-): GatheredDescription {
+): Outcome<GatheredDescription, Ended> {
     val ufrag = ufragOf(applied.sdp)
 
     fun ofThisOne(all: List<GatheredTrickle>) = all.filter { it.ufrag == ufrag || it.ufrag.isEmpty() }.map { it.trickle }
@@ -63,14 +64,14 @@ internal suspend fun PeerConnection.withCandidates(
         // The description is applied, and only this call knows its text: a caller that was cancelled gets what there is.
     }
     val state = connectionState.value
-    if (isOver(state)) throw WebRtcException(state.end().kind())
+    if (isOver(state)) return Outcome.failed(Ended(state.end()))
     val all = gathered.value
     val description =
         Description.of(
             applied.type,
             written(applied.sdp, ofThisOne(all).filterIsInstance<IceTrickle.Candidate>(), isAll(all)),
         )
-    return if (isAll(all)) GatheredDescription.Complete(description) else GatheredDescription.Partial(description)
+    return Outcome.ok(if (isAll(all)) GatheredDescription.Complete(description) else GatheredDescription.Partial(description))
 }
 
 private fun ufragOf(sdp: String): String =

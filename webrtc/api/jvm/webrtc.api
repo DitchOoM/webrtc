@@ -14,6 +14,19 @@ public final class com/ditchoom/webrtc/BrowserError : java/lang/Enum {
 	public static fun values ()[Lcom/ditchoom/webrtc/BrowserError;
 }
 
+public final class com/ditchoom/webrtc/BrowserRefused : com/ditchoom/webrtc/ChannelNotCreated, com/ditchoom/webrtc/MessageNotSent, com/ditchoom/webrtc/NotApplied, com/ditchoom/webrtc/NotWritten, com/ditchoom/webrtc/PeerNotCreated, com/ditchoom/webrtc/RemoteNotApplied {
+	public fun <init> (Lcom/ditchoom/webrtc/BrowserError;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDelivery ()Lcom/ditchoom/outcome/Delivery$Undelivered;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/BrowserError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/BufferNotAwaited : com/ditchoom/webrtc/WebRtcFailure {
+}
+
 public abstract interface class com/ditchoom/webrtc/CandidateRejectReason {
 }
 
@@ -66,20 +79,52 @@ public final class com/ditchoom/webrtc/ChannelEnd$Refused : com/ditchoom/webrtc/
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/ChannelNotCreated : com/ditchoom/webrtc/WebRtcFailure {
+}
+
+public final class com/ditchoom/webrtc/ChannelOver : com/ditchoom/webrtc/BufferNotAwaited, com/ditchoom/webrtc/MessageNotSent {
+	public fun <init> (Lcom/ditchoom/webrtc/ChannelEnd;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDelivery ()Lcom/ditchoom/outcome/Delivery$Undelivered;
+	public final fun getEnd ()Lcom/ditchoom/webrtc/ChannelEnd;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/ConnectionEnd {
+}
+
+public final class com/ditchoom/webrtc/ConnectionEnd$Closed : com/ditchoom/webrtc/ConnectionEnd {
+	public fun <init> (Lcom/ditchoom/webrtc/Side;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()Lcom/ditchoom/webrtc/Side;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/ConnectionEnd$Failed : com/ditchoom/webrtc/ConnectionEnd {
+	public fun <init> (Lcom/ditchoom/webrtc/PeerConnectionFailureReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/DataChannel {
-	public abstract fun awaitBufferedAmountLow-Y-iGCb8 (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun awaitBufferedAmountLow-exRliVA (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun awaitBufferedAmountLow-exRliVA$default (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getBufferedAmount ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getConfig ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun receiveEach (Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun send (Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun send (Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun send-ogkYw7w (Lcom/ditchoom/buffer/ReadBuffer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun send-ogkYw7w (Ljava/lang/CharSequence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/DataChannel$DefaultImpls {
-	public static synthetic fun awaitBufferedAmountLow-Y-iGCb8$default (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun awaitBufferedAmountLow-exRliVA$default (Lcom/ditchoom/webrtc/DataChannel;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/DataChannelKt {
@@ -138,7 +183,7 @@ public final class com/ditchoom/webrtc/Description$Answer : com/ditchoom/webrtc/
 
 public final class com/ditchoom/webrtc/Description$Companion {
 	public final fun of (Lcom/ditchoom/webrtc/sdp/AppliedSdpType;Ljava/lang/String;)Lcom/ditchoom/webrtc/Description;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lcom/ditchoom/webrtc/Description;
+	public final fun of-ogkYw7w (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/Description$Offer : com/ditchoom/webrtc/Description {
@@ -161,6 +206,15 @@ public final class com/ditchoom/webrtc/Description$ProvisionalAnswer : com/ditch
 
 public final class com/ditchoom/webrtc/DescriptionKt {
 	public static final fun getTypeName (Lcom/ditchoom/webrtc/Description;)Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/Ended : com/ditchoom/webrtc/ChannelNotCreated, com/ditchoom/webrtc/NotApplied, com/ditchoom/webrtc/NotWritten, com/ditchoom/webrtc/RemoteNotApplied {
+	public fun <init> (Lcom/ditchoom/webrtc/ConnectionEnd;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()Lcom/ditchoom/webrtc/ConnectionEnd;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface annotation class com/ditchoom/webrtc/ExternalPeerConnectionImplementation : java/lang/annotation/Annotation {
@@ -222,7 +276,7 @@ public final class com/ditchoom/webrtc/IceCandidateInit {
 	public final fun getUsernameFragment ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-	public final fun toTrickle ()Lcom/ditchoom/webrtc/IceTrickle;
+	public final fun toTrickle-XNpLhso ()Ljava/lang/Object;
 }
 
 public abstract interface class com/ditchoom/webrtc/IceRestartPolicy {
@@ -290,17 +344,40 @@ public abstract interface class com/ditchoom/webrtc/MediaSection {
 }
 
 public final class com/ditchoom/webrtc/MediaSection$ByIndex : com/ditchoom/webrtc/MediaSection {
-	public fun <init> (I)V
+	public static final field Companion Lcom/ditchoom/webrtc/MediaSection$ByIndex$Companion;
+	public synthetic fun <init> (ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getIndex ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/MediaSection$ByIndex$Companion {
+	public final fun of-ijl6eEc (I)Ljava/lang/Object;
+}
+
 public final class com/ditchoom/webrtc/MediaSection$ByMid : com/ditchoom/webrtc/MediaSection {
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMid-QcrJwnM ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/MessageNotSent : com/ditchoom/webrtc/WebRtcFailure {
+	public fun getDelivery ()Lcom/ditchoom/outcome/Delivery$Undelivered;
+}
+
+public final class com/ditchoom/webrtc/MessageNotSent$DefaultImpls {
+	public static fun getDelivery (Lcom/ditchoom/webrtc/MessageNotSent;)Lcom/ditchoom/outcome/Delivery$Undelivered;
+}
+
+public final class com/ditchoom/webrtc/MessageTooLarge : com/ditchoom/webrtc/MessageNotSent {
+	public fun <init> (Lcom/ditchoom/webrtc/sctp/datachannel/MessageRefusedReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDelivery ()Lcom/ditchoom/outcome/Delivery$Undelivered;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageRefusedReason;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -414,6 +491,12 @@ public final class com/ditchoom/webrtc/NegotiationNeed$Reason : java/lang/Enum {
 	public static fun values ()[Lcom/ditchoom/webrtc/NegotiationNeed$Reason;
 }
 
+public abstract interface class com/ditchoom/webrtc/NotApplied : com/ditchoom/webrtc/WebRtcFailure {
+}
+
+public abstract interface class com/ditchoom/webrtc/NotWritten : com/ditchoom/webrtc/WebRtcFailure {
+}
+
 public final class com/ditchoom/webrtc/OwnStackConfig {
 	public synthetic fun <init> (Lcom/ditchoom/webrtc/WebRtcSockets;Lcom/ditchoom/webrtc/HostNames;Lcom/ditchoom/buffer/BufferFactory;Lcom/ditchoom/webrtc/ice/IceConfig;Lcom/ditchoom/webrtc/sctp/association/SctpConfig;Lcom/ditchoom/webrtc/IceRestartPolicy;Lcom/ditchoom/address/AroundVpn;Lcom/ditchoom/address/AllowedNetworks;Lcom/ditchoom/webrtc/ice/SecondRoute;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAroundVpn ()Lcom/ditchoom/address/AroundVpn;
@@ -449,12 +532,22 @@ public final class com/ditchoom/webrtc/OwnStackConfig$Builder {
 	public final fun setSockets (Lcom/ditchoom/webrtc/WebRtcSockets;)V
 }
 
+public final class com/ditchoom/webrtc/PathLost : com/ditchoom/webrtc/BufferNotAwaited, com/ditchoom/webrtc/MessageNotSent {
+	public fun <init> (Lcom/ditchoom/webrtc/PeerConnectionFailureReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDelivery ()Lcom/ditchoom/outcome/Delivery$Undelivered;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class com/ditchoom/webrtc/PeerConnection {
-	public abstract fun addIceCandidate (Lcom/ditchoom/webrtc/IceTrickle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun addIceCandidate-ogkYw7w (Lcom/ditchoom/webrtc/IceTrickle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun createAnswer (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun createDataChannel (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun createOffer (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun createAnswer-ijl6eEc (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun createDataChannel-ogkYw7w (Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun createOffer-ijl6eEc (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getConnectionState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getDiagnostics ()Lkotlinx/coroutines/flow/SharedFlow;
 	public abstract fun getIncomingDataChannels ()Lkotlinx/coroutines/channels/ReceiveChannel;
@@ -463,16 +556,16 @@ public abstract interface class com/ditchoom/webrtc/PeerConnection {
 	public abstract fun getNegotiationNeeded ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getPeerMessageLimit ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun restartIce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun rollback (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun setLocalDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun setLocalDescription (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun setLocalDescriptionWithCandidates-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun setLocalDescriptionWithCandidates-VtjQ1oo$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun setRemoteDescription (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun rollback-ijl6eEc (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescription-ijl6eEc (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescription-ogkYw7w (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun setLocalDescriptionWithCandidates-gZ3qkiY (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun setLocalDescriptionWithCandidates-gZ3qkiY$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun setRemoteDescription-ogkYw7w (Lcom/ditchoom/webrtc/Description;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/PeerConnection$DefaultImpls {
-	public static synthetic fun setLocalDescriptionWithCandidates-VtjQ1oo$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun setLocalDescriptionWithCandidates-gZ3qkiY$default (Lcom/ditchoom/webrtc/PeerConnection;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public abstract interface class com/ditchoom/webrtc/PeerConnectionFailureReason {
@@ -606,6 +699,9 @@ public final class com/ditchoom/webrtc/PeerConnectionState$Restarting : com/ditc
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ditchoom/webrtc/PeerNotCreated : com/ditchoom/webrtc/WebRtcFailure {
+}
+
 public abstract interface class com/ditchoom/webrtc/ReceivedMessage {
 }
 
@@ -643,6 +739,9 @@ public final class com/ditchoom/webrtc/ReceivedOne$Message : com/ditchoom/webrtc
 	public final fun getValue ()Ljava/lang/Object;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ditchoom/webrtc/RemoteNotApplied : com/ditchoom/webrtc/WebRtcFailure {
 }
 
 public abstract interface class com/ditchoom/webrtc/SelectedPath {
@@ -795,12 +894,30 @@ public final class com/ditchoom/webrtc/SessionDiagnostic$TransmitFailed : com/di
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/UnusableCandidate : com/ditchoom/webrtc/WebRtcFailure {
+	public fun <init> (Lcom/ditchoom/webrtc/CandidateRejectReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/CandidateRejectReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/UnusableDescription : com/ditchoom/webrtc/RemoteNotApplied {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/SdpRejectReason;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/sdp/SdpRejectReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/WebRtc {
 	public final fun close (Lcom/ditchoom/transport/Shutdown;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getConfig ()Lcom/ditchoom/webrtc/WebRtcConfig;
-	public final fun peerConnection (Ljava/util/List;)Lcom/ditchoom/webrtc/PeerConnection;
-	public static synthetic fun peerConnection$default (Lcom/ditchoom/webrtc/WebRtc;Ljava/util/List;ILjava/lang/Object;)Lcom/ditchoom/webrtc/PeerConnection;
+	public final fun peerConnection-ijl6eEc (Ljava/util/List;)Ljava/lang/Object;
+	public static synthetic fun peerConnection-ijl6eEc$default (Lcom/ditchoom/webrtc/WebRtc;Ljava/util/List;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class com/ditchoom/webrtc/WebRtcClaim : com/ditchoom/udp/DatagramClaim {
@@ -809,6 +926,15 @@ public final class com/ditchoom/webrtc/WebRtcClaim : com/ditchoom/udp/DatagramCl
 	public fun getName ()Ljava/lang/String;
 	public fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Lcom/ditchoom/webrtc/WebRtcPort;
 	public synthetic fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/WebRtcClosed : com/ditchoom/webrtc/PeerNotCreated {
+	public fun <init> (Lcom/ditchoom/webrtc/Side;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()Lcom/ditchoom/webrtc/Side;
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -830,87 +956,7 @@ public final class com/ditchoom/webrtc/WebRtcConfig$Builder {
 	public final fun setLostPathPatience-LRDsOJo (J)V
 }
 
-public abstract interface class com/ditchoom/webrtc/WebRtcErrorKind {
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Closed : com/ditchoom/webrtc/WebRtcErrorKind {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getBy ()Lcom/ditchoom/webrtc/Side;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Internal : com/ditchoom/webrtc/WebRtcErrorKind {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Network : com/ditchoom/webrtc/WebRtcErrorKind {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/WebRtcErrorKind$Peer : com/ditchoom/webrtc/WebRtcErrorKind {
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Peer$Failed : com/ditchoom/webrtc/WebRtcErrorKind$Peer {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/PeerConnectionFailureReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Peer$UnusableCandidate : com/ditchoom/webrtc/WebRtcErrorKind$Peer {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/CandidateRejectReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$Peer$UnusableDescription : com/ditchoom/webrtc/WebRtcErrorKind$Peer {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/sdp/SdpRejectReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract interface class com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly : com/ditchoom/webrtc/WebRtcErrorKind {
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly$ChannelRefused : com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/sctp/datachannel/DataChannelOpenRefusal;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly$MessageTooLarge : com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/sctp/datachannel/MessageRefusedReason;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly$RefusedByBrowser : com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/BrowserError;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly$WrongState : com/ditchoom/webrtc/WebRtcErrorKind$UsedWrongly {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getWhy ()Lcom/ditchoom/webrtc/sdp/JsepError;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/ditchoom/webrtc/WebRtcException : java/lang/Exception {
-	public final fun getKind ()Lcom/ditchoom/webrtc/WebRtcErrorKind;
+public abstract interface class com/ditchoom/webrtc/WebRtcFailure : com/ditchoom/outcome/Failure {
 }
 
 public final class com/ditchoom/webrtc/WebRtcKt {
@@ -966,6 +1012,13 @@ public final class com/ditchoom/webrtc/WebRtcSupport$Unavailable : com/ditchoom/
 public abstract interface class com/ditchoom/webrtc/WebRtcUnavailable {
 }
 
+public final class com/ditchoom/webrtc/WebRtcUnavailable$BadSettings : com/ditchoom/webrtc/WebRtcUnavailable {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport : com/ditchoom/webrtc/WebRtcUnavailable {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcUnavailable$NoDatagramTransport;
 	public fun equals (Ljava/lang/Object;)Z
@@ -994,6 +1047,15 @@ public final class com/ditchoom/webrtc/WithheldReason$NoNames : com/ditchoom/web
 public final class com/ditchoom/webrtc/WithheldReason$OnlyNames : com/ditchoom/webrtc/WithheldReason {
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WithheldReason$OnlyNames;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ditchoom/webrtc/WrongState : com/ditchoom/webrtc/NotApplied, com/ditchoom/webrtc/NotWritten, com/ditchoom/webrtc/RemoteNotApplied {
+	public fun <init> (Lcom/ditchoom/webrtc/sdp/JsepError;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lcom/ditchoom/outcome/FailureKind;
+	public final fun getWhy ()Lcom/ditchoom/webrtc/sdp/JsepError;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

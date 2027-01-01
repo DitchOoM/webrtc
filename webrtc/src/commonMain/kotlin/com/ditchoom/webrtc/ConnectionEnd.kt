@@ -1,16 +1,31 @@
 package com.ditchoom.webrtc
 
-/** How a connection came to its end. The first end stands: closing one that has failed or that the peer has closed does not change it. */
-internal sealed interface ConnectionEnd {
+/**
+ * How a connection came to its end. The first end stands: closing one that has failed or that the peer has closed does not change it.
+ * It is the fact that [Ended] holds, and what [PeerConnectionState.Closed] and [PeerConnectionState.Failed] are made of.
+ */
+public sealed interface ConnectionEnd {
     /** In order: by this side with [PeerConnection.close] or the end of its scope, or by the peer after everything it had sent arrived. */
-    data class Closed(
-        val by: Side,
-    ) : ConnectionEnd
+    public class Closed(
+        public val by: Side,
+    ) : ConnectionEnd {
+        override fun equals(other: Any?): Boolean = other is Closed && other.by == by
+
+        override fun hashCode(): Int = by.hashCode()
+
+        override fun toString(): String = "Closed(by=$by)"
+    }
 
     /** It failed for good, for [why]. */
-    data class Failed(
-        val why: PeerConnectionFailureReason,
-    ) : ConnectionEnd
+    public class Failed(
+        public val why: PeerConnectionFailureReason,
+    ) : ConnectionEnd {
+        override fun equals(other: Any?): Boolean = other is Failed && other.why == why
+
+        override fun hashCode(): Int = why.hashCode()
+
+        override fun toString(): String = "Failed(why=$why)"
+    }
 }
 
 /** The end [this] state is, which must be a last one. */

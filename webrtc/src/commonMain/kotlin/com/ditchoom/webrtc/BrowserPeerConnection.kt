@@ -1,5 +1,8 @@
 package com.ditchoom.webrtc
 
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.outcome.getOrElse
+import com.ditchoom.webrtc.ice.CandidateDiscardReason
 import com.ditchoom.webrtc.ice.CandidateGeneration
 import com.ditchoom.webrtc.sctp.datachannel.DataChannelConfig
 import com.ditchoom.webrtc.sctp.datachannel.PeerMessageLimit
@@ -62,8 +65,8 @@ internal class BrowserPeerConnection(
     /** What the browser has told of the generation it gathers for now. */
     private val gathered = MutableStateFlow<List<GatheredTrickle>>(emptyList())
 
-    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): GatheredDescription =
-        withCandidates(setLocalDescription(), patience, gathered)
+    override suspend fun setLocalDescriptionWithCandidates(patience: Duration): Outcome<GatheredDescription, NotApplied> =
+        setLocalDescription().fold({ withCandidates(it, patience, gathered) }, { Outcome.failed(it) })
 
     private val arrived = Channel<DataChannel>(Channel.UNLIMITED)
     override val incomingDataChannels: ReceiveChannel<DataChannel> get() = arrived
@@ -93,7 +96,8 @@ internal class BrowserPeerConnection(
                     index: Int,
                     ufrag: String,
                 ) {
-                    val trickle = iceTrickleOf(line, mid, index, ufrag)
+                    // a line that names no section is not passed on
+                    val trickle = iceTrickleOf(line, mid, index, ufrag).getOrElse { return }
                     untold = if (trickle is IceTrickle.Candidate) Untold.TheEndOf(trickle.generation) else Untold.Nothing
                     candidates.trySend(trickle)
                     gathered.value += GatheredTrickle(ufrag, trickle)
@@ -288,53 +292,85 @@ internal class BrowserPeerConnection(
         return BrowserDataChannel(config, channel, this).also { channels += it }
     }
 
-    override suspend fun createDataChannel(config: DataChannelConfig): DataChannel {
-        checkLive()
-        val channel =
-            try {
-                peer.createDataChannel(config)
-            } catch (e: BrowserRefusal) {
-                throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(e.answer.name)), e)
-            }
-        return made(config, channel)
-    }
-
-    override suspend fun createOffer(): Description.Offer = Description.Offer(step(Side.Here, SdpType.Offer) { peer.createOffer() })
-
-    override suspend fun createAnswer(): Description.Answer = Description.Answer(step(Side.Here, SdpType.Answer) { peer.createAnswer() })
-
-    override suspend fun setLocalDescription(): Description {
-        val type = if (_negotiation.value is Negotiation.HaveRemoteOffer) SdpType.Answer else SdpType.Offer
-        step(Side.Here, type) { peer.setLocalDescription() }
-        val applied = peer.description("localDescription") as? BrowserText.Of ?: throw WebRtcException(NOTHING_APPLIED)
-        return if (applied.type == SdpType.Offer.token) Description.Offer(applied.sdp) else Description.Answer(applied.sdp)
-    }
-
-    override suspend fun setLocalDescription(description: Description) {
-        val type = description.type.sdpType
-        step(Side.Here, type) { peer.setLocalDescription(type.token, description.sdp) }
-    }
-
-    override suspend fun setRemoteDescription(description: Description) {
-        val type = description.type.sdpType
-        step(Side.Peer, type) { peer.setRemoteDescription(type.token, description.sdp) }
-    }
-
-    override suspend fun rollback() {
-        step(Side.Here, SdpType.Rollback) { peer.setLocalDescription(SdpType.Rollback.token, "") }
-    }
-
-    override suspend fun addIceCandidate(candidate: IceTrickle) {
-        checkLive()
-        val init = candidate.toInit()
-        val answer =
-            peer.addIceCandidate(init.candidate, init.sdpMid.orEmpty(), init.sdpMLineIndex ?: NONE, init.usernameFragment.orEmpty())
-        if (answer is BrowserAnswer.Refused) {
+    override suspend fun createDataChannel(config: DataChannelConfig): Outcome<DataChannel, ChannelNotCreated> =
+        try {
             checkLive()
-            val why = CandidateRejectReason.RefusedByBrowser(browserErrorOf(answer.name))
-            throw WebRtcException(WebRtcErrorKind.Peer.UnusableCandidate(why), BrowserRefusal(answer))
+            val channel =
+                try {
+                    peer.createDataChannel(config)
+                } catch (e: BrowserRefusal) {
+                    throw WebRtcException(WebRtcErrorKind.UsedWrongly.RefusedByBrowser(browserErrorOf(e.answer.name)), e)
+                }
+            Outcome.ok(made(config, channel))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.channelNotCreated())
         }
-    }
+
+    override suspend fun createOffer(): Outcome<Description.Offer, NotWritten> =
+        try {
+            Outcome.ok(Description.Offer(step(Side.Here, SdpType.Offer) { peer.createOffer() }))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notWritten())
+        }
+
+    override suspend fun createAnswer(): Outcome<Description.Answer, NotWritten> =
+        try {
+            Outcome.ok(Description.Answer(step(Side.Here, SdpType.Answer) { peer.createAnswer() }))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notWritten())
+        }
+
+    override suspend fun setLocalDescription(): Outcome<Description, NotApplied> =
+        try {
+            val type = if (_negotiation.value is Negotiation.HaveRemoteOffer) SdpType.Answer else SdpType.Offer
+            step(Side.Here, type) { peer.setLocalDescription() }
+            val applied = peer.description("localDescription") as? BrowserText.Of ?: throw WebRtcException(NOTHING_APPLIED)
+            Outcome.ok(if (applied.type == SdpType.Offer.token) Description.Offer(applied.sdp) else Description.Answer(applied.sdp))
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
+
+    override suspend fun setLocalDescription(description: Description): Outcome<Unit, NotApplied> =
+        try {
+            val type = description.type.sdpType
+            step(Side.Here, type) { peer.setLocalDescription(type.token, description.sdp) }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
+
+    override suspend fun setRemoteDescription(description: Description): Outcome<Unit, RemoteNotApplied> =
+        try {
+            val type = description.type.sdpType
+            step(Side.Peer, type) { peer.setRemoteDescription(type.token, description.sdp) }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.remoteNotApplied())
+        }
+
+    override suspend fun rollback(): Outcome<Unit, NotApplied> =
+        try {
+            step(Side.Here, SdpType.Rollback) { peer.setLocalDescription(SdpType.Rollback.token, "") }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.notApplied())
+        }
+
+    override suspend fun addIceCandidate(candidate: IceTrickle): Outcome<Unit, Ended> =
+        try {
+            checkLive()
+            val init = candidate.toInit()
+            val answer =
+                peer.addIceCandidate(init.candidate, init.sdpMid.orEmpty(), init.sdpMLineIndex ?: NONE, init.usernameFragment.orEmpty())
+            if (answer is BrowserAnswer.Refused) {
+                checkLive() // refused because it was closed meanwhile: that is the answer
+                // Otherwise it is ignored, as a line that cannot be read is in our own stack: it does not end anything, and diagnostics tell.
+                journal.write(SessionDiagnostic.RemoteCandidateDiscarded(init.candidate, CandidateDiscardReason.RefusedByBrowser))
+            }
+            Outcome.Ok
+        } catch (e: WebRtcException) {
+            Outcome.failed(e.ended())
+        }
 
     override suspend fun restartIce() {
         if (life == Life.Running) peer.restartIce()

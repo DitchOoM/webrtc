@@ -247,11 +247,10 @@ class PatienceTest {
      * sent to. One that carries again [LONGEST_GAP] and a few round trips before the patience ends connects, and for the minute after that, in which it
      * carries, both keep a path on which what they send arrives.
      */
-    @Test
-    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSo() {
+    private fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(shard: Int) {
         val late = ArrayList<String>()
         val lost = ArrayList<String>()
-        for (seed in 1..WORLDS) {
+        for (seed in shard * WORLDS_A_TEST + 1..(shard + 1) * WORLDS_A_TEST) {
             val random = Random(seed)
             val way = listOf(5, 25, 80, 250, 700, 1_500, 3_000, 4_500)[random.nextInt(8)].milliseconds
             val back = random.nextInt(maxOf(1, 28_000 - way.inWholeMilliseconds.toInt() * 8)).milliseconds
@@ -284,8 +283,134 @@ class PatienceTest {
             }
         }
         assertEquals(emptyList(), late)
-        assertEquals(emptyList(), lost, "${lost.size} of $WORLDS")
+        assertEquals(emptyList(), lost, "${lost.size} of $WORLDS_A_TEST")
     }
+
+    // The worlds in 40 tests of 75: all 3 000 in one hold a browser's thread for so long that its test runner takes the browser for dead (its ping is not
+    // answered), and are more than a minute of a slow runner.
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1To75() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(0)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds76To150() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(1)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds151To225() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(2)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds226To300() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(3)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds301To375() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(4)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds376To450() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(5)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds451To525() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(6)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds526To600() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(7)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds601To675() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(8)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds676To750() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(9)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds751To825() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(10)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds826To900() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(11)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds901To975() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(12)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds976To1050() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(13)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1051To1125() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(14)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1126To1200() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(15)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1201To1275() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(16)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1276To1350() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(17)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1351To1425() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(18)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1426To1500() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(19)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1501To1575() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(20)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1576To1650() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(21)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1651To1725() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(22)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1726To1800() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(23)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1801To1875() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(24)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1876To1950() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(25)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds1951To2025() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(26)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2026To2100() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(27)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2101To2175() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(28)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2176To2250() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(29)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2251To2325() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(30)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2326To2400() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(31)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2401To2475() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(32)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2476To2550() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(33)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2551To2625() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(34)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2626To2700() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(35)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2701To2775() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(36)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2776To2850() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(37)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2851To2925() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(38)
+
+    @Test
+    fun aNetworkThatCarriesAgainInTimeConnectsAndStaysSoWorlds2926To3000() = aNetworkThatCarriesAgainInTimeConnectsAndStaysSo(39)
+
+    @Test
+    fun theShardsAreAllTheWorlds() = assertEquals(WORLDS, 40 * WORLDS_A_TEST)
 
     private companion object {
         val MOBILE = literal("100.64.0.1", 4000)
@@ -297,5 +422,6 @@ class PatienceTest {
 
         val LONGEST_GAP = 4.seconds
         const val WORLDS = 3_000
+        const val WORLDS_A_TEST = 75
     }
 }

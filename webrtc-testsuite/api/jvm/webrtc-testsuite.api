@@ -14,6 +14,11 @@ public final class com/ditchoom/webrtc/testsuite/harness/BufferCensus {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ditchoom/webrtc/testsuite/harness/EstablishFailed : java/lang/Exception {
+	public fun <init> (Lcom/ditchoom/webrtc/WebRtcFailure;)V
+	public final fun getFailure ()Lcom/ditchoom/webrtc/WebRtcFailure;
+}
+
 public abstract interface class com/ditchoom/webrtc/testsuite/harness/HarnessSupport {
 }
 

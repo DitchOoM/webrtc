@@ -8,6 +8,8 @@ import com.ditchoom.datagramsim.ImpairedIceNetwork
 import com.ditchoom.datagramsim.NatSite
 import com.ditchoom.datagramsim.TurnServerMachine
 import com.ditchoom.datagramsim.VirtualIceNetwork
+import com.ditchoom.outcome.Outcome
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.sansio.ExperimentalSansIoApi
 import com.ditchoom.webrtc.ChannelEnd
 import com.ditchoom.webrtc.DataChannel
@@ -22,7 +24,7 @@ import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.SelectedPath
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcConfig
-import com.ditchoom.webrtc.WebRtcException
+import com.ditchoom.webrtc.WebRtcFailure
 import com.ditchoom.webrtc.awaitConnected
 import com.ditchoom.webrtc.ice.CandidateOffer
 import com.ditchoom.webrtc.ice.CandidatePair
@@ -79,8 +81,8 @@ import kotlin.time.Duration.Companion.seconds
  * [WebRtcHarnessScope.assertNoBufferLeaks], [BufferCensus]). Entropy is the platform's, as in production; a scenario's
  * losses are placed by a schedule and never drawn, so the same scenario gives the same trace on every run.
  *
- * **Typed errors, never stringly**: an establishment that fails surfaces as a [WebRtcException] with the sealed
- * [PeerConnectionFailureReason] in its kind, exactly as the production `NativePeerConnection` reports it; a scenario that never converges trips
+ * **Typed errors, never stringly**: an establishment that fails surfaces as an [EstablishFailed] (a scenario is a test, and a failed step ends it)
+ * that holds the [WebRtcFailure] the production `NativePeerConnection` answered, the sealed [PeerConnectionFailureReason] in its end; a scenario that never converges trips
  * the virtual `withTimeout([establishTimeout])` watchdog (observable state plus a watchdog, never a wall-clock budget).
  *
  * @param establishTimeout the virtual-time watchdog for reaching `Connected`/`Failed` on both peers.
@@ -174,7 +176,7 @@ public class WebRtcHarnessScope internal constructor(
      * offer/answer + trickle, and suspend (under the [establishTimeout] virtual watchdog) until **both**
      * peers reach `Connected`. Idempotent — repeated calls return the same live [WebRtcHarnessConnection].
      *
-     * @throws WebRtcException if either peer reaches `Failed` (carrying the typed reason).
+     * @throws EstablishFailed if either peer reaches `Failed` or a step of the signalling is refused (carrying the typed failure).
      */
     public suspend fun establish(): WebRtcHarnessConnection {
         check(!closed) { "the harness scenario is closed" }
@@ -208,8 +210,8 @@ public class WebRtcHarnessScope internal constructor(
         // The echo behind [roundTrip] answers on its own channels only: every other one the scenario opens is the scenario's.
         harnessScope.launch { bob.handOutChannels { echo -> harnessScope.launch { runCatching { echoOn(echo) } } } }
 
-        answerer.setRemoteDescription(offerer.setLocalDescription())
-        offerer.setRemoteDescription(answerer.setLocalDescription())
+        answerer.setRemoteDescription(offerer.setLocalDescription().orFail()).orFail()
+        offerer.setRemoteDescription(answerer.setLocalDescription().orFail()).orFail()
 
         val selectedPair =
             withTimeout(establishTimeout) {
@@ -241,7 +243,7 @@ public class WebRtcHarnessScope internal constructor(
     ): String {
         val conn = establish()
         return withTimeout(establishTimeout) {
-            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label, protocol = ECHO_PROTOCOL))
+            val channel = conn.offerer.createDataChannel(DataChannelConfig(label = label, protocol = ECHO_PROTOCOL)).orFail()
             // Sent as TEXT: this helper's contract is "send a string, get the string back", and text is
             // what a browser peer sends for that. A Text owns no buffer, so only the echo is ours to
             // release — it arrives as a transfer the collector owes (see the responder in [establish]).
@@ -252,7 +254,7 @@ public class WebRtcHarnessScope internal constructor(
             // message payload. A Text send still allocates one, inside the stack, through the stack's own
             // injected factory. `assertNoBufferLeaks` fails outright on `chunksCreated == 0`, so a census
             // that stopped exercising anything reports that rather than passing.
-            channel.send(message)
+            channel.send(message).orFail()
             channel.messages().first()
         }
     }
@@ -448,13 +450,13 @@ public class WebRtcHarnessScope internal constructor(
     private suspend fun echoOn(channel: DataChannel): ChannelEnd =
         channel.receiveEach {
             when (it) {
-                is ReceivedMessage.Text -> channel.send(it.text)
-                is ReceivedMessage.Binary -> channel.send(it.bytes)
+                is ReceivedMessage.Text -> channel.send(it.text).getOrElse { Unit } // a channel that is over has nothing to echo to
+                is ReceivedMessage.Binary -> channel.send(it.bytes).getOrElse { Unit }
             }
         }
 
     private suspend fun PeerConnection.awaitPair(): CandidatePair =
-        when (val path = awaitConnected().path) {
+        when (val path = awaitConnected().orFail().path) {
             is SelectedPath.Known -> path.pair
             SelectedPath.Opaque -> error("both peers of a scenario are our own stack, which tells its pair")
         }
@@ -476,7 +478,7 @@ private class ScenarioPeer(
     suspend fun trickleTo(peer: PeerConnection) {
         for (candidate in session.localIceCandidates) {
             candidates.trySend(candidate)
-            peer.addIceCandidate(candidate)
+            peer.addIceCandidate(candidate).getOrElse { break } // the peer is over: nothing more to tell it
         }
         candidates.close()
     }
@@ -527,3 +529,10 @@ public class WebRtcHarnessConnection internal constructor(
     public val offerer: PeerConnection,
     public val answerer: PeerConnection,
 )
+
+/** A step of a scenario that the stack refused, or a peer that did not come to be connected: [failure] is what the stack answered. */
+public class EstablishFailed(
+    public val failure: WebRtcFailure,
+) : Exception(failure.toString())
+
+private fun <R, F : WebRtcFailure> Outcome<R, F>.orFail(): R = getOrElse { throw EstablishFailed(it) }

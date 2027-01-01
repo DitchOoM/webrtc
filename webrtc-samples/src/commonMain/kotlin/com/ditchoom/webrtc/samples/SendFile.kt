@@ -4,7 +4,9 @@ package com.ditchoom.webrtc.samples
 
 import com.ditchoom.buffer.ReadBuffer
 import com.ditchoom.io.Lent
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.ChannelEnd
+import com.ditchoom.webrtc.ChannelNotCreated
 import com.ditchoom.webrtc.DataChannel
 import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
@@ -17,6 +19,11 @@ import com.ditchoom.webrtc.receiveOne
 /** What became of a file, on either side. */
 sealed interface FileOutcome {
     data object Complete : FileOutcome
+
+    /** There was no channel to send it on: [why] says why. */
+    class NotStarted(
+        val why: ChannelNotCreated,
+    ) : FileOutcome
 
     /** Only [bytes] of it came, and then the channel ended as [end] says. A sender knows no number. */
     class Broken(
@@ -39,12 +46,12 @@ suspend fun sendFile(
     chunks: Iterator<ReadBuffer>,
     progress: (Long) -> Unit,
 ): FileOutcome {
-    val file = pc.createDataChannel(name)
-    file.send("$size")
+    val file = pc.createDataChannel(name).getOrElse { return FileOutcome.NotStarted(it) }
     var taken = 0L
+    file.send("$size").getOrElse { return FileOutcome.Broken(taken, file.awaitClosed()) }
     for (chunk in chunks) {
         taken += chunk.remaining()
-        file.send(chunk)
+        file.send(chunk).getOrElse { return FileOutcome.Broken(taken, file.awaitClosed()) }
         progress(taken - file.bufferedAmount.value.bytes)
     }
     file.close()

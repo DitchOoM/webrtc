@@ -398,13 +398,13 @@ private suspend fun runOfferer(
 ): Boolean {
     // The control channel — phase 0's ping/pong, then (semantics mode) the BEGIN/DONE lifecycle. It keeps
     // its historical label so every existing lane's logs, diag bundles and getStats entries read the same.
-    val ctl = ControlChannel(pc.createDataChannel(DataChannelConfig(label = CTL_LABEL)))
+    val ctl = ControlChannel(pc.createDataChannel(DataChannelConfig(label = CTL_LABEL)).orFail())
     // The offerer reflects too: the answerer-originated reverse channel (s5) is echoed by exactly the same
     // universal reflector the far side runs, so neither side needs role-specific echo logic.
     val reflector = Reflector(bg)
     // The peer's `a=max-message-size` (RFC 8841 §6), read off its answer — s1 clamps its payload to it.
     val remoteMaxMessageSize = CompletableDeferred<PeerMessageLimit>()
-    val offer = pc.setLocalDescription().sdp
+    val offer = pc.setLocalDescription().orFail().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
 
     // One PUT socket, single-consumer: the offer first (round 0), then trickled candidates in order.
@@ -480,7 +480,7 @@ private suspend fun runOfferer(
                         INITIAL_ROUND -> initialAnswerCredentials.complete(credentialsOf(a.first()))
                         RESTART_ROUND -> restartAnswerCredentials.complete(credentialsOf(a.first()))
                     }
-                    pc.setRemoteDescription(Description.Answer(a.first()))
+                    pc.setRemoteDescription(Description.Answer(a.first())).orFail()
                     // s8's restart round renames the peer's generation, so anything trickled in the window
                     // before this answer landed belongs to the new one — see [TrickleBuffer].
                     reattribute(pc, trickle.drain())
@@ -500,8 +500,8 @@ private suspend fun runOfferer(
                     // The role this peer has never played in the harness: answerer. JSEP allows it from
                     // `stable`, and a restart is a renegotiation of the existing session — so this is the
                     // same three calls the answerer makes, in the direction we have never made them.
-                    pc.setRemoteDescription(Description.Offer(o.first()))
-                    val reanswer = pc.setLocalDescription().sdp
+                    pc.setRemoteDescription(Description.Offer(o.first())).orFail()
+                    val reanswer = pc.setLocalDescription().orFail().sdp
                     forensics.recordSdp(Origin.Local, Sdp(reanswer))
                     ourReanswerCredentials.complete(credentialsOf(reanswer))
                     outbox.trySend(OutboundRecord(Slot.PeerAnswer, RecordId(peerRounds), reanswer))
@@ -518,7 +518,7 @@ private suspend fun runOfferer(
                 for (c in cands) {
                     forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                     trickle.read(CandidateLine(c))
-                    pc.addIceCandidate(candidateOf(c))
+                    pc.addIceCandidate(candidateOf(c)).orFail()
                 }
             }
             // The orchestrator's carrier-switch record — polled here, on the ONE consumer of this socket,
@@ -542,7 +542,7 @@ private suspend fun runOfferer(
                 withTimeoutOrNull(CARRIER_SWITCH_WAIT) { carrierSwitched.await() } != null
 
             override suspend fun reoffer() {
-                val restartOffer = pc.setLocalDescription().sdp
+                val restartOffer = pc.setLocalDescription().orFail().sdp
                 forensics.recordSdp(Origin.Local, Sdp(restartOffer))
                 outbox.trySend(OutboundRecord(Slot.Offer, RecordId(RESTART_ROUND), restartOffer))
             }
@@ -728,7 +728,7 @@ private suspend fun runAnswerer(
                 val a = sigIn.poll(Slot.PeerAnswer, RecordId(peerRounds))
                 if (a.isNotEmpty()) {
                     forensics.recordSdp(Origin.Remote, Sdp(a.first()))
-                    pc.setRemoteDescription(Description.Answer(a.first()))
+                    pc.setRemoteDescription(Description.Answer(a.first())).orFail()
                     restartAnswered.complete(TimeSource.Monotonic.markNow())
                     println("[harness] answerer: the peer answered our restart offer (round $peerRounds)")
                     // This answer names the peer's new generation, so its candidates read before it landed
@@ -754,7 +754,7 @@ private suspend fun runAnswerer(
             for (c in cands) {
                 forensics.recordCandidate(Origin.Remote, CandidateLine(c))
                 trickle.read(CandidateLine(c))
-                pc.addIceCandidate(candidateOf(c))
+                pc.addIceCandidate(candidateOf(c)).orFail()
             }
             delay(POLL_INTERVAL)
         }
@@ -821,7 +821,7 @@ private suspend fun runAnswerer(
 }
 
 /** The mailbox carries lines and nothing else, and every description here has one section: the data channel's. */
-private fun candidateOf(line: String): IceTrickle = IceTrickle.Candidate(line, MediaSection.ByIndex(0), CandidateGeneration.Untagged)
+private fun candidateOf(line: String): IceTrickle = IceTrickle.Candidate(line, MediaSection.ByIndex.of(0).orFail(), CandidateGeneration.Untagged)
 
 private fun NativePeerConnection.candidateLines(): Flow<String> =
     localIceCandidates.receiveAsFlow().filterIsInstance<IceTrickle.Candidate>().map { it.line }
@@ -840,8 +840,8 @@ private suspend fun answerRound(
     offer: String,
 ) {
     forensics.recordSdp(Origin.Remote, Sdp(offer))
-    pc.setRemoteDescription(Description.Offer(offer))
-    val answer = pc.setLocalDescription().sdp
+    pc.setRemoteDescription(Description.Offer(offer)).orFail()
+    val answer = pc.setLocalDescription().orFail().sdp
     forensics.recordSdp(Origin.Local, Sdp(answer))
     if (round != INITIAL_ROUND) println("[harness] answerer: re-answered round $round — the peer restarted ICE")
     outbox.trySend(OutboundRecord(Slot.Answer, RecordId(round), answer))
@@ -861,7 +861,7 @@ private suspend fun offerRestart(
     outbox: Channel<OutboundRecord>,
     round: Int,
 ) {
-    val offer = pc.setLocalDescription().sdp
+    val offer = pc.setLocalDescription().orFail().sdp
     forensics.recordSdp(Origin.Local, Sdp(offer))
     outbox.trySend(OutboundRecord(Slot.PeerOffer, RecordId(round), offer))
     // The token every reflector family prints and `run-interop.sh` greps on the foreign-restart lanes: this
@@ -935,8 +935,8 @@ private val MOVE_WAIT = 15.seconds
  * answerer is the SCTP server, so this channel takes an ODD stream id (RFC 8832 §6).
  */
 private suspend fun originateReverseChannel(pc: NativePeerConnection): Boolean {
-    val channel = pc.createDataChannel(DataChannelConfig(label = REVERSE_LABEL))
-    channel.send(textBuffer(REVERSE_PAYLOAD))
+    val channel = pc.createDataChannel(DataChannelConfig(label = REVERSE_LABEL)).orFail()
+    channel.send(textBuffer(REVERSE_PAYLOAD)).orFail()
     val echo = withTimeoutOrNull(ECHO_TIMEOUT) { channel.messages().first() }?.peekText()
     println("[harness] s5/reverse: originated \"$REVERSE_LABEL\" (${channel.stream}); echo=${echo?.let { "\"$it\"" } ?: "<none>"}")
     return echo == REVERSE_PAYLOAD
@@ -1067,7 +1067,7 @@ private suspend fun reattribute(
 ) {
     if (buffered.isEmpty()) return
     println("[harness] re-applying ${buffered.size} candidate(s) recorded under the previous description to the generation the new one named")
-    for (line in buffered) pc.addIceCandidate(candidateOf(line.text))
+    for (line in buffered) pc.addIceCandidate(candidateOf(line.text)).orFail()
 }
 
 /** One observed [PeerConnectionState] transition and [at] how long after the session started it happened. */

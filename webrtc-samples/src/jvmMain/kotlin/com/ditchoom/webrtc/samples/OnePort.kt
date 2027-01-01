@@ -41,7 +41,6 @@ import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.WebRtc
 import com.ditchoom.webrtc.WebRtcClaim
-import com.ditchoom.webrtc.WebRtcException
 import com.ditchoom.webrtc.WebRtcSockets
 import com.ditchoom.webrtc.WebRtcSupport
 import com.ditchoom.webrtc.webRtc
@@ -95,12 +94,9 @@ private suspend fun Http3ServerExchange.route(
             .getOrElse { return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) }
             .use { it.contiguous() }
             .use { offer -> offer.readText(offer.remaining()) }
-    val pc = webRtc.peerConnection()
+    val pc = webRtc.peerConnection().getOrElse { return respond(ResponseHead(Status(503), HttpVersion.Http3, Fields.Empty)) }
     val answer =
-        try {
-            pc.setRemoteDescription(Description.Offer(sdp))
-            pc.setLocalDescriptionWithCandidates().description.sdp // at once: this side has its one port and asks nobody
-        } catch (e: WebRtcException) {
+        answerTo(pc, Description.Offer(sdp)) ?: run {
             pc.close()
             return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) // a client may send anything
         }
@@ -121,3 +117,15 @@ private suspend fun serve(pc: PeerConnection) =
     } finally {
         pc.close()
     }
+
+/** The answer with all its candidates, at once: this side has its one port and asks nobody. It is null when the offer is of no use. */
+private suspend fun answerTo(
+    pc: PeerConnection,
+    offer: Description.Offer,
+): String? {
+    pc.setRemoteDescription(offer).getOrElse { return null }
+    return pc
+        .setLocalDescriptionWithCandidates()
+        .getOrElse { return null }
+        .description.sdp
+}

@@ -1,5 +1,6 @@
 package com.ditchoom.webrtc.samples
 
+import com.ditchoom.outcome.getOrElse
 import com.ditchoom.webrtc.PeerConnection
 import com.ditchoom.webrtc.ReceivedMessage
 import com.ditchoom.webrtc.WebRtc
@@ -14,17 +15,17 @@ suspend fun helloPeers(
     webRtc: WebRtc,
     heard: (String) -> Unit,
 ) {
-    val alice = webRtc.peerConnection()
-    val bob = webRtc.peerConnection()
-    scope.launch { for (candidate in alice.localIceCandidates) bob.addIceCandidate(candidate) }
-    scope.launch { for (candidate in bob.localIceCandidates) alice.addIceCandidate(candidate) }
+    val alice = webRtc.peerConnection().getOrElse { return }
+    val bob = webRtc.peerConnection().getOrElse { return }
+    scope.launch { for (candidate in alice.localIceCandidates) unlessOver { bob.addIceCandidate(candidate) } }
+    scope.launch { for (candidate in bob.localIceCandidates) unlessOver { alice.addIceCandidate(candidate) } }
 
-    val chat = alice.createDataChannel("chat")
-    bob.setRemoteDescription(alice.setLocalDescription())
-    alice.setRemoteDescription(bob.setLocalDescription())
+    val chat = alice.createDataChannel("chat").getOrElse { return }
+    bob.setRemoteDescription(alice.setLocalDescription().getOrElse { return }).getOrElse { return }
+    alice.setRemoteDescription(bob.setLocalDescription().getOrElse { return }).getOrElse { return }
     scope.launch { answerOneQuestion(bob) }
 
-    chat.send("hello")
+    chat.send("hello").getOrElse { return }
     heard("${chat.receiveOne { (it as? ReceivedMessage.Text)?.text }}")
     alice.close()
     bob.close()
@@ -32,5 +33,5 @@ suspend fun helloPeers(
 
 private suspend fun answerOneQuestion(bob: PeerConnection) {
     val channel = bob.incomingDataChannels.receive()
-    channel.receiveOne { question -> if (question is ReceivedMessage.Text) channel.send("${question.text}, too") }
+    channel.receiveOne { question -> if (question is ReceivedMessage.Text) channel.send("${question.text}, too").getOrElse { } }
 }

@@ -276,7 +276,7 @@ internal class Reflector(
                     // rather than flattening it to binary, which is what makes a browser lane able to assert
                     // `typeof event.data`. `ping`→`pong` is the one historical exception (phase 0), kept so
                     // the establishment ritual is unchanged on every lane.
-                    if (text == "ping") channel.send(textBuffer("pong")) else channel.send(message)
+                    if (text == "ping") channel.send(textBuffer("pong")).orFail() else channel.send(message)
                     _events.trySend(Event(label, text, size))
                 }
                 println("[harness] reflect \"$label\": inbound closed after $count message(s), $bytes bytes")
@@ -344,7 +344,7 @@ internal class ControlChannel(
         text: String,
         timeout: Duration = CTL_TIMEOUT,
     ): String? {
-        channel.send(textBuffer(text))
+        channel.send(textBuffer(text)).orFail()
         return withTimeoutOrNull(timeout) { inbox.receive() }
     }
 
@@ -557,7 +557,7 @@ private suspend fun phaseLarge(
     // verdicts. Collapsing them hid the first behind the second on the Pion lane, where the ceiling is only
     // 64 KiB: one blunt failure instead of "fragmentation works, the exact-limit message does not".
     val largeSize = minOf(TARGET_LARGE_BYTES, ceiling / 4 * 3)
-    val channel = pc.createDataChannel(DataChannelConfig(label = "s1/large"))
+    val channel = pc.createDataChannel(DataChannelConfig(label = "s1/large")).orFail()
 
     val large = echoIsIdentical(channel, largeSize, seed = 0x5EED)
     if (!large.passed) return large
@@ -619,7 +619,7 @@ private suspend fun echoIsIdentical(
     seed: Int,
     wait: Duration = ECHO_WAIT,
 ): Verdict {
-    channel.send(patternBuffer(size, seed))
+    channel.send(patternBuffer(size, seed)).orFail()
     val message =
         withTimeoutOrNull(wait) { channel.messages().firstOrNull() }
             ?: return Verdict(false, "no echo of the ${size}B message within $wait")
@@ -652,8 +652,8 @@ private suspend fun echoIsIdentical(
  * deterministic vnet suites remain the hard reordering gate.
  */
 private suspend fun phaseUnordered(pc: NativePeerConnection): Verdict {
-    val channel = pc.createDataChannel(DataChannelConfig(label = "s2/unordered", delivery = DeliveryOrder.Unordered))
-    for (i in 0 until BURST) channel.send(textBuffer("s2#$i"))
+    val channel = pc.createDataChannel(DataChannelConfig(label = "s2/unordered", delivery = DeliveryOrder.Unordered)).orFail()
+    for (i in 0 until BURST) channel.send(textBuffer("s2#$i")).orFail()
     val seen = collectTagged(channel, "s2#", BURST, ECHO_WAIT)
     val missing = (0 until BURST).filterNot { it in seen }
     val reordered = seen.toList() != seen.sorted()
@@ -681,11 +681,11 @@ private suspend fun phasePartialReliable(
     pc: NativePeerConnection,
     ctl: ControlChannel,
 ): Verdict {
-    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = Reliability.MaxRetransmits(0)))
-    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = Reliability.MaxLifetime(PR_LIFETIME)))
+    val rexmit = pc.createDataChannel(DataChannelConfig(label = "s3/rexmit", reliability = Reliability.MaxRetransmits(0))).orFail()
+    val timed = pc.createDataChannel(DataChannelConfig(label = "s3/timed", reliability = Reliability.MaxLifetime(PR_LIFETIME))).orFail()
 
-    for (i in 0 until PR_BURST) rexmit.send(textBuffer("s3r#$i"))
-    for (i in 0 until PR_BURST) timed.send(textBuffer("s3t#$i"))
+    for (i in 0 until PR_BURST) rexmit.send(textBuffer("s3r#$i")).orFail()
+    for (i in 0 until PR_BURST) timed.send(textBuffer("s3t#$i")).orFail()
 
     val gotRexmit = collectTagged(rexmit, "s3r#", PR_BURST, PR_COLLECT_WINDOW)
     val gotTimed = collectTagged(timed, "s3t#", PR_BURST, PR_COLLECT_WINDOW)
@@ -735,9 +735,9 @@ private suspend fun phaseMultiplex(
 ): Verdict {
     val channels =
         listOf(
-            pc.createDataChannel(DataChannelConfig(label = "s4/a")) to "s4a",
-            pc.createDataChannel(DataChannelConfig(label = "s4/b", delivery = DeliveryOrder.Unordered)) to "s4b",
-            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = Reliability.MaxRetransmits(3))) to "s4c",
+            pc.createDataChannel(DataChannelConfig(label = "s4/a")).orFail() to "s4a",
+            pc.createDataChannel(DataChannelConfig(label = "s4/b", delivery = DeliveryOrder.Unordered)).orFail() to "s4b",
+            pc.createDataChannel(DataChannelConfig(label = "s4/c", reliability = Reliability.MaxRetransmits(3))).orFail() to "s4c",
         )
 
     // Collectors first, then the sends: an unordered channel can deliver its echo before a later send
@@ -757,7 +757,7 @@ private suspend fun phaseMultiplex(
                 tag to echoed
             }
         }
-    for ((channel, tag) in channels) channel.send(textBuffer(tag))
+    for ((channel, tag) in channels) channel.send(textBuffer(tag)).orFail()
 
     val echoes = collectors.awaitAll().toMap()
     val wrong = echoes.filter { (tag, echoed) -> echoed != tag }.keys
@@ -819,8 +819,8 @@ private suspend fun phaseReverse(
  * whole stack over the vnet). This phase is that same sequence run against an independent implementation.
  */
 private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
-    val victim = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_VICTIM_LABEL)).opened()
-    val keep = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_KEEP_LABEL)).opened()
+    val victim = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_VICTIM_LABEL)).orFail().opened()
+    val keep = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_KEEP_LABEL)).orFail().opened()
     val victimId = victim.stream
 
     // Baseline BEFORE the close: both channels must already round-trip. Without it, a silent neighbour
@@ -853,7 +853,7 @@ private suspend fun phaseCloseOneChannel(pc: NativePeerConnection): Verdict {
     var reopened: DataChannel? = null
     while (reopened == null) {
         probes++
-        val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL)).opened()
+        val candidate = pc.createDataChannel(DataChannelConfig(label = CLOSE_ONE_REOPEN_LABEL)).orFail().opened()
         println("[harness] s7/close-one: reopen probe $probes landed on stream ${candidate.stream} (want the closed $victimId)")
         if (candidate.stream == victimId) {
             reopened = candidate
@@ -1005,7 +1005,7 @@ private suspend fun phaseIceRestart(
             ?: return Verdict(false, "the session is not riding a known pair (${pc.connectionState.value}) — there is nothing to restart from")
     val ctlStream = ctl.stream
 
-    val witness = pc.createDataChannel(DataChannelConfig(label = RESTART_WITNESS_LABEL)).opened()
+    val witness = pc.createDataChannel(DataChannelConfig(label = RESTART_WITNESS_LABEL)).orFail().opened()
     val witnessStream = witness.stream
     if (!echoesBack(witness, "s8w#0")) {
         return Verdict(false, "\"$RESTART_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
@@ -1174,7 +1174,7 @@ private suspend fun phaseForeignRestart(
             ?: return Verdict(false, "the session is not riding a known pair (${pc.connectionState.value}) — there is nothing to restart from")
     val ctlStream = ctl.stream
 
-    val witness = pc.createDataChannel(DataChannelConfig(label = FOREIGN_WITNESS_LABEL)).opened()
+    val witness = pc.createDataChannel(DataChannelConfig(label = FOREIGN_WITNESS_LABEL)).orFail().opened()
     val witnessStream = witness.stream
     if (!echoesBack(witness, "s10w#0")) {
         return Verdict(false, "\"$FOREIGN_WITNESS_LABEL\" (stream $witnessStream) never echoed BEFORE the restart — nothing live to carry across it")
@@ -1294,11 +1294,12 @@ internal fun DataChannel.messages(): Flow<DataChannelPayload> =
         println("[harness] channel \"${config.label}\" ended: $end")
     }
 
-internal suspend fun DataChannel.send(message: DataChannelPayload) =
+internal suspend fun DataChannel.send(message: DataChannelPayload) {
     when (message) {
         is DataChannelPayload.Text -> send(message.text)
         is DataChannelPayload.Binary -> send(message.bytes)
-    }
+    }.orFail()
+}
 
 /** Where a channel stands: `Open` with its SCTP stream id, once it has one. */
 internal val DataChannel.stream: DataChannelState get() = state.value
@@ -1320,7 +1321,7 @@ private suspend fun echoesBack(
     text: String,
     wait: Duration = ECHO_WAIT,
 ): Boolean {
-    channel.send(textBuffer(text))
+    channel.send(textBuffer(text)).orFail()
     return withTimeoutOrNull(wait) { channel.messages().firstOrNull() }?.peekText() == text
 }
 

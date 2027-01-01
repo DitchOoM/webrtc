@@ -1,10 +1,10 @@
 package com.ditchoom.webrtc.samples
 
+import com.ditchoom.outcome.Outcome
 import com.ditchoom.webrtc.Description
 import com.ditchoom.webrtc.NegotiationNeed
 import com.ditchoom.webrtc.PeerConnection
-import com.ditchoom.webrtc.WebRtcErrorKind
-import com.ditchoom.webrtc.WebRtcException
+import com.ditchoom.webrtc.WrongState
 import com.ditchoom.webrtc.sdp.SignalingState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -24,16 +24,20 @@ class PerfectNegotiation(
 
     init {
         scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
-        scope.launch { pc.negotiationNeeded.collect { if (it is NegotiationNeed.Needed) unlessOver { offer() } } }
-        scope.launch { signaling.receiveEach { unlessOver { hear(it) } } }
+        scope.launch { pc.negotiationNeeded.collect { if (it is NegotiationNeed.Needed) offer() } }
+        scope.launch { signaling.receiveEach { hear(it) } }
     }
 
     private suspend fun offer() {
         makingOffer = true
         try {
-            signaling.send(pc.setLocalDescription())
-        } catch (e: WebRtcException) {
-            if (e.kind !is WebRtcErrorKind.UsedWrongly.WrongState) throw e // the peer's offer was quicker, and is being answered
+            // A refused offer is no mistake here: the peer's was quicker, and is being answered.
+            unlessOver {
+                signaling
+                    .sendMade(
+                        pc.setLocalDescription(),
+                    ).fold({ Outcome.Ok }, { why -> if (why is WrongState) Outcome.Ok else Outcome.failed(why) })
+            }
         } finally {
             makingOffer = false
         }
@@ -42,7 +46,8 @@ class PerfectNegotiation(
     private suspend fun hear(signal: Signal) {
         when (signal) {
             is Signal.Describe -> hear(signal.description)
-            is Signal.Trickle -> if (!ignoringOffer) pc.addIceCandidate(signal.candidate)
+            is Signal.Trickle -> if (!ignoringOffer) unlessOver { pc.addIceCandidate(signal.candidate) }
+            is Signal.Unreadable -> println("a signal was not used: ${signal.why}")
         }
     }
 
@@ -51,7 +56,11 @@ class PerfectNegotiation(
         val collision = isOffer && (makingOffer || pc.negotiation.value.state != SignalingState.Stable)
         ignoringOffer = !polite && collision
         if (ignoringOffer) return
-        pc.setRemoteDescription(description)
-        if (isOffer) signaling.send(pc.setLocalDescription())
+        unlessOver {
+            pc.setRemoteDescription(description).fold(
+                { if (isOffer) signaling.sendMade(pc.setLocalDescription()) else Outcome.Ok },
+                { Outcome.failed(it) },
+            )
+        }
     }
 }

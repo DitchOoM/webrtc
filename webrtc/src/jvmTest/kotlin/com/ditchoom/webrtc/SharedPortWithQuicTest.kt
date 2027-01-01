@@ -45,10 +45,10 @@ import com.ditchoom.quic.quiche.link.QuicClaim
 import com.ditchoom.quic.trust.PeerCertificateSupport
 import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
-import com.ditchoom.transport.InsecureTlsApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.connectionScope
 import com.ditchoom.transport.tls.CertificateCheck
+import com.ditchoom.transport.tls.InsecureTlsApi
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapabilities
 import com.ditchoom.udp.DatagramSendOptions

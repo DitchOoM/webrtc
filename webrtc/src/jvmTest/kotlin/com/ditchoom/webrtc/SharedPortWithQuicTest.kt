@@ -43,12 +43,12 @@ import com.ditchoom.quic.quiche.bindQuic
 import com.ditchoom.quic.quiche.connectQuic
 import com.ditchoom.quic.quiche.link.QuicClaim
 import com.ditchoom.quic.trust.PeerCertificateSupport
-import com.ditchoom.quic.trust.QuicCertificateCheck
 import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InsecureTlsApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.connectionScope
+import com.ditchoom.transport.tls.CertificateCheck
 import com.ditchoom.udp.AnyPeerDatagramChannel
 import com.ditchoom.udp.DatagramCapabilities
 import com.ditchoom.udp.DatagramSendOptions
@@ -162,7 +162,7 @@ class SharedPortWithQuicTest {
             val server = shared(net, at)
             val client = shared(nat, inside)
             val certificate = assertIs<PeerCertificateSupport.Available>(Quiche.peerCertificates).mint()
-            val options = QuicClientOptions.Default.withCertificateCheck(QuicCertificateCheck.Skipped)
+            val options = QuicClientOptions.Default.withCertificateCheck(CertificateCheck.Skipped)
 
             connectionScope {
                 val listener =

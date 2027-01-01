@@ -261,7 +261,7 @@ suspend fun serveOnePort(
     at: BindTo, // BindTo.anyAddress(Port(443))
     tls: QuicTlsConfig,
     onServing: (Port) -> Unit = {},
-): Outcome<Unit> =
+): Outcome<Unit, Failure> =
     connectionScope {
         val udp = bindUdp(at).orReturn { return@connectionScope Outcome.failed(it) }
         coroutineScope {

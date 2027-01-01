@@ -12,6 +12,19 @@ includeBuild("build-logic")
 
 rootProject.name = "webrtc"
 
+// The DitchOoM siblings can be pointed at a locally published build without editing the catalog, e.g.
+// `-PditchoomSocketVersion=5.0.0-alpha21-next2 -PditchoomSocketRepository=/path/to/folder`. A release sets neither.
+dependencyResolutionManagement {
+    versionCatalogs {
+        create("libs") {
+            for ((alias, property) in listOf("socket" to "ditchoomSocketVersion", "buffer" to "ditchoomBufferVersion")) {
+                val override = providers.gradleProperty(property)
+                if (override.isPresent) version(alias, override.get())
+            }
+        }
+    }
+}
+
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     id("com.gradle.develocity") version ("4.4.2")

@@ -22,6 +22,7 @@ import com.ditchoom.http.h3.server.Http3ServerExchange
 import com.ditchoom.http.h3.server.serveHttp3
 import com.ditchoom.io.ExperimentalIoApi
 import com.ditchoom.io.retainAll
+import com.ditchoom.outcome.Failure
 import com.ditchoom.outcome.Outcome
 import com.ditchoom.outcome.getOrElse
 import com.ditchoom.outcome.orReturn
@@ -55,7 +56,7 @@ suspend fun serveOnePort(
     at: BindTo, // BindTo.anyAddress(Port(443))
     tls: QuicTlsConfig,
     onServing: (Port) -> Unit = {},
-): Outcome<Unit> =
+): Outcome<Unit, Failure> =
     connectionScope {
         val udp = bindUdp(at).orReturn { return@connectionScope Outcome.failed(it) }
         coroutineScope {

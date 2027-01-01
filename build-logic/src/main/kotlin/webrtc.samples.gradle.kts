@@ -7,6 +7,8 @@ plugins {
 }
 
 repositories {
+    // A socket published to a local Maven folder (-PditchoomSocketRepository=<folder> with -PditchoomSocketVersion=<version>, see settings.gradle.kts); without one everything comes from Maven Central.
+    providers.gradleProperty("ditchoomSocketRepository").orNull?.let { folder -> maven(url = uri(folder)) }
     google()
     mavenCentral()
 }

@@ -40,41 +40,44 @@ val webRtc =
 A connection is described by one side, answered by the other, and both descriptions cross **your** signalling:
 
 ```kotlin
-val pc = webRtc.peerConnection()
-val chat = pc.createDataChannel("chat")
+val pc = webRtc.peerConnection().getOrElse { return }
+val chat = pc.createDataChannel("chat").getOrElse { return }
 
 scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
-signaling.send(pc.setLocalDescription())
+signaling.sendMade(pc.setLocalDescription())
 
 scope.launch {
     signaling.receiveEach { signal ->
         when (signal) {
-            is Signal.Describe -> pc.setRemoteDescription(signal.description)
-            is Signal.Trickle -> pc.addIceCandidate(signal.candidate)
+            is Signal.Describe -> unlessOver { pc.setRemoteDescription(signal.description) }
+            is Signal.Trickle -> unlessOver { pc.addIceCandidate(signal.candidate) }
+            is Signal.Unreadable -> println("not used: ${signal.why}")
         }
     }
 }
 
-chat.send("hello") // waits until the peer is there
+chat.send("hello").getOrElse { } // waits until the peer is there
 ```
 
 The other side, with the same two loops:
 
 ```kotlin
-val pc = webRtc.peerConnection()
-pc.setRemoteDescription(offer.description)
-signaling.send(pc.setLocalDescription())
+val pc = webRtc.peerConnection().getOrElse { return Outcome.failed(it) }
+pc.setRemoteDescription(offer.description).getOrElse { return Outcome.failed(it) }
+signaling.sendMade(pc.setLocalDescription()).getOrElse { return Outcome.failed(it) }
+return Outcome.ok(pc)
 ```
 
-**Signalling is yours.** A `Description` is an SDP text and its type (`typeName`, and `Description.of(type, sdp)` back). An `IceTrickle` is a
-candidate with its section and its ICE generation; `toInit()` and `IceCandidateInit(…).toTrickle()` are the four fields a browser's
-`JSON.stringify(event.candidate)` has. How they reach the peer is up to you: WebRTC standardizes no protocol for it.
+**Signalling is yours.** A `Description` is an SDP text and its type (`typeName`, and `Description.of(type, sdp)` back, which answers
+`UnusableDescription` for a type that names none). An `IceTrickle` is a candidate with its section and its ICE generation; `toInit()` and
+`IceCandidateInit(…).toTrickle()` are the four fields a browser's `JSON.stringify(event.candidate)` has, and `toTrickle()` answers
+`UnusableCandidate` for a line that names no section. `sendMade` of the samples sends the description that a call made, or hands back why there is none. How they reach the peer is up to you: WebRTC standardizes no protocol for it.
 
 **Keep it open** as long as the connection lives. Candidates come one by one (trickle ICE), and each one goes to the peer as soon as it is there. When a
 phone changes its network, the same exchange happens again and the channels go on. All of that on the calling side:
 
 ```kotlin
-val pc = webRtc.peerConnection()
+val pc = webRtc.peerConnection().getOrElse { return Outcome.failed(it) }
 
 // Each address of this side goes as soon as it is known, and the peer tries it while the next one is still looked for.
 scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate) }
@@ -82,13 +85,13 @@ scope.launch { for (candidate in pc.localIceCandidates) signaling.send(candidate
 // The first offer, and another one whenever the way has to be found anew: after restartIce(), which IceRestartPolicy calls for you.
 scope.launch {
     pc.negotiationNeeded.collect { need ->
-        if (need is NegotiationNeed.Needed) unlessOver { signaling.send(pc.setLocalDescription()) }
+        if (need is NegotiationNeed.Needed) unlessOver { signaling.sendMade(pc.setLocalDescription()) }
     }
 }
 ```
 
-When either side hangs up, offers and candidates may still be under way. These calls then throw a `WebRtcException` whose `kind` says that the connection is
-over, such as `WebRtcErrorKind.Closed`. `unlessOver` catches that, in
+When either side hangs up, offers and candidates may still be under way. These calls then answer `Ended`, whose `end` says how the connection is
+over. `unlessOver` takes that for what it is, in
 [the samples](webrtc-samples/src/commonMain/kotlin/com/ditchoom/webrtc/samples/Signaling.kt).
 
 The side that answers sends a new answer for each offer, as the
@@ -97,17 +100,18 @@ The side that answers sends a new answer for each offer, as the
 Where the signalling carries one request and one response, and candidates cannot follow, wait for them:
 
 ```kotlin
-when (val offer = pc.setLocalDescriptionWithCandidates()) {
-    is GatheredDescription.Complete -> pc.setRemoteDescription(post(offer.description))
-    is GatheredDescription.Partial -> pc.setRemoteDescription(post(offer.description)) // a server was slow; it may still do
+when (val offer = pc.setLocalDescriptionWithCandidates().getOrElse { return }) {
+    is GatheredDescription.Complete -> pc.setRemoteDescription(post(offer.description)).getOrElse { }
+    // a server was slow; it may still do
+    is GatheredDescription.Partial -> pc.setRemoteDescription(post(offer.description)).getOrElse { }
 }
 ```
 
 ### Sending and receiving
 
 ```kotlin
-chat.send("hello") // a text, a String in a browser
-chat.send(picture) // bytes, an ArrayBuffer in a browser; the memory stays yours
+chat.send("hello").getOrElse { return } // a text, a String in a browser
+chat.send(picture).getOrElse { return } // bytes, an ArrayBuffer in a browser; the memory stays yours
 
 val end =
     chat.receiveEach { message ->
@@ -126,8 +130,8 @@ when (end) {
 for (channel in pc.incomingDataChannels) show("the peer opened ${channel.config.label}")
 ```
 
-`send` returns when the message is taken, and waits while too much is on its way, so a plain loop goes at the peer's pace. If it throws, a
-cancellation included, the message was not sent. `bufferedAmount` says how much has not left yet.
+`send` returns when the message is taken, and waits while too much is on its way, so a plain loop goes at the peer's pace. If it answers a failure (`MessageNotSent`: the
+channel is over, the message is too large, the path is lost), or the coroutine is cancelled, the message was not sent. `bufferedAmount` says how much has not left yet.
 
 `close()` on a channel is the end of what you send, and `awaitClosed()` tells when the peer has all of it: `ChannelEnd.Closed` by `Side.Here`.
 On the other side `Closed` means that everything *sent* has arrived. Whether it was everything you meant to send is up to your protocol; the
@@ -145,20 +149,20 @@ val positions =
 
 ### When something goes wrong
 
-There is one exception, `WebRtcException`, and its `kind` says whose matter it is:
+Nothing is thrown for what can go wrong in the world. Each call answers an `Outcome` whose failure is one sealed `WebRtcFailure`, and the
+failures a call can have are the ones it names (`NotApplied`, `RemoteNotApplied`, `MessageNotSent`, …), so a `when` over them needs no `else`.
+Every failure has its `kind`: what to do about it. A coroutine that is cancelled is never a failure.
 
 ```kotlin
-try {
-    pc.awaitConnected()
-} catch (e: WebRtcException) {
-    when (val kind = e.kind) {
-        is WebRtcErrorKind.UsedWrongly -> throw e // a mistake in this program
-        is WebRtcErrorKind.Network -> show("no way to the peer: ${kind.why}")
-        is WebRtcErrorKind.Peer -> show("$kind") // the other side, or what the signalling brought of it
-        is WebRtcErrorKind.Closed -> Unit
-        is WebRtcErrorKind.Internal -> throw e
-    }
-}
+pc.awaitConnected().fold(
+    { },
+    { over ->
+        when (val end = over.end) {
+            is ConnectionEnd.Failed -> show("no way to the peer: ${end.why}") // and its kind says whose matter it is
+            is ConnectionEnd.Closed -> Unit
+        }
+    },
+)
 ```
 
 A connection whose peer stops answering, or whose socket the system has closed, is `Lost`, not over: its channels stay, and an ICE restart
@@ -300,12 +304,9 @@ private suspend fun Http3ServerExchange.route(
             .getOrElse { return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) }
             .use { it.contiguous() }
             .use { offer -> offer.readText(offer.remaining()) }
-    val pc = webRtc.peerConnection()
+    val pc = webRtc.peerConnection().getOrElse { return respond(ResponseHead(Status(503), HttpVersion.Http3, Fields.Empty)) }
     val answer =
-        try {
-            pc.setRemoteDescription(Description.Offer(sdp))
-            pc.setLocalDescriptionWithCandidates().description.sdp // at once: this side has its one port and asks nobody
-        } catch (e: WebRtcException) {
+        answerTo(pc, Description.Offer(sdp)) ?: run {
             pc.close()
             return respond(ResponseHead(Status(400), HttpVersion.Http3, Fields.Empty)) // a client may send anything
         }
@@ -326,6 +327,18 @@ private suspend fun serve(pc: PeerConnection) =
     } finally {
         pc.close()
     }
+
+/** The answer with all its candidates, at once: this side has its one port and asks nobody. It is null when the offer is of no use. */
+private suspend fun answerTo(
+    pc: PeerConnection,
+    offer: Description.Offer,
+): String? {
+    pc.setRemoteDescription(offer).getOrElse { return null }
+    return pc
+        .setLocalDescriptionWithCandidates()
+        .getOrElse { return null }
+        .description.sdp
+}
 ```
 
 It needs `com.ditchoom:http3` and `com.ditchoom:quic-quiche` beside this library, and on a JVM quiche's native library (`quic-quiche-natives-all`, or the one for your server).

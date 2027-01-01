@@ -78,9 +78,9 @@ change-trigger halves of `systemNetworkMonitor()`.
   before anything is built on it, and there is no runtime "unsupported operation".
 - What an application uses has no marker. What the modules share is marked (`InternalIceApi` and its like), takes an opt-in and
   is in no ABI dump; `webrtc-samples` opts in to nothing, so it fails to compile when something an application needs is marked.
-- **One thrown vocabulary.** `WebRtcException`, whose sealed `kind` says whose matter it is: used wrongly, the network, the
-  peer, closed here, or a fault of this library. The typed reasons (`IceFailureReason.NoCandidatePairs` and so on) are in it.
-  Strings are diagnostics, never discriminants.
+- **One answered vocabulary.** `WebRtcFailure`, one sealed tree with a sealed family for each call, and its `kind` says what to do about it. The
+  typed reasons (`IceFailureReason.NoCandidatePairs` and so on) are in it. Inside, the layers still throw an internal `WebRtcException` as
+  control flow; it is converted at the public call and never leaves the module. Strings are diagnostics, never discriminants.
 - Non-fatal observations that are not lifecycle states get their own stream, `diagnostics`, rather than
   being folded into `PeerConnectionState` — a session that dropped a peer's malformed candidate is
   still genuinely `Connected`, and making "connected" mean two things would cost more than it saves.

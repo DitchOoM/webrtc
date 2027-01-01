@@ -193,9 +193,10 @@ field, never as a nullable on a single catch-all class. Splitting the type beats
 
 ## 6. Errors are typed, cores are sans-io
 
-Every failure surfaces as a value in a sealed hierarchy. There is one exception, `WebRtcException`, and its `kind` says whose matter it is: the
-application's, the network's, the peer's, a close, or this library's. The peer's matters include every text its signalling brought. The exact
-reason is in it, under the name `why` as everywhere. Strings are diagnostics attached to a typed reason, never the discriminant. Parse
+Every failure surfaces as a value in a sealed hierarchy. Nothing is thrown for what the world does: each call answers an `Outcome` whose failure is
+a `WebRtcFailure`, one sealed tree in which each call has its sealed family (`NotApplied`, `RemoteNotApplied`, `MessageNotSent`, …), and every
+failure has its `kind` that says what to do about it. What the peer's signalling brought is never a mistake of the application. The exact
+reason is in the failure, under the name `why` (or `end`) as everywhere. Strings are diagnostics attached to a typed reason, never the discriminant. Parse
 failures are typed *rejects* (`DecodeResult.Reject`), never a throw-through or a crash (T0).
 
 And the cores never reach for ambient state: `handle(event, now): List<Output>` + `nextDeadline` —

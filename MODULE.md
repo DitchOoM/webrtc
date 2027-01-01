@@ -8,7 +8,7 @@ caller-clocked, so a full establishment replays under virtual time on every plat
 one exception: there a connection is the platform's own `RTCPeerConnection`.
 
 Start at `webRtc()`, which answers a `WebRtc` or why this platform has none. It makes `PeerConnection`s, and those make `DataChannel`s, whose
-messages are `Text` or `Binary` as in a browser. Errors are one `WebRtcException` with a `kind`. The programs in `webrtc-samples` show each of
+messages are `Text` or `Binary` as in a browser. Every call that can fail answers an `Outcome` with a `WebRtcFailure`. The programs in `webrtc-samples` show each of
 them in use.
 
 **Not here:** audio and video, statistics, a range for local ports, ICE-lite, `setConfiguration`, TURN and ICE over TCP or TLS, certificates of

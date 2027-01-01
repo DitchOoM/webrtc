@@ -6,6 +6,17 @@ metadata + PR-label bumps (`major` / `minor`, else patch).
 
 ## [Unreleased]
 
+### Changed — calls answer an `Outcome`, nothing is thrown for what the world does (breaking)
+
+- **`WebRtcException` and `WebRtcErrorKind` are not public any more.** `peerConnection`, `createOffer`, `createAnswer`, `setLocalDescription` (both forms and
+  `setLocalDescriptionWithCandidates`), `setRemoteDescription`, `rollback`, `addIceCandidate`, `createDataChannel`, `awaitConnected`, `DataChannel.send`,
+  `awaitBufferedAmountLow`, `Description.of`, `IceCandidateInit.toTrickle` and `MediaSection.ByIndex.of` answer an `Outcome<R, F>` of the socket library. `F` is
+  the family of the call: `NotWritten`, `NotApplied`, `RemoteNotApplied`, `ChannelNotCreated`, `PeerNotCreated`, `MessageNotSent`, `BufferNotAwaited`. All of them are a
+  `WebRtcFailure`, and a `when` over one family needs no `else`. The connection's end is one case for every call, `Ended(end)`.
+- `webRtc()` with settings that contradict each other answers `WebRtcSupport.Unavailable(WebRtcUnavailable.BadSettings(why))`. `restartIce()` and `close()` stay `Unit`.
+- A candidate that a browser refuses is ignored, and an unread line still shows in `diagnostics`. Cancellation is never an outcome.
+- `ConnectionEnd` (`Closed(by)`, `Failed(why)`) is public, as it is what `Ended` carries.
+
 ### Added — one UDP port for a server
 
 - **All connections of a `WebRtc` on one port of the application's, which QUIC can be on as well**: `ownStack { sockets = WebRtcSockets.On(rtc) }`, where `rtc` is

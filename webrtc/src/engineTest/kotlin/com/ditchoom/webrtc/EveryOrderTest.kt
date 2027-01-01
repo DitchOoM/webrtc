@@ -368,9 +368,11 @@ class EveryOrderTest {
     private fun everyOrder(
         start: Start,
         length: Int,
+        part: Int = 0,
+        of: Int = 1,
     ): Int {
         val orders = Signalling(start).sequences(length)
-        for (steps in orders) walk(start, steps, "$steps")
+        for ((i, steps) in orders.withIndex()) if (i % of == part) walk(start, steps, "$steps")
         return orders.size
     }
 
@@ -484,8 +486,15 @@ class EveryOrderTest {
     @Test
     fun everyOrderFromANewPair() = assertTrue(everyOrder(Start.New, NEW_STEPS) > 100)
 
+    // In three parts, for all of them together are more than a browser's thread or a slow runner is to be asked for in one test.
     @Test
-    fun everyOrderFromAConnectedPair() = assertTrue(everyOrder(Start.Connected, CONNECTED_STEPS) > 100)
+    fun everyOrderFromAConnectedPair0() = assertTrue(everyOrder(Start.Connected, CONNECTED_STEPS, 0, 3) > 100)
+
+    @Test
+    fun everyOrderFromAConnectedPair1() = assertTrue(everyOrder(Start.Connected, CONNECTED_STEPS, 1, 3) > 100)
+
+    @Test
+    fun everyOrderFromAConnectedPair2() = assertTrue(everyOrder(Start.Connected, CONNECTED_STEPS, 2, 3) > 100)
 
     /** Orders longer than the ones above, each with the reason it is here. */
     @Test

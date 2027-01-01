@@ -179,7 +179,7 @@ class BothSidesRestartTest {
             for (after in 65L..155L step 10) {
                 sessionTest {
                     val world = RoamWorld(this, phoneOffers)
-                    world.connected()
+                    world.connected(quietly = true)
                     val at = currentTime
                     world.peer.pc.restartIce()
                     delay(after)

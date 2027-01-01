@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -242,6 +243,7 @@ internal class RoamHost(
             val channel = pc.createDataChannel(DataChannelConfig(label = "numbers")).orFail()
             channel.openId()
             var n = 0
+            val began = test.currentTime
             while (true) {
                 val lost = channel.send("${n++}").failureOrNull()
                 if (lost == null) {
@@ -251,7 +253,15 @@ internal class RoamHost(
                     assertTrue(lost.isLostPath(), "$lost")
                     n-- // what is not sent is not said
                 }
-                delay(100)
+                // A wait of its own kind, so that the tests that never are quiet keep the order of their timers to the millisecond.
+                if (world.pace.value == TALKING) {
+                    delay(TALKING)
+                } else {
+                    withTimeoutOrNull(QUIET) { world.pace.first { it == TALKING } }
+                    // Back where its 100 ms were: a number in flight when a network dies waits for its retransmission for a second, so where in the
+                    // 100 ms the death falls is a part of what a test sees, and it must not depend on how long the quiet was.
+                    delay(((began - test.currentTime) % TALKING + TALKING) % TALKING)
+                }
             }
         }
         test.backgroundScope.launch {
@@ -262,8 +272,11 @@ internal class RoamHost(
         }
     }
 
-    fun longestSilence(since: Long): Long =
-        (listOf(since) + got.map { it.second }.filter { it > since } + test.currentTime)
+    fun longestSilence(
+        since: Long,
+        until: Long = test.currentTime,
+    ): Long =
+        (listOf(since) + got.map { it.second }.filter { it in (since + 1)..until } + until)
             .zipWithNext { a, b ->
                 b -
                     a
@@ -311,6 +324,28 @@ internal class RoamWorld(
     val rode = ArrayList<Pair<String, Long>>()
     val net = test.testNet().also { it.net.latencyNanos = LATENCY * 1_000_000 }
     var signalling = 40L
+
+    /** How often each side says a number: [TALKING], or [QUIET] while a test only waits. */
+    val pace = MutableStateFlow(TALKING)
+
+    /**
+     * Waits [ms] while the two sides say a number only now and then. Every number is a datagram each way, sealed and opened and acknowledged: an hour of a
+     * number each 100 ms is 72 000 of them and 440 000 turns of the loops, against 16 000 for an hour in which nothing is said. Where a test looks at the data
+     * in a stretch (a silence, a lost number, the address it rode from) it says so by not using this there. The last [lead] ms of it are as before, with a
+     * number each 100 ms: what comes after is not met by connections that have been still for a long time (their first retransmission waits a whole second).
+     */
+    suspend fun quiet(
+        ms: Long,
+        lead: Long = LEAD,
+    ) {
+        pace.value = QUIET
+        try {
+            delay(ms - lead)
+        } finally {
+            pace.value = TALKING
+        }
+        delay(lead)
+    }
 
     /** An application here takes offers back, and goes on when an answer to one of them comes after that. */
     var answersMayComeLate = false
@@ -365,7 +400,8 @@ internal class RoamWorld(
         return first.pc.createDataChannel(DataChannelConfig(label = "first")).orFail()
     }
 
-    suspend fun connected() {
+    /** [quietly]: the eight seconds after the first two are quiet, as in most tests. A test whose figures are exact, down to the millisecond, leaves them as they were. */
+    suspend fun connected(quietly: Boolean = false) {
         val begins = test.currentTime
         val channel = begins()
         phone.pc.connectionState.first { it is PeerConnectionState.Connected }
@@ -374,7 +410,7 @@ internal class RoamWorld(
         // At fixed times, so that how fast it connects is not in the figures of what comes after.
         delay(begins + 2_000 - test.currentTime)
         peer.talk(phone)
-        delay(8_000)
+        if (quietly) quiet(8_000) else delay(8_000)
         assertEquals(MOBILE, phone.local())
         phone.asked.clear()
         peer.asked.clear()
@@ -449,6 +485,9 @@ private class Tap(
     }
 }
 
+internal const val TALKING = 100L
+internal const val QUIET = 10_000L
+internal const val LEAD = 3_000L
 internal const val LATENCY = 25L
 internal const val NEVER = Long.MAX_VALUE
 internal const val MOBILE = "10.0.1.1"

@@ -41,7 +41,7 @@ class TwoRoamersTest {
 
     private suspend fun TestScope.follow(acts: List<Act>) {
         val world = RoamWorld(this, peerWatches = true)
-        world.connected()
+        world.connected(quietly = true)
         world.signalsPass.value = false
         var next = 50
 
@@ -76,30 +76,49 @@ class TwoRoamersTest {
         ) {
             world.peer.comes("10.0.0.")
         }
-        delay(45_000)
+        world.quiet(45_000)
         val asked = world.sides().map { it.asked.size }
-        val well = currentTime
-        delay(60_000)
+        // The data is looked at in the last half of the minute: what is silent or asked for in the first half is not said by its numbers.
+        world.quiet(60_000, lead = 30_000)
         assertEquals(asked, world.sides().map { it.asked.size }, "somebody asks again")
-        world.assertAgreed(well)
+        world.assertAgreed(currentTime - 30_000)
         for (h in world.sides()) h.pc.close()
         assertEquals(emptySet(), world.net.openEnds)
     }
 
-    @Test
-    fun everyOrderOfTwo() {
-        for (a in Act.entries) {
-            for (b in Act.entries) {
-                sessionTest {
-                    try {
-                        follow(listOf(a, b))
-                    } catch (e: Throwable) {
-                        throw AssertionError("$a, $b: ${e.message}", e)
-                    }
+    private fun everyOrderOfTwoBeginningWith(a: Act) {
+        for (b in Act.entries) {
+            sessionTest {
+                try {
+                    follow(listOf(a, b))
+                } catch (e: Throwable) {
+                    throw AssertionError("$a, $b: ${e.message}", e)
                 }
             }
         }
     }
+
+    // One test for each first act, for the orders of all of them are more than a browser's thread may be held for.
+    @Test
+    fun everyOrderOfTwoBeginningWithPhoneComes() = everyOrderOfTwoBeginningWith(Act.PhoneComes)
+
+    @Test
+    fun everyOrderOfTwoBeginningWithPhoneGoes() = everyOrderOfTwoBeginningWith(Act.PhoneGoes)
+
+    @Test
+    fun everyOrderOfTwoBeginningWithPeerComes() = everyOrderOfTwoBeginningWith(Act.PeerComes)
+
+    @Test
+    fun everyOrderOfTwoBeginningWithPeerGoes() = everyOrderOfTwoBeginningWith(Act.PeerGoes)
+
+    @Test
+    fun everyOrderOfTwoBeginningWithSignals() = everyOrderOfTwoBeginningWith(Act.Signals)
+
+    @Test
+    fun everyOrderOfTwoBeginningWithDark() = everyOrderOfTwoBeginningWith(Act.Dark)
+
+    @Test
+    fun everyFirstActHasItsTest() = assertEquals(6, Act.entries.size, "a new act needs a test of its own above")
 
     /** Ten times in ten seconds on both sides, with offers that cross and candidates that come when their generation is over. */
     @Test
@@ -122,7 +141,7 @@ class TwoRoamersTest {
                 }
                 world.phone.addresses.value = listOf(MOBILE, WIFI)
                 world.peer.addresses.value = listOf(BOB, OTHER)
-                delay(90_000)
+                world.quiet(90_000, lead = 30_000)
                 for (h in world.sides()) assertTrue(h.asked.size <= 8, "${h.asked}")
                 assertTrue(most <= 12, "$most sockets of both")
                 world.assertAgreed(currentTime - 30_000)
@@ -192,7 +211,7 @@ class TwoRoamersTest {
                             .orFail()
                     }
                 }
-                delay(120_000)
+                world.quiet(120_000, lead = 30_000)
                 assertTrue(world.phone.refused > 0, "no answer came late")
                 world.assertAgreed(currentTime - 30_000)
             }

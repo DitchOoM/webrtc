@@ -89,7 +89,8 @@ class NotAnsweringTest {
                 delay(60_000)
                 val heard = watch(world.phone.pc)
                 val peers = watch(world.peer.pc)
-                delay(600_000)
+                // The first and the last minute with the data going, in between only the questions: what is measured is that they are answered.
+                world.quiet(600_000, lead = 60_000)
                 assertEquals(emptyList(), heard.silences() + peers.silences())
             }
         }

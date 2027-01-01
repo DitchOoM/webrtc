@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.currentTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /** A phone on two networks, both of which reach the peer. The one that carries the data dies, and the application's signalling with it. */
 class SecondRouteTest {
@@ -17,10 +19,11 @@ class SecondRouteTest {
         phoneOffers: Boolean,
         second: SecondRoute = SecondRoute.Ready,
         hearing: Hearing = Hearing.All,
+        patience: Duration = 10.minutes,
     ): RoamWorld {
-        val world = RoamWorld(this, phoneOffers = phoneOffers, hearing = hearing, second = second)
+        val world = RoamWorld(this, phoneOffers = phoneOffers, hearing = hearing, second = second, patience = patience)
         world.phone.addresses.value = listOf(MOBILE, WIFI)
-        world.connected()
+        world.connected(quietly = true)
         world.signalsPass.value = false
         return world
     }
@@ -42,7 +45,7 @@ class SecondRouteTest {
                 assertTrue(toPeer <= 400, "$phoneOffers: to the peer $toPeer")
                 assertTrue(toPhone <= 2_500, "$phoneOffers: to the phone $toPhone")
                 assertEquals(listOf(WIFI), world.rodeSince(currentTime - 5_000))
-                delay(120_000)
+                world.quiet(120_000)
                 assertEquals(setOf(WIFI, BOB), world.checks.keys, "nothing is asked of an address that is gone")
                 world.nothingLostOrTwice()
             }
@@ -56,9 +59,9 @@ class SecondRouteTest {
                 // After 30 seconds the peer's own consent on it is over, as it asks nothing there: it has to ask again before it can send.
                 for (after in listOf(10_000L, 45_000L)) {
                     val world = RoamWorld(this, phoneOffers = phoneOffers)
-                    world.connected()
+                    world.connected(quietly = true)
                     world.phone.addresses.value = listOf(MOBILE, WIFI)
-                    delay(after)
+                    world.quiet(after)
                     assertEquals(MOBILE, world.phone.local())
                     world.signalsPass.value = false
                     val at = currentTime
@@ -79,11 +82,11 @@ class SecondRouteTest {
         sessionTest {
             for (phoneOffers in listOf(true, false)) {
                 val world = RoamWorld(this, phoneOffers = phoneOffers)
-                world.connected()
+                world.connected(quietly = true)
                 world.phone.addresses.value = listOf(MOBILE, WIFI)
-                delay(10_000)
+                world.quiet(10_000)
                 world.phone.defaultIs(WIFI, WIFI)
-                delay(20_000)
+                world.quiet(20_000)
                 assertEquals(WIFI, world.phone.local())
                 world.signalsPass.value = false
                 val at = currentTime
@@ -155,9 +158,9 @@ class SecondRouteTest {
             for (phoneOffers in listOf(true, false)) {
                 val world = onBoth(phoneOffers, hearing = Hearing.Nothing)
                 world.dies(WIFI)
-                delay(180_000)
+                world.quiet(180_000)
                 world.lives(WIFI)
-                delay(75_000)
+                world.quiet(75_000)
                 val at = currentTime
                 world.dies(MOBILE)
                 delay(30_000)
@@ -178,12 +181,13 @@ class SecondRouteTest {
                     val at = currentTime
                     world.dies(used)
                     used = if (used == MOBILE) WIFI else MOBILE
-                    delay(90_000)
+                    delay(30_000)
                     for (silence in world.silences(at)) assertTrue(silence <= 6_500, "$phoneOffers, move $it: ${world.silences(at)}")
                     assertEquals(listOf(used), world.rodeSince(currentTime - 5_000))
+                    world.quiet(60_000) // 90 s after the death, as it was
                     world.lives(MOBILE)
                     world.lives(WIFI)
-                    delay(75_000)
+                    world.quiet(75_000)
                 }
                 world.nothingLostOrTwice()
             }
@@ -198,15 +202,15 @@ class SecondRouteTest {
         sessionTest {
             for ((dead, worked) in listOf(WIFI to false, LAN to false, WIFI to true, LAN to true)) {
                 val world = RoamWorld(this)
-                world.connected()
+                world.connected(quietly = true)
                 if (!worked) world.dies(dead)
                 world.phone.addresses.value = listOf(MOBILE, WIFI, LAN)
-                delay(20_000)
+                world.quiet(20_000)
                 if (worked) {
                     world.dies(dead)
                     world.phone.pc.restartIce()
                 }
-                delay(120_000)
+                world.quiet(120_000)
                 assertEquals(MOBILE, world.phone.local())
                 world.signalsPass.value = false
                 val at = currentTime
@@ -259,7 +263,8 @@ class SecondRouteTest {
             sessionTest {
                 val world = onBoth(phoneOffers = true)
                 world.net.net.latencyNanos = 1_000L * 1_000_000
-                delay(60_000 + later) // by then both ways have been measured anew
+                world.quiet(60_000 + later - 3_000) // by then both ways have been measured anew
+                delay(3_000)
                 world.phone.addresses.value = listOf(WIFI)
                 delay(20_000)
                 assertEquals(listOf(WIFI), world.rodeSince(currentTime - 5_000), "$later")
@@ -281,15 +286,15 @@ class SecondRouteTest {
             world.signalsPass.value = true
             world.phone.addresses.value = listOf(MOBILE, WIFI, VPN)
             world.phone.defaultIs("vpn", VPN, kind = NetworkKind.Vpn())
-            delay(30_000)
+            world.quiet(30_000)
             assertEquals(VPN, world.phone.local())
             assertEquals(listOf(VPN), world.phone.ends.map { "${it.ip}" })
             world.checks.clear()
-            delay(120_000)
+            world.quiet(120_000)
             assertEquals(setOf(VPN, BOB), world.checks.keys)
             world.phone.addresses.value = listOf(MOBILE, WIFI)
             world.phone.defaultIs(MOBILE, MOBILE)
-            delay(30_000)
+            world.quiet(30_000)
             assertEquals(
                 listOf(MOBILE, WIFI),
                 world.phone.ends
@@ -326,13 +331,14 @@ class SecondRouteTest {
     fun aCallGoesOnBesideAVpnThatItCannotUse() =
         sessionTest {
             for (signals in listOf(true, false)) {
-                val world = onBoth(phoneOffers = true)
+                // A minute of patience, and then two of them passed: what ends a call that nobody can carry on is not a longer wait than that.
+                val world = onBoth(phoneOffers = true, patience = 1.minutes)
                 world.signalsPass.value = signals
                 world.dies(VPN)
                 val opened = world.net.everOpened.size
                 val began = currentTime
                 world.vpnComesUp()
-                delay(600_000)
+                delay(150_000)
                 assertEquals(listOf(MOBILE), world.rodeSince(began), "signals $signals")
                 for (silence in world.silences(began)) assertTrue(silence <= 400, "signals $signals: ${world.silences(began)}")
                 assertEquals(
@@ -384,7 +390,7 @@ class SecondRouteTest {
             world.signalsPass.value = true
             world.phone.asked.clear()
             world.vpnComesUp()
-            delay(3_600_000)
+            world.quiet(3_600_000)
             assertTrue(world.phone.asked.size in 20..75, "${world.phone.asked.size} offers")
         }
 
@@ -394,7 +400,7 @@ class SecondRouteTest {
         sessionTest {
             val world = onBoth(phoneOffers = true)
             world.checks.clear()
-            delay(3_600_000)
+            world.quiet(3_600_000)
             val asked = world.checks[WIFI] ?: 0
             assertTrue(asked in 144..180, "$asked questions")
             assertEquals(
@@ -413,12 +419,12 @@ class SecondRouteTest {
             for (once in listOf(true, false)) {
                 val world = RoamWorld(this)
                 if (!once) listOf(WIFI, LAN).forEach(world::dies)
-                world.connected()
+                world.connected(quietly = true)
                 world.phone.addresses.value = listOf(MOBILE, WIFI, LAN)
                 delay(10_000)
                 listOf(WIFI, LAN).forEach(world::dies)
                 if (once) world.phone.pc.restartIce()
-                delay(180_000)
+                world.quiet(180_000)
                 val ends = world.phone.ends.map { "${it.ip}" }
                 assertEquals(if (once) 2 else 1, ends.size, "$ends")
                 assertTrue(MOBILE in ends)
@@ -431,9 +437,9 @@ class SecondRouteTest {
         sessionTest {
             val world = onBoth(phoneOffers = true, hearing = Hearing.Nothing)
             world.dies(WIFI)
-            delay(90_000)
+            world.quiet(90_000)
             world.checks.clear()
-            delay(3_600_000)
+            world.quiet(3_600_000)
             val asked = world.checks[WIFI] ?: 0
             assertTrue(asked in 120..200, "$asked questions")
             assertEquals(emptyList(), world.phone.asked)

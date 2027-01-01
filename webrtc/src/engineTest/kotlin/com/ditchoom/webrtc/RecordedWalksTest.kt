@@ -110,11 +110,14 @@ class RecordedWalksTest {
      */
     private fun walks(
         hearing: Hearing,
-        expected: List<String>,
+        allExpected: List<String>,
+        part: Int,
     ) {
         val found = ArrayList<String>()
         val wrong = ArrayList<String>()
-        for (walk in RECORDED_WALKS) {
+        val these = RECORDED_WALKS.chunked(WALKS_A_TEST)[part]
+        val expected = allExpected.filter { line -> these.any { line.startsWith("${it.name} | ") } }
+        for (walk in these) {
             for (left in Left.entries) {
                 sessionTest {
                     val world = RoamWorld(this, hearing = hearing)
@@ -132,22 +135,91 @@ class RecordedWalksTest {
         assertEquals(expected.joinToString("\n"), found.joinToString("\n"))
     }
 
+    // Each system is played in parts of a few walks, for the whole of them is more than a browser's thread or a minute of a slow runner may be asked for.
+
     @Test
-    fun withASystemThatTellsAll() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD)
+    fun withASystemThatTellsAll0() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 0)
+
+    @Test
+    fun withASystemThatTellsAll1() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 1)
+
+    @Test
+    fun withASystemThatTellsAll2() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 2)
+
+    @Test
+    fun withASystemThatTellsAll3() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 3)
+
+    @Test
+    fun withASystemThatTellsAll4() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 4)
+
+    @Test
+    fun withASystemThatTellsAll5() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 5)
+
+    @Test
+    fun withASystemThatTellsAll6() = walks(Hearing.All, WALKS_WHEN_ALL_IS_TOLD, 6)
 
     /** A dead network whose address stays is found by its silence. */
     @Test
-    fun withASystemThatTellsAddresses() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD)
+    fun withASystemThatTellsAddresses0() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 0)
+
+    @Test
+    fun withASystemThatTellsAddresses1() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 1)
+
+    @Test
+    fun withASystemThatTellsAddresses2() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 2)
+
+    @Test
+    fun withASystemThatTellsAddresses3() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 3)
+
+    @Test
+    fun withASystemThatTellsAddresses4() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 4)
+
+    @Test
+    fun withASystemThatTellsAddresses5() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 5)
+
+    @Test
+    fun withASystemThatTellsAddresses6() = walks(Hearing.Addresses, WALKS_WHEN_ADDRESSES_ARE_TOLD, 6)
 
     /**
      * Then only the silence says it, and whoever is silent looks for another address himself. The data's timer runs out after one second, and the four
      * questions after it take 4.
      */
     @Test
-    fun withASystemThatTellsNothing() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD)
+    fun withASystemThatTellsNothing0() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 0)
+
+    @Test
+    fun withASystemThatTellsNothing1() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 1)
+
+    @Test
+    fun withASystemThatTellsNothing2() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 2)
+
+    @Test
+    fun withASystemThatTellsNothing3() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 3)
+
+    @Test
+    fun withASystemThatTellsNothing4() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 4)
+
+    @Test
+    fun withASystemThatTellsNothing5() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 5)
+
+    @Test
+    fun withASystemThatTellsNothing6() = walks(Hearing.Nothing, WALKS_WHEN_NOTHING_IS_TOLD, 6)
+
+    /** The parts are all of it: each walk is in every list twice, once for each address left, and every part is there. */
+    @Test
+    fun everyWalkIsInEveryListOfFigures() {
+        assertEquals(7, RECORDED_WALKS.chunked(WALKS_A_TEST).size, "a part for each of the walks")
+        for (figures in listOf(WALKS_WHEN_ALL_IS_TOLD, WALKS_WHEN_ADDRESSES_ARE_TOLD, WALKS_WHEN_NOTHING_IS_TOLD)) {
+            assertEquals(
+                RECORDED_WALKS.flatMap { walk -> Left.entries.map { "${walk.name} | $it" } },
+                figures.map { it.split(" | ").take(2).joinToString(" | ") },
+            )
+        }
+    }
 
     private companion object {
         const val ALL = 1_000
+        const val WALKS_A_TEST = 2
         const val AFTERWARDS = 40_000L
 
         /** The delay of the mobile network in the walk "landing". */

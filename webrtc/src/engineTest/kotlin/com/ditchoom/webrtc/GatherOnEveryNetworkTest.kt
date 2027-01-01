@@ -297,9 +297,8 @@ class GatherOnEveryNetworkTest {
         }
 
     /** The data waits for nothing but the path: neither for a timer that has backed off nor for another one, and it goes on evenly after that. */
-    @Test
-    fun afterAnOutageTheDataFlowsWithThePath() {
-        for (dark in listOf(700L, 2_000L, 12_000L, 60_000L)) {
+    private fun afterAnOutageOf(dark: Long) {
+        run {
             for (to in listOf(listOf(MOBILE), listOf(WIFI), listOf(WIFI, WIFI_2))) {
                 sessionTest {
                     val world = RoamWorld(this)
@@ -326,6 +325,18 @@ class GatherOnEveryNetworkTest {
         }
     }
 
+    @Test
+    fun afterAnOutageOf700MsTheDataFlowsWithThePath() = afterAnOutageOf(700L)
+
+    @Test
+    fun afterAnOutageOf2SecondsTheDataFlowsWithThePath() = afterAnOutageOf(2_000L)
+
+    @Test
+    fun afterAnOutageOf12SecondsTheDataFlowsWithThePath() = afterAnOutageOf(12_000L)
+
+    @Test
+    fun afterAnOutageOfAMinuteTheDataFlowsWithThePath() = afterAnOutageOf(60_000L)
+
     // ------------------------------------------------------------------------------------------------ every order
 
     private enum class Act {
@@ -351,7 +362,7 @@ class GatherOnEveryNetworkTest {
         acts: List<Act>,
     ) {
         val world = RoamWorld(this, stun = silentStun)
-        if (fromConnected) world.connected() else world.begins()
+        if (fromConnected) world.connected(quietly = true) else world.begins()
         delay(1)
         if (!fromConnected) world.peer.talk(world.phone)
         world.signalsPass.value = false
@@ -426,9 +437,13 @@ class GatherOnEveryNetworkTest {
             }
         }
 
-    private fun everyOrder(fromConnected: Boolean) {
+    private fun everyOrder(
+        fromConnected: Boolean,
+        part: Int,
+    ) {
         // A connection has its pair already.
-        for (acts in orders(STEPS, if (fromConnected) Act.entries - Act.Nomination else Act.entries)) {
+        for ((i, acts) in orders(STEPS, if (fromConnected) Act.entries - Act.Nomination else Act.entries).withIndex()) {
+            if (i % EVERY_ORDER_PARTS != part) continue
             sessionTest {
                 try {
                     follow(fromConnected, acts)
@@ -439,16 +454,30 @@ class GatherOnEveryNetworkTest {
         }
     }
 
+    // In three parts each: all of the orders together are more than a browser's thread or a slow runner is to be asked for in one test.
     @Test
-    fun everyOrderFromTheBeginning() = everyOrder(fromConnected = false)
+    fun everyOrderFromTheBeginning0() = everyOrder(fromConnected = false, part = 0)
 
     @Test
-    fun everyOrderFromAConnection() = everyOrder(fromConnected = true)
+    fun everyOrderFromTheBeginning1() = everyOrder(fromConnected = false, part = 1)
+
+    @Test
+    fun everyOrderFromTheBeginning2() = everyOrder(fromConnected = false, part = 2)
+
+    @Test
+    fun everyOrderFromAConnection0() = everyOrder(fromConnected = true, part = 0)
+
+    @Test
+    fun everyOrderFromAConnection1() = everyOrder(fromConnected = true, part = 1)
+
+    @Test
+    fun everyOrderFromAConnection2() = everyOrder(fromConnected = true, part = 2)
 
     private fun ipsOf(ends: List<com.ditchoom.webrtc.stun.TransportAddress>) = ends.mapTo(HashSet()) { it.ip.toString() }
 
     private companion object {
         const val WIFI_2 = "10.0.1.10"
         const val STEPS = 3
+        const val EVERY_ORDER_PARTS = 3
     }
 }

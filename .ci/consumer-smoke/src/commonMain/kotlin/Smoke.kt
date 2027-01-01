@@ -88,6 +88,8 @@ object Smoke {
             // in with `connected` would be told nothing; that it had to come here and choose is the reason
             // it is a variant rather than a flag.
             is PeerConnectionState.Restarting -> "restarting"
+            // Nothing is lost yet, but the peer has stopped answering: an application can show that.
+            is PeerConnectionState.NotAnswering -> "not answering"
             is PeerConnectionState.Lost -> "lost: ${state.why}"
             is PeerConnectionState.Failed -> "failed: ${state.why}"
             is PeerConnectionState.Closed -> "closed"

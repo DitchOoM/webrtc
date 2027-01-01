@@ -61,7 +61,9 @@ kotlin {
         for (side in listOf("jvmTest", "androidDeviceTest")) named(side) { kotlin.srcDir(rootProject.file("test-support/phone")) }
         jvmTest.dependencies {
             implementation(libs.socket.quic.quiche)
-            runtimeOnly(libs.socket.quic.natives)
+            // A socket published on one computer has the natives of that computer only: -PditchoomSocketNatives=macos-arm64.
+            val natives = providers.gradleProperty("ditchoomSocketNatives").orNull
+            if (natives == null) runtimeOnly(libs.socket.quic.natives) else runtimeOnly("com.ditchoom:quic-quiche-natives-$natives:${libs.versions.socket.get()}")
         }
     }
 }

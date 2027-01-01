@@ -257,9 +257,9 @@ class SecondRouteTest {
         }
 
     /** The address goes while the second way is just being asked whether it answers, at one of these moments. Nothing of that check stays when all is closed. */
-    @Test
-    fun theDataMayComeWhileTheSecondWayIsBeingAsked() {
-        for (later in 0L..24_000L step 1_500L) {
+    private fun theDataMayComeWhileTheSecondWayIsBeingAsked(part: Int) {
+        for ((i, later) in (0L..24_000L step 1_500L).withIndex()) {
+            if (i % ASKED_PARTS != part) continue
             sessionTest {
                 val world = onBoth(phoneOffers = true)
                 world.net.net.latencyNanos = 1_000L * 1_000_000
@@ -271,6 +271,16 @@ class SecondRouteTest {
             }
         }
     }
+
+    // In three parts, of every third moment each.
+    @Test
+    fun theDataMayComeWhileTheSecondWayIsBeingAsked0() = theDataMayComeWhileTheSecondWayIsBeingAsked(0)
+
+    @Test
+    fun theDataMayComeWhileTheSecondWayIsBeingAsked1() = theDataMayComeWhileTheSecondWayIsBeingAsked(1)
+
+    @Test
+    fun theDataMayComeWhileTheSecondWayIsBeingAsked2() = theDataMayComeWhileTheSecondWayIsBeingAsked(2)
 
     /** What the user has put into a VPN stays there: while one is the default network no way beside it is kept ready. When it goes there is a second way again. */
     @Test
@@ -446,6 +456,7 @@ class SecondRouteTest {
         }
 
     private companion object {
+        const val ASKED_PARTS = 3
         const val VPN = "10.0.1.50"
         const val LAN = "10.0.1.70"
     }

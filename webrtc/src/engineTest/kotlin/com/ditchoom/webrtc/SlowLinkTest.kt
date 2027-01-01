@@ -50,20 +50,44 @@ class SlowLinkTest {
         return cost
     }
 
+    private val links =
+        listOf(
+            Link("a good one", 20L..30L, 0),
+            Link("slow", 400L..900L, 0),
+            Link("losing one in ten", 60L..200L, 100),
+            Link("slow and losing one in ten", 400L..900L, 100),
+            Link("very slow, losing one in five", 800L..1_500L, 200),
+            Link("stopping for two seconds in ten", 60L..200L, 20, stalls = 2_000),
+            Link("stopping for three and a half seconds in ten", 60L..200L, 20, stalls = 3_500),
+        )
+
+    private fun aSlowLinkIsAskedLittleAndNeverLeft(which: Int) =
+        assertEquals(COSTS[which], "${links[which].name}: ${twoMinutesOn(links[which])}")
+
+    // A test for each link: the seven together were more than a slow runner is to be asked for in one.
     @Test
-    fun aSlowLinkIsAskedLittleAndNeverLeft() {
-        val costs =
-            listOf(
-                Link("a good one", 20L..30L, 0),
-                Link("slow", 400L..900L, 0),
-                Link("losing one in ten", 60L..200L, 100),
-                Link("slow and losing one in ten", 400L..900L, 100),
-                Link("very slow, losing one in five", 800L..1_500L, 200),
-                Link("stopping for two seconds in ten", 60L..200L, 20, stalls = 2_000),
-                Link("stopping for three and a half seconds in ten", 60L..200L, 20, stalls = 3_500),
-            ).map { "${it.name}: ${twoMinutesOn(it)}" }
-        assertEquals(COSTS, costs)
-    }
+    fun aSlowLinkIsAskedLittleAndNeverLeftAGoodOne() = aSlowLinkIsAskedLittleAndNeverLeft(0)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftASlowOne() = aSlowLinkIsAskedLittleAndNeverLeft(1)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftLosingOneInTen() = aSlowLinkIsAskedLittleAndNeverLeft(2)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftSlowAndLosingOneInTen() = aSlowLinkIsAskedLittleAndNeverLeft(3)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftVerySlowLosingOneInFive() = aSlowLinkIsAskedLittleAndNeverLeft(4)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftStoppingForTwoSecondsInTen() = aSlowLinkIsAskedLittleAndNeverLeft(5)
+
+    @Test
+    fun aSlowLinkIsAskedLittleAndNeverLeftStoppingForThreeAndAHalfSecondsInTen() = aSlowLinkIsAskedLittleAndNeverLeft(6)
+
+    @Test
+    fun everyLinkHasItsCosts() = assertEquals(COSTS.map { it.substringBefore(": ") }, links.map { it.name })
 
     private companion object {
         /** Checks of the phone, of the peer, and restarts. When unanswered data was no reason to ask, the last five had 28 to 59 checks a side. */

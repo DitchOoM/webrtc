@@ -13,11 +13,11 @@ import com.ditchoom.io.datagram.Fragmentation
 import com.ditchoom.io.datagram.ReceivedDatagram
 import com.ditchoom.io.datagram.receiveEach
 import com.ditchoom.transport.ExperimentalDatagramApi
-import com.ditchoom.udp.AnyPeerDatagramChannel
-import com.ditchoom.udp.DatagramCapability
-import com.ditchoom.udp.DatagramSendOptions
-import com.ditchoom.udp.SourceAddress
-import com.ditchoom.udp.Support
+import com.ditchoom.transport.datagram.AnyPeerDatagramChannel
+import com.ditchoom.transport.datagram.DatagramCapability
+import com.ditchoom.transport.datagram.DatagramSendOptions
+import com.ditchoom.transport.datagram.SourceAddress
+import com.ditchoom.transport.datagram.Support
 import com.ditchoom.webrtc.stun.TransportAddress
 import com.ditchoom.webrtc.stun.toTransportAddress
 

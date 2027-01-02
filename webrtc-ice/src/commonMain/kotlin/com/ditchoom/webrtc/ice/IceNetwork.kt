@@ -64,7 +64,7 @@ public interface IceNetwork {
     @InternalIceApi
     public suspend fun close(how: Shutdown): ShutdownReport {
         close()
-        return ShutdownReport.Clean
+        return ShutdownReport.Clean.Confirmed
     }
 }
 

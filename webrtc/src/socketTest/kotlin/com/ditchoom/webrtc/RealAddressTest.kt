@@ -16,7 +16,7 @@ import com.ditchoom.outcome.getOrElse
 import com.ditchoom.transport.ConnectionScope
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.TransportConfig
-import com.ditchoom.udp.AnyPeerDatagramChannel
+import com.ditchoom.transport.datagram.AnyPeerDatagramChannel
 import com.ditchoom.udp.bindUdp
 import com.ditchoom.webrtc.ice.SharedPortNetwork
 import com.ditchoom.webrtc.ice.ShownBy

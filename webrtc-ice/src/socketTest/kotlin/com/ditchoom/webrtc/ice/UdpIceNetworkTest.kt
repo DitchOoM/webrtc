@@ -322,8 +322,8 @@ class UdpIceNetworkTest {
                 override suspend fun close(how: Shutdown): ShutdownReport = real.close(how).also { answered += it }
             }
         check(UdpIceNetwork(lazyOf(loops))) { network ->
-            assertEquals<ShutdownReport>(ShutdownReport.Clean, network.close(Shutdown.Immediate))
-            assertEquals(listOf<ShutdownReport>(ShutdownReport.Clean), answered)
+            assertEquals<ShutdownReport>(ShutdownReport.Clean.Confirmed, network.close(Shutdown.Immediate))
+            assertEquals(listOf<ShutdownReport>(ShutdownReport.Clean.Confirmed), answered)
         }
     }
 

@@ -165,7 +165,7 @@ internal fun interface PlatformWebRtc {
     /** [close], and returns once what they shared is given back, or at the limit of [how]. */
     suspend fun close(how: Shutdown): ShutdownReport {
         close()
-        return ShutdownReport.Clean
+        return ShutdownReport.Clean.Confirmed
     }
 }
 

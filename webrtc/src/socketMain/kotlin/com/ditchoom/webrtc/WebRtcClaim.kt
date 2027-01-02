@@ -3,7 +3,7 @@
 package com.ditchoom.webrtc
 
 import com.ditchoom.transport.ExperimentalDatagramApi
-import com.ditchoom.udp.AnyPeerDatagramChannel
+import com.ditchoom.transport.datagram.AnyPeerDatagramChannel
 import com.ditchoom.udp.Cover
 import com.ditchoom.udp.DatagramClaim
 import com.ditchoom.udp.FirstBytes

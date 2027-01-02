@@ -84,7 +84,7 @@ public class UdpIceNetwork internal constructor(
 
     override suspend fun close(how: Shutdown): ShutdownReport {
         close()
-        return if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean
+        return if (loops.isInitialized()) loops.value.close(how) else ShutdownReport.Clean.Confirmed
     }
 }
 

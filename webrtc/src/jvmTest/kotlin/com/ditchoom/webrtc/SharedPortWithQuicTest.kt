@@ -47,11 +47,11 @@ import com.ditchoom.quic.write
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.connectionScope
+import com.ditchoom.transport.datagram.AnyPeerDatagramChannel
+import com.ditchoom.transport.datagram.DatagramCapabilities
+import com.ditchoom.transport.datagram.DatagramSendOptions
 import com.ditchoom.transport.tls.CertificateCheck
 import com.ditchoom.transport.tls.InsecureTlsApi
-import com.ditchoom.udp.AnyPeerDatagramChannel
-import com.ditchoom.udp.DatagramCapabilities
-import com.ditchoom.udp.DatagramSendOptions
 import com.ditchoom.udp.ShareLimits
 import com.ditchoom.udp.SharedPort
 import com.ditchoom.udp.share

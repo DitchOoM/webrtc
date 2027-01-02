@@ -245,6 +245,6 @@ internal class PhoneSystem(
 
             override fun close() = Unit
 
-            override suspend fun close(how: Shutdown): ShutdownReport = ShutdownReport.Clean
+            override suspend fun close(how: Shutdown): ShutdownReport = ShutdownReport.Clean.Confirmed
         }
 }

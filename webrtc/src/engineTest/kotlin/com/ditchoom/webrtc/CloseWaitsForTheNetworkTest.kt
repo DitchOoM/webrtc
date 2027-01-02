@@ -36,7 +36,7 @@ class CloseWaitsForTheNetworkTest {
                     override suspend fun close(how: Shutdown): ShutdownReport {
                         asked.complete(Unit)
                         isBack.await()
-                        return ShutdownReport.Clean
+                        return ShutdownReport.Clean.Confirmed
                     }
                 }
             // A scope of its own: what waits here is no session's.
@@ -76,7 +76,7 @@ class CloseWaitsForTheNetworkTest {
             val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
             val webRtc = webRtcIn(stuck, scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 0))) } })
             assertEquals(late, webRtc.close(Shutdown.Graceful(3.seconds)))
-            assertEquals<ShutdownReport>(ShutdownReport.Clean, webRtc.close(Shutdown.Immediate))
+            assertEquals<ShutdownReport>(ShutdownReport.Clean.Confirmed, webRtc.close(Shutdown.Immediate))
             assertEquals<List<Shutdown>>(listOf(Shutdown.Graceful(3.seconds), Shutdown.Immediate), asked)
         }
 }

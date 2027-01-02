@@ -924,8 +924,8 @@ public final class com/ditchoom/webrtc/WebRtcClaim : com/ditchoom/udp/DatagramCl
 	public static final field INSTANCE Lcom/ditchoom/webrtc/WebRtcClaim;
 	public fun getCovers ()Ljava/util/List;
 	public fun getName ()Ljava/lang/String;
-	public fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Lcom/ditchoom/webrtc/WebRtcPort;
-	public synthetic fun handle (Lcom/ditchoom/udp/AnyPeerDatagramChannel;)Ljava/lang/Object;
+	public fun handle (Lcom/ditchoom/transport/datagram/AnyPeerDatagramChannel;)Lcom/ditchoom/webrtc/WebRtcPort;
+	public synthetic fun handle (Lcom/ditchoom/transport/datagram/AnyPeerDatagramChannel;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 }
 

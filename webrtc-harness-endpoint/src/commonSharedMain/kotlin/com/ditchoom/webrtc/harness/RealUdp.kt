@@ -19,7 +19,7 @@ import com.ditchoom.outcome.getOrElse
 import com.ditchoom.sansio.EngineApi
 import com.ditchoom.transport.ExperimentalDatagramApi
 import com.ditchoom.transport.InternalSocketApi
-import com.ditchoom.udp.AnyPeerDatagramChannel
+import com.ditchoom.transport.datagram.AnyPeerDatagramChannel
 import com.ditchoom.udp.UdpSocket
 import com.ditchoom.webrtc.ice.transportAddressOrNull
 import com.ditchoom.webrtc.stun.TransportAddress

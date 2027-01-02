@@ -3,6 +3,7 @@ package com.ditchoom.webrtc
 import com.ditchoom.outcome.Outcome
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
+import com.ditchoom.transport.handedOver
 import com.ditchoom.webrtc.ice.IceServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -165,7 +166,8 @@ internal fun interface PlatformWebRtc {
     /** [close], and returns once what they shared is given back, or at the limit of [how]. */
     suspend fun close(how: Shutdown): ShutdownReport {
         close()
-        return ShutdownReport.Clean.Confirmed
+        // Nobody looked whether the last bytes arrived: an implementation that did says so itself.
+        return handedOver()
     }
 }
 

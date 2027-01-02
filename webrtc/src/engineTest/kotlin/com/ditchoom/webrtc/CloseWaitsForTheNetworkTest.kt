@@ -9,6 +9,7 @@ import com.ditchoom.sansio.Where
 import com.ditchoom.transport.InternalSocketApi
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
+import com.ditchoom.transport.handedOver
 import com.ditchoom.transport.shutdownReportOf
 import com.ditchoom.webrtc.ice.GatherPlan
 import com.ditchoom.webrtc.ice.IceGatheringPolicy
@@ -76,7 +77,11 @@ class CloseWaitsForTheNetworkTest {
             val scope = backgroundScope + Job(backgroundScope.coroutineContext.job)
             val webRtc = webRtcIn(stuck, scope, { _, _, _ -> IceGatheringPolicy { GatherPlan(listOf(addressOf(ALICE, 0))) } })
             assertEquals(late, webRtc.close(Shutdown.Graceful(3.seconds)))
-            assertEquals<ShutdownReport>(ShutdownReport.Clean.Confirmed, webRtc.close(Shutdown.Immediate))
+            assertEquals(
+                handedOver(),
+                webRtc.close(Shutdown.Immediate),
+                "the memory is back, and nobody claims that the last bytes arrived",
+            )
             assertEquals<List<Shutdown>>(listOf(Shutdown.Graceful(3.seconds), Shutdown.Immediate), asked)
         }
 }

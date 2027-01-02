@@ -11,6 +11,7 @@ import com.ditchoom.io.datagram.Via
 import com.ditchoom.sansio.Nanos
 import com.ditchoom.transport.Shutdown
 import com.ditchoom.transport.ShutdownReport
+import com.ditchoom.transport.handedOver
 import com.ditchoom.webrtc.stun.IpAddress
 import com.ditchoom.webrtc.stun.TransportAddress
 import kotlinx.coroutines.CancellationException
@@ -64,7 +65,8 @@ public interface IceNetwork {
     @InternalIceApi
     public suspend fun close(how: Shutdown): ShutdownReport {
         close()
-        return ShutdownReport.Clean.Confirmed
+        // Nobody looked whether the last bytes arrived: an implementation that did says so itself.
+        return handedOver()
     }
 }
 
